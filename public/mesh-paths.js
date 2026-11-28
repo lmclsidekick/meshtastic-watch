@@ -11,6 +11,22 @@
     return x && x.lat != null ? [x.lat, x.lon] : null;
   }
 
+  /**
+   * Link quality from SNR (dB). LoRa decodes well below 0 dB (to about -20 dB on LongFast),
+   * so: good >= -7, fair >= -15, poor below; unknown when there is no reading.
+   */
+  const SNR_GOOD = -7, SNR_FAIR = -15;
+  function snrQuality(snr) {
+    if (snr == null || !Number.isFinite(snr)) return "unknown";
+    return snr >= SNR_GOOD ? "good" : snr >= SNR_FAIR ? "fair" : "poor";
+  }
+  /** Best (highest) finite SNR in a list, or null. */
+  function bestSnr(list) {
+    let best = null;
+    for (const v of list || []) if (v != null && Number.isFinite(v) && (best === null || v > best)) best = v;
+    return best;
+  }
+
   /** Max age of a neighbor report that still counts (nodes typically report every few hours). */
   const NEIGHBOR_MAX_AGE_MS = 48 * 3600 * 1000;
 
@@ -102,5 +118,5 @@
     return out;
   }
 
-  root.MeshPaths = { BROADCAST, NEIGHBOR_MAX_AGE_MS, pos, relayNode, pathFor, routeSegments, neighborCheck, neighborLinks };
+  root.MeshPaths = { BROADCAST, NEIGHBOR_MAX_AGE_MS, SNR_GOOD, SNR_FAIR, snrQuality, bestSnr, pos, relayNode, pathFor, routeSegments, neighborCheck, neighborLinks };
 })(typeof window !== "undefined" ? window : globalThis);

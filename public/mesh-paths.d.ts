@@ -12,6 +12,10 @@ declare global {
   var MeshPaths: {
     BROADCAST: number;
     NEIGHBOR_MAX_AGE_MS: number;
+    SNR_GOOD: number;
+    SNR_FAIR: number;
+    snrQuality(snr: number | null | undefined): "good" | "fair" | "poor" | "unknown";
+    bestSnr(list: (number | null | undefined)[] | null | undefined): number | null;
     pos(nodes: Map<number, PathNode>, n: number): [number, number] | null;
     relayNode(p: HeardPacket, nodes: Map<number, PathNode>, me: number | undefined, isNeighbor?: IsNeighbor): number | null;
     pathFor(p: HeardPacket, nodes: Map<number, PathNode>, me: number | undefined, isNeighbor?: IsNeighbor): Segment[];
