@@ -2,6 +2,7 @@
 // Device events are translated into small JSON messages for the browser via `emit`.
 import { MeshDevice, Protobuf } from "@meshtastic/core";
 import type { MeshDb } from "./db.js";
+import type { AlertMonitor } from "./alerts.js";
 import "../public/mesh-paths.js"; // defines globalThis.MeshPaths (same path logic as the map)
 
 export type NodeState = {
@@ -61,6 +62,8 @@ export class MeshState {
   private pings = new Map<number, { t0: number; timer: NodeJS.Timeout }>();
   private lastPing = 0;
   private dirty = new Set<number>();
+  /** Favorite alerts; set after construction (it reads this state's nodes). */
+  alerts?: AlertMonitor;
   /** Latest neighbor report per reporting node: who it hears directly. */
   neighbors = new Map<number, { time: number; interval: number | null; neighbors: { num: number; snr: number | null }[] }>();
   private flushTimer?: NodeJS.Timeout;
@@ -105,7 +108,7 @@ export class MeshState {
 
   /** What a newly opened page needs: nodes plus recent history. */
   snapshot() {
-    const base = { me: this.myNode, nodes: [...this.nodes.values()] };
+    const base = { me: this.myNode, nodes: [...this.nodes.values()], ...this.alerts?.snapshot() };
     if (!this.db) return base;
     return {
       ...base,
@@ -174,6 +177,7 @@ export class MeshState {
       if (m.batteryLevel) patch.battery = m.batteryLevel;
       if (m.voltage) patch.voltage = Math.round(m.voltage * 100) / 100;
       if (Object.keys(patch).length) this.emit({ type: "node", node: this.touch(p.from, patch) });
+      if (typeof m.batteryLevel === "number" && m.batteryLevel > 0) this.alerts?.battery(p.from, m.batteryLevel);
     });
 
     ev.onMessagePacket.subscribe((p: any) => {
@@ -181,12 +185,14 @@ export class MeshState {
       const m = { time: this.now(), from: p.from, to: p.to, channel: p.channel ?? 0, text: String(p.data) };
       this.save("message", (db) => db.addMessage(m));
       this.emit({ type: "text", ...m });
+      this.alerts?.message(m);
     });
 
     ev.onMeshPacket.subscribe((p: any) => {
       if (!live()) return;
       const msg = packetMessage(p, this.now());
       this.touch(p.from, msg.hops === 0 ? { snr: p.rxSnr } : {});
+      this.alerts?.heard(p.from);
       this.save("packet", (db) => {
         db.addPacket(msg);
         // A hop our radio actually heard: last hop -> us (RF only, not our own packets)

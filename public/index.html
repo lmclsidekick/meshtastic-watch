@@ -35,6 +35,17 @@
  #card .x{background:none;border:0;color:var(--mut);font-size:16px;cursor:pointer} #card .btns{display:flex;gap:6px;margin:8px 0 2px}
  #card .btns .act{padding:4px 10px;font-size:13px} .hop{color:var(--mut);font-size:12px;margin-top:4px;line-height:1.6}
  .hop span{color:var(--fg)} .hop em{font-style:normal;color:var(--mut)}
+ #alertsBox{flex:0 1 auto;max-height:28%;display:flex;flex-direction:column;min-height:0;border-bottom:1px solid #26313f}
+ #alertsBox h3 .n{background:#ff6b6b;color:#10151c;border-radius:9px;padding:0 6px;font-weight:700;margin-left:4px}
+ #alertsBox h3 .n:empty{display:none} #alertsBox h3 button{margin-left:auto;background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 7px;font:11px system-ui,sans-serif;cursor:pointer;text-transform:none;letter-spacing:0}
+ #alertsBox h3 button+button{margin-left:4px} #alertsBox h3 button[hidden]{display:none}
+ #alerts{overflow:auto;min-height:0} #alerts .row{display:flex;gap:6px;align-items:baseline} #alerts .row span{flex:1;min-width:0}
+ #alerts time{color:var(--mut);font-size:12px;flex:none} #alerts .kind{font-size:10px;font-weight:600;padding:0 5px;border-radius:4px;background:#26313f;flex:none;text-transform:uppercase;letter-spacing:.04em}
+ #alerts .empty{font-size:12px}
+ .alert-cfg{margin-top:8px;border-top:1px solid #26313f;padding-top:6px;font-size:12px;line-height:1.9}
+ .alert-cfg b{display:block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);line-height:1.6}
+ .alert-cfg label{display:block;cursor:pointer} .alert-cfg input[type=number]{width:54px;background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:4px;padding:0 4px;font:12px system-ui,sans-serif}
+ .alert-cfg .hint{color:var(--mut)}
  #feed{flex:1.4} #msgs .row{cursor:default} #msgs time,#feed time{float:right;color:var(--mut);font-size:12px}
  #feed .row.hist{opacity:.6}
  #chat{display:flex;gap:6px;padding:10px;border-top:1px solid #26313f} #chat input{flex:1;min-width:0;background:var(--bg);color:var(--fg);border:1px solid #2b3848;padding:8px;border-radius:6px;font:inherit}
@@ -96,6 +107,8 @@
   <span id="tlTime">Live</span>
  </div></div>
 <aside id="right">
+ <div id="alertsBox"><h3>Alerts <span class="n" id="acount"></span><button id="notifyBtn" hidden>Turn on notifications</button><button id="seenBtn" hidden>Mark read</button></h3>
+  <div class="pane" id="alerts"><div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you.</div></div></div>
  <h3>Traffic <span class="n" id="fcount"></span></h3><div class="pane" id="feed"><div class="empty">Waiting for packets…</div></div>
  <h3>Messages</h3><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
  <form id="chat" onsubmit="return false"><input id="txt" placeholder="Broadcast message…"><button id="send">Send</button></form>
@@ -276,6 +289,7 @@ function neighborLine(num){
 function renderCard(){
   const el=document.getElementById('card'), n=nodes.get(selected);
   if(!n){el.classList.remove('show');return}
+  if(el.contains(document.activeElement)&&document.activeElement.matches('input[type=number]'))return; // don't interrupt typing
   const p=pings.get(n.num);
   let route='';
   if(p?.state==='ok')route=`<div class="hop">There: ${routeText([me,...p.route,n.num],p.snrTowards)}<br>Back: ${routeText([n.num,...p.routeBack,me],p.snrBack)}</div>`;
@@ -285,8 +299,55 @@ function renderCard(){
     ${cardTab==='history'?historyBody(n.num):`
     ${neighborLine(n.num)}
     <div class="btns">${pingBtn(n.num)}<button class="act" data-fav="${n.num}">${n.fav?'Unfavorite':'Favorite'}</button></div>
-    ${pingLine(n.num)}${route}`}`;
+    ${pingLine(n.num)}${route}${alertCfg(n)}`}`;
   el.classList.add('show');
+}
+
+// ---- favorite alerts (raised by the server; settings are stored there too) ----
+let alertDefaults={quiet:true,quietMin:60,back:true,battery:true,batteryPct:20,message:true};
+const alertSettings=new Map(); let alertList=[];
+const KIND={quiet:'Quiet',back:'Back',battery:'Battery',message:'Message'};
+const alertsFor=num=>alertSettings.get(num)||alertDefaults;
+function alertCfg(n){
+  if(n.num===me)return '';
+  if(!n.fav)return `<div class="alert-cfg"><b>Alerts</b><span class="hint">Star this node to get alerts about it.</span></div>`;
+  const a=alertsFor(n.num), ck=k=>`<input type="checkbox" data-al="${k}"${a[k]?' checked':''}>`;
+  return `<div class="alert-cfg" data-alnum="${n.num}"><b>Alerts</b>
+    <label>${ck('quiet')} Not heard for <input type="number" data-al="quietMin" min="5" max="10080" step="5" value="${a.quietMin}"> min</label>
+    <label>${ck('back')} Heard again after that</label>
+    <label>${ck('battery')} Battery below <input type="number" data-al="batteryPct" min="1" max="99" value="${a.batteryPct}"> %</label>
+    <label>${ck('message')} Direct messages from it</label></div>`;
+}
+document.getElementById('card').addEventListener('change',e=>{
+  const box=e.target.closest('[data-alnum]'); if(!box)return;
+  const settings={}; box.querySelectorAll('[data-al]').forEach(i=>settings[i.dataset.al]=i.type==='checkbox'?i.checked:+i.value);
+  send({type:'alertSettings',num:+box.dataset.alnum,settings});
+});
+function renderAlerts(){
+  const el=document.getElementById('alerts'), n=alertList.length;
+  document.getElementById('acount').textContent=n||'';
+  document.getElementById('seenBtn').hidden=!n;
+  const nb=document.getElementById('notifyBtn'), perm=typeof Notification==='undefined'?'unsupported':Notification.permission;
+  nb.hidden=perm!=='default'&&perm!=='denied'; nb.textContent=perm==='denied'?'Notifications blocked':'Turn on notifications';
+  nb.disabled=perm==='denied'; nb.title=perm==='denied'?'Allow notifications for this site in your browser settings':'Show a desktop notification for each alert';
+  document.title=(n?`(${n}) `:'')+'Meshtastic Watch';
+  if(!n){el.innerHTML='<div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you.</div>';return}
+  el.innerHTML=[...alertList].reverse().map(a=>`<div class="row" data-n="${a.num}"><span class="kind">${KIND[a.kind]||esc(a.kind)}</span><span>${esc(a.text)}</span><time>${hhmm(a.time)}</time></div>`).join('');
+}
+document.getElementById('alerts').onclick=e=>{const r=e.target.closest('.row[data-n]');if(r)selectNode(+r.dataset.n,true)};
+document.getElementById('seenBtn').onclick=()=>{const ids=alertList.map(a=>a.id).filter(Number.isFinite);if(ids.length)send({type:'alertsSeen',upTo:Math.max(...ids)});alertList=[];renderAlerts()};
+document.getElementById('notifyBtn').onclick=()=>{if(typeof Notification!=='undefined')Promise.resolve(Notification.requestPermission()).then(renderAlerts)};
+function onAlert(a){
+  alertList.push(a); if(alertList.length>100)alertList.shift(); renderAlerts();
+  if(typeof Notification!=='undefined'&&Notification.permission==='granted'){
+    try{const n=new Notification('Meshtastic Watch',{body:a.text,tag:`${a.kind}-${a.num}`});n.onclick=()=>{window.focus();selectNode(a.num,true)}}catch{}
+  }
+}
+function loadAlerts(m){
+  if(m.alertDefaults)alertDefaults=m.alertDefaults;
+  if(m.alertSettings){alertSettings.clear();m.alertSettings.forEach(({num,...s})=>alertSettings.set(num,s))}
+  if(m.alerts)alertList=m.alerts.slice();
+  renderAlerts();
 }
 
 // ---- node history charts (one metric per chart, single series, one axis; hover for exact values) ----
@@ -604,11 +665,14 @@ function connect(){
   const ws=sock=new WebSocket('ws://'+location.host);
   ws.onopen=renderStatus; ws.onclose=()=>{renderStatus();setTimeout(connect,2000)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);
-    if(m.type==='snapshot'){if(TL.mode==='history')leaveHistory();m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);linkStatus=m.link||null;renderStatus();loadHistory(m)}
+    if(m.type==='snapshot'){if(TL.mode==='history')leaveHistory();loadAlerts(m);m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);linkStatus=m.link||null;renderStatus();loadHistory(m)}
     else if(m.type==='link'){linkStatus=m.link;renderStatus()}
     else if(m.type==='me')setMe(m.num);
     else if(m.type==='node'){upsert(m.node);if(nbReports.size&&m.node.lat!=null)scheduleNb();styleMarker(m.node.num);if(m.node.num===selected)renderCard()}
     else if(m.type==='ping')onPing(m);
+    else if(m.type==='alert')onAlert(m.alert);
+    else if(m.type==='alertSettings'){alertSettings.set(m.num,m.settings);if(selected===m.num)renderCard()}
+    else if(m.type==='alertsSeen'){alertList=alertList.filter(a=>!(a.id<=m.upTo));renderAlerts()}
     else if(m.type==='neighbors'){setNeighborReport(m);if(selected===m.reporter||m.neighbors.some(v=>v.num===selected))renderCard()}
     else if(m.type==='error')status(m.text);
     else if(m.type==='packet')traffic(m); else if(m.type==='text')text(m)};
@@ -618,5 +682,5 @@ document.getElementById('chat').onsubmit=()=>{
   send({type:'send',text:t.value,to:t.dataset.to?+t.dataset.to:undefined}); t.value=''; return false};
 document.getElementById('send').onclick=()=>document.getElementById('chat').onsubmit();
 connect(); setInterval(renderNodes,30000);
-renderTimeline(); loadBars(); setInterval(()=>{if(TL.mode==='live')loadBars()},5*60e3);
+renderTimeline(); loadBars(); renderAlerts(); setInterval(()=>{if(TL.mode==='live')loadBars()},5*60e3);
 </script></body></html>

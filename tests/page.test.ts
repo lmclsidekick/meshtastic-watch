@@ -255,3 +255,88 @@ describe("node history charts", () => {
     expect(page.errors).toEqual([]);
   });
 });
+
+describe("favorite alerts", () => {
+  const alert = (id: number, kind: string, txt: string, num = A) => ({ id, time: Date.now(), num, kind, text: txt, seen: false });
+
+  it("lists alerts missed while away, with the unread count in the tab title", async () => {
+    page = await bootPage();
+    page.send(snapshot({ alerts: [alert(1, "quiet", "Alpha has not been heard for 1 h"), alert(2, "battery", "Alpha battery is low: 12%")] }));
+    await page.wait(100);
+    expect(text(page.$("#acount"))).toBe("2");
+    expect(page.window.document.title).toBe("(2) Meshtastic Watch");
+    const rows = page.$$("#alerts .row").map((r) => [text(r.querySelector(".kind")), text(r.querySelector("span:not(.kind)"))]);
+    expect(rows).toEqual([["Battery", "Alpha battery is low: 12%"], ["Quiet", "Alpha has not been heard for 1 h"]]); // newest first
+
+    page.click(page.$("#seenBtn"));
+    expect(page.sent()).toContainEqual({ type: "alertsSeen", upTo: 2 });
+    expect(page.$$("#alerts .row").length).toBe(0);
+    expect(page.window.document.title).toBe("Meshtastic Watch");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("shows a desktop notification for a live alert once allowed, and clicking it opens the node", async () => {
+    page = await bootPage({ notification: "default" });
+    page.send(snapshot());
+    await page.wait(100);
+    expect(page.$("#notifyBtn").hidden).toBe(false);
+    page.click(page.$("#notifyBtn"));
+    await page.wait(20);
+    expect(page.$("#notifyBtn").hidden).toBe(true);
+
+    page.send({ type: "alert", alert: alert(5, "message", "Message from Alpha: hi") });
+    await page.wait(20);
+    expect(page.notifications.length).toBe(1);
+    expect(page.notifications[0]).toMatchObject({ body: "Message from Alpha: hi", tag: "message-" + A });
+    expect(text(page.$("#acount"))).toBe("1");
+    page.notifications[0].click();
+    await page.wait(20);
+    expect(page.$("#card").classList.contains("show")).toBe(true);
+    expect(text(page.$("#card"))).toContain("Alpha");
+
+    page.send({ type: "alertsSeen", upTo: 5 }); // marked read in another tab
+    await page.wait(20);
+    expect(page.$$("#alerts .row").length).toBe(0);
+    expect(page.errors).toEqual([]);
+  });
+
+  it("works without the Notification API and when notifications are blocked", async () => {
+    page = await bootPage({ notification: "unsupported" });
+    page.send(snapshot());
+    page.send({ type: "alert", alert: alert(1, "back", "Alpha is back") });
+    await page.wait(50);
+    expect(page.$("#notifyBtn").hidden).toBe(true);
+    expect(page.$$("#alerts .row").length).toBe(1);
+    page.close();
+    page = await bootPage({ notification: "denied" });
+    page.send(snapshot());
+    await page.wait(50);
+    expect(text(page.$("#notifyBtn"))).toBe("Notifications blocked");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("edits a favorite's alert settings on its card; non-favorites get a hint", async () => {
+    page = await bootPage();
+    page.send(snapshot({ alertDefaults: { quiet: true, quietMin: 60, back: true, battery: true, batteryPct: 20, message: true },
+      alertSettings: [{ num: A, quiet: true, quietMin: 30, back: false, battery: true, batteryPct: 25, message: true }] }));
+    await page.wait(100);
+    page.click(page.$(`#nodes .row[data-n="${A}"]`)); // Alpha is a favorite
+    const cfg = page.$("#card .alert-cfg");
+    expect(cfg.querySelector('[data-al="quietMin"]').value).toBe("30");
+    expect(cfg.querySelector('[data-al="back"]').checked).toBe(false);
+
+    const pct = cfg.querySelector('[data-al="batteryPct"]');
+    pct.value = "15";
+    pct.dispatchEvent(new page.window.Event("change", { bubbles: true }));
+    expect(page.sent()).toContainEqual({ type: "alertSettings", num: A,
+      settings: { quiet: true, quietMin: 30, back: false, battery: true, batteryPct: 15, message: true } });
+
+    page.send({ type: "alertSettings", num: A, settings: { quiet: false, quietMin: 30, back: false, battery: true, batteryPct: 15, message: true } });
+    await page.wait(20);
+    expect(page.$('#card [data-al="quiet"]').checked).toBe(false);
+
+    page.click(page.$(`#nodes .row[data-n="${B}"]`)); // Bravo is not a favorite
+    expect(text(page.$("#card .alert-cfg"))).toContain("Star this node to get alerts");
+    expect(page.errors).toEqual([]);
+  });
+});

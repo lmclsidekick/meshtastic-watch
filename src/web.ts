@@ -94,11 +94,17 @@ export function createWeb(opts: {
           state.ping(m.num >>> 0);
         } else if (m.type === "favorite" && Number.isInteger(m.num)) {
           await state.setFavorite(m.num >>> 0, !!m.fav);
+        } else if (m.type === "alertSettings" && Number.isInteger(m.num) && m.settings && typeof m.settings === "object") {
+          if (!state.alerts) throw new Error("Alerts are not available");
+          state.alerts.setSettings(m.num >>> 0, m.settings);
+        } else if (m.type === "alertsSeen" && Number.isInteger(m.upTo)) {
+          state.alerts?.markSeen(m.upTo);
         } else if (m.type === "snapshot") {
           reply({ type: "snapshot", ...state.snapshot(), link: opts.link() }); // the page returning to Live
         }
       } catch (e) {
-        const what = m.type === "favorite" ? "Could not update favorite" : m.type === "send" ? "Message not sent" : "Request failed";
+        const what = m.type === "favorite" ? "Could not update favorite" : m.type === "send" ? "Message not sent"
+          : m.type === "alertSettings" ? "Could not save alert settings" : "Request failed";
         reply({ type: "error", text: `${what}: ${routingError(e)}` });
         if (m.type === "favorite") { const n = state.nodes.get(m.num >>> 0); if (n) reply({ type: "node", node: n }); } // undo optimistic star
       }

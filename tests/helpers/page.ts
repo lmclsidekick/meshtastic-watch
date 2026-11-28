@@ -18,6 +18,8 @@ export interface Page {
   sent: () => any[];
   /** URLs the page fetched, in order. */
   fetched: string[];
+  /** Desktop notifications the page showed. */
+  notifications: { title: string; body?: string; tag?: string; click: () => void }[];
   /** Simulate the server connection dropping (the page reconnects after 2s). */
   dropSocket: () => void;
   /** Evaluate an expression inside the page (can see the page's top-level variables). */
@@ -31,7 +33,11 @@ export interface Page {
 /** Answer a page fetch: return { status, body } or undefined for 404. */
 export type Api = (url: URL) => { status?: number; body: unknown } | undefined;
 
-export async function bootPage(opts: { localStorage?: Record<string, string>; api?: Api } = {}): Promise<Page> {
+export async function bootPage(opts: {
+  localStorage?: Record<string, string>; api?: Api;
+  /** Browser notification permission; "unsupported" removes the Notification API. Default "default". */
+  notification?: "default" | "granted" | "denied" | "unsupported";
+} = {}): Promise<Page> {
   const html = read(new URL("../../public/index.html", import.meta.url))
     .replace(/<link[^>]+leaflet\.css[^>]*>/, "")
     .replace(/<script src="https:\/\/unpkg[^"]+leaflet\.js"><\/script>/, () => `<script>${read(require.resolve("leaflet/dist/leaflet.js"))}</script>`)
@@ -43,6 +49,7 @@ export async function bootPage(opts: { localStorage?: Record<string, string>; ap
   vc.on("error", (...a: unknown[]) => errors.push("console.error: " + a.join(" ")));
   const sockets: any[] = [];
   const fetched: string[] = [];
+  const notifications: Page["notifications"] = [];
 
   const dom = new JSDOM(html, {
     runScripts: "dangerously", pretendToBeVisual: true, url: "http://localhost:3000/", virtualConsole: vc,
@@ -65,6 +72,17 @@ export async function bootPage(opts: { localStorage?: Record<string, string>; ap
         const status = r.status ?? 200;
         return { ok: status < 300, status, json: async () => JSON.parse(JSON.stringify(r.body)) };
       };
+      if (opts.notification !== "unsupported") {
+        let permission = opts.notification ?? "default";
+        w.Notification = class {
+          static get permission() { return permission; }
+          static async requestPermission() { permission = "granted"; return permission; }
+          onclick?: () => void;
+          constructor(title: string, o: { body?: string; tag?: string } = {}) {
+            notifications.push({ title, body: o.body, tag: o.tag, click: () => this.onclick?.() });
+          }
+        };
+      }
       w.addEventListener("error", (e: any) => errors.push(e.error?.stack || e.message));
     },
   });
@@ -78,6 +96,7 @@ export async function bootPage(opts: { localStorage?: Record<string, string>; ap
     send: (m) => sockets.at(-1).onmessage({ data: JSON.stringify(m) }),
     sent: () => sockets.flatMap((s) => s.sent),
     fetched,
+    notifications,
     dropSocket: () => { const s = sockets.at(-1); s.readyState = 3; s.onclose?.(); },
     evalInPage: (code) => w.eval(code),
     click: (el) => el.dispatchEvent(new w.MouseEvent("click", { bubbles: true })),

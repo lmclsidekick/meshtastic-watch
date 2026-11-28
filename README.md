@@ -23,7 +23,25 @@ waiting 2s, 4s, 8s ... up to 60s between attempts. Nodes, links and messages alr
 - `GET /api/status` returns the radio link state as JSON.
 
 Code layout: `src/server.ts` (startup), `src/device.ts` (radio connection + reconnect), `src/state.ts` (nodes, pings,
-favorites), `src/db.ts` (history), `src/web.ts` (page + WebSocket), `src/transport-ble.ts` (Bluetooth).
+favorites), `src/db.ts` (history), `src/alerts.ts` (favorite alerts), `src/web.ts` (page + WebSocket), `src/transport-ble.ts` (Bluetooth).
+
+## Favorite alerts
+
+Star a node to get alerts about it. The server does the checking, so nothing is missed while no page is open:
+alerts you missed appear in the **Alerts** list (top right) the next time you open the page, with the unread
+count in the browser tab title. Click **Turn on notifications** once to also get desktop notifications while a
+page is open; clicking one opens that node.
+
+Per favorite (on its card, Info tab):
+
+| Alert | Default | When |
+|---|---|---|
+| Not heard for N min | on, 60 min | No packet heard from it for that long **while your radio was connected**, so a radio outage or restart doesn't set off every favorite |
+| Heard again | on | The first packet after it went quiet |
+| Battery below N % | on, 20 % | Once per low episode; re-arms when the battery is 5 points above the threshold. 101 % (external power) never counts |
+| Direct messages | on | A message sent to your radio (not to everyone) |
+
+Each episode alerts once, also across restarts. Settings and alerts are stored in the history database.
 
 ## Timeline and node charts
 
@@ -104,6 +122,7 @@ They run automatically:
   (`tests/helpers/fake-node.ts`): connect, drop and reconnect, unreachable radio, a radio that never finishes setup, stop.
 - `tests/state.test.ts`: protobuf/favorite encoding, packet decoding, pings (route, cooldown, timeout, errors,
   disconnect) and favorites, using a fake device.
+- `tests/alerts.test.ts`: favorite alert rules with a fake clock (listening-only silence, hysteresis, restarts).
 - `tests/db.test.ts`: history storage (save/load, retention, links, pings) and what survives a restart.
 - `tests/mesh-paths.test.ts`: how the map infers packet paths and uses neighbor reports (`public/mesh-paths.js`, shared with the page).
 - `tests/page.test.ts`: the map page in a simulated browser (jsdom): boots without errors, renders history and
