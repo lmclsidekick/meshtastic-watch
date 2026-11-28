@@ -1,0 +1,54 @@
+// End to end without a radio: fake node over TCP -> real Meshtastic library -> RadioLink -> MeshState -> MeshDb.
+import { afterEach, describe, expect, it } from "vitest";
+import { TransportNode } from "@meshtastic/transport-node";
+import { RadioLink, type LinkStatus } from "../src/device.js";
+import { MeshState } from "../src/state.js";
+import { MeshDb } from "../src/db.js";
+import { FakeNode } from "./helpers/fake-node.js";
+
+const until = async (cond: () => boolean, ms = 3000) => {
+  const end = Date.now() + ms;
+  while (!cond()) { if (Date.now() > end) throw new Error("timed out"); await new Promise((r) => setTimeout(r, 20)); }
+};
+
+let cleanup: (() => Promise<void>) | undefined;
+afterEach(async () => { await cleanup?.(); cleanup = undefined; });
+
+async function setup() {
+  const node = new FakeNode();
+  const port = await node.listen();
+  const db = new MeshDb(":memory:");
+  const out: any[] = [];
+  let link: RadioLink;
+  const state = new MeshState((m) => out.push(m), () => link.device, () => Date.now(), db);
+  link = new RadioLink(() => TransportNode.create("127.0.0.1", port), "test", { baseDelayMs: 50, heartbeatMs: 60_000 });
+  link.on("device", (d) => state.attach(d));
+  link.on("lost", () => state.detach());
+  link.start();
+  await until(() => (link.status as LinkStatus).state === "connected");
+  cleanup = async () => { await link.stop(); await node.close(); db.close(); };
+  return { node, db, out, state, link };
+}
+
+describe("end to end with a fake node", () => {
+  it("learns this radio's node number", async () => {
+    const { state, node, db } = await setup();
+    await until(() => state.myNode === node.nodeNum);
+    expect(db.myNode).toBe(node.nodeNum);
+  });
+
+  it("decodes a real NEIGHBORINFO packet into a stored neighbor report", async () => {
+    const { node, state, db, out } = await setup();
+    const A = 0x222222aa, B = 0x333333bb, C = 0xf0f0f0f0;
+    node.sendNeighborInfo(A, [{ num: B, snr: 6.25 }, { num: C, snr: -3.5 }], 7200);
+    await until(() => state.neighbors.has(A));
+
+    expect(state.neighbors.get(A)).toMatchObject({ interval: 7200, neighbors: [{ num: B, snr: 6.25 }, { num: C, snr: -3.5 }] });
+    expect(state.isNeighbor(C, A)).toBe(true);
+    expect(db.neighborReports()).toEqual([expect.objectContaining({ reporter: A, neighbors: [{ num: B, snr: 6.25 }, { num: C, snr: -3.5 }] })]);
+    expect(out.find((m) => m.type === "neighbors")).toMatchObject({ reporter: A });
+    // the packet itself is also recorded as traffic
+    await until(() => db.stats().packets > 0);
+    expect(db.recentPackets(5).at(-1)).toMatchObject({ from: A, port: "NEIGHBORINFO_APP", hops: 0 });
+  });
+});

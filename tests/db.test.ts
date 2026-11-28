@@ -77,6 +77,34 @@ describe("MeshDb", () => {
     expect(db.telemetryFor(5, 15)).toHaveLength(1);
   });
 
+  it("keeps each node's latest neighbor report, replacing the previous one", () => {
+    db.saveNeighborReport({ reporter: BIG, time: 100, interval: 10800, neighbors: [{ num: 1, snr: 4.5 }, { num: 2, snr: null }] });
+    db.saveNeighborReport({ reporter: 7, time: 150, interval: null, neighbors: [] });
+    db.saveNeighborReport({ reporter: BIG, time: 200, interval: 10800, neighbors: [{ num: 3, snr: -1 }] }); // replaces
+    expect(db.neighborReports()).toEqual([
+      { reporter: 7, time: 150, interval: null, neighbors: [] },
+      { reporter: BIG, time: 200, interval: 10800, neighbors: [{ num: 3, snr: -1 }] },
+    ]);
+    expect(db.neighborReports(160).map((r) => r.reporter)).toEqual([BIG]);
+    expect(db.stats().neighborReports).toBe(2);
+  });
+
+  it("upgrades a version 1 database in place", () => {
+    db.db.exec("DROP TABLE neighbors; DROP TABLE neighbor_reports; PRAGMA user_version = 1;");
+    db.saveNodes([{ num: 5, name: "kept", lastHeard: 1 }]);
+    const dir = mkdtempSync(join(tmpdir(), "mesh-db-"));
+    const path = join(dir, "v1.db");
+    try {
+      db.db.exec(`VACUUM INTO '${path}'`);
+      const upgraded = new MeshDb(path);
+      expect(Number((upgraded.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(SCHEMA_VERSION);
+      expect(upgraded.loadNodes()[0].name).toBe("kept");
+      upgraded.saveNeighborReport({ reporter: 5, time: 1, interval: null, neighbors: [{ num: 6, snr: 2 }] });
+      expect(upgraded.neighborReports()).toHaveLength(1);
+      upgraded.close();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it("prunes packets and telemetry past the retention window, keeps everything else", () => {
     const now = 100 * DAY;
     db.addPacket({ time: now - 8 * DAY, from: 1, to: 2, relay: null, hops: 0, port: "X", mqtt: false });
@@ -171,6 +199,30 @@ describe("MeshState with history", () => {
     expect(snap.pings).toEqual([expect.objectContaining({ num: A, ok: true, rtt: 3000, snrTowards: [6] })]);
     expect(snap).toHaveProperty("packets");
     expect(snap).toHaveProperty("links");
+  });
+
+  it("stores neighbor reports, sends them to the page and restores them after a restart", () => {
+    const out: any[] = [];
+    const s2 = new MeshState((m) => out.push(m), () => dev as any, () => now, db);
+    s2.attach(dev as any);
+    dev.emit("onNeighborInfoPacket", { from: A, data: { nodeId: A, nodeBroadcastIntervalSecs: 10800,
+      neighbors: [{ nodeId: R, snr: 6.25 }, { nodeId: A, snr: 1 }, { nodeId: 0, snr: 1 }] } }); // self and 0 are dropped
+    expect(out.find((m) => m.type === "neighbors")).toEqual({ type: "neighbors", reporter: A, time: now, interval: 10800, neighbors: [{ num: R, snr: 6.25 }] });
+    expect(s2.isNeighbor(R, A)).toBe(true);
+    const restarted = new MeshState(() => {}, () => undefined, () => now, db);
+    expect(restarted.isNeighbor(A, R)).toBe(true);
+    expect((restarted.snapshot() as any).neighbors).toEqual([{ reporter: A, time: now, interval: 10800, neighbors: [{ num: R, snr: 6.25 }] }]);
+  });
+
+  it("uses neighbor reports to pick the relay for the heard-hop link", () => {
+    const R2 = 0x444444bb; // also ends in 0xbb, heard more recently than R
+    dev.emit("onNodeInfoPacket", { num: R2, user: { longName: "twin" }, position: { latitudeI: 48 * 1e7, longitudeI: -121 * 1e7 } });
+    now += 1000;
+    dev.emit("onMeshPacket", { from: R2, to: 0xffffffff, rxSnr: 1, hopStart: 3, hopLimit: 3, payloadVariant: { case: "encrypted" } }); // R2 most recent
+    dev.emit("onNeighborInfoPacket", { from: R, data: { nodeId: R, neighbors: [{ nodeId: A, snr: 3 }] } });                       // R hears A
+    dev.emit("onMeshPacket", { from: A, to: 0xffffffff, rxSnr: 2, hopStart: 3, hopLimit: 2, relayNode: 0xbb, payloadVariant: { case: "encrypted" } });
+    const pairs = db.recentLinks(0).map((l) => [l.a, l.b].sort().join("-"));
+    expect(pairs).toContain([ME, R].sort().join("-"));      // relayed by R (the neighbor), not R2
   });
 
   it("does not record refused pings (cooldown) as results", () => {

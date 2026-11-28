@@ -80,3 +80,53 @@ describe("routeSegments (traceroute)", () => {
     expect(P.routeSegments([], mesh())).toEqual([]);
   });
 });
+
+describe("neighbor reports", () => {
+  const NOW = 1_000_000_000;
+  const H = 3600_000;
+  // A hears B (4 dB); B hears A (-2 dB) and ME; NOGPS's report is 3 days old
+  const reports = new Map([
+    [A, { time: NOW - 1 * H, neighbors: [{ num: B, snr: 4 }] }],
+    [B, { time: NOW - 2 * H, neighbors: [{ num: A, snr: -2 }, { num: ME, snr: 7.5 }] }],
+    [NOGPS, { time: NOW - 72 * H, neighbors: [{ num: A, snr: 1 }] }],
+  ]);
+
+  it("neighborCheck is symmetric and ignores stale reports", () => {
+    const isN = P.neighborCheck(reports, NOW);
+    expect(isN(A, B)).toBe(true);
+    expect(isN(B, A)).toBe(true);
+    expect(isN(ME, B)).toBe(true);   // only B reported it; either direction counts
+    expect(isN(A, ME)).toBe(false);
+    expect(isN(NOGPS, A)).toBe(false); // 72h old
+    expect(P.neighborCheck(reports, NOW, 100 * H)(NOGPS, A)).toBe(true);
+  });
+
+  it("neighborLinks merges both directions into one link", () => {
+    const links = P.neighborLinks(reports, NOW);
+    const ab = links.find((l) => (l.a === A && l.b === B) || (l.a === B && l.b === A))!;
+    const aIsA = ab.a === A;
+    expect(aIsA ? ab.snrAB : ab.snrBA).toBe(4);   // A hears B
+    expect(aIsA ? ab.snrBA : ab.snrAB).toBe(-2);  // B hears A
+    expect(ab.last).toBe(NOW - 1 * H);
+    expect(links).toHaveLength(2);                // A-B and B-ME; the stale one is dropped
+  });
+
+  it("relay choice prefers a known neighbor of the sender over GPS / recency", () => {
+    // Two nodes end in 0xbb: B (GPS) and B2 (GPS, heard more recently). Only B2 is a neighbor of A.
+    const nodes = mesh([{ num: B2, lat: 48, lon: -121, lastHeard: 999 }]);
+    const noReports = P.neighborCheck(new Map(), NOW);
+    expect(P.relayNode({ from: A, relay: 0xbb, hops: 2 }, nodes, ME, noReports)).toBe(B2); // recency wins
+    const bOnly = P.neighborCheck(new Map([[B, { time: NOW, neighbors: [{ num: A }] }]]), NOW);
+    expect(P.relayNode({ from: A, relay: 0xbb, hops: 2 }, nodes, ME, bOnly)).toBe(B);       // neighbor wins
+  });
+
+  it("a one-hop sender → relay leg turns solid when a report confirms the pair", () => {
+    const isN = P.neighborCheck(reports, NOW);
+    expect(P.pathFor({ from: A, to: BCAST, hops: 1, relay: 0xbb }, mesh(), ME, isN)).toEqual([seg(A, B, false), seg(B, ME, false)]);
+    // more than one hop: other relays came first, so the leg stays a guess even for neighbors
+    expect(P.pathFor({ from: A, to: BCAST, hops: 2, relay: 0xbb }, mesh(), ME, isN)).toEqual([seg(A, B, true), seg(B, ME, false)]);
+    // no report for the pair: still a guess
+    const none = P.neighborCheck(new Map(), NOW);
+    expect(P.pathFor({ from: A, to: BCAST, hops: 1, relay: 0xbb }, mesh(), ME, none)).toEqual([seg(A, B, true), seg(B, ME, false)]);
+  });
+});

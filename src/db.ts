@@ -5,7 +5,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { NodeState } from "./state.js";
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2; // 2: neighbor reports
 export const DEFAULT_RETENTION_DAYS = 7;
 
 export interface PacketRow {
@@ -18,6 +18,10 @@ export interface TelemetryRow {
   channelUtil?: number | null; airUtilTx?: number | null; uptime?: number | null;
 }
 export interface LinkRow { a: number; b: number; count: number; last: number; snr: number | null }
+export interface NeighborReportRow {
+  reporter: number; time: number; interval: number | null;
+  neighbors: { num: number; snr: number | null }[];
+}
 export interface PingRow {
   time: number; num: number; ok: boolean; rtt?: number | null; error?: string | null;
   route?: number[]; routeBack?: number[]; snrTowards?: (number | null)[]; snrBack?: (number | null)[];
@@ -68,6 +72,11 @@ export class MeshDb {
         id INTEGER PRIMARY KEY AUTOINCREMENT, time INTEGER NOT NULL, num INTEGER NOT NULL, ok INTEGER NOT NULL,
         rtt INTEGER, error TEXT, route TEXT, route_back TEXT, snr_towards TEXT, snr_back TEXT);
       CREATE INDEX IF NOT EXISTS pings_num_time ON pings(num, time);
+      -- v2: each node's latest neighbor report (who it hears directly); a new report replaces the old one
+      CREATE TABLE IF NOT EXISTS neighbor_reports (reporter INTEGER PRIMARY KEY, time INTEGER NOT NULL, interval INTEGER);
+      CREATE TABLE IF NOT EXISTS neighbors (
+        reporter INTEGER NOT NULL REFERENCES neighbor_reports(reporter) ON DELETE CASCADE,
+        num INTEGER NOT NULL, snr REAL, PRIMARY KEY (reporter, num));
       PRAGMA user_version = ${SCHEMA_VERSION};
     `);
   }
@@ -179,6 +188,24 @@ export class MeshDb {
       route: parse(r.route), routeBack: parse(r.route_back), snrTowards: parse(r.snr_towards), snrBack: parse(r.snr_back) }));
   }
 
+  // ---- neighbor reports ----
+  saveNeighborReport(r: NeighborReportRow) {
+    this.tx(() => {
+      this.db.prepare(`INSERT INTO neighbor_reports(reporter, time, interval) VALUES(?, ?, ?)
+        ON CONFLICT(reporter) DO UPDATE SET time = excluded.time, interval = excluded.interval`).run(r.reporter >>> 0, r.time, r.interval);
+      this.db.prepare("DELETE FROM neighbors WHERE reporter = ?").run(r.reporter >>> 0);
+      const ins = this.db.prepare("INSERT OR REPLACE INTO neighbors(reporter, num, snr) VALUES(?, ?, ?)");
+      for (const n of r.neighbors) ins.run(r.reporter >>> 0, n.num >>> 0, n.snr);
+    });
+  }
+  /** Latest report of every node that reported since `since`, oldest first. */
+  neighborReports(since = 0): NeighborReportRow[] {
+    const reports = this.db.prepare("SELECT * FROM neighbor_reports WHERE time >= ? ORDER BY time").all(since) as any[];
+    const nb = this.db.prepare("SELECT num, snr FROM neighbors WHERE reporter = ? ORDER BY num");
+    return reports.map((r) => ({ reporter: u32(r.reporter), time: Number(r.time), interval: num(r.interval),
+      neighbors: (nb.all(r.reporter) as any[]).map((n) => ({ num: u32(n.num), snr: num(n.snr) })) }));
+  }
+
   // ---- retention ----
   /** Delete packets (and telemetry) older than the retention window. Returns rows deleted. */
   prune(now = Date.now()): number {
@@ -199,7 +226,7 @@ export class MeshDb {
   stats() {
     const c = (t: string) => Number((this.db.prepare(`SELECT COUNT(*) c FROM ${t}`).get() as any).c);
     return { nodes: c("nodes"), packets: c("packets"), messages: c("messages"), telemetry: c("telemetry"), links: c("links"),
-      pings: c("pings"), retentionDays: this.retentionDays };
+      pings: c("pings"), neighborReports: c("neighbor_reports"), retentionDays: this.retentionDays };
   }
 
   private tx(fn: () => void) {

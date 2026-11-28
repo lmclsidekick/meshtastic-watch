@@ -61,12 +61,17 @@ export class MeshState {
   private pings = new Map<number, { t0: number; timer: NodeJS.Timeout }>();
   private lastPing = 0;
   private dirty = new Set<number>();
+  /** Latest neighbor report per reporting node: who it hears directly. */
+  neighbors = new Map<number, { time: number; interval: number | null; neighbors: { num: number; snr: number | null }[] }>();
   private flushTimer?: NodeJS.Timeout;
 
   constructor(private emit: Emit, private getDevice: () => MeshDevice | undefined, private now = () => Date.now(), private db?: MeshDb) {
     if (db) {
       for (const n of db.loadNodes()) this.nodes.set(n.num, n);
       this.myNode = db.myNode;
+      for (const r of db.neighborReports(now() - globalThis.MeshPaths.NEIGHBOR_MAX_AGE_MS)) {
+        this.neighbors.set(r.reporter, { time: r.time, interval: r.interval, neighbors: r.neighbors });
+      }
     }
   }
 
@@ -108,13 +113,23 @@ export class MeshState {
       messages: this.db.recentMessages(HISTORY.messages).map((m) => ({ type: "text", ...m })),
       links: this.db.recentLinks(this.now() - HISTORY.linkWindowMs),
       pings: this.db.latestPings(),
+      neighbors: this.neighborList(),
     };
   }
+
+  /** Neighbor reports as a list for the page (also sent without a database). */
+  neighborList() {
+    return [...this.neighbors].map(([reporter, r]) => ({ reporter, ...r }));
+  }
+
+  /** Whether a recent neighbor report shows a and b hearing each other directly. */
+  isNeighbor = (a: number, b: number) =>
+    globalThis.MeshPaths.neighborCheck(this.neighbors, this.now())(a, b);
 
   /** The node that handed a packet to our radio (the sender itself when heard directly). */
   lastHop(p: { from: number; hops: number | null; relay: number | null }): number | null {
     if (p.hops === 0) return p.from;
-    return globalThis.MeshPaths.relayNode(p, this.nodes, this.myNode);
+    return globalThis.MeshPaths.relayNode(p, this.nodes, this.myNode, globalThis.MeshPaths.neighborCheck(this.neighbors, this.now()));
   }
 
   private device() { const d = this.getDevice(); if (!d) throw new NotConnectedError(); return d; }
@@ -179,6 +194,22 @@ export class MeshState {
         if (hop != null) db.noteLink(hop, this.myNode!, msg.time, typeof p.rxSnr === "number" && p.rxSnr !== 0 ? p.rxSnr : null);
       });
       this.emit(msg);
+    });
+
+    ev.onNeighborInfoPacket.subscribe((p: any) => {
+      if (!live()) return;
+      const d = p.data ?? {};
+      const reporter = (d.nodeId || p.from) >>> 0;
+      const report = {
+        time: this.now(),
+        interval: d.nodeBroadcastIntervalSecs || null,
+        neighbors: (d.neighbors ?? [])
+          .filter((n: any) => n.nodeId && n.nodeId >>> 0 !== reporter)
+          .map((n: any) => ({ num: n.nodeId >>> 0, snr: typeof n.snr === "number" ? Math.round(n.snr * 100) / 100 : null })),
+      };
+      this.neighbors.set(reporter, report);
+      this.save("neighbor report", (db) => db.saveNeighborReport({ reporter, ...report }));
+      this.emit({ type: "neighbors", reporter, ...report });
     });
 
     ev.onTraceRoutePacket.subscribe((p: any) => {

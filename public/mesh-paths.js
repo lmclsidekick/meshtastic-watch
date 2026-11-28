@@ -1,6 +1,7 @@
 // Path logic shared by the map page and the unit tests (no DOM, no Leaflet).
 // Loaded in the page as a classic <script>, which defines window.MeshPaths.
 // `nodes` is a Map<num, {num, lat?, lon?, lastHeard}>, `me` is this radio's node number.
+// `isNeighbor(a, b)` (optional) says whether a neighbor report shows a and b hearing each other directly.
 (function (root) {
   const BROADCAST = 0xffffffff;
 
@@ -10,24 +11,64 @@
     return x && x.lat != null ? [x.lat, x.lon] : null;
   }
 
+  /** Max age of a neighbor report that still counts (nodes typically report every few hours). */
+  const NEIGHBOR_MAX_AGE_MS = 48 * 3600 * 1000;
+
+  /**
+   * Build isNeighbor(a, b) from neighbor reports: Map<reporter, {time, neighbors: [{num}]}>.
+   * Either direction counts; reports older than maxAge are ignored.
+   */
+  function neighborCheck(reports, now, maxAge = NEIGHBOR_MAX_AGE_MS) {
+    const pairs = new Set();
+    for (const [reporter, r] of reports) {
+      if (now - r.time > maxAge) continue;
+      for (const n of r.neighbors) pairs.add(pairKey(reporter, n.num));
+    }
+    return (a, b) => pairs.has(pairKey(a, b));
+  }
+  const pairKey = (a, b) => ((a >>> 0) < (b >>> 0) ? `${a >>> 0}-${b >>> 0}` : `${b >>> 0}-${a >>> 0}`);
+
+  /**
+   * Undirected neighbor links from reports, for drawing: [{a, b, snrAB, snrBA, last}]
+   * snrAB = how well a hears b (from a's report), snrBA = how well b hears a.
+   */
+  function neighborLinks(reports, now, maxAge = NEIGHBOR_MAX_AGE_MS) {
+    const out = new Map();
+    for (const [reporter, r] of reports) {
+      if (now - r.time > maxAge) continue;
+      for (const n of r.neighbors) {
+        if (n.num === reporter) continue;
+        const k = pairKey(reporter, n.num);
+        const [a, b] = k.split("-").map(Number);
+        const l = out.get(k) ?? { a, b, snrAB: null, snrBA: null, last: 0 };
+        if (reporter === a) l.snrAB = n.snr ?? null; else l.snrBA = n.snr ?? null;
+        l.last = Math.max(l.last, r.time);
+        out.set(k, l);
+      }
+    }
+    return [...out.values()];
+  }
+
   /**
    * The node that handed packet `p` to our radio, or null if unknown.
    * p.relay is only the LAST BYTE of that node's number (firmware 2.5+), so several nodes can match:
-   * prefer one with a position, then the most recently heard.
+   * prefer a known neighbor of the sender, then one with a position, then the most recently heard.
    */
-  function relayNode(p, nodes, me) {
+  function relayNode(p, nodes, me, isNeighbor) {
     if (p.relay == null || p.hops === 0) return null;
     if (p.relay === (p.from & 0xff)) return p.from;
     const c = [...nodes.values()].filter((n) => (n.num & 0xff) === p.relay && n.num !== me);
-    c.sort((a, b) => (b.lat != null) - (a.lat != null) || b.lastHeard - a.lastHeard);
+    const nb = (n) => (isNeighbor && isNeighbor(p.from, n.num) ? 1 : 0);
+    c.sort((a, b) => nb(b) - nb(a) || (b.lat != null) - (a.lat != null) || b.lastHeard - a.lastHeard);
     return c.length ? c[0].num : null;
   }
 
   /**
    * Map segments for one heard packet: [{a, b, dashed, from, to}].
-   * Solid = a hop our radio actually heard; dashed = inferred.
+   * Solid = a hop our radio actually heard, or a one-hop sender -> relay leg confirmed by a neighbor report;
+   * dashed = inferred.
    */
-  function pathFor(p, nodes, me) {
+  function pathFor(p, nodes, me, isNeighbor) {
     const segs = [];
     const add = (x, y, dashed) => {
       const a = pos(nodes, x), b = pos(nodes, y);
@@ -36,8 +77,12 @@
     if (p.from === me) { if (p.to !== BROADCAST) add(me, p.to, true); return segs; }
     if (me == null) return segs;
     if (p.hops === 0) { add(p.from, me, false); return segs; }
-    const r = relayNode(p, nodes, me);
-    if (r != null && r !== p.from) { add(p.from, r, true); add(r, me, false); }
+    const r = relayNode(p, nodes, me, isNeighbor);
+    if (r != null && r !== p.from) {
+      // With exactly one hop, the relay received it straight from the sender; a neighbor report confirms the pair.
+      const confirmed = p.hops === 1 && !!isNeighbor && isNeighbor(p.from, r);
+      add(p.from, r, !confirmed); add(r, me, false);
+    }
     else add(p.from, me, true);
     return segs;
   }
@@ -57,5 +102,5 @@
     return out;
   }
 
-  root.MeshPaths = { BROADCAST, pos, relayNode, pathFor, routeSegments };
+  root.MeshPaths = { BROADCAST, NEIGHBOR_MAX_AGE_MS, pos, relayNode, pathFor, routeSegments, neighborCheck, neighborLinks };
 })(typeof window !== "undefined" ? window : globalThis);
