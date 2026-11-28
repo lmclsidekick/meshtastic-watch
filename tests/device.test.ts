@@ -1,0 +1,114 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { TransportNode } from "@meshtastic/transport-node";
+import { RadioLink, backoffMs, type LinkStatus } from "../src/device.js";
+import { FakeNode } from "./helpers/fake-node.js";
+
+describe("backoffMs", () => {
+  it("doubles from 2s and caps at 60s", () => {
+    expect([1, 2, 3, 4, 5, 6, 7, 20].map((a) => backoffMs(a))).toEqual([2000, 4000, 8000, 16000, 32000, 60000, 60000, 60000]);
+  });
+  it("treats attempt 0 like attempt 1", () => {
+    expect(backoffMs(0)).toBe(2000);
+  });
+  it("honours custom base and max", () => {
+    expect([1, 2, 3, 4].map((a) => backoffMs(a, 100, 300))).toEqual([100, 200, 300, 300]);
+  });
+});
+
+// ---- RadioLink against a fake node over real TCP ----
+
+const FAST = { baseDelayMs: 50, maxDelayMs: 200, connectTimeoutMs: 2000, configTimeoutMs: 1500, heartbeatMs: 60_000 };
+let link: RadioLink | undefined;
+let node: FakeNode | undefined;
+afterEach(async () => { await link?.stop(); await node?.close(); link = node = undefined; });
+
+/** Resolve with the first status matching `pred` (including the current one). */
+function waitFor(l: RadioLink, pred: (s: LinkStatus) => boolean, ms = 5000): Promise<LinkStatus> {
+  if (pred(l.status)) return Promise.resolve(l.status);
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => { l.off("status", on); reject(new Error(`timed out; last status ${JSON.stringify(l.status)}`)); }, ms);
+    const on = (s: LinkStatus) => { if (pred(s)) { clearTimeout(t); l.off("status", on); resolve(s); } };
+    l.on("status", on);
+  });
+}
+
+async function startNode(opts = {}) {
+  node = new FakeNode(opts);
+  const port = await node.listen();
+  link = new RadioLink(() => TransportNode.create("127.0.0.1", port), `tcp test:${port}`, FAST);
+  return { node, link, port };
+}
+
+describe("RadioLink", () => {
+  it("connects and reports connected once the node finishes setup", async () => {
+    const { link, node } = await startNode();
+    const states: string[] = [];
+    link.on("status", (s) => states.push(s.state));
+    link.start();
+    await waitFor(link, (s) => s.state === "connected");
+    expect(states).toEqual(["connecting", "configuring", "connected"]);
+    expect(link.ready).toBe(true);
+    expect(node.configRequests).toBe(1);
+  });
+
+  it("emits the device before setup so its events can be subscribed in time", async () => {
+    const { link, node } = await startNode();
+    let myNode: number | undefined;
+    link.on("device", (d) => d.events.onMyNodeInfo.subscribe((i: any) => { myNode = i.myNodeNum; }));
+    link.start();
+    await waitFor(link, (s) => s.state === "connected");
+    expect(myNode).toBe(node.nodeNum);
+  });
+
+  // Regression: configure() only settles after a 60s queue timeout. Awaiting it hid disconnects.
+  it("detects a drop after a good session and reconnects quickly", async () => {
+    const { link, node } = await startNode();
+    const lost: string[] = [];
+    link.on("lost", (r) => lost.push(r));
+    link.start();
+    await waitFor(link, (s) => s.state === "connected");
+
+    node.dropAll();
+    const down = await waitFor(link, (s) => s.state === "reconnecting");
+    expect(down.attempt).toBe(1);                       // a good session resets the backoff
+    expect(down.error).toMatch(/lost/i);
+    expect(down.retryAt! - Date.now()).toBeLessThanOrEqual(FAST.baseDelayMs);
+
+    await waitFor(link, (s) => s.state === "connected");
+    expect(node.sessions).toBe(2);
+    expect(lost.length).toBe(1);
+  });
+
+  it("backs off with growing waits while the radio is unreachable", async () => {
+    const { link, node, port } = await startNode();
+    await node.close();                                 // nothing listening on the port any more
+    link.start();
+    const attempts: number[] = [];
+    const delays: number[] = [];
+    link.on("status", (s) => { if (s.state === "reconnecting") { attempts.push(s.attempt); delays.push(s.retryAt! - Date.now()); } });
+    await waitFor(link, (s) => s.state === "reconnecting" && s.attempt >= 3);
+    expect(attempts.slice(0, 3)).toEqual([1, 2, 3]);
+    expect(link.status.error).toMatch(/ECONNREFUSED/);
+    expect(delays[1]).toBeGreaterThan(delays[0]);       // 50ms, 100ms, 200ms...
+    expect(port).toBeGreaterThan(0);
+  });
+
+  it("gives up on a radio that never finishes setup and retries", async () => {
+    const { link, node } = await startNode({ neverConfigure: true });
+    link.start();
+    const s = await waitFor(link, (s) => s.state === "reconnecting", FAST.configTimeoutMs + 3000);
+    expect(s.error).toMatch(/did not finish setup/);
+    expect(node.configRequests).toBe(1);
+  });
+
+  it("stop() ends the loop and releases the connection", async () => {
+    const { link, node } = await startNode();
+    link.start();
+    await waitFor(link, (s) => s.state === "connected");
+    await link.stop();
+    expect(link.status.state).toBe("stopped");
+    expect(link.device).toBeUndefined();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(node.sessions).toBe(1);                      // no reconnect after stop
+  });
+});
