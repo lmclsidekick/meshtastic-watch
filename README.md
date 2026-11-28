@@ -33,6 +33,8 @@ both directions. Tabs show how many unread messages arrived since you last opene
 
 - Typing in a channel tab sends to that channel. Click a node to send it a direct message (the box switches to
   Direct after sending); click the map to cancel.
+- On the **Direct** tab you can reply right away: it goes to the last person you messaged with. Click any message
+  in Direct to reply to that person instead.
 - Your own messages show with their delivery status: **…** sending, **✓ sent** (heard by the mesh) or
   **✓ delivered** (a DM was acknowledged), or **✕** with the reason.
 - Channel names are remembered, so the tabs keep their names while the radio is offline.

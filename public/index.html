@@ -53,6 +53,7 @@
  #msgtabs .badge{display:inline-block;min-width:16px;margin-left:5px;padding:0 4px;border-radius:8px;background:var(--acc);color:#0b1016;font-size:10px;font-weight:700;line-height:16px;text-align:center}
  #msgs .row.mine{background:rgba(106,183,255,.06)} #msgs .st{margin-left:6px;font-size:11px;color:var(--mut)} #msgs .st.fail{color:#ff8080}
  #msgs .who small{color:var(--mut);font-weight:400}
+ #msgs .row[data-peer]{cursor:pointer} #msgs .row[data-peer]:hover{background:#1e2835} #msgs .row.to{box-shadow:inset 3px 0 var(--chart)}
  #feed .row.hist{opacity:.6}
  #chat{display:flex;gap:6px;padding:10px;border-top:1px solid #26313f} #chat input{flex:1;min-width:0;background:var(--bg);color:var(--fg);border:1px solid #2b3848;padding:8px;border-radius:6px;font:inherit}
  #chat button{background:var(--acc);color:#0b1016;border:0;border-radius:6px;padding:0 14px;font-weight:600;cursor:pointer}
@@ -671,17 +672,28 @@ function renderMsgs(){
   if(!list.length){el.innerHTML=`<div class="empty">${msgTab==='dm'?'No direct messages yet. Click a node to send it one.':'No messages on this channel yet'}</div>`;return}
   el.innerHTML=list.slice(-200).reverse().map(m=>{
     const who=msgTab==='dm'?(m.from===me?`You <small>→ ${esc(label(m.to))}</small>`:`${esc(label(m.from))} <small>→ you</small>`):(m.from===me?'You':esc(label(m.from)));
-    return `<div class="row${m.from===me?' mine':''}"><time>${hhmm(m.time)}</time><b class="who">${who}</b>${msgStatus(m)}<br>${esc(m.text)}</div>`}).join('');
+    const peer=m.from===me?m.to:m.from, dmAttr=msgTab==='dm'?` data-peer="${peer}" title="Reply to ${esc(label(peer))}"`:'';
+    return `<div class="row${m.from===me?' mine':''}"${dmAttr}><time>${hhmm(m.time)}</time><b class="who">${who}</b>${msgStatus(m)}<br>${esc(m.text)}</div>`}).join('');
+  if(msgTab==='dm')renderComposer();
 }
+/** The other side of the most recent direct message (who "Reply" goes to on the Direct tab). */
+function lastDmPeer(){for(let i=msgs.length-1;i>=0;i--){const m=msgs[i];if(tabOf(m)==='dm')return m.from===me?m.to:m.from}return null}
+/** Who a message typed now goes to: the selected node, else on the Direct tab the last DM partner; null = the channel. */
+function dmTarget(){const t=document.getElementById('txt');if(t.dataset.to)return +t.dataset.to;return msgTab==='dm'?lastDmPeer():null}
 function renderComposer(){
-  const t=document.getElementById('txt'), b=document.getElementById('send'), dm=t.dataset.to?+t.dataset.to:null;
+  const t=document.getElementById('txt'), b=document.getElementById('send'), dm=dmTarget();
   const radioUp=sock?.readyState===1&&linkStatus?.state==='connected';
   const tab=msgTabs().find(x=>x.key===msgTab);
-  if(dm!=null)t.placeholder=`Direct message to ${label(dm)}  (click the map to cancel)`;
+  if(dm!=null&&t.dataset.to)t.placeholder=`Direct message to ${label(dm)}  (click the map to cancel)`;
+  else if(dm!=null)t.placeholder=`Reply to ${label(dm)}  (click a message or node to change)`;
   else if(msgTab==='dm')t.placeholder='Click a node to send it a direct message';
   else t.placeholder=`Message ${tab?tab.name:'channel'}…`;
   b.disabled=!radioUp||(msgTab==='dm'&&dm==null);
+  document.querySelectorAll('#msgs .row[data-peer]').forEach(r=>r.classList.toggle('to',+r.dataset.peer===dm));
 }
+document.getElementById('msgs').onclick=e=>{const r=e.target.closest('.row[data-peer]');if(!r)return;
+  const peer=+r.dataset.peer; if(peer===me)return;
+  const t=document.getElementById('txt'); t.dataset.to=peer; selected=peer; renderNodes(); renderCard(); renderComposer(); t.focus()};
 document.getElementById('msgtabs').onclick=e=>{const b=e.target.closest('[data-mt]');if(!b)return;
   msgTab=b.dataset.mt;try{localStorage.setItem('msgTab',msgTab)}catch{}markRead();renderMsgs();renderComposer()};
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){markRead();renderMsgTabs()}});
@@ -737,7 +749,8 @@ function connect(){
 document.getElementById('chat').onsubmit=()=>{
   const t=document.getElementById('txt'); if(!t.value)return false;
   if(document.getElementById('send').disabled)return false;
-  if(t.dataset.to){send({type:'send',text:t.value,to:+t.dataset.to});if(msgTab!=='dm'){msgTab='dm';try{localStorage.setItem('msgTab','dm')}catch{}renderMsgs()}}
+  const dm=dmTarget();
+  if(dm!=null){send({type:'send',text:t.value,to:dm});if(msgTab!=='dm'){msgTab='dm';try{localStorage.setItem('msgTab','dm')}catch{}renderMsgs()}}
   else{const tab=msgTabs().find(x=>x.key===msgTab);if(!tab||msgTab==='dm')return false;send({type:'send',text:t.value,channel:tab.index})}
   t.value=''; return false};
 document.getElementById('send').onclick=()=>document.getElementById('chat').onsubmit();

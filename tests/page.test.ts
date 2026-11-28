@@ -423,6 +423,26 @@ describe("message channel tabs", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("replies on the Direct tab without selecting a node first, and clicking a message picks who to reply to", async () => {
+    page = await bootPage();
+    page.send(snapshot({ channels: CH, messages: [msg(B, ME, 0, "from bravo"), msg(A, ME, 0, "from alpha, latest")] }));
+    await page.wait(100);
+    clickTab(page, "dm");
+    expect(page.$("#send").disabled).toBe(false);
+    expect(page.$("#txt").placeholder).toMatch(/^Reply to AL/); // the last person who messaged
+    page.$("#txt").value = "got it";
+    page.click(page.$("#send"));
+    expect(page.sent()).toContainEqual({ type: "send", text: "got it", to: A });
+
+    page.click(page.$('#msgs .row[data-peer="' + B + '"]'));      // pick Bravo's conversation
+    expect(page.$("#txt").placeholder).toMatch(/^Direct message to Bravo/);
+    expect(page.$('#msgs .row[data-peer="' + B + '"]').classList.contains("to")).toBe(true);
+    page.$("#txt").value = "hi bravo";
+    page.click(page.$("#send"));
+    expect(page.sent()).toContainEqual({ type: "send", text: "hi bravo", to: B });
+    expect(page.errors).toEqual([]);
+  });
+
   it("names the channel tabs from the live channel list and keeps messages from unknown channels", async () => {
     page = await bootPage();
     page.send(snapshot({ channels: [], messages: [msg(A, BCAST, 3, "old channel")] }));
