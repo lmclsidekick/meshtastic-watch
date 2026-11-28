@@ -1,0 +1,177 @@
+// Switching radios: per-radio history, recent list, connection parsing, legacy migration.
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { RadioManager, migrateLegacyDb, hexId } from "../src/radios.js";
+import { AppConfig } from "../src/app-config.js";
+import { MeshDb } from "../src/db.js";
+import { connKey, connLabel, parseTcpTarget, validConnection } from "../src/connections.js";
+import { FakeNode } from "./helpers/fake-node.js";
+
+const until = async (cond: () => boolean, ms = 4000) => {
+  const end = Date.now() + ms;
+  while (!cond()) { if (Date.now() > end) throw new Error("timed out"); await new Promise((r) => setTimeout(r, 20)); }
+};
+let dir: string;
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "radios-")); });
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+describe("connections", () => {
+  it("parses WiFi targets with optional port", () => {
+    expect(parseTcpTarget("192.168.1.50")).toEqual({ host: "192.168.1.50", port: 4403 });
+    expect(parseTcpTarget("node.local:1234")).toEqual({ host: "node.local", port: 1234 });
+    expect(parseTcpTarget("[fe80::1]:99")).toEqual({ host: "fe80::1", port: 99 });
+  });
+  it("validates connections from untrusted input", () => {
+    expect(validConnection({ mode: "ble", target: " Meshtastic_dd24 " })).toEqual({ mode: "ble", target: "Meshtastic_dd24" });
+    expect(validConnection({ mode: "ble" })).toEqual({ mode: "ble", target: "" }); // first radio found
+    expect(() => validConnection({ mode: "usb", target: "x" })).toThrow(/one of/);
+    expect(() => validConnection({ mode: "tcp", target: "" })).toThrow(/WiFi address/);
+    expect(() => validConnection({ mode: "tcp", target: "bad host;rm" })).toThrow(/doesn't look right/);
+    expect(() => validConnection({ mode: "tcp", target: "host:70000" })).toThrow(/Port/);
+    expect(() => validConnection({ mode: "serial", target: "" })).toThrow(/USB port/);
+    expect(() => validConnection({ mode: "ble", target: "x\ny" })).toThrow(); // control characters inside
+  });
+  it("labels and keys", () => {
+    expect(connLabel({ mode: "ble", target: "" })).toBe("Bluetooth (first radio found)");
+    expect(connLabel({ mode: "serial", target: "/dev/ttyACM0" })).toBe("USB /dev/ttyACM0");
+    expect(connKey({ mode: "tcp", target: "10.0.0.2" })).toBe("tcp:10.0.0.2");
+  });
+});
+
+describe("AppConfig (recent radios)", () => {
+  it("remembers radios most-recent first, with their node number, across restarts", () => {
+    let t = 1;
+    const c = new AppConfig(join(dir, "app.json"), () => t++);
+    c.remember({ mode: "ble", target: "A" });
+    c.remember({ mode: "tcp", target: "10.0.0.2" }, { nodeNum: 0xfedcba98, name: "Ridge" });
+    c.remember({ mode: "ble", target: "A" }, { nodeNum: 5 });
+    const again = new AppConfig(join(dir, "app.json"));
+    expect(again.recent().map((r) => r.target)).toEqual(["A", "10.0.0.2"]);
+    expect(again.last()).toEqual({ mode: "ble", target: "A" });
+    expect(again.nodeFor({ mode: "tcp", target: "10.0.0.2" })).toBe(0xfedcba98);
+    expect(again.find({ mode: "tcp", target: "10.0.0.2" })?.name).toBe("Ridge");
+    again.forget({ mode: "ble", target: "A" });
+    expect(new AppConfig(join(dir, "app.json")).recent()).toHaveLength(1);
+  });
+  it("keeps at most 10 and survives a damaged file", () => {
+    const c = new AppConfig(join(dir, "app.json"));
+    for (let i = 0; i < 12; i++) c.remember({ mode: "tcp", target: `10.0.0.${i}` });
+    expect(c.recent()).toHaveLength(10);
+    writeFileSync(join(dir, "app.json"), "{not json");
+    expect(new AppConfig(join(dir, "app.json")).recent()).toEqual([]);
+    writeFileSync(join(dir, "app.json"), JSON.stringify({ recent: [{ mode: "bogus", target: "x" }, { mode: "ble", target: "ok", lastUsed: 3 }] }));
+    expect(new AppConfig(join(dir, "app.json")).recent().map((r) => r.target)).toEqual(["ok"]);
+  });
+});
+
+describe("legacy data/mesh.db migration", () => {
+  it("moves the old single database to its radio's file once", () => {
+    const legacy = new MeshDb(join(dir, "mesh.db"));
+    legacy.myNode = 0x8fcbdd24; legacy.saveNodes([{ num: 7, name: "kept", lastHeard: 1 }]); legacy.close();
+    const moved = migrateLegacyDb(dir);
+    expect(moved).toBe(join(dir, "radios", "8fcbdd24.db"));
+    expect(existsSync(join(dir, "mesh.db"))).toBe(false);
+    const db = new MeshDb(moved!); expect(db.loadNodes()[0].name).toBe("kept"); db.close();
+    expect(migrateLegacyDb(dir)).toBeUndefined(); // nothing left to move
+  });
+  it("leaves a database alone when its radio is unknown", () => {
+    new MeshDb(join(dir, "mesh.db")).close();
+    expect(migrateLegacyDb(dir)).toBeUndefined();
+    expect(existsSync(join(dir, "mesh.db"))).toBe(true);
+  });
+});
+
+describe("RadioManager with two fake radios", () => {
+  const A = 0xaaaa0001, B = 0xbbbb0002, X = 0x12345678;
+  let nodeA: FakeNode, nodeB: FakeNode, portA: number, portB: number, out: any[], mgr: RadioManager;
+  beforeEach(async () => {
+    nodeA = new FakeNode({ nodeNum: A }); nodeB = new FakeNode({ nodeNum: B });
+    portA = await nodeA.listen(); portB = await nodeB.listen();
+    out = [];
+    mgr = new RadioManager({ dataDir: dir, emit: (m) => out.push(m), linkOptions: { baseDelayMs: 50, heartbeatMs: 60_000 } },
+      new AppConfig(join(dir, "app.json")));
+  });
+  afterEach(async () => { await mgr.disconnect(false); await nodeA.close(); await nodeB.close(); });
+  const connA = () => ({ mode: "tcp" as const, target: `127.0.0.1:${portA}` });
+  const connB = () => ({ mode: "tcp" as const, target: `127.0.0.1:${portB}` });
+  const snapshots = () => out.filter((m) => m.type === "snapshot");
+
+  it("keeps a separate history per radio and restores it when switching back", async () => {
+    expect(mgr.info()).toMatchObject({ key: null, label: "No radio selected" });
+    expect(mgr.status.state).toBe("none");
+
+    await mgr.connect(connA());
+    await until(() => mgr.status.state === "connected" && mgr.state.myNode === A);
+    await until(() => existsSync(join(dir, "radios", `${hexId(A)}.db`)));
+    expect(mgr.info()).toMatchObject({ key: connKey(connA()), nodeNum: A, history: join(dir, "radios", "aaaa0001.db") });
+    nodeA.sendText(X, 0xffffffff, "heard on radio A");
+    await until(() => (mgr.db?.recentMessages().length ?? 0) === 1);
+
+    await mgr.connect(connB());
+    expect(snapshots().at(-1).radio.key).toBe(connKey(connB())); // pages learn about the switch (and reload)
+    await until(() => mgr.status.state === "connected" && mgr.state.myNode === B);
+    await until(() => mgr.info().history === join(dir, "radios", "bbbb0002.db"));
+    expect(mgr.db!.recentMessages()).toEqual([]);                  // B doesn't see A's history
+
+    await mgr.connect(connA());
+    // A's history is open immediately, before the radio has even reconnected
+    expect(mgr.info().history).toBe(join(dir, "radios", "aaaa0001.db"));
+    expect(mgr.state.myNode).toBe(A);
+    expect((mgr.state.snapshot() as any).messages.map((m: any) => m.text)).toEqual(["heard on radio A"]);
+    expect(nodeA.sessions).toBe(1);                                // (snapshot came from disk)
+    await until(() => mgr.status.state === "connected");
+    expect(nodeA.sessions).toBe(2);
+
+    const recent = mgr.config.recent();
+    expect(recent.map((r) => [r.target, r.nodeNum])).toEqual([[connA().target, A], [connB().target, B]]);
+  });
+
+  it("disconnect releases the radio and returns to 'no radio'", async () => {
+    await mgr.connect(connA());
+    await until(() => mgr.status.state === "connected");
+    await mgr.disconnect();
+    expect(mgr.status.state).toBe("none");
+    expect(mgr.info().key).toBeNull();
+    expect(snapshots().at(-1).radio.key).toBeNull();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(nodeA.sessions).toBe(1);                                // no reconnect after disconnect
+  });
+
+  it("ignores events from the previous radio after switching", async () => {
+    await mgr.connect(connA());
+    await until(() => mgr.status.state === "connected");
+    const oldState = mgr.state;
+    await mgr.connect(connB());
+    expect(mgr.state).not.toBe(oldState);
+    nodeA.sendText(X, 0xffffffff, "late packet from A"); // A's connection is closed; nothing reaches B's history
+    await until(() => mgr.status.state === "connected");
+    await new Promise((r) => setTimeout(r, 150));
+    expect(mgr.db?.recentMessages() ?? []).toEqual([]);
+  });
+
+  it("reports a damaged history file clearly and keeps running (no half switch)", async () => {
+    mkdirSync(join(dir, "radios"), { recursive: true });
+    writeFileSync(join(dir, "radios", `${hexId(A)}.db`), "this is not a database, it is a damaged file".repeat(50));
+    await mgr.connect(connA());
+    await until(() => mgr.status.state === "connected" && mgr.state.myNode === A);
+    await until(() => out.some((m) => m.type === "error"));
+    expect(out.find((m) => m.type === "error").text).toMatch(/^Could not open the history for radio aaaa0001/);
+    expect(mgr.info().history).toBeNull();          // still no history, rather than a broken one
+    expect(mgr.status.state).toBe("connected");     // the radio itself keeps working
+    nodeA.sendText(X, 0xffffffff, "still live");
+    await until(() => out.some((m) => m.type === "text" && m.text === "still live"));
+  });
+
+  it("uses one fixed database for every radio when DB_PATH is set", async () => {
+    const fixed = join(dir, "one.db");
+    const m2 = new RadioManager({ dataDir: dir, emit: () => {}, fixedDbPath: fixed, linkOptions: { baseDelayMs: 50 } }, new AppConfig(join(dir, "app2.json")));
+    await m2.connect(connA());
+    await until(() => m2.status.state === "connected" && m2.state.myNode === A);
+    expect(m2.info().history).toBe(fixed);
+    expect(existsSync(join(dir, "radios"))).toBe(false);
+    await m2.disconnect(false);
+    expect(JSON.parse(readFileSync(join(dir, "app2.json"), "utf8")).recent[0].nodeNum).toBe(A);
+  });
+});

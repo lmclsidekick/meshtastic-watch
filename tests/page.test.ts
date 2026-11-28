@@ -28,7 +28,7 @@ describe("map page", () => {
     page = await bootPage();
     page.send(snapshot());
     await page.wait(400);
-    expect(text(page.$("#status"))).toBe("Radio connected ble test");
+    expect(text(page.$("#status"))).toBe("Radio connected ble testRadio ▾"); // status text + the Radio button
     expect(page.$$("#nodes .row").length).toBe(3);
     expect(page.$$("#feed .row.hist").length).toBe(1);
     expect(page.$("#msgs .row").innerHTML).toContain("hello &lt;b&gt;mesh&lt;/b&gt;"); // escaped, not rendered
@@ -451,6 +451,89 @@ describe("message channel tabs", () => {
     page.send({ type: "channels", channels: CH });
     await page.wait(20);
     expect(tabs(page)).toEqual(["LongFast", "Family", "Channel 3", "Direct"]);
+    expect(page.errors).toEqual([]);
+  });
+});
+
+describe("radio picker", () => {
+  const DD24 = { key: "ble:Meshtastic_dd24", connection: { mode: "ble", target: "Meshtastic_dd24" }, label: "Bluetooth Meshtastic_dd24", nodeNum: ME, name: "Motomesh dd24", history: "data/radios/11111111.db" };
+  const NONE = { key: null, connection: null, label: "No radio selected", nodeNum: null, name: null, history: null };
+  const radiosApi = (url: URL) => {
+    if (url.pathname === "/api/radios") return { body: { current: DD24, recent: [
+      { mode: "ble", target: "Meshtastic_dd24", nodeNum: ME, name: "Motomesh dd24", lastUsed: 2 },
+      { mode: "tcp", target: "192.168.1.60", nodeNum: A, name: "Motomesh HomeBase", lastUsed: 1 }] } };
+    if (url.pathname === "/api/radios/serial") return { body: { ports: [{ path: "/dev/tty.usbmodem1101", manufacturer: "RAKwireless" }] } };
+    if (url.pathname === "/api/radios/ble") return { body: { radios: [{ name: "Meshtastic_036c", id: "x", rssi: -58 }] } };
+    return api([])(url);
+  };
+  const noneLink = { state: "none", label: "", attempt: 0, since: Date.now() };
+  const opts = () => page!.$$("#radios .opt").map((o) => text(o));
+
+  it("opens by itself when no radio is selected, and lists recent radios and USB ports", async () => {
+    page = await bootPage({ api: radiosApi });
+    page.send(snapshot({ link: noneLink, radio: NONE }));
+    await page.wait(100);
+    expect(text(page.$("#status"))).toMatch(/^No radio selected/);
+    expect(page.$("#radios").classList.contains("show")).toBe(true);
+    expect(opts()).toEqual([
+      expect.stringMatching(/^Motomesh dd24 Bluetooth Meshtastic_dd24/),
+      expect.stringMatching(/^Motomesh HomeBase WiFi 192\.168\.1\.60/),
+      expect.stringMatching(/^\/dev\/tty\.usbmodem1101 RAKwireless/),
+    ]);
+    expect(page.errors).toEqual([]);
+  });
+
+  it("connects by WiFi address, Bluetooth scan result, recent entry or USB port", async () => {
+    page = await bootPage({ api: radiosApi });
+    page.send(snapshot({ radio: DD24 }));
+    await page.wait(100);
+    expect(text(page.$("#status"))).toContain("Motomesh dd24 · ble test"); // name of the connected radio
+    page.click(page.$("#radioBtn"));
+    await page.wait(50);
+    expect(page.$("#radios .opt.cur")).not.toBeNull();                     // the current radio is marked
+
+    page.$("#pHost").value = "192.168.1.77:4403";
+    page.$("#pWifi").dispatchEvent(new page.window.Event("submit", { bubbles: true, cancelable: true }));
+    expect(page.sent()).toContainEqual({ type: "connect", mode: "tcp", target: "192.168.1.77:4403" });
+    expect(page.$("#radios").classList.contains("show")).toBe(false);
+
+    page.click(page.$("#radioBtn")); await page.wait(50);
+    page.click(page.$("#pScan")); await page.wait(50);
+    expect(page.fetched).toContain("/api/radios/ble?seconds=6");
+    page.click(page.$('#radios .opt[data-target="Meshtastic_036c"]'));
+    expect(page.sent()).toContainEqual({ type: "connect", mode: "ble", target: "Meshtastic_036c" });
+
+    page.click(page.$("#radioBtn")); await page.wait(50);
+    page.click(page.$('#radios .opt[data-target="/dev/tty.usbmodem1101"]'));
+    expect(page.sent()).toContainEqual({ type: "connect", mode: "serial", target: "/dev/tty.usbmodem1101" });
+
+    page.click(page.$("#radioBtn")); await page.wait(50);
+    page.click(page.$("#pDisc"));
+    expect(page.sent()).toContainEqual({ type: "disconnect" });
+    expect(page.errors).toEqual([]);
+  });
+
+  it("shows a server error in the picker", async () => {
+    page = await bootPage({ api: radiosApi });
+    page.send(snapshot({ radio: DD24 }));
+    await page.wait(50);
+    page.click(page.$("#radioBtn")); await page.wait(50);
+    page.send({ type: "error", text: "Could not switch radio: That WiFi address doesn't look right" });
+    await page.wait(20);
+    expect(text(page.$("#radios .err"))).toBe("Could not switch radio: That WiFi address doesn't look right");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("reloads the page when the server switches to a different radio (not for the same one)", async () => {
+    page = await bootPage({ api: radiosApi });
+    page.evalInPage("reloadPage=()=>{window.__reloads=(window.__reloads||0)+1}");
+    page.send(snapshot({ radio: DD24 }));
+    page.send(snapshot({ radio: DD24 }));                              // same radio again (e.g. Live)
+    await page.wait(50);
+    expect(page.window.__reloads).toBeUndefined();
+    page.send(snapshot({ radio: { ...DD24, key: "tcp:192.168.1.60", label: "WiFi 192.168.1.60" } }));
+    await page.wait(20);
+    expect(page.window.__reloads).toBe(1);
     expect(page.errors).toEqual([]);
   });
 });

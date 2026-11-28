@@ -6,6 +6,18 @@ import type { MeshState } from "./state.js";
 import { routingError } from "./state.js";
 import type { LinkStatus } from "./device.js";
 import type { MeshDb } from "./db.js";
+import { validConnection, type Connection } from "./connections.js";
+import type { RecentRadio } from "./app-config.js";
+
+/** Switching radios from the page. */
+export interface RadioControl {
+  info: () => unknown;
+  recent: () => RecentRadio[];
+  connect: (c: Connection) => Promise<void>;
+  disconnect: () => Promise<void>;
+  listSerial: () => Promise<{ path: string; manufacturer?: string; vendorId?: string }[]>;
+  scanBle: (ms: number) => Promise<{ name: string; id: string; rssi: number }[]>;
+}
 
 export interface Web {
   /** Bound port (useful with port 0 in tests). */
@@ -23,12 +35,33 @@ const qint = (v: unknown) => (v === undefined || v === "" ? undefined : /^-?\d+$
 
 export function createWeb(opts: {
   port: number; state: () => MeshState; link: () => LinkStatus; history?: () => unknown; db?: () => MeshDb | undefined;
-  now?: () => number;
+  now?: () => number; radios?: RadioControl;
 }): Web {
   const now = opts.now ?? (() => Date.now());
   const app = express();
   app.use(express.static("public"));
   app.get("/api/status", (_req, res) => res.json({ link: opts.link(), nodes: opts.state().nodes.size, history: opts.history?.() }));
+
+  // ---- radios: recent list, USB ports, Bluetooth scan ----
+  const needRadios = (res: express.Response) => { if (!opts.radios) res.status(503).json({ error: "Switching radios is not available" }); return opts.radios; };
+  app.get("/api/radios", (_req, res) => {
+    const r = needRadios(res); if (!r) return;
+    res.json({ current: r.info(), recent: r.recent() });
+  });
+  app.get("/api/radios/serial", async (_req, res) => {
+    const r = needRadios(res); if (!r) return;
+    try { res.json({ ports: await r.listSerial() }); } catch (e) { res.status(500).json({ error: "Could not list USB ports: " + (e as Error).message }); }
+  });
+  let scanning: Promise<unknown> | undefined;
+  app.get("/api/radios/ble", async (req, res) => {
+    const r = needRadios(res); if (!r) return;
+    const seconds = qint(req.query.seconds) ?? 6;
+    if (Number.isNaN(seconds) || seconds < 1 || seconds > 30) return bad(res, "seconds must be 1 to 30");
+    if (scanning) return res.status(409).json({ error: "A Bluetooth scan is already running" });
+    try { scanning = r.scanBle(seconds * 1000); res.json({ radios: await scanning }); }
+    catch (e) { res.status(500).json({ error: "Bluetooth scan failed: " + (e as Error).message }); }
+    finally { scanning = undefined; }
+  });
 
   // ---- history API (timeline + node charts) ----
   const needDb = (res: express.Response) => { const db = opts.db?.(); if (!db) res.status(503).json({ error: "History is not available" }); return db; };
@@ -82,7 +115,7 @@ export function createWeb(opts: {
 
   wss.on("connection", (ws) => {
     const reply = (msg: unknown) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(msg));
-    reply({ type: "snapshot", ...opts.state().snapshot(), link: opts.link() });
+    reply({ type: "snapshot", ...opts.state().snapshot(), link: opts.link(), radio: opts.radios?.info() });
     ws.on("message", async (raw) => {
       let m: any;
       try { m = JSON.parse(raw.toString()); } catch { return; }
@@ -99,12 +132,17 @@ export function createWeb(opts: {
           state.alerts.setSettings(m.num >>> 0, m.settings);
         } else if (m.type === "alertsSeen" && Number.isInteger(m.upTo)) {
           state.alerts?.markSeen(m.upTo);
+        } else if (m.type === "connect") {
+          if (!opts.radios) throw new Error("Switching radios is not available");
+          await opts.radios.connect(validConnection(m));
+        } else if (m.type === "disconnect") {
+          await opts.radios?.disconnect();
         } else if (m.type === "snapshot") {
-          reply({ type: "snapshot", ...state.snapshot(), link: opts.link() }); // the page returning to Live
+          reply({ type: "snapshot", ...state.snapshot(), link: opts.link(), radio: opts.radios?.info() }); // the page returning to Live
         }
       } catch (e) {
         const what = m.type === "favorite" ? "Could not update favorite" : m.type === "send" ? "Message not sent"
-          : m.type === "alertSettings" ? "Could not save alert settings" : "Request failed";
+          : m.type === "alertSettings" ? "Could not save alert settings" : m.type === "connect" ? "Could not switch radio" : "Request failed";
         reply({ type: "error", text: `${what}: ${routingError(e)}` });
         if (m.type === "favorite") { const n = state.nodes.get(m.num >>> 0); if (n) reply({ type: "node", node: n }); } // undo optimistic star
       }

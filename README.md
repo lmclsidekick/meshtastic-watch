@@ -1,14 +1,28 @@
 # Meshtastic Watch
     npm install
-    npm start -- tcp 192.168.1.50        # node on WiFi (TCP 4403)
-    npm start -- serial /dev/ttyACM0     # node over USB (COM3 on Windows)
-    npm start -- ble                     # Bluetooth: first Meshtastic node found
-    npm start -- ble Meshtastic_1a2b     # Bluetooth: match by name, id or MAC
+    npm start                            # reconnects to the last radio (or pick one on the page)
+    npm start -- ble Meshtastic_1a2b     # Bluetooth: match by name, id or MAC (blank = first radio found)
+    npm start -- serial /dev/ttyACM0     # USB (COM3 on Windows)
+    npm start -- tcp 192.168.1.50        # WiFi (port 4403; use host:port for another port)
 
 Bluetooth notes: Bluetooth must be on and the node not already connected to your phone app.
 On macOS, allow your terminal (or VS Code) under System Settings > Privacy & Security > Bluetooth.
 When asked to pair, enter the PIN shown on the node's screen (default 123456 on nodes without a screen).
 Open http://localhost:3000
+
+## Switching radios
+
+Click **Radio ▾** in the status box (top left of the map) to switch radios without restarting: pick a recent radio,
+**Scan** for Bluetooth radios nearby, choose a **USB** port, or type a **WiFi** address. With no radio selected the
+picker opens by itself. The server remembers the last radio, so `npm start` with no arguments reconnects to it.
+
+Each radio keeps **its own history** in `data/radios/<node id>.db` (nodes, traffic, messages, alerts and settings),
+since each radio hears its own part of the mesh. A radio's history opens as soon as you pick it, even before it has
+reconnected; a radio the app hasn't seen before gets its file once it reports its node id. When the radio changes,
+open pages reload so nothing from the previous radio stays on screen. The recent list is in `data/app.json`.
+
+Upgrading: the old single `data/mesh.db` is moved to its radio's file on first start. Stop the old server first.
+`DB_PATH=/path/to/mesh.db` still forces one shared file for every radio; `DATA_DIR` moves the whole `data/` folder.
 
 ## Connection and reconnecting
 
@@ -22,7 +36,7 @@ waiting 2s, 4s, 8s ... up to 60s between attempts. Nodes, links and messages alr
 - Run a second copy on another port with `PORT=3001 npm start -- ...`
 - `GET /api/status` returns the radio link state as JSON.
 
-Code layout: `src/server.ts` (startup), `src/device.ts` (radio connection + reconnect), `src/state.ts` (nodes, pings,
+Code layout: `src/server.ts` (startup), `src/radios.ts` (current radio session, per-radio history), `src/connections.ts`, `src/app-config.ts` (recent radios), `src/device.ts` (radio connection + reconnect), `src/state.ts` (nodes, pings,
 favorites), `src/db.ts` (history), `src/alerts.ts` (favorite alerts), `src/web.ts` (page + WebSocket), `src/transport-ble.ts` (Bluetooth).
 
 ## Messages and channels
@@ -136,6 +150,8 @@ They run automatically:
   (`tests/helpers/fake-node.ts`): connect, drop and reconnect, unreachable radio, a radio that never finishes setup, stop.
 - `tests/state.test.ts`: protobuf/favorite encoding, packet decoding, pings (route, cooldown, timeout, errors,
   disconnect) and favorites, using a fake device.
+- `tests/radios.test.ts`: switching between two fake radios with separate histories, recent list, connection parsing,
+  legacy migration, damaged history file.
 - `tests/alerts.test.ts`: favorite alert rules with a fake clock (listening-only silence, hysteresis, restarts).
 - `tests/db.test.ts`: history storage (save/load, retention, links, pings) and what survives a restart.
 - `tests/mesh-paths.test.ts`: how the map infers packet paths and uses neighbor reports (`public/mesh-paths.js`, shared with the page).

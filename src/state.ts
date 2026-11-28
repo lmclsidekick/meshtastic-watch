@@ -83,17 +83,43 @@ export class MeshState {
   neighbors = new Map<number, { time: number; interval: number | null; neighbors: { num: number; snr: number | null }[] }>();
   private flushTimer?: NodeJS.Timeout;
 
+  /** Called when the radio reports its node number (used to pick that radio's history). */
+  onMyNode?: (num: number) => void;
+
   constructor(private emit: Emit, private getDevice: () => MeshDevice | undefined, private now = () => Date.now(), private db?: MeshDb) {
-    if (db) {
-      for (const n of db.loadNodes()) this.nodes.set(n.num, n);
-      this.myNode = db.myNode;
-      try {
-        const saved = JSON.parse(db.getMeta("channels") ?? "null");
-        if (saved) { this.preset = saved.preset; for (const c of saved.channels) this.rawChannels.set(c.index, { role: c.role, name: c.name }); }
-      } catch { /* ignore a damaged entry */ }
-      for (const r of db.neighborReports(now() - globalThis.MeshPaths.NEIGHBOR_MAX_AGE_MS)) {
-        this.neighbors.set(r.reporter, { time: r.time, interval: r.interval, neighbors: r.neighbors });
-      }
+    if (db) this.loadFrom(db);
+  }
+
+  /** The database in use (if any). */
+  get database() { return this.db; }
+
+  /**
+   * Switch to (or start using) a database while running, e.g. once a new radio reports its node number.
+   * Saved data fills in what is not known yet; what was already learned this session wins and is written to it.
+   */
+  useDb(db: MeshDb) {
+    if (db === this.db) return;
+    this.flush();
+    this.db = db;
+    const learned = new Map(this.nodes), learnedChannels = new Map(this.rawChannels), learnedPreset = this.preset, me = this.myNode;
+    this.nodes.clear(); this.rawChannels.clear(); this.neighbors.clear(); // reload from this radio's history...
+    this.loadFrom(db);
+    for (const [num, n] of learned) this.nodes.set(num, { ...this.nodes.get(num), ...n }); // ...then overlay this session
+    if (learnedChannels.size) { this.rawChannels = learnedChannels; this.preset = learnedPreset ?? this.preset; }
+    if (me != null) { this.myNode = me; db.myNode = me; }
+    for (const num of learned.keys()) this.markDirty(num);
+    this.flush();
+  }
+
+  private loadFrom(db: MeshDb) {
+    for (const n of db.loadNodes()) this.nodes.set(n.num, n);
+    this.myNode = db.myNode;
+    try {
+      const saved = JSON.parse(db.getMeta("channels") ?? "null");
+      if (saved) { this.preset = saved.preset; for (const c of saved.channels) this.rawChannels.set(c.index, { role: c.role, name: c.name }); }
+    } catch { /* ignore a damaged entry */ }
+    for (const r of db.neighborReports(this.now() - globalThis.MeshPaths.NEIGHBOR_MAX_AGE_MS)) {
+      this.neighbors.set(r.reporter, { time: r.time, interval: r.interval, neighbors: r.neighbors });
     }
   }
 
@@ -177,6 +203,7 @@ export class MeshState {
       this.myNode = i.myNodeNum;
       this.save("this node", (db) => { db.myNode = i.myNodeNum; });
       this.emit({ type: "me", num: this.myNode });
+      this.onMyNode?.(i.myNodeNum >>> 0);
     });
 
     ev.onChannelPacket.subscribe((c: any) => {

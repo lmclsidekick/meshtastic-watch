@@ -64,6 +64,17 @@
  .st-ok .led{background:var(--acc)} .st-warn .led{background:#ffd166;animation:blink 1s infinite} .st-bad .led{animation:blink 1s infinite}
  @keyframes blink{50%{opacity:.3}}
  #chat button:disabled{opacity:.45;cursor:default}
+ #radioBtn{margin-left:8px;background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 8px;font:12px system-ui,sans-serif;cursor:pointer;vertical-align:1px}
+ #radioBtn:hover{background:#33415a}
+ #radios{left:50px;top:46px;width:340px;max-width:calc(100% - 66px);max-height:calc(100% - 140px);overflow:auto;z-index:1001;display:none;background:var(--panel)}
+ #radios.show{display:block} #radios .hd{display:flex;align-items:center;gap:6px} #radios .hd b{flex:1}
+ #radios h4{margin:10px 0 4px;font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);display:flex;align-items:center;gap:6px}
+ #radios h4 button{margin-left:auto}
+ #radios .opt{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:6px;cursor:pointer} #radios .opt:hover{background:#1e2835}
+ #radios .opt span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #radios .opt small{color:var(--mut)}
+ #radios .opt.cur{box-shadow:inset 3px 0 var(--acc)} #radios .cur-line{font-size:12px;color:var(--mut);margin-top:4px}
+ #radios .wifi{display:flex;gap:6px} #radios .wifi input{flex:1;min-width:0;background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:6px;padding:5px 7px;font:inherit}
+ #radios .note{font-size:12px;color:var(--mut);padding:2px 6px} #radios .err{color:#ff8080;font-size:12px;margin-top:6px}
  #legend{right:10px;bottom:76px;line-height:1.7;min-width:170px;max-height:calc(100% - 140px);overflow:auto}
  /* timeline */
  #timeline{left:10px;right:10px;bottom:22px;display:flex;align-items:center;gap:8px;padding:6px 10px}
@@ -105,7 +116,7 @@
  <div class="chips" id="chips"><button data-f="all" class="on">All</button><button data-f="fav">★ Favorites</button></div>
  <div class="pane" id="nodes"></div>
 </aside>
-<div id="wrap"><div id="map"></div><div id="status" class="box">connecting…</div><div id="card" class="box"></div><div id="legend" class="box"></div>
+<div id="wrap"><div id="map"></div><div id="status" class="box">connecting…</div><div id="card" class="box"></div><div id="radios" class="box" role="dialog" aria-label="Choose a radio"></div><div id="legend" class="box"></div>
  <div id="timeline" class="box" aria-label="Timeline">
   <button id="tlLive" class="on" title="Back to live">Live</button>
   <button id="tlPlay" title="Replay the last 24 hours">▶</button>
@@ -311,6 +322,59 @@ function renderCard(){
   el.classList.add('show');
 }
 
+// ---- radio picker: recent radios, Bluetooth scan, USB ports, WiFi address ----
+let radioKey, radioInfo=null, pickerAutoOpened=false;
+function reloadPage(){location.reload()} // a different radio: start clean (its own nodes, history, alerts)
+function onRadio(r){
+  if(radioKey!==undefined&&r.key!==radioKey){reloadPage();return true}
+  radioKey=r.key; radioInfo=r; renderStatus();
+  if(r.key===null&&!pickerAutoOpened){pickerAutoOpened=true;openPicker()}
+  return false;
+}
+const picker={recent:[],ble:null,serial:null,scanning:false,err:''};
+const $p=()=>document.getElementById('radios');
+function openPicker(){
+  $p().classList.add('show'); picker.err=''; renderPicker();
+  fetch('/api/radios').then(r=>r.json()).then(j=>{picker.recent=j.recent||[];renderPicker()}).catch(e=>{picker.err=e.message;renderPicker()});
+  if(!picker.serial)loadSerial();
+}
+function closePicker(){$p().classList.remove('show')}
+function loadSerial(){picker.serial='loading';renderPicker();
+  fetch('/api/radios/serial').then(r=>r.json().then(j=>r.ok?j:Promise.reject(new Error(j.error)))).then(j=>{picker.serial=j.ports},e=>{picker.serial=[];picker.err=e.message}).finally(renderPicker)}
+function scanBle(){if(picker.scanning)return;picker.scanning=true;picker.ble=null;renderPicker();
+  fetch('/api/radios/ble?seconds=6').then(r=>r.json().then(j=>r.ok?j:Promise.reject(new Error(j.error)))).then(j=>{picker.ble=j.radios},e=>{picker.ble=[];picker.err=e.message}).finally(()=>{picker.scanning=false;renderPicker()})}
+function connectTo(mode,target){
+  picker.err=''; send({type:'connect',mode,target}); closePicker();
+  status(`Switching to ${mode==='ble'?'Bluetooth':mode==='serial'?'USB':'WiFi'} ${target||'(first radio found)'}…`);
+}
+const optRow=(mode,target,title,sub,cur)=>`<div class="opt${cur?' cur':''}" data-mode="${mode}" data-target="${esc(target)}" role="button" tabindex="0"><span>${esc(title)}${sub?` <small>${esc(sub)}</small>`:''}</span>${cur?'<small>current</small>':''}</div>`;
+function renderPicker(){
+  const el=$p(); if(!el.classList.contains('show'))return;
+  const ck=radioInfo?.key, kind={ble:'Bluetooth',serial:'USB',tcp:'WiFi'};
+  const cur=radioInfo?.connection?`<div class="cur-line">Now: ${esc(radioInfo.name||radioInfo.label)}${radioInfo.name?` · ${esc(radioInfo.label)}`:''} <button class="act" id="pDisc">Disconnect</button></div>`:'<div class="cur-line">No radio selected.</div>';
+  const recent=picker.recent.length?picker.recent.map(r=>optRow(r.mode,r.target,r.name||r.target||'(first radio found)',`${kind[r.mode]}${r.name?' '+(r.target||''):''}`,`${r.mode}:${r.target}`===ck)).join(''):'<div class="note">None yet.</div>';
+  const ble=picker.scanning?'<div class="note">Scanning for 6 seconds…</div>':picker.ble==null?'<div class="note">Scan to find radios nearby. Turn off Bluetooth on your phone first: a radio takes one Bluetooth connection at a time.</div>'
+    :picker.ble.length?picker.ble.map(r=>optRow('ble',r.name,r.name,`signal ${r.rssi} dBm`,`ble:${r.name}`===ck)).join(''):'<div class="note">No Meshtastic radios found.</div>';
+  const usb=picker.serial==='loading'?'<div class="note">Looking for USB ports…</div>':picker.serial?.length?picker.serial.map(p=>optRow('serial',p.path,p.path,p.manufacturer||'',`serial:${p.path}`===ck)).join(''):'<div class="note">No USB ports found. Plug the radio in, then Refresh.</div>';
+  el.innerHTML=`<div class="hd"><b>Radio</b><button class="x" id="pClose" title="Close">×</button></div>${cur}
+    <h4>Recent</h4>${recent}
+    <h4>Bluetooth <button class="act" id="pScan"${picker.scanning?' disabled':''}>Scan</button></h4>${ble}
+    <h4>USB <button class="act" id="pUsb">Refresh</button></h4>${usb}
+    <h4>WiFi</h4><form class="wifi" id="pWifi"><input id="pHost" placeholder="192.168.1.50 or name.local[:port]" autocomplete="off"><button class="act">Connect</button></form>
+    ${picker.err?`<div class="err">${esc(picker.err)}</div>`:''}`;
+}
+document.getElementById('status').addEventListener('click',e=>{if(e.target.id==='radioBtn')$p().classList.contains('show')?closePicker():openPicker()});
+$p().addEventListener('click',e=>{
+  const t=e.target;
+  if(t.id==='pClose')return closePicker();
+  if(t.id==='pScan')return scanBle();
+  if(t.id==='pUsb')return loadSerial();
+  if(t.id==='pDisc'){send({type:'disconnect'});closePicker();return}
+  const o=t.closest('.opt[data-mode]'); if(o)connectTo(o.dataset.mode,o.dataset.target);
+});
+$p().addEventListener('keydown',e=>{const o=e.target.closest('.opt[data-mode]');if(o&&(e.key==='Enter'||e.key===' ')){e.preventDefault();connectTo(o.dataset.mode,o.dataset.target)}});
+$p().addEventListener('submit',e=>{e.preventDefault();const h=document.getElementById('pHost').value.trim();if(h)connectTo('tcp',h)});
+
 // ---- favorite alerts (raised by the server; settings are stored there too) ----
 let alertDefaults={quiet:true,quietMin:60,back:true,battery:true,batteryPct:20,message:true};
 const alertSettings=new Map(); let alertList=[];
@@ -501,7 +565,8 @@ function renderStatus(){
   let cls='bad', text;
   if(sock?.readyState!==1)text='Server offline, retrying…';
   else if(!linkStatus)text='Connected to server';
-  else{const l=linkStatus, who=esc(l.label);
+  else if(linkStatus.state==='none'){cls='warn';text='No radio selected'}
+  else{const l=linkStatus, who=esc(radioInfo?.name?`${radioInfo.name} · ${l.label}`:l.label);
     if(l.state==='connected'){cls='ok';text=`Radio connected <small>${who}</small>`}
     else if(l.state==='configuring'){cls='warn';text=`Loading node data… <small>${who}</small>`}
     else if(l.state==='connecting'){cls='warn';text=`Connecting to radio… <small>${who}${l.attempt?` · attempt ${l.attempt+1}`:''}</small>`}
@@ -510,7 +575,7 @@ function renderStatus(){
     else text='Radio stopped';
   }
   s.className='box st-'+cls;
-  s.innerHTML=flash?`${esc(flash)}`:`<i class="led"></i>${text}`;
+  s.innerHTML=(flash?`${esc(flash)}`:`<i class="led"></i>${text}`)+(sock?.readyState===1?'<button id="radioBtn" title="Switch to another radio">Radio ▾</button>':'');
   renderComposer();
 }
 setInterval(()=>{if(linkStatus?.state==='reconnecting'&&!flash)renderStatus()},1000);
@@ -732,7 +797,7 @@ function connect(){
   const ws=sock=new WebSocket('ws://'+location.host);
   ws.onopen=renderStatus; ws.onclose=()=>{renderStatus();setTimeout(connect,2000)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);
-    if(m.type==='snapshot'){if(TL.mode==='history')leaveHistory();loadAlerts(m);if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);linkStatus=m.link||null;renderStatus();loadHistory(m)}
+    if(m.type==='snapshot'){if(m.radio&&onRadio(m.radio))return;if(TL.mode==='history')leaveHistory();loadAlerts(m);if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);linkStatus=m.link||null;renderStatus();loadHistory(m)}
     else if(m.type==='link'){linkStatus=m.link;renderStatus()}
     else if(m.type==='me')setMe(m.num);
     else if(m.type==='node'){upsert(m.node);if(nbReports.size&&m.node.lat!=null)scheduleNb();styleMarker(m.node.num);if(m.node.num===selected)renderCard()}
@@ -741,7 +806,7 @@ function connect(){
     else if(m.type==='alertSettings'){alertSettings.set(m.num,m.settings);if(selected===m.num)renderCard()}
     else if(m.type==='alertsSeen'){alertList=alertList.filter(a=>!(a.id<=m.upTo));renderAlerts()}
     else if(m.type==='neighbors'){setNeighborReport(m);if(selected===m.reporter||m.neighbors.some(v=>v.num===selected))renderCard()}
-    else if(m.type==='error')status(m.text);
+    else if(m.type==='error'){status(m.text);if(/radio/i.test(m.text)){picker.err=m.text;renderPicker()}}
     else if(m.type==='channels'){channels=m.channels;renderMsgs();renderComposer()}
     else if(m.type==='textStatus')textStatus(m);
     else if(m.type==='packet')traffic(m); else if(m.type==='text')text(m)};
