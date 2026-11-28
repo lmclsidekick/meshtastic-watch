@@ -137,6 +137,25 @@ export class MeshDb {
     return (this.db.prepare("SELECT * FROM packets WHERE time >= ? AND time <= ? ORDER BY time, id LIMIT ?").all(from, to, limit) as any[]).map(packetFromRow);
   }
 
+  // Bucketing note: node:sqlite binds JS numbers as REAL, so bucket sizes are CAST to INTEGER to get whole buckets.
+
+  /** Packet counts per time bucket (all nodes), for the timeline's activity bars. */
+  packetHistogram(from: number, to: number, bucketMs: number): { t: number; count: number }[] {
+    return (this.db.prepare(`SELECT (time / CAST(? AS INTEGER)) * CAST(? AS INTEGER) AS t, COUNT(*) AS c FROM packets WHERE time >= ? AND time <= ? GROUP BY t ORDER BY t`)
+      .all(bucketMs, bucketMs, from, to) as any[]).map((r) => ({ t: Number(r.t), count: Number(r.c) }));
+  }
+
+  /**
+   * One node's activity per time bucket: packets heard from it, and the average SNR of the
+   * packets heard directly (0 hops), which is the signal between it and this radio.
+   */
+  nodeActivity(numId: number, since: number, bucketMs: number): { t: number; count: number; snr: number | null }[] {
+    return (this.db.prepare(`
+      SELECT (time / CAST(? AS INTEGER)) * CAST(? AS INTEGER) AS t, COUNT(*) AS c, AVG(CASE WHEN hops = 0 AND snr IS NOT NULL THEN snr END) AS snr
+      FROM packets WHERE from_num = ? AND time >= ? GROUP BY t ORDER BY t`).all(bucketMs, bucketMs, numId >>> 0, since) as any[])
+      .map((r) => ({ t: Number(r.t), count: Number(r.c), snr: r.snr == null ? null : Math.round(Number(r.snr) * 100) / 100 }));
+  }
+
   // ---- messages ----
   addMessage(m: MessageRow) {
     this.db.prepare("INSERT INTO messages(time, from_num, to_num, channel, text) VALUES(?, ?, ?, ?, ?)")

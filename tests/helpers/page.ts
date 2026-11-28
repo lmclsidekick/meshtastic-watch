@@ -16,6 +16,8 @@ export interface Page {
   send: (msg: unknown) => void;
   /** Messages the page sent to the server. */
   sent: () => any[];
+  /** URLs the page fetched, in order. */
+  fetched: string[];
   /** Simulate the server connection dropping (the page reconnects after 2s). */
   dropSocket: () => void;
   /** Evaluate an expression inside the page (can see the page's top-level variables). */
@@ -26,7 +28,10 @@ export interface Page {
   close: () => void;
 }
 
-export async function bootPage(opts: { localStorage?: Record<string, string> } = {}): Promise<Page> {
+/** Answer a page fetch: return { status, body } or undefined for 404. */
+export type Api = (url: URL) => { status?: number; body: unknown } | undefined;
+
+export async function bootPage(opts: { localStorage?: Record<string, string>; api?: Api } = {}): Promise<Page> {
   const html = read(new URL("../../public/index.html", import.meta.url))
     .replace(/<link[^>]+leaflet\.css[^>]*>/, "")
     .replace(/<script src="https:\/\/unpkg[^"]+leaflet\.js"><\/script>/, () => `<script>${read(require.resolve("leaflet/dist/leaflet.js"))}</script>`)
@@ -37,6 +42,7 @@ export async function bootPage(opts: { localStorage?: Record<string, string> } =
   vc.on("jsdomError", (e: any) => { if (!/Not implemented/.test(e.message)) errors.push(e.detail?.stack || e.message); });
   vc.on("error", (...a: unknown[]) => errors.push("console.error: " + a.join(" ")));
   const sockets: any[] = [];
+  const fetched: string[] = [];
 
   const dom = new JSDOM(html, {
     runScripts: "dangerously", pretendToBeVisual: true, url: "http://localhost:3000/", virtualConsole: vc,
@@ -52,6 +58,13 @@ export async function bootPage(opts: { localStorage?: Record<string, string> } =
         send(d: string) { this.sent.push(JSON.parse(d)); }
         close() {}
       };
+      w.fetch = async (input: string) => {
+        const url = new URL(input, "http://localhost:3000/");
+        fetched.push(url.pathname + url.search);
+        const r = opts.api?.(url) ?? { status: 404, body: { error: "not found" } };
+        const status = r.status ?? 200;
+        return { ok: status < 300, status, json: async () => JSON.parse(JSON.stringify(r.body)) };
+      };
       w.addEventListener("error", (e: any) => errors.push(e.error?.stack || e.message));
     },
   });
@@ -64,6 +77,7 @@ export async function bootPage(opts: { localStorage?: Record<string, string> } =
     $$: (s) => [...w.document.querySelectorAll(s)],
     send: (m) => sockets.at(-1).onmessage({ data: JSON.stringify(m) }),
     sent: () => sockets.flatMap((s) => s.sent),
+    fetched,
     dropSocket: () => { const s = sockets.at(-1); s.readyState = 3; s.onclose?.(); },
     evalInPage: (code) => w.eval(code),
     click: (el) => el.dispatchEvent(new w.MouseEvent("click", { bubbles: true })),

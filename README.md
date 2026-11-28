@@ -25,6 +25,25 @@ waiting 2s, 4s, 8s ... up to 60s between attempts. Nodes, links and messages alr
 Code layout: `src/server.ts` (startup), `src/device.ts` (radio connection + reconnect), `src/state.ts` (nodes, pings,
 favorites), `src/db.ts` (history), `src/web.ts` (page + WebSocket), `src/transport-ble.ts` (Bluetooth).
 
+## Timeline and node charts
+
+The bar along the bottom of the map replays the last 24 hours. The grey bars behind the slider show how busy each
+15 minutes was.
+
+- **Drag the slider** to see the mesh as it was at that time: the 100 packets before it in the Traffic list and the
+  links heard in the 30 minutes before it. Live packets keep being saved but are not shown until you go back.
+- **▶ Play** replays from the slider position (from Live, it replays the whole day) at 10×, 60× or 600×
+  (a day takes about 2½ minutes at 600×), with the usual packet animations. It returns to Live at the end.
+- **Live** jumps back to now.
+- Node positions and neighbor links shown during replay are the current ones; only traffic is historical.
+
+Click a node and open the **History (24 h)** tab on its card for small charts of battery, voltage, signal to your
+radio (hourly average of packets heard directly), channel use and packets heard per hour. Hover a chart for exact
+values and times.
+
+API: `GET /api/packets?from=&to=&limit=`, `GET /api/histogram?from=&to=&bucket=`,
+`GET /api/nodes/<num>/history?hours=` (times in ms; default the last 24 h).
+
 ## Link colors
 
 The legend's **color links by** switch picks how link lines are colored (your choice is remembered):
@@ -88,5 +107,6 @@ They run automatically:
 - `tests/db.test.ts`: history storage (save/load, retention, links, pings) and what survives a restart.
 - `tests/mesh-paths.test.ts`: how the map infers packet paths and uses neighbor reports (`public/mesh-paths.js`, shared with the page).
 - `tests/page.test.ts`: the map page in a simulated browser (jsdom): boots without errors, renders history and
-  live messages, node card, link colors by signal, radio down, page reconnect.
+  live messages, node card, link colors by signal, radio down, page reconnect, timeline scrub/replay/Live, node charts.
+- `tests/web.test.ts`: the history HTTP API (ranges, limits, bucketing, validation).
 - `tests/integration.test.ts`: fake node over TCP → Meshtastic library → app state → database, including a real encoded neighbor report.

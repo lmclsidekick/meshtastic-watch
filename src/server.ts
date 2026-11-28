@@ -39,7 +39,7 @@ try {
   process.exit(1);
 }
 db.startPruning();
-const web = createWeb({ port: PORT, state: () => state, link: () => link.status, history: () => db.stats() });
+const web = createWeb({ port: PORT, state: () => state, link: () => link.status, history: () => db.stats(), db: () => db });
 state = new MeshState(web.broadcast, () => link.device, () => Date.now(), db);
 link = new RadioLink(open, label);
 link.on("device", (d) => state.attach(d));
