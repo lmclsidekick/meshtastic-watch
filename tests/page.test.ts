@@ -29,8 +29,8 @@ describe("map page", () => {
     page.send(snapshot());
     await page.wait(400);
     expect(text(page.$("#status"))).toBe("Radio connected ble test");
-    expect(page.$$("#nodes .row")).toHaveLength(3);
-    expect(page.$$("#feed .row.hist")).toHaveLength(1);
+    expect(page.$$("#nodes .row").length).toBe(3);
+    expect(page.$$("#feed .row.hist").length).toBe(1);
     expect(page.$("#msgs .row").innerHTML).toContain("hello &lt;b&gt;mesh&lt;/b&gt;"); // escaped, not rendered
     expect(text(page.$("#nbcount"))).toBe("1");
     expect(page.errors).toEqual([]);
@@ -43,7 +43,7 @@ describe("map page", () => {
     page.send({ type: "packet", time: Date.now(), from: A, to: BCAST, relay: 0xbb, hops: 1, port: "TELEMETRY_APP", snr: 2.5, mqtt: false });
     page.send({ type: "neighbors", reporter: B, time: Date.now(), interval: 10800, neighbors: [{ num: A, snr: -2 }, { num: ME, snr: 8 }] });
     await page.wait(400);
-    expect(page.$$("#feed .row")).toHaveLength(3);
+    expect(page.$$("#feed .row").length).toBe(3);
     expect(text(page.$("#nbcount"))).toBe("2");
 
     page.click(page.$(`#nodes .row[data-n="${A}"]`));
@@ -99,10 +99,159 @@ describe("map page", () => {
     await page.wait(2300); // page reconnects after 2s
     page.send(snapshot({ packets: [], messages: [], links: [], pings: [], neighbors: [] }));
     await page.wait(500);
-    expect(page.$$("#feed .row")).toHaveLength(0);
-    expect(page.$$("#msgs .row")).toHaveLength(0);
+    expect(page.$$("#feed .row").length).toBe(0);
+    expect(page.$$("#msgs .row").length).toBe(0);
     expect(text(page.$("#nbcount"))).toBe("0");
     expect(page.$("#send").disabled).toBe(false);
+    expect(page.errors).toEqual([]);
+  });
+});
+
+// ---- timeline + node charts ----
+const H = 3600e3;
+function api(packets: any[], history?: any) {
+  return (url: URL) => {
+    if (url.pathname === "/api/histogram") {
+      const from = +url.searchParams.get("from")!, to = +url.searchParams.get("to")!, bucket = +url.searchParams.get("bucket")!;
+      return { body: { from, to, bucket, buckets: [{ t: to - 2 * H, count: 3 }, { t: to - H, count: 9 }] } };
+    }
+    if (url.pathname === "/api/packets") {
+      const from = +url.searchParams.get("from")!, to = +url.searchParams.get("to")!;
+      return { body: { from, to, truncated: false, packets: packets.filter((p) => p.time >= from && p.time <= to) } };
+    }
+    if (url.pathname.startsWith("/api/nodes/")) return history ?? { status: 500, body: { error: "database is busy" } };
+  };
+}
+const pkt = (time: number, from: number, extra: object = {}) =>
+  ({ type: "packet", time, from, to: BCAST, relay: null, hops: 0, port: "POSITION_APP", snr: 3, mqtt: false, ...extra });
+const slide = (p: Page, v: number) => {
+  const r = p.$("#tlRange"); r.value = String(v);
+  r.dispatchEvent(new p.window.Event("input", { bubbles: true }));
+  r.dispatchEvent(new p.window.Event("change", { bubbles: true }));
+};
+// links are undirected: name each by its two ends in alphabetical order
+const linkNames = (p: Page) => p.evalInPage<string>("[...links.values()].map(l=>[label(l.x),label(l.y)].sort().join('-')).sort().join()");
+
+describe("timeline", () => {
+  it("starts live with activity bars", async () => {
+    page = await bootPage({ api: api([]) });
+    page.send(snapshot());
+    await page.wait(100);
+    expect(text(page.$("#tlTime"))).toBe("Live");
+    expect(page.$("#tlLive").classList.contains("on")).toBe(true);
+    expect(page.$$("#tlBars i").length).toBe(2);
+    expect(page.fetched.some((u) => u.startsWith("/api/histogram?") && u.includes("bucket=900000"))).toBe(true);
+    expect(page.errors).toEqual([]);
+  });
+
+  it("scrubbing shows the mesh as it was: earlier traffic and links, live packets held back", async () => {
+    const t0 = Date.now();
+    // just over 12 h ago: two packets heard directly from A; 2 h ago: one from B
+    const packets = [pkt(t0 - 12 * H - 120e3, A, { snr: -9 }), pkt(t0 - 12 * H - 60e3, A, { port: "TELEMETRY_APP" }), pkt(t0 - 2 * H, B, { snr: 4 })];
+    page = await bootPage({ api: api(packets) });
+    page.send(snapshot());
+    await page.wait(100);
+
+    slide(page, 500); // 12 h back, just after A's two packets
+    await page.wait(200);
+    expect(page.fetched.some((u) => u.startsWith("/api/packets?from="))).toBe(true);
+    expect(page.$("#timeline").classList.contains("hist")).toBe(true);
+    expect(text(page.$("#tlTime"))).not.toBe("Live");
+    expect(page.$$("#feed .row").length).toBe(2); // only packets before the viewed time
+    expect(linkNames(page)).toBe("AL-Me");
+
+    page.send(pkt(Date.now(), B, { port: "TEXT_MESSAGE_APP" })); // a live packet while viewing history
+    await page.wait(50);
+    expect(page.$$("#feed .row").length).toBe(2);
+
+    slide(page, 950); // ~1.2 h back: B's packet is now in the past, A's links aged out of the 30 min window
+    await page.wait(100);
+    expect(page.$$("#feed .row").length).toBe(3);
+    expect(linkNames(page)).toBe("");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("replays packets with their times, then returns to live with a fresh snapshot", async () => {
+    const t0 = Date.now();
+    page = await bootPage({ api: api([pkt(t0 - 60e3, A, { port: "TEXT_MESSAGE_APP" }), pkt(t0 - 30e3, B)]) });
+    page.send(snapshot());
+    await page.wait(100);
+    slide(page, 999); // ~86 s before the end of the window
+    await page.wait(150);
+    const before = page.$$("#feed .row").length;
+    page.click(page.$("#tlPlay")); // 60x: ~1.4 s to reach the end
+    await page.wait(1100);
+    expect(page.$("#tlPlay").textContent).toBe("⏸");
+    const replayed = page.$$("#feed .row:not(.hist)");
+    expect(replayed.length).toBe(2);
+    expect(replayed[0].querySelector("time")).not.toBeNull(); // replayed rows show their time
+    expect(page.$$("#feed .row").length).toBe(before + 2);
+
+    await page.wait(800); // reached the end: back to live
+    expect(text(page.$("#tlTime"))).toBe("Live");
+    expect(page.sent()).toContainEqual({ type: "snapshot" });
+    expect(page.errors).toEqual([]);
+  });
+
+  it("Live button leaves history right away", async () => {
+    page = await bootPage({ api: api([pkt(Date.now() - 3 * H, A)]) });
+    page.send(snapshot());
+    await page.wait(100);
+    slide(page, 600);
+    await page.wait(150);
+    page.click(page.$("#tlLive"));
+    await page.wait(50);
+    expect(text(page.$("#tlTime"))).toBe("Live");
+    expect(page.$("#timeline").classList.contains("hist")).toBe(false);
+    expect(page.sent()).toContainEqual({ type: "snapshot" });
+    expect(page.errors).toEqual([]);
+  });
+});
+
+describe("node history charts", () => {
+  it("shows one small chart per metric with the latest value, and hover readouts", async () => {
+    const t0 = Date.now();
+    const history = { body: { num: A, hours: 24, since: t0 - 24 * H,
+      telemetry: [{ time: t0 - 5 * H, num: A, battery: 90, voltage: 4.1, channelUtil: null }, { time: t0 - H, num: A, battery: 81, voltage: 3.95, channelUtil: null }],
+      activity: [{ t: t0 - 5 * H, count: 4, snr: 6 }, { t: t0 - H, count: 2, snr: null }] } };
+    page = await bootPage({ api: api([], history) });
+    page.send(snapshot());
+    await page.wait(100);
+    page.click(page.$(`#nodes .row[data-n="${A}"]`));
+    page.click(page.$('#card [data-tab="history"]'));
+    await page.wait(150);
+    expect(page.fetched).toContain(`/api/nodes/${A}/history?hours=24`);
+
+    const rows = page.$$("#card .ch");
+    expect(rows.map((r) => text(r.querySelector(".nm2")))).toEqual(
+      ["Battery", "Voltage", "Signal to you direct, hourly avg", "Channel use", "Heard packets per hour"]);
+    expect(text(rows[0].querySelector(".val"))).toMatch(/^81%/);
+    expect(text(rows[1].querySelector(".val"))).toMatch(/^3\.95 V/);
+    expect(text(rows[2].querySelector(".val"))).toMatch(/^6\.0 dB/);
+    expect(text(rows[3])).toContain("no data in the last 24 h");
+    expect(rows[4].querySelectorAll("rect")).toHaveLength(2);
+    expect(rows[0].querySelector("svg").getAttribute("aria-label")).toBe("Battery: 2 readings, latest 81%");
+
+    // hover at the far left -> earliest reading; leaving restores the latest
+    const svg = rows[0].querySelector("svg");
+    svg.dispatchEvent(new page.window.MouseEvent("mousemove", { bubbles: true, clientX: 0 }));
+    expect(text(rows[0].querySelector(".val"))).toMatch(/^90%/);
+    svg.dispatchEvent(new page.window.MouseEvent("mouseout", { bubbles: true, relatedTarget: page.$("#map") }));
+    expect(text(rows[0].querySelector(".val"))).toMatch(/^81%/);
+
+    page.click(page.$('#card [data-tab="info"]'));
+    expect(page.$("#card [data-ping]")).not.toBeNull();
+    expect(page.errors).toEqual([]);
+  });
+
+  it("explains when history can't be loaded", async () => {
+    page = await bootPage({ api: api([]) }); // node history answers 500
+    page.send(snapshot());
+    await page.wait(100);
+    page.click(page.$(`#nodes .row[data-n="${A}"]`));
+    page.click(page.$('#card [data-tab="history"]'));
+    await page.wait(150);
+    expect(text(page.$("#card"))).toContain("Could not load history: database is busy");
     expect(page.errors).toEqual([]);
   });
 });
