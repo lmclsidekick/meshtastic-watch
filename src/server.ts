@@ -3,13 +3,11 @@
 //        npm start -- ble [name]  |  npm start -- serial /dev/ttyACM0  |  npm start -- tcp 192.168.1.50[:4403]
 // The web page starts immediately; the radio connects (and reconnects) in the background, and can be switched
 // from the page. History is kept per radio in data/radios/<node id>.db (or one file with DB_PATH).
-import { SerialPort } from "serialport";
-import { scanBle } from "./transport-ble.js";
 import { createWeb } from "./web.js";
 import { DEFAULT_RETENTION_DAYS } from "./db.js";
 import { AppConfig } from "./app-config.js";
 import { RadioManager, migrateLegacyDb } from "./radios.js";
-import { MODES, connLabel, validConnection, type Connection } from "./connections.js";
+import { MODES, connLabel, validConnection, listSerialPorts, scanBluetooth, type Connection } from "./connections.js";
 
 const DATA_DIR = process.env.DATA_DIR ?? "data";
 const PORT = Number(process.env.PORT ?? 3000);
@@ -43,8 +41,8 @@ const web = createWeb({
     recent: () => config.recent(),
     connect: (c) => manager.connect(c),
     disconnect: () => manager.disconnect(),
-    listSerial: async () => (await SerialPort.list()).map((p) => ({ path: p.path, manufacturer: p.manufacturer, vendorId: p.vendorId })),
-    scanBle: (ms) => scanBle(ms),
+    listSerial: listSerialPorts,
+    scanBle: scanBluetooth,
   },
 });
 manager = new RadioManager({ dataDir: DATA_DIR, emit: web.broadcast, retentionDays: RETENTION_DAYS, fixedDbPath: DB_PATH }, config);

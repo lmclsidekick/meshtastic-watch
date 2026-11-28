@@ -9,7 +9,12 @@ const steps = [];
 const run = (name, fn) => {
   process.stdout.write(`• ${name} ... `);
   try { fn(); console.log("ok"); steps.push([name, true]); }
-  catch (e) { console.log("FAILED"); console.error(String(e.stdout || e.stderr || e.message || e).trim()); steps.push([name, false]); }
+  catch (e) {
+    console.log("FAILED");
+    // show everything the failing command printed (some tools put the reason on stderr)
+    console.error([e.stdout, e.stderr].filter(Boolean).join("\n").trim() || String(e.message || e));
+    steps.push([name, false]);
+  }
 };
 const sh = (cmd) => execSync(cmd, { stdio: "pipe", encoding: "utf8" });
 

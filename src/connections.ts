@@ -1,8 +1,7 @@
 // What a "radio connection" is, and how to open one.
+// Transports are loaded only when used: Bluetooth (noble) and USB (serialport) have native parts that may be
+// missing (e.g. a machine without Bluetooth support), and a WiFi-only setup shouldn't need them.
 import type { Types } from "@meshtastic/core";
-import { TransportNode } from "@meshtastic/transport-node";
-import { TransportNodeSerial } from "@meshtastic/transport-node-serial";
-import { TransportNodeBle } from "./transport-ble.js";
 
 export const MODES = ["ble", "serial", "tcp"] as const;
 export type Mode = (typeof MODES)[number];
@@ -44,9 +43,20 @@ export function validConnection(x: any): Connection {
 }
 
 /** Open the transport for a connection. */
-export function openTransport(c: Connection): Promise<Types.Transport> {
-  if (c.mode === "serial") return TransportNodeSerial.create(c.target);
-  if (c.mode === "ble") return TransportNodeBle.create(c.target);
+export async function openTransport(c: Connection): Promise<Types.Transport> {
+  if (c.mode === "serial") return (await import("@meshtastic/transport-node-serial")).TransportNodeSerial.create(c.target);
+  if (c.mode === "ble") return (await import("./transport-ble.js")).TransportNodeBle.create(c.target);
   const { host, port } = parseTcpTarget(c.target);
-  return TransportNode.create(host, port);
+  return (await import("@meshtastic/transport-node")).TransportNode.create(host, port);
+}
+
+/** USB serial ports on this machine. */
+export async function listSerialPorts() {
+  const { SerialPort } = await import("serialport");
+  return (await SerialPort.list()).map((p) => ({ path: p.path, manufacturer: p.manufacturer, vendorId: p.vendorId }));
+}
+
+/** Nearby Meshtastic radios over Bluetooth. */
+export async function scanBluetooth(ms: number) {
+  return (await import("./transport-ble.js")).scanBle(ms);
 }
