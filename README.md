@@ -25,6 +25,21 @@ waiting 2s, 4s, 8s ... up to 60s between attempts. Nodes, links and messages alr
 Code layout: `src/server.ts` (startup), `src/device.ts` (radio connection + reconnect), `src/state.ts` (nodes, pings,
 favorites), `src/db.ts` (history), `src/web.ts` (page + WebSocket), `src/transport-ble.ts` (Bluetooth).
 
+## Neighbor links
+
+Nodes with the **Neighbor Info** module enabled broadcast who they hear directly, with signal strength. These show
+as purple lines between nodes anywhere in the mesh, not just links to your radio:
+
+- Solid line: both nodes report each other. Dotted: only one side reported it. Lines fade as reports age (48 h max).
+- Hover a line for the signal in each direction and how old the report is. The node card lists who a node hears
+  and who hears it.
+- The legend shows how many nodes are reporting; click it to hide the layer.
+- Reports also sharpen packet paths: a one-hop sender → relay leg turns solid when the two are neighbors, and when
+  several nodes share a relay's last ID byte, a neighbor of the sender is preferred.
+
+If the count stays at 0, no node in range is sending reports. It is enabled per node in the Meshtastic app under
+Module config → Neighbor Info.
+
 ## History
 
 Everything the app hears is saved to `data/mesh.db` (SQLite, built into Node; nothing to install), so a restart
@@ -60,4 +75,5 @@ They run automatically:
 - `tests/state.test.ts`: protobuf/favorite encoding, packet decoding, pings (route, cooldown, timeout, errors,
   disconnect) and favorites, using a fake device.
 - `tests/db.test.ts`: history storage (save/load, retention, links, pings) and what survives a restart.
-- `tests/mesh-paths.test.ts`: how the map infers packet paths (`public/mesh-paths.js`, shared with the page).
+- `tests/mesh-paths.test.ts`: how the map infers packet paths and uses neighbor reports (`public/mesh-paths.js`, shared with the page).
+- `tests/integration.test.ts`: fake node over TCP → Meshtastic library → app state → database, including a real encoded neighbor report.
