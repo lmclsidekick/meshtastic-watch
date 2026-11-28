@@ -56,6 +56,12 @@ export class FakeNode {
     for (const s of this.sockets) s.write(f);
   }
 
+  /** Send a TEXT_MESSAGE_APP packet (port 1), as if heard over the air; `to` = this radio's number for a DM. */
+  sendText(from: number, to: number, text: string) {
+    const f = meshPacketFrame(from, to, 1, [...Buffer.from(text, "utf8")]);
+    for (const s of this.sockets) s.write(f);
+  }
+
   /** Cut every open connection, like a radio rebooting or going out of range. */
   dropAll() { for (const s of this.sockets) s.destroy(); this.sockets.clear(); }
   close(): Promise<void> { this.dropAll(); return new Promise((r) => this.server.close(() => r())); }

@@ -5,7 +5,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { NodeState } from "./state.js";
 
-export const SCHEMA_VERSION = 2; // 2: neighbor reports
+export const SCHEMA_VERSION = 3; // 2: neighbor reports, 3: favorite alerts
 export const DEFAULT_RETENTION_DAYS = 7;
 
 export interface PacketRow {
@@ -22,6 +22,15 @@ export interface NeighborReportRow {
   reporter: number; time: number; interval: number | null;
   neighbors: { num: number; snr: number | null }[];
 }
+export type AlertKind = "quiet" | "back" | "battery" | "message";
+export interface AlertSettings {
+  quiet: boolean; quietMin: number;   // not heard for quietMin minutes (while the radio was listening)
+  back: boolean;                      // heard again after going quiet
+  battery: boolean; batteryPct: number;
+  message: boolean;                   // a direct message from this node
+}
+export const DEFAULT_ALERT_SETTINGS: AlertSettings = { quiet: true, quietMin: 60, back: true, battery: true, batteryPct: 20, message: true };
+export interface AlertRow { id?: number; time: number; num: number; kind: AlertKind; text: string; seen?: boolean }
 export interface PingRow {
   time: number; num: number; ok: boolean; rtt?: number | null; error?: string | null;
   route?: number[]; routeBack?: number[]; snrTowards?: (number | null)[]; snrBack?: (number | null)[];
@@ -77,6 +86,14 @@ export class MeshDb {
       CREATE TABLE IF NOT EXISTS neighbors (
         reporter INTEGER NOT NULL REFERENCES neighbor_reports(reporter) ON DELETE CASCADE,
         num INTEGER NOT NULL, snr REAL, PRIMARY KEY (reporter, num));
+      -- v3: favorite alerts (settings per node; raised alerts with a "seen" flag so missed ones show later)
+      CREATE TABLE IF NOT EXISTS alert_settings (
+        num INTEGER PRIMARY KEY, quiet INTEGER NOT NULL, quiet_min INTEGER NOT NULL, back INTEGER NOT NULL,
+        battery INTEGER NOT NULL, battery_pct INTEGER NOT NULL, message INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS alerts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, time INTEGER NOT NULL, num INTEGER NOT NULL, kind TEXT NOT NULL,
+        text TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0);
+      CREATE INDEX IF NOT EXISTS alerts_num_kind ON alerts(num, kind, id);
       PRAGMA user_version = ${SCHEMA_VERSION};
     `);
   }
@@ -225,6 +242,35 @@ export class MeshDb {
       neighbors: (nb.all(r.reporter) as any[]).map((n) => ({ num: u32(n.num), snr: num(n.snr) })) }));
   }
 
+  // ---- favorite alerts ----
+  /** Saved settings per node; nodes without a row use DEFAULT_ALERT_SETTINGS. */
+  alertSettings(): Map<number, AlertSettings> {
+    return new Map((this.db.prepare("SELECT * FROM alert_settings").all() as any[]).map((r) => [u32(r.num), {
+      quiet: !!r.quiet, quietMin: Number(r.quiet_min), back: !!r.back, battery: !!r.battery, batteryPct: Number(r.battery_pct), message: !!r.message,
+    }]));
+  }
+  saveAlertSettings(numId: number, a: AlertSettings) {
+    this.db.prepare(`INSERT INTO alert_settings(num, quiet, quiet_min, back, battery, battery_pct, message) VALUES(?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(num) DO UPDATE SET quiet = excluded.quiet, quiet_min = excluded.quiet_min, back = excluded.back,
+        battery = excluded.battery, battery_pct = excluded.battery_pct, message = excluded.message`)
+      .run(numId >>> 0, a.quiet ? 1 : 0, a.quietMin, a.back ? 1 : 0, a.battery ? 1 : 0, a.batteryPct, a.message ? 1 : 0);
+  }
+  addAlert(a: AlertRow): number {
+    return Number(this.db.prepare("INSERT INTO alerts(time, num, kind, text, seen) VALUES(?, ?, ?, ?, ?)")
+      .run(a.time, a.num >>> 0, a.kind, a.text, a.seen ? 1 : 0).lastInsertRowid);
+  }
+  /** Alerts not yet marked seen, oldest first (the newest `limit`). */
+  unseenAlerts(limit = 50): AlertRow[] {
+    return (this.db.prepare("SELECT * FROM alerts WHERE seen = 0 ORDER BY id DESC LIMIT ?").all(limit) as any[]).reverse().map(alertFromRow);
+  }
+  markAlertsSeen(upToId: number) { this.db.prepare("UPDATE alerts SET seen = 1 WHERE id <= ? AND seen = 0").run(upToId); }
+  /** The most recent alert of any of `kinds` per node, to restore "already alerted" state after a restart. */
+  lastAlerts(kinds: AlertKind[]): AlertRow[] {
+    const q = kinds.map(() => "?").join(",");
+    return (this.db.prepare(`SELECT a.* FROM alerts a JOIN (SELECT num, MAX(id) id FROM alerts WHERE kind IN (${q}) GROUP BY num) l ON l.id = a.id`)
+      .all(...kinds) as any[]).map(alertFromRow);
+  }
+
   // ---- retention ----
   /** Delete packets (and telemetry) older than the retention window. Returns rows deleted. */
   prune(now = Date.now()): number {
@@ -245,13 +291,17 @@ export class MeshDb {
   stats() {
     const c = (t: string) => Number((this.db.prepare(`SELECT COUNT(*) c FROM ${t}`).get() as any).c);
     return { nodes: c("nodes"), packets: c("packets"), messages: c("messages"), telemetry: c("telemetry"), links: c("links"),
-      pings: c("pings"), neighborReports: c("neighbor_reports"), retentionDays: this.retentionDays };
+      pings: c("pings"), neighborReports: c("neighbor_reports"), alerts: c("alerts"), retentionDays: this.retentionDays };
   }
 
   private tx(fn: () => void) {
     this.db.exec("BEGIN");
     try { fn(); this.db.exec("COMMIT"); } catch (e) { this.db.exec("ROLLBACK"); throw e; }
   }
+}
+
+function alertFromRow(r: any): AlertRow {
+  return { id: Number(r.id), time: Number(r.time), num: u32(r.num), kind: r.kind, text: r.text, seen: !!r.seen };
 }
 
 function packetFromRow(r: any): PacketRow {

@@ -4,6 +4,7 @@ import { TransportNode } from "@meshtastic/transport-node";
 import { RadioLink, type LinkStatus } from "../src/device.js";
 import { MeshState } from "../src/state.js";
 import { MeshDb } from "../src/db.js";
+import { AlertMonitor } from "../src/alerts.js";
 import { FakeNode } from "./helpers/fake-node.js";
 
 const until = async (cond: () => boolean, ms = 3000) => {
@@ -27,7 +28,7 @@ async function setup() {
   link.start();
   await until(() => (link.status as LinkStatus).state === "connected");
   cleanup = async () => { await link.stop(); await node.close(); db.close(); };
-  return { node, db, out, state, link };
+  return { node, db, out, state, link: link! };
 }
 
 describe("end to end with a fake node", () => {
@@ -50,5 +51,28 @@ describe("end to end with a fake node", () => {
     // the packet itself is also recorded as traffic
     await until(() => db.stats().packets > 0);
     expect(db.recentPackets(5).at(-1)).toMatchObject({ from: A, port: "NEIGHBORINFO_APP", hops: 0 });
+  });
+
+  it("raises an alert for a real direct message from a favorite, but not for broadcasts or non-favorites", async () => {
+    const { node, state, db, out, link } = await setup();
+    await until(() => state.myNode === node.nodeNum);
+    const FAV = 0x222222aa, OTHER = 0x333333bb;
+    state.alerts = new AlertMonitor({
+      emit: (m) => out.push(m), now: () => Date.now(), db, myNode: () => state.myNode,
+      nodes: () => state.nodes.values(), node: (n) => state.nodes.get(n),
+      listeningSince: () => (link.status.state === "connected" ? link.status.since : undefined),
+    });
+    state.touch(FAV, { name: "Ridge", fav: true });
+    state.touch(OTHER, { name: "Valley" });
+
+    node.sendText(FAV, 0xffffffff, "to everyone");   // broadcast: no alert
+    node.sendText(OTHER, node.nodeNum, "hello?");    // DM, not a favorite: no alert
+    node.sendText(FAV, node.nodeNum, "meet at 6 ✓"); // DM from a favorite: alert
+    await until(() => db.recentMessages().length === 3);
+    await until(() => out.some((m) => m.type === "alert"));
+
+    const raised = out.filter((m) => m.type === "alert").map((m) => m.alert);
+    expect(raised).toEqual([expect.objectContaining({ num: FAV, kind: "message", text: "Message from Ridge: meet at 6 ✓" })]);
+    expect(db.unseenAlerts().map((a) => a.kind)).toEqual(["message"]);
   });
 });
