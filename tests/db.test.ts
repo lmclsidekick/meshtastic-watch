@@ -1,0 +1,181 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { MeshDb, SCHEMA_VERSION } from "../src/db.js";
+import { MeshState } from "../src/state.js";
+
+const DAY = 86_400_000;
+const BIG = 0xfedcba98; // node numbers above 2^31 must survive the round trip as unsigned
+let db: MeshDb;
+beforeEach(() => { db = new MeshDb(":memory:"); });
+afterEach(() => db.close());
+
+describe("MeshDb", () => {
+  it("creates the schema", () => {
+    expect(Number((db.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(SCHEMA_VERSION);
+    expect(db.stats()).toMatchObject({ nodes: 0, packets: 0, messages: 0, retentionDays: 7 });
+  });
+
+  it("saves and loads nodes, including unsigned node numbers and favorites", () => {
+    db.saveNodes([
+      { num: BIG, name: "Ridge", short: "RG", lat: 47.5, lon: -122.1, snr: 4.25, lastHeard: 1000, battery: 88, voltage: 4.01, fav: true, hopsAway: 1 },
+      { num: 7, lastHeard: 5 },
+    ]);
+    db.saveNodes([{ num: 7, name: "Valley", lastHeard: 9 }]); // update in place
+    const byNum = new Map(db.loadNodes().map((n) => [n.num, n]));
+    expect(byNum.get(BIG)).toEqual({ num: BIG, name: "Ridge", short: "RG", lat: 47.5, lon: -122.1, snr: 4.25, lastHeard: 1000, battery: 88, voltage: 4.01, fav: true, hopsAway: 1 });
+    expect(byNum.get(7)).toEqual({ num: 7, name: "Valley", lastHeard: 9 });
+  });
+
+  it("remembers this radio's node number", () => {
+    expect(db.myNode).toBeUndefined();
+    db.myNode = BIG;
+    expect(db.myNode).toBe(BIG);
+  });
+
+  it("returns the newest packets and messages, oldest first", () => {
+    for (let i = 1; i <= 5; i++) {
+      db.addPacket({ time: i * 10, from: BIG, to: 0xffffffff, relay: i === 3 ? 0x2c : null, hops: i % 2, port: "POSITION_APP", snr: i, mqtt: i === 4 });
+      db.addMessage({ time: i * 10, from: 1, to: 0xffffffff, channel: 0, text: `m${i}` });
+    }
+    const pk = db.recentPackets(3);
+    expect(pk.map((p) => p.time)).toEqual([30, 40, 50]);
+    expect(pk[0]).toMatchObject({ from: BIG, to: 0xffffffff, relay: 0x2c, hops: 1, port: "POSITION_APP", snr: 3, mqtt: false });
+    expect(pk[1].mqtt).toBe(true);
+    expect(db.recentMessages(2).map((m) => m.text)).toEqual(["m4", "m5"]);
+    expect(db.packetsBetween(20, 40).map((p) => p.time)).toEqual([20, 30, 40]);
+  });
+
+  it("counts heard links regardless of direction and keeps the latest time", () => {
+    db.noteLink(5, 9, 100, 3.5);
+    db.noteLink(9, 5, 300, null);   // same link, other direction, no SNR: keeps the old SNR
+    db.noteLink(9, 5, 200, -2);
+    db.noteLink(4, 4, 100);         // self-links are ignored
+    expect(db.recentLinks(0)).toEqual([{ a: 5, b: 9, count: 3, last: 300, snr: -2 }]);
+    expect(db.recentLinks(301)).toEqual([]);
+  });
+
+  it("keeps the latest ping result per node", () => {
+    db.addPing({ time: 1, num: 9, ok: false, error: "No response" });
+    db.addPing({ time: 2, num: 9, ok: true, rtt: 4200, route: [3], routeBack: [], snrTowards: [6, null], snrBack: [2] });
+    db.addPing({ time: 3, num: 8, ok: false, error: "No route to node" });
+    expect(db.latestPings()).toEqual([
+      { time: 2, num: 9, ok: true, rtt: 4200, error: null, route: [3], routeBack: [], snrTowards: [6, null], snrBack: [2] },
+      { time: 3, num: 8, ok: false, rtt: null, error: "No route to node", route: undefined, routeBack: undefined, snrTowards: undefined, snrBack: undefined },
+    ]);
+  });
+
+  it("stores telemetry per node", () => {
+    db.addTelemetry({ time: 10, num: 5, battery: 90, voltage: 4.1, channelUtil: 12.5, airUtilTx: 1.2, uptime: 3600 });
+    db.addTelemetry({ time: 20, num: 5, battery: 89 });
+    db.addTelemetry({ time: 20, num: 6, battery: 50 });
+    expect(db.telemetryFor(5)).toEqual([
+      { time: 10, num: 5, battery: 90, voltage: 4.1, channelUtil: 12.5, airUtilTx: 1.2, uptime: 3600 },
+      { time: 20, num: 5, battery: 89, voltage: null, channelUtil: null, airUtilTx: null, uptime: null },
+    ]);
+    expect(db.telemetryFor(5, 15)).toHaveLength(1);
+  });
+
+  it("prunes packets and telemetry past the retention window, keeps everything else", () => {
+    const now = 100 * DAY;
+    db.addPacket({ time: now - 8 * DAY, from: 1, to: 2, relay: null, hops: 0, port: "X", mqtt: false });
+    db.addPacket({ time: now - 1 * DAY, from: 1, to: 2, relay: null, hops: 0, port: "X", mqtt: false });
+    db.addTelemetry({ time: now - 8 * DAY, num: 1, battery: 1 });
+    db.addMessage({ time: now - 30 * DAY, from: 1, to: 2, channel: 0, text: "old but kept" });
+    db.saveNodes([{ num: 1, lastHeard: now - 30 * DAY }]);
+    expect(db.prune(now)).toBe(2);
+    expect(db.stats()).toMatchObject({ packets: 1, telemetry: 0, messages: 1, nodes: 1 });
+  });
+
+  it("persists to a file across reopen", () => {
+    const dir = mkdtempSync(join(tmpdir(), "mesh-db-"));
+    const path = join(dir, "sub", "mesh.db"); // the folder is created on demand
+    try {
+      const a = new MeshDb(path);
+      a.saveNodes([{ num: BIG, name: "Ridge", lastHeard: 1 }]); a.myNode = BIG; a.close();
+      const b = new MeshDb(path, { retentionDays: 3 });
+      expect(b.loadNodes()[0].name).toBe("Ridge");
+      expect(b.myNode).toBe(BIG);
+      expect(b.retentionDays).toBe(3);
+      b.close();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+// ---- MeshState + MeshDb: what survives a restart ----
+
+function fakeDevice() {
+  const handlers = new Map<string, ((x: any) => void)[]>();
+  const events = new Proxy({}, { get: (_t, name: string) => ({ subscribe: (fn: any) => { handlers.set(name, [...(handlers.get(name) ?? []), fn]); } }) });
+  return {
+    events, traceRoute: vi.fn(() => new Promise<number>(() => {})), sendPacket: vi.fn(async () => 1), sendText: vi.fn(async () => 1),
+    emit: (name: string, payload: any) => (handlers.get(name) ?? []).forEach((fn) => fn(payload)),
+  };
+}
+
+describe("MeshState with history", () => {
+  const ME = 0x11111111, A = 0x222222aa, R = 0x333333bb;
+  let now: number;
+  let dev: ReturnType<typeof fakeDevice>;
+  let state: MeshState;
+  beforeEach(() => {
+    now = 50 * DAY;
+    dev = fakeDevice();
+    state = new MeshState(() => {}, () => dev as any, () => now, db);
+    state.attach(dev as any);
+    dev.emit("onMyNodeInfo", { myNodeNum: ME });
+    for (const [num, lat] of [[ME, 47], [A, 47.1], [R, 47.2]]) {
+      dev.emit("onNodeInfoPacket", { num, user: { longName: `n${num}` }, position: { latitudeI: lat * 1e7, longitudeI: -122 * 1e7 } });
+    }
+  });
+
+  it("restores nodes and this radio after a restart", () => {
+    state.flush();
+    const restarted = new MeshState(() => {}, () => undefined, () => now, db);
+    expect(restarted.myNode).toBe(ME);
+    expect([...restarted.nodes.keys()].sort()).toEqual([ME, A, R].sort());
+    expect(restarted.nodes.get(A)).toMatchObject({ name: `n${A}`, lat: 47.1 });
+  });
+
+  it("writes node changes in batches, not per packet", () => {
+    expect(db.stats().nodes).toBe(0); // not flushed yet
+    state.flush();
+    expect(db.stats().nodes).toBe(3);
+  });
+
+  it("stores packets and the hop our radio heard", () => {
+    const pkt = (extra: any) => ({ from: A, to: 0xffffffff, rxSnr: 5.5, payloadVariant: { case: "encrypted" }, ...extra });
+    dev.emit("onMeshPacket", pkt({ hopStart: 3, hopLimit: 3 }));                   // direct: A -> me
+    dev.emit("onMeshPacket", pkt({ hopStart: 3, hopLimit: 2, relayNode: 0xbb }));  // relayed via R: R -> me
+    dev.emit("onMeshPacket", pkt({ hopStart: 3, hopLimit: 1, relayNode: 0x99 }));  // unknown relay: no link
+    dev.emit("onMeshPacket", pkt({ hopStart: 3, hopLimit: 3, viaMqtt: true }));    // MQTT: not a radio hop
+    expect(db.stats().packets).toBe(4);
+    const links = db.recentLinks(0).map((l) => [l.a, l.b, l.count, l.snr]);
+    expect(links).toEqual(expect.arrayContaining([[ME, A, 1, 5.5], [ME, R, 1, 5.5]]));
+    expect(links).toHaveLength(2);
+  });
+
+  it("stores messages, telemetry and ping results, and serves them in the snapshot", () => {
+    dev.emit("onMessagePacket", { from: A, to: 0xffffffff, channel: 0, data: "hello" });
+    dev.emit("onTelemetryPacket", { from: A, data: { variant: { case: "deviceMetrics", value: { batteryLevel: 77, voltage: 3.987, channelUtilization: 9.5 } } } });
+    dev.emit("onTelemetryPacket", { from: A, data: { variant: { case: "environmentMetrics", value: { temperature: 20 } } } }); // ignored
+    state.ping(A);
+    now += 3000;
+    dev.emit("onTraceRoutePacket", { from: A, data: { route: [], routeBack: [], snrTowards: [24], snrBack: [8] } });
+
+    expect(state.nodes.get(A)).toMatchObject({ battery: 77, voltage: 3.99 });
+    expect(db.telemetryFor(A)).toHaveLength(1);
+    const snap: any = state.snapshot();
+    expect(snap.messages).toEqual([{ type: "text", time: now - 3000, from: A, to: 0xffffffff, channel: 0, text: "hello" }]);
+    expect(snap.pings).toEqual([expect.objectContaining({ num: A, ok: true, rtt: 3000, snrTowards: [6] })]);
+    expect(snap).toHaveProperty("packets");
+    expect(snap).toHaveProperty("links");
+  });
+
+  it("does not record refused pings (cooldown) as results", () => {
+    state.ping(A);
+    state.ping(R); // refused: cooldown
+    expect(db.stats().pings).toBe(0);
+  });
+});

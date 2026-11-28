@@ -23,7 +23,18 @@ waiting 2s, 4s, 8s ... up to 60s between attempts. Nodes, links and messages alr
 - `GET /api/status` returns the radio link state as JSON.
 
 Code layout: `src/server.ts` (startup), `src/device.ts` (radio connection + reconnect), `src/state.ts` (nodes, pings,
-favorites), `src/web.ts` (page + WebSocket), `src/transport-ble.ts` (Bluetooth).
+favorites), `src/db.ts` (history), `src/web.ts` (page + WebSocket), `src/transport-ble.ts` (Bluetooth).
+
+## History
+
+Everything the app hears is saved to `data/mesh.db` (SQLite, built into Node; nothing to install), so a restart
+keeps your nodes, favorites, messages, recent traffic, heard links and last ping results. A newly opened page shows
+the last 200 packets (faded, with times), the last 100 messages and links heard in the last 30 minutes.
+
+- Packets and telemetry are kept for 7 days and pruned hourly; nodes, messages, links and pings are kept.
+- `RETENTION_DAYS=30 npm start -- ...` keeps packets longer; `DB_PATH=/path/to/mesh.db` stores the file elsewhere.
+- To start fresh, stop the server and delete the `data/` folder.
+- `GET /api/status` includes row counts.
 
 ## Development workflow
 
@@ -48,4 +59,5 @@ They run automatically:
   (`tests/helpers/fake-node.ts`): connect, drop and reconnect, unreachable radio, a radio that never finishes setup, stop.
 - `tests/state.test.ts`: protobuf/favorite encoding, packet decoding, pings (route, cooldown, timeout, errors,
   disconnect) and favorites, using a fake device.
+- `tests/db.test.ts`: history storage (save/load, retention, links, pings) and what survives a restart.
 - `tests/mesh-paths.test.ts`: how the map infers packet paths (`public/mesh-paths.js`, shared with the page).

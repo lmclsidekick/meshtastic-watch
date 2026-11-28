@@ -35,7 +35,8 @@
  #card .x{background:none;border:0;color:var(--mut);font-size:16px;cursor:pointer} #card .btns{display:flex;gap:6px;margin:8px 0 2px}
  #card .btns .act{padding:4px 10px;font-size:13px} .hop{color:var(--mut);font-size:12px;margin-top:4px;line-height:1.6}
  .hop span{color:var(--fg)} .hop em{font-style:normal;color:var(--mut)}
- #feed{flex:1.4} #msgs .row{cursor:default} #msgs time{float:right;color:var(--mut);font-size:12px}
+ #feed{flex:1.4} #msgs .row{cursor:default} #msgs time,#feed time{float:right;color:var(--mut);font-size:12px}
+ #feed .row.hist{opacity:.6}
  #chat{display:flex;gap:6px;padding:10px;border-top:1px solid #26313f} #chat input{flex:1;min-width:0;background:var(--bg);color:var(--fg);border:1px solid #2b3848;padding:8px;border-radius:6px;font:inherit}
  #chat button{background:var(--acc);color:#0b1016;border:0;border-radius:6px;padding:0 14px;font-weight:600;cursor:pointer}
  .box{position:absolute;z-index:999;background:rgba(24,32,43,.92);border-radius:8px;padding:6px 10px}
@@ -255,11 +256,13 @@ const pathFor=p=>MeshPaths.pathFor(p,nodes,me);
 
 // ---- link history (heard hops) ----
 const links=new Map();
-function noteLink(x,y,color){
+function noteLink(x,y,color,n=1,last=Date.now()){
   const k=x<y?x+'-'+y:y+'-'+x; let l=links.get(k);
   const a=pos(x),b=pos(y); if(!a||!b)return;
-  if(!l){l={count:0,line:L.polyline([a,b],{renderer:linkR,interactive:false,color,weight:1,opacity:.4})};links.set(k,l);if(showLinks)l.line.addTo(map)}
-  l.count++;l.last=Date.now();l.line.setLatLngs([a,b]).setStyle({color,weight:Math.min(1+Math.log2(l.count),6),opacity:.45});
+  if(!l){l={count:0,last:0,line:L.polyline([a,b],{renderer:linkR,interactive:false,color,weight:1,opacity:.4})};links.set(k,l);if(showLinks)l.line.addTo(map)}
+  l.count+=n;l.last=Math.max(l.last,last);
+  const age=Date.now()-l.last;
+  l.line.setLatLngs([a,b]).setStyle({color,weight:Math.min(1+Math.log2(l.count),6),opacity:Math.max(.08,.45*(1-age/LINK_TTL))});
 }
 setInterval(()=>{const now=Date.now();links.forEach((l,k)=>{const age=now-l.last;
   if(age>LINK_TTL){l.line.remove();links.delete(k)}else l.line.setStyle({opacity:Math.max(.08,.45*(1-age/LINK_TTL))})})},10e3);
@@ -307,17 +310,18 @@ function frame(now){
 document.addEventListener('visibilitychange',()=>{if(document.hidden){anims.splice(0).forEach(kill);pulses.splice(0).forEach(p=>p.c.remove())}});
 
 // ---- traffic ----
-function traffic(p){
+// hist = replayed from saved history when the page opens: no animation, links come from the server
+function traffic(p,hist=false){
   const t=typeOf(p.port), color=TYPES[t].color; counts[t]++; renderLegendCounts();
-  if(p.from&&nodes.has(p.from))nodes.get(p.from).lastHeard=Date.now();
-  const segs=p.mqtt?[]:pathFor(p);
+  if(!hist&&p.from&&nodes.has(p.from))nodes.get(p.from).lastHeard=Date.now();
+  const segs=p.mqtt||hist?[]:pathFor(p);
   segs.forEach(s=>{if(!s.dashed)noteLink(s.from,s.to,color)});
-  if(animOn&&shown[t]&&!document.hidden){
+  if(!hist&&animOn&&shown[t]&&!document.hidden){
     const origin=pos(p.from); if(origin&&!p.mqtt)pulse(origin,color);
     if(segs.length)launch(segs,color);
   }
-  const r=relayNode(p), f=document.getElementById('feed'), d=document.createElement('div'); d.className='row';
-  d.innerHTML=`<span class="dot" style="background:${color}"></span>${esc(label(p.from))} → ${p.to===BROADCAST?'all':esc(label(p.to))}`+
+  const r=relayNode(p), f=document.getElementById('feed'), d=document.createElement('div'); d.className=hist?'row hist':'row';
+  d.innerHTML=`${hist?`<time>${hhmm(p.time)}</time>`:''}<span class="dot" style="background:${color}"></span>${esc(label(p.from))} → ${p.to===BROADCAST?'all':esc(label(p.to))}`+
     ` <small>${esc(p.port.replace(/_APP$/,'').toLowerCase())} · ${p.hops==null?'?':p.hops} hop${p.hops===1?'':'s'}${r!=null&&r!==p.from?` · via ${esc(label(r))}`:''}${p.mqtt?' · MQTT':''}${p.snr?` · ${p.snr} dB`:''}</small>`;
   d.onclick=()=>{const o=pos(p.from);if(o)map.panTo(o)};
   f.querySelector('.empty')?.remove();
@@ -329,17 +333,35 @@ let lc=0;function renderLegendCounts(){if(lc)return;lc=setTimeout(()=>{lc=0;docu
 
 function text(m){
   const el=document.getElementById('msgs'), d=document.createElement('div'); d.className='row';
-  const time=new Date(m.time||Date.now()).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
-  d.innerHTML=`<time>${time}</time><b>${esc(label(m.from))}</b>${m.to!==BROADCAST?' <small>(DM)</small>':''}<br>${esc(m.text)}`;
+  d.innerHTML=`<time>${hhmm(m.time)}</time><b>${esc(label(m.from))}</b>${m.to!==BROADCAST?' <small>(DM)</small>':''}<br>${esc(m.text)}`;
   el.querySelector('.empty')?.remove(); el.prepend(d);
 }
+function hhmm(t){const d=new Date(t||Date.now()), today=new Date().toDateString()===d.toDateString();
+  return (today?'':d.toLocaleDateString([],{month:'short',day:'numeric'})+' ')+d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}
+
+// ---- saved history, sent with every snapshot (also after the page reconnects) ----
+function loadHistory(m){
+  if(!m.packets&&!m.messages)return;
+  const feed=document.getElementById('feed'), msgs=document.getElementById('msgs');
+  feed.innerHTML=''; msgs.innerHTML=''; feedTotal=0; Object.keys(counts).forEach(k=>counts[k]=0);
+  links.forEach(l=>l.line.remove()); links.clear();
+  const linkColor=getComputedStyle(document.body).getPropertyValue('--mut').trim()||'#8b98a8';
+  (m.links||[]).forEach(l=>noteLink(l.a,l.b,linkColor,l.count,l.last));
+  (m.packets||[]).forEach(p=>traffic(p,true));
+  (m.messages||[]).forEach(text);
+  (m.pings||[]).forEach(p=>pings.set(p.num,p.ok?{state:'ok',rtt:p.rtt,route:p.route||[],routeBack:p.routeBack||[],snrTowards:p.snrTowards||[],snrBack:p.snrBack||[],at:p.time}:{state:'fail',error:p.error,at:p.time}));
+  if(!feed.children.length)feed.innerHTML='<div class="empty">Waiting for packets…</div>';
+  if(!msgs.children.length)msgs.innerHTML='<div class="empty">No messages yet</div>';
+  renderLegendCounts(); renderNodes(); renderCard();
+}
+
 let sock=null;
 function send(obj){if(sock?.readyState===1)sock.send(JSON.stringify(obj));else status('Not connected to server')}
 function connect(){
   const ws=sock=new WebSocket('ws://'+location.host);
   ws.onopen=renderStatus; ws.onclose=()=>{renderStatus();setTimeout(connect,2000)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);
-    if(m.type==='snapshot'){m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);linkStatus=m.link||null;renderStatus()}
+    if(m.type==='snapshot'){m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);linkStatus=m.link||null;renderStatus();loadHistory(m)}
     else if(m.type==='link'){linkStatus=m.link;renderStatus()}
     else if(m.type==='me')setMe(m.num);
     else if(m.type==='node'){upsert(m.node);styleMarker(m.node.num);if(m.node.num===selected)renderCard()}
