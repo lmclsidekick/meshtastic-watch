@@ -130,3 +130,18 @@ describe("neighbor reports", () => {
     expect(P.pathFor({ from: A, to: BCAST, hops: 1, relay: 0xbb }, mesh(), ME, none)).toEqual([seg(A, B, true), seg(B, ME, false)]);
   });
 });
+
+describe("signal quality", () => {
+  it("grades SNR: good >= -7, fair >= -15, poor below, unknown without a reading", () => {
+    expect([10, 0, -7, -7.25, -15, -15.5, -20].map(P.snrQuality)).toEqual(["good", "good", "good", "fair", "fair", "poor", "poor"]);
+    expect([null, undefined, NaN, Infinity].map(P.snrQuality)).toEqual(["unknown", "unknown", "unknown", "unknown"]);
+    expect([P.SNR_GOOD, P.SNR_FAIR]).toEqual([-7, -15]);
+  });
+  it("picks the best reading, ignoring gaps", () => {
+    expect(P.bestSnr([-12, null, 3.5, -1])).toBe(3.5);
+    expect(P.bestSnr([-20, -9])).toBe(-9);
+    expect(P.bestSnr([null, undefined])).toBeNull();
+    expect(P.bestSnr([])).toBeNull();
+    expect(P.bestSnr(undefined)).toBeNull();
+  });
+});

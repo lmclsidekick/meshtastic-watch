@@ -5,7 +5,7 @@
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="mesh-paths.js"></script>
 <style>
- :root{--bg:#10151c;--panel:#18202b;--fg:#e6edf3;--mut:#8b98a8;--acc:#3ddc97;--gold:#ffc84a;--ping:#5eead4;--nb:#c792ea}
+ :root{--bg:#10151c;--panel:#18202b;--fg:#e6edf3;--mut:#8b98a8;--acc:#3ddc97;--gold:#ffc84a;--ping:#5eead4;--nb:#c792ea;--good:#4ade80;--fair:#facc15;--poor:#f87171;--unk:#8b98a8}
  *{box-sizing:border-box} body{margin:0;height:100vh;display:grid;grid-template-columns:280px 1fr 340px;background:var(--bg);color:var(--fg);font:13px/1.4 system-ui,sans-serif}
  #wrap{position:relative;min-height:0;min-width:0} #map{height:100%;background:#0b1016}
  aside{display:flex;flex-direction:column;background:var(--panel);min-height:0;min-width:0}
@@ -51,7 +51,10 @@
  #legend .k.off{opacity:.35} #legend .k b{margin-left:auto;font-weight:500;color:var(--mut);font-variant-numeric:tabular-nums}
  #legend i{width:18px;height:3px;border-radius:2px;display:inline-block}
  #legend .ctl{display:flex;gap:10px;border-top:1px solid #2b3848;margin-top:5px;padding-top:5px;color:var(--mut)}
- #legend label{cursor:pointer} .dash{background:repeating-linear-gradient(90deg,var(--mut) 0 4px,transparent 4px 7px)!important}
+ #legend label{cursor:pointer} #legend select{background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:4px;font:12px system-ui,sans-serif;padding:1px 2px}
+ /* the neighbor SVG sits above the links canvas: let the mouse through except on its own lines */
+ .leaflet-neighbors-pane>svg{pointer-events:none}
+ #legend .sig{border-top:1px solid #2b3848;margin-top:5px;padding-top:4px} #legend .sig .k{cursor:default} .dash{background:repeating-linear-gradient(90deg,var(--mut) 0 4px,transparent 4px 7px)!important}
  .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:1px}
  .leaflet-tile-pane{filter:brightness(.6) saturate(.6) contrast(1.1)}
  @media(max-width:1000px){body{grid-template-columns:240px 1fr 300px}}
@@ -75,7 +78,8 @@ const BROADCAST=0xffffffff, SEG_MS=900, FADE_MS=1600, MAX_ANIMS=80, LINK_TTL=30*
 const map=L.map('map',{zoomControl:true}).setView([47.3,-122.3],9);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap'}).addTo(map);
 // Layer order: link history < moving packets < node markers
-for(const [name,z] of [['links',350],['anims',380]]){const p=map.createPane(name);p.style.zIndex=z;p.style.pointerEvents='none'}
+map.createPane('links').style.zIndex=350;  // hoverable link lines
+map.createPane('anims').style.zIndex=380; map.getPane('anims').style.pointerEvents='none';
 map.createPane('neighbors').style.zIndex=360; // hoverable, so pointer events stay on
 const linkR=L.canvas({pane:'links'}), animR=L.canvas({pane:'anims'}), nbR=L.svg({pane:'neighbors'});
 
@@ -98,6 +102,10 @@ const TYPES={
 const typeOf=port=>Object.keys(TYPES).find(k=>TYPES[k].ports.includes(port))||'encrypted';
 const shown=Object.fromEntries(Object.keys(TYPES).map(k=>[k,true])), counts=Object.fromEntries(Object.keys(TYPES).map(k=>[k,0]));
 let showLinks=true, animOn=true, showNb=true;
+// "type": link color follows the last packet type; "signal": link color follows SNR quality
+let linkMode='type'; try{linkMode=localStorage.getItem('linkMode')==='signal'?'signal':'type'}catch{}
+const SIG_FALLBACK={good:'#4ade80',fair:'#facc15',poor:'#f87171',unknown:'#8b98a8'};
+const sigColor=q=>getComputedStyle(document.body).getPropertyValue('--'+(q==='unknown'?'unk':q)).trim()||SIG_FALLBACK[q];
 const nbReports=new Map(); let isNeighbor=()=>false; // neighbor reports; see "neighbor reports" below
 
 function renderLegend(){
@@ -105,13 +113,21 @@ function renderLegend(){
     `<div class="k${shown[k]?'':' off'}" data-k="${k}"><i style="background:${t.color}"></i>${t.name}<b>${counts[k]}</b></div>`).join('')+
     `<div class="k" style="cursor:default"><i class="dash"></i><small style="color:var(--mut)">guessed leg</small></div>`+
     `<div class="k${showNb?'':' off'}" data-nb title="Links from neighbor reports: who each node hears directly. Click to hide."><i style="background:var(--nb)"></i>Neighbor reports<b id="nbcount">${nbReporting()}</b></div>`+
-    `<div class="ctl"><label><input type="checkbox" id="cl" ${showLinks?'checked':''}> links</label><label><input type="checkbox" id="ca" ${animOn?'checked':''}> animate</label></div>`;
+    (linkMode==='signal'?`<div class="sig">`+[['good',`good ≥ ${MeshPaths.SNR_GOOD} dB`],['fair',`fair ≥ ${MeshPaths.SNR_FAIR} dB`],['poor',`poor < ${MeshPaths.SNR_FAIR} dB`],['unknown','no reading']]
+      .map(([q,t])=>`<div class="k"><i style="background:${sigColor(q)}"></i>${t}</div>`).join('')+`</div>`:'')+
+    `<div class="ctl"><label><input type="checkbox" id="cl" ${showLinks?'checked':''}> links</label><label><input type="checkbox" id="ca" ${animOn?'checked':''}> animate</label></div>`+
+    `<div class="ctl"><label for="lm">color links by</label><select id="lm"><option value="type"${linkMode==='type'?' selected':''}>packet type</option><option value="signal"${linkMode==='signal'?' selected':''}>signal</option></select></div>`;
 }
 document.getElementById('legend').onclick=e=>{
   if(e.target.closest('[data-nb]')){showNb=!showNb;renderLegend();drawNeighbors();return}
   const k=e.target.closest('.k[data-k]')?.dataset.k; if(k){shown[k]=!shown[k];renderLegend();return}
   if(e.target.id==='cl'){showLinks=e.target.checked;links.forEach(l=>showLinks?l.line.addTo(map):l.line.remove())}
   if(e.target.id==='ca')animOn=e.target.checked;
+};
+document.getElementById('legend').onchange=e=>{
+  if(e.target.id!=='lm')return;
+  linkMode=e.target.value; try{localStorage.setItem('linkMode',linkMode)}catch{}
+  renderLegend(); links.forEach(styleLink); drawNeighbors();
 };
 renderLegend();
 
@@ -282,7 +298,8 @@ function drawNeighbors(){
   for(const l of MeshPaths.neighborLinks(nbReports,now)){
     const a=pos(l.a), b=pos(l.b); if(!a||!b)continue;
     const both=l.snrAB!=null&&l.snrBA!=null, age=(now-l.last)/max;
-    L.polyline([a,b],{renderer:nbR,color,weight:both?2.5:1.5,opacity:Math.max(.2,.75*(1-age)),dashArray:both?null:'2 5'})
+    const c=linkMode==='signal'?sigColor(MeshPaths.snrQuality(MeshPaths.bestSnr([l.snrAB,l.snrBA]))):color;
+    L.polyline([a,b],{renderer:nbR,color:c,weight:both?2.5:1.5,opacity:Math.max(.2,.75*(1-age)),dashArray:both?null:'2 5'})
       .bindTooltip(`<b>${esc(label(l.a))} ↔ ${esc(label(l.b))}</b><br>`+
         (l.snrAB!=null?`${esc(label(l.a))} hears ${esc(label(l.b))}: ${db(l.snrAB)}<br>`:'')+
         (l.snrBA!=null?`${esc(label(l.b))} hears ${esc(label(l.a))}: ${db(l.snrBA)}<br>`:'')+
@@ -293,17 +310,31 @@ function drawNeighbors(){
 setInterval(()=>{isNeighbor=MeshPaths.neighborCheck(nbReports,Date.now());drawNeighbors()},60e3);
 
 // ---- link history (heard hops) ----
+// Hops our radio actually heard. snrs = recent SNR readings of the hop (last 10), shown as "best recent".
 const links=new Map();
-function noteLink(x,y,color,n=1,last=Date.now()){
+function noteLink(x,y,color,n=1,last=Date.now(),snr=null){
   const k=x<y?x+'-'+y:y+'-'+x; let l=links.get(k);
   const a=pos(x),b=pos(y); if(!a||!b)return;
-  if(!l){l={count:0,last:0,line:L.polyline([a,b],{renderer:linkR,interactive:false,color,weight:1,opacity:.4})};links.set(k,l);if(showLinks)l.line.addTo(map)}
-  l.count+=n;l.last=Math.max(l.last,last);
-  const age=Date.now()-l.last;
-  l.line.setLatLngs([a,b]).setStyle({color,weight:Math.min(1+Math.log2(l.count),6),opacity:Math.max(.08,.45*(1-age/LINK_TTL))});
+  if(!l){l={x,y,count:0,last:0,snrs:[],typeColor:color};
+    l.line=L.polyline([a,b],{renderer:linkR,weight:1,opacity:.4}).bindTooltip(()=>linkTip(l),{sticky:true});
+    links.set(k,l);if(showLinks)l.line.addTo(map)}
+  l.count+=n;l.last=Math.max(l.last,last);l.typeColor=color;
+  if(typeof snr==='number'&&Number.isFinite(snr)){l.snrs.push(snr);if(l.snrs.length>10)l.snrs.shift();l.lastSnr=snr}
+  l.line.setLatLngs([a,b]);styleLink(l);
 }
-setInterval(()=>{const now=Date.now();links.forEach((l,k)=>{const age=now-l.last;
-  if(age>LINK_TTL){l.line.remove();links.delete(k)}else l.line.setStyle({opacity:Math.max(.08,.45*(1-age/LINK_TTL))})})},10e3);
+function styleLink(l){
+  const age=Date.now()-l.last, best=MeshPaths.bestSnr(l.snrs);
+  l.line.setStyle({color:linkMode==='signal'?sigColor(MeshPaths.snrQuality(best)):l.typeColor,
+    weight:Math.min(1+Math.log2(Math.max(1,l.count)),6),opacity:Math.max(.12,(linkMode==='signal'?.7:.45)*(1-age/LINK_TTL))});
+}
+function linkTip(l){
+  const best=MeshPaths.bestSnr(l.snrs), q=MeshPaths.snrQuality(best);
+  return `<b>${esc(label(l.x))} ↔ ${esc(label(l.y))}</b><br>`+
+    (best==null?'Signal: no reading':`Signal: <b style="color:${sigColor(q)}">${q}</b>, best ${best} dB${l.lastSnr!=null&&l.lastSnr!==best?`, last ${l.lastSnr} dB`:''}`)+
+    `<br>${l.count} packet${l.count===1?'':'s'} · last ${ago(l.last)}${ago(l.last)==='now'?'':' ago'}<br><small>heard by your radio</small>`;
+}
+setInterval(()=>{const now=Date.now();links.forEach((l,k)=>{
+  if(now-l.last>LINK_TTL){l.line.remove();links.delete(k)}else styleLink(l)})},10e3);
 
 // ---- animation engine ----
 const anims=[], pulses=[]; let raf=0;
@@ -353,7 +384,7 @@ function traffic(p,hist=false){
   const t=typeOf(p.port), color=TYPES[t].color; counts[t]++; renderLegendCounts();
   if(!hist&&p.from&&nodes.has(p.from))nodes.get(p.from).lastHeard=Date.now();
   const segs=p.mqtt||hist?[]:pathFor(p);
-  segs.forEach(s=>{if(!s.dashed)noteLink(s.from,s.to,color)});
+  segs.forEach(s=>{if(!s.dashed)noteLink(s.from,s.to,color,1,Date.now(),s.to===me&&p.snr?p.snr:null)});
   if(!hist&&animOn&&shown[t]&&!document.hidden){
     const origin=pos(p.from); if(origin&&!p.mqtt)pulse(origin,color);
     if(segs.length)launch(segs,color);
@@ -384,8 +415,9 @@ function loadHistory(m){
   feed.innerHTML=''; msgs.innerHTML=''; feedTotal=0; Object.keys(counts).forEach(k=>counts[k]=0);
   links.forEach(l=>l.line.remove()); links.clear();
   const linkColor=getComputedStyle(document.body).getPropertyValue('--mut').trim()||'#8b98a8';
-  (m.links||[]).forEach(l=>noteLink(l.a,l.b,linkColor,l.count,l.last));
+  (m.links||[]).forEach(l=>noteLink(l.a,l.b,linkColor,l.count,l.last,l.snr));
   nbReports.clear(); (m.neighbors||[]).forEach(setNeighborReport);
+  isNeighbor=MeshPaths.neighborCheck(nbReports,Date.now()); scheduleNb(); // also redraw when the list is now empty
   (m.packets||[]).forEach(p=>traffic(p,true));
   (m.messages||[]).forEach(text);
   (m.pings||[]).forEach(p=>pings.set(p.num,p.ok?{state:'ok',rtt:p.rtt,route:p.route||[],routeBack:p.routeBack||[],snrTowards:p.snrTowards||[],snrBack:p.snrBack||[],at:p.time}:{state:'fail',error:p.error,at:p.time}));

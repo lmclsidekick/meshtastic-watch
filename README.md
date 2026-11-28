@@ -25,6 +25,17 @@ waiting 2s, 4s, 8s ... up to 60s between attempts. Nodes, links and messages alr
 Code layout: `src/server.ts` (startup), `src/device.ts` (radio connection + reconnect), `src/state.ts` (nodes, pings,
 favorites), `src/db.ts` (history), `src/web.ts` (page + WebSocket), `src/transport-ble.ts` (Bluetooth).
 
+## Link colors
+
+The legend's **color links by** switch picks how link lines are colored (your choice is remembered):
+
+- **packet type** (default): the color of the last packet type heard on the link.
+- **signal**: link quality from SNR, using the best of the last 10 readings: **good** ≥ −7 dB, **fair** ≥ −15 dB,
+  **poor** below that, grey when there is no reading. LoRa still decodes well below 0 dB (to about −20 dB on
+  LongFast), which is why the cut-offs are negative. Neighbor lines use the better of their two directions.
+
+Hover any link for its signal (best and last), how many packets used it, when it was last heard, and its source.
+
 ## Neighbor links
 
 Nodes with the **Neighbor Info** module enabled broadcast who they hear directly, with signal strength. These show
@@ -76,4 +87,6 @@ They run automatically:
   disconnect) and favorites, using a fake device.
 - `tests/db.test.ts`: history storage (save/load, retention, links, pings) and what survives a restart.
 - `tests/mesh-paths.test.ts`: how the map infers packet paths and uses neighbor reports (`public/mesh-paths.js`, shared with the page).
+- `tests/page.test.ts`: the map page in a simulated browser (jsdom): boots without errors, renders history and
+  live messages, node card, link colors by signal, radio down, page reconnect.
 - `tests/integration.test.ts`: fake node over TCP → Meshtastic library → app state → database, including a real encoded neighbor report.
