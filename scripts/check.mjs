@@ -1,0 +1,33 @@
+// Build check: run before every push (git hook) and in GitHub Actions.
+// 1) type-check the server  2) syntax-check the page's inline script  3) confirm the server bundle transpiles
+import { execSync } from "node:child_process";
+import { readFileSync, writeFileSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const steps = [];
+const run = (name, fn) => {
+  process.stdout.write(`• ${name} ... `);
+  try { fn(); console.log("ok"); steps.push([name, true]); }
+  catch (e) { console.log("FAILED"); console.error(String(e.stdout || e.stderr || e.message || e).trim()); steps.push([name, false]); }
+};
+const sh = (cmd) => execSync(cmd, { stdio: "pipe", encoding: "utf8" });
+
+run("TypeScript type-check (src/)", () => sh("npx tsc --noEmit -p ."));
+
+run("Page script syntax (public/index.html)", () => {
+  const html = readFileSync("public/index.html", "utf8");
+  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  if (!scripts.length) throw new Error("no inline <script> found in public/index.html");
+  const dir = mkdtempSync(join(tmpdir(), "mw-check-"));
+  scripts.forEach((src, i) => { const f = join(dir, `page${i}.js`); writeFileSync(f, src); sh(`node --check "${f}"`); });
+});
+
+run("Server bundles (esbuild via tsx)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mw-build-"));
+  sh(`npx esbuild src/server.ts --bundle --platform=node --format=esm --packages=external --outfile="${join(dir, "server.js")}" --log-level=error`);
+});
+
+const failed = steps.filter(([, ok]) => !ok);
+console.log(failed.length ? `\n✕ ${failed.length} check(s) failed` : "\n✓ All checks passed");
+process.exit(failed.length ? 1 : 0);
