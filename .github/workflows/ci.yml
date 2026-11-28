@@ -15,7 +15,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      # Native Bluetooth/USB modules (noble, serialport) need these headers to install on Linux
-      - run: sudo apt-get update && sudo apt-get install -y libbluetooth-dev libudev-dev
-      - run: npm ci
+      # --ignore-scripts: the checks never load the Bluetooth/USB native modules, and two Meshtastic
+      # packages run `npx only-allow pnpm` on install, which can collide ("Text file busy") and fail CI.
+      - run: npm ci --ignore-scripts
       - run: npm run check
