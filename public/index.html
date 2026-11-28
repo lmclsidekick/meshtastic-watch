@@ -5,7 +5,7 @@
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="mesh-paths.js"></script>
 <style>
- :root{--bg:#10151c;--panel:#18202b;--fg:#e6edf3;--mut:#8b98a8;--acc:#3ddc97;--gold:#ffc84a;--ping:#5eead4;--nb:#c792ea;--good:#4ade80;--fair:#facc15;--poor:#f87171;--unk:#8b98a8}
+ :root{--bg:#10151c;--panel:#18202b;--fg:#e6edf3;--mut:#8b98a8;--acc:#3ddc97;--gold:#ffc84a;--ping:#5eead4;--nb:#c792ea;--good:#4ade80;--fair:#facc15;--poor:#f87171;--unk:#8b98a8;--chart:#6ab7ff}
  *{box-sizing:border-box} body{margin:0;height:100vh;display:grid;grid-template-columns:280px 1fr 340px;background:var(--bg);color:var(--fg);font:13px/1.4 system-ui,sans-serif}
  #wrap{position:relative;min-height:0;min-width:0} #map{height:100%;background:#0b1016}
  aside{display:flex;flex-direction:column;background:var(--panel);min-height:0;min-width:0}
@@ -35,6 +35,17 @@
  #card .x{background:none;border:0;color:var(--mut);font-size:16px;cursor:pointer} #card .btns{display:flex;gap:6px;margin:8px 0 2px}
  #card .btns .act{padding:4px 10px;font-size:13px} .hop{color:var(--mut);font-size:12px;margin-top:4px;line-height:1.6}
  .hop span{color:var(--fg)} .hop em{font-style:normal;color:var(--mut)}
+ #alertsBox{flex:0 1 auto;max-height:28%;display:flex;flex-direction:column;min-height:0;border-bottom:1px solid #26313f}
+ #alertsBox h3 .n{background:#ff6b6b;color:#10151c;border-radius:9px;padding:0 6px;font-weight:700;margin-left:4px}
+ #alertsBox h3 .n:empty{display:none} #alertsBox h3 button{margin-left:auto;background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 7px;font:11px system-ui,sans-serif;cursor:pointer;text-transform:none;letter-spacing:0}
+ #alertsBox h3 button+button{margin-left:4px} #alertsBox h3 button[hidden]{display:none}
+ #alerts{overflow:auto;min-height:0} #alerts .row{display:flex;gap:6px;align-items:baseline} #alerts .row span{flex:1;min-width:0}
+ #alerts time{color:var(--mut);font-size:12px;flex:none} #alerts .kind{font-size:10px;font-weight:600;padding:0 5px;border-radius:4px;background:#26313f;flex:none;text-transform:uppercase;letter-spacing:.04em}
+ #alerts .empty{font-size:12px}
+ .alert-cfg{margin-top:8px;border-top:1px solid #26313f;padding-top:6px;font-size:12px;line-height:1.9}
+ .alert-cfg b{display:block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);line-height:1.6}
+ .alert-cfg label{display:block;cursor:pointer} .alert-cfg input[type=number]{width:54px;background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:4px;padding:0 4px;font:12px system-ui,sans-serif}
+ .alert-cfg .hint{color:var(--mut)}
  #feed{flex:1.4} #msgs .row{cursor:default} #msgs time,#feed time{float:right;color:var(--mut);font-size:12px}
  #feed .row.hist{opacity:.6}
  #chat{display:flex;gap:6px;padding:10px;border-top:1px solid #26313f} #chat input{flex:1;min-width:0;background:var(--bg);color:var(--fg);border:1px solid #2b3848;padding:8px;border-radius:6px;font:inherit}
@@ -46,7 +57,26 @@
  .st-ok .led{background:var(--acc)} .st-warn .led{background:#ffd166;animation:blink 1s infinite} .st-bad .led{animation:blink 1s infinite}
  @keyframes blink{50%{opacity:.3}}
  #chat button:disabled{opacity:.45;cursor:default}
- #legend{right:10px;bottom:24px;line-height:1.7;min-width:170px}
+ #legend{right:10px;bottom:76px;line-height:1.7;min-width:170px;max-height:calc(100% - 140px);overflow:auto}
+ /* timeline */
+ #timeline{left:10px;right:10px;bottom:22px;display:flex;align-items:center;gap:8px;padding:6px 10px}
+ #timeline button,#timeline select{background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:4px 9px;font:12px system-ui,sans-serif;cursor:pointer;flex:none}
+ #timeline button:hover{background:#33415a} #tlLive.on{background:rgba(61,220,151,.18);color:var(--acc)}
+ #tlLive::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--mut);margin-right:6px;vertical-align:0}
+ #tlLive.on::before{background:var(--acc)}
+ .tl-track{position:relative;flex:1;min-width:80px;height:28px}
+ #tlBars{position:absolute;inset:2px 0 10px;pointer-events:none}
+ #tlBars i{position:absolute;bottom:0;background:#3a4656;border-radius:2px 2px 0 0;min-height:1px}
+ #tlRange{position:absolute;left:0;right:0;bottom:0;width:100%;margin:0;accent-color:var(--acc);background:transparent}
+ #tlTime{flex:none;min-width:88px;text-align:right;color:var(--mut);font-size:12px;font-variant-numeric:tabular-nums}
+ #timeline.hist{box-shadow:inset 0 0 0 1px #ffd16666} #timeline.hist #tlTime{color:#ffd166}
+ /* node card tabs + charts */
+ .tabs{display:flex;gap:4px;margin:8px 0 2px} .tabs button{background:none;border:0;border-bottom:2px solid transparent;color:var(--mut);padding:2px 6px;font:12px system-ui,sans-serif;cursor:pointer}
+ .tabs button.on{color:var(--fg);border-bottom-color:var(--chart)}
+ .charts{margin-top:6px} .ch{display:grid;grid-template-columns:86px 64px 1fr;align-items:center;gap:6px;padding:3px 0;border-top:1px solid #26313f}
+ .ch .nm2{font-size:12px;color:var(--mut);line-height:1.2} .ch .nm2 small{display:block;font-size:10px}
+ .ch .val{font-size:12px;font-variant-numeric:tabular-nums;line-height:1.2} .ch .val small{display:block;color:var(--mut);font-size:10px}
+ .ch svg{width:100%;height:34px;display:block;overflow:visible;cursor:crosshair} .ch .none{font-size:11px;color:var(--mut)}
  #legend .k{display:flex;align-items:center;gap:7px;cursor:pointer;user-select:none}
  #legend .k.off{opacity:.35} #legend .k b{margin-left:auto;font-weight:500;color:var(--mut);font-variant-numeric:tabular-nums}
  #legend i{width:18px;height:3px;border-radius:2px;display:inline-block}
@@ -59,7 +89,8 @@
  .leaflet-tile-pane{filter:brightness(.6) saturate(.6) contrast(1.1)}
  @media(max-width:1000px){body{grid-template-columns:240px 1fr 300px}}
  @media(max-width:800px){body{height:auto;grid-template-columns:1fr;grid-template-rows:55vh auto auto}
-  #wrap{order:1} #left{order:2;height:45vh} #right{order:3;height:70vh} #left,#right{border:0;border-top:1px solid #26313f} #legend{bottom:10px;font-size:12px}}
+  #wrap{order:1} #left{order:2;height:45vh} #right{order:3;height:70vh} #left,#right{border:0;border-top:1px solid #26313f} #legend{bottom:64px;font-size:12px}
+  #timeline{bottom:8px;gap:5px;padding:5px 6px} #tlSpeed{display:none} #tlTime{min-width:0}}
 </style></head><body>
 <aside id="left">
  <h3>Nodes <span class="n" id="ncount"></span></h3>
@@ -67,8 +98,17 @@
  <div class="chips" id="chips"><button data-f="all" class="on">All</button><button data-f="fav">★ Favorites</button></div>
  <div class="pane" id="nodes"></div>
 </aside>
-<div id="wrap"><div id="map"></div><div id="status" class="box">connecting…</div><div id="card" class="box"></div><div id="legend" class="box"></div></div>
+<div id="wrap"><div id="map"></div><div id="status" class="box">connecting…</div><div id="card" class="box"></div><div id="legend" class="box"></div>
+ <div id="timeline" class="box" aria-label="Timeline">
+  <button id="tlLive" class="on" title="Back to live">Live</button>
+  <button id="tlPlay" title="Replay the last 24 hours">▶</button>
+  <select id="tlSpeed" title="Replay speed"><option value="10">10×</option><option value="60" selected>60×</option><option value="600">600×</option></select>
+  <div class="tl-track"><div id="tlBars"></div><input type="range" id="tlRange" min="0" max="1000" value="1000" aria-label="Time in the last 24 hours"></div>
+  <span id="tlTime">Live</span>
+ </div></div>
 <aside id="right">
+ <div id="alertsBox"><h3>Alerts <span class="n" id="acount"></span><button id="notifyBtn" hidden>Turn on notifications</button><button id="seenBtn" hidden>Mark read</button></h3>
+  <div class="pane" id="alerts"><div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you.</div></div></div>
  <h3>Traffic <span class="n" id="fcount"></span></h3><div class="pane" id="feed"><div class="empty">Waiting for packets…</div></div>
  <h3>Messages</h3><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
  <form id="chat" onsubmit="return false"><input id="txt" placeholder="Broadcast message…"><button id="send">Send</button></form>
@@ -107,6 +147,9 @@ let linkMode='type'; try{linkMode=localStorage.getItem('linkMode')==='signal'?'s
 const SIG_FALLBACK={good:'#4ade80',fair:'#facc15',poor:'#f87171',unknown:'#8b98a8'};
 const sigColor=q=>getComputedStyle(document.body).getPropertyValue('--'+(q==='unknown'?'unk':q)).trim()||SIG_FALLBACK[q];
 const nbReports=new Map(); let isNeighbor=()=>false; // neighbor reports; see "neighbor reports" below
+// Timeline: 'live' (default) or 'history' (viewing/replaying the last 24 h at time t). See "timeline" below.
+const TL={mode:'live',t:0,from:0,to:0,packets:[],idx:0,playing:false,speed:60,last:0,raf:0,truncated:false};
+const viewNow=()=>TL.mode==='live'?Date.now():TL.t;
 
 function renderLegend(){
   document.getElementById('legend').innerHTML=Object.entries(TYPES).map(([k,t])=>
@@ -153,7 +196,7 @@ function styleMarker(num){
   if(!m._sel){m._sel=true;m.on('click',e=>{L.DomEvent.stopPropagation(e);selectNode(num,false)})}
 }
 function setMe(num){const old=me;me=num;styleMarker(old);styleMarker(num);renderNodes()}
-const ago=t=>{const s=(Date.now()-t)/1000;return !t?'—':s<60?'now':s<3600?Math.floor(s/60)+'m':s<86400?Math.floor(s/3600)+'h':Math.floor(s/86400)+'d'};
+const ago=(t,ref=Date.now())=>{const s=(ref-t)/1000;return !t?'—':s<60?'now':s<3600?Math.floor(s/60)+'m':s<86400?Math.floor(s/3600)+'h':Math.floor(s/86400)+'d'};
 let selected=null, rn=0;
 function renderNodes(){ if(rn)return; rn=requestAnimationFrame(()=>{rn=0;drawNodes()}) }
 function drawNodes(){
@@ -246,15 +289,201 @@ function neighborLine(num){
 function renderCard(){
   const el=document.getElementById('card'), n=nodes.get(selected);
   if(!n){el.classList.remove('show');return}
+  if(el.contains(document.activeElement)&&document.activeElement.matches('input[type=number]'))return; // don't interrupt typing
   const p=pings.get(n.num);
   let route='';
   if(p?.state==='ok')route=`<div class="hop">There: ${routeText([me,...p.route,n.num],p.snrTowards)}<br>Back: ${routeText([n.num,...p.routeBack,me],p.snrBack)}</div>`;
   el.innerHTML=`<div class="hd"><button class="star${n.fav?' on':''}" data-fav="${n.num}">${n.fav?'★':'☆'}</button><b>${esc(n.name||hex(n.num))}</b>${n.short?`<span class="tag">${esc(n.short)}</span>`:''}<button class="x" onclick="clearDm()" title="Close">×</button></div>
     <small style="color:var(--mut)">${hex(n.num)} · heard ${ago(n.lastHeard)}${n.lastHeard&&ago(n.lastHeard)!=='now'?' ago':''}${n.hopsAway!=null?` · ${n.hopsAway} hops away`:''}${n.battery?` · ${n.battery}%`:''}</small>
+    <div class="tabs" role="tablist"><button data-tab="info" role="tab" class="${cardTab==='info'?'on':''}">Info</button><button data-tab="history" role="tab" class="${cardTab==='history'?'on':''}">History (24 h)</button></div>
+    ${cardTab==='history'?historyBody(n.num):`
     ${neighborLine(n.num)}
     <div class="btns">${pingBtn(n.num)}<button class="act" data-fav="${n.num}">${n.fav?'Unfavorite':'Favorite'}</button></div>
-    ${pingLine(n.num)}${route}`;
+    ${pingLine(n.num)}${route}${alertCfg(n)}`}`;
   el.classList.add('show');
+}
+
+// ---- favorite alerts (raised by the server; settings are stored there too) ----
+let alertDefaults={quiet:true,quietMin:60,back:true,battery:true,batteryPct:20,message:true};
+const alertSettings=new Map(); let alertList=[];
+const KIND={quiet:'Quiet',back:'Back',battery:'Battery',message:'Message'};
+const alertsFor=num=>alertSettings.get(num)||alertDefaults;
+function alertCfg(n){
+  if(n.num===me)return '';
+  if(!n.fav)return `<div class="alert-cfg"><b>Alerts</b><span class="hint">Star this node to get alerts about it.</span></div>`;
+  const a=alertsFor(n.num), ck=k=>`<input type="checkbox" data-al="${k}"${a[k]?' checked':''}>`;
+  return `<div class="alert-cfg" data-alnum="${n.num}"><b>Alerts</b>
+    <label>${ck('quiet')} Not heard for <input type="number" data-al="quietMin" min="5" max="10080" step="5" value="${a.quietMin}"> min</label>
+    <label>${ck('back')} Heard again after that</label>
+    <label>${ck('battery')} Battery below <input type="number" data-al="batteryPct" min="1" max="99" value="${a.batteryPct}"> %</label>
+    <label>${ck('message')} Direct messages from it</label></div>`;
+}
+document.getElementById('card').addEventListener('change',e=>{
+  const box=e.target.closest('[data-alnum]'); if(!box)return;
+  const settings={}; box.querySelectorAll('[data-al]').forEach(i=>settings[i.dataset.al]=i.type==='checkbox'?i.checked:+i.value);
+  send({type:'alertSettings',num:+box.dataset.alnum,settings});
+});
+function renderAlerts(){
+  const el=document.getElementById('alerts'), n=alertList.length;
+  document.getElementById('acount').textContent=n||'';
+  document.getElementById('seenBtn').hidden=!n;
+  const nb=document.getElementById('notifyBtn'), perm=typeof Notification==='undefined'?'unsupported':Notification.permission;
+  nb.hidden=perm!=='default'&&perm!=='denied'; nb.textContent=perm==='denied'?'Notifications blocked':'Turn on notifications';
+  nb.disabled=perm==='denied'; nb.title=perm==='denied'?'Allow notifications for this site in your browser settings':'Show a desktop notification for each alert';
+  document.title=(n?`(${n}) `:'')+'Meshtastic Watch';
+  if(!n){el.innerHTML='<div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you.</div>';return}
+  el.innerHTML=[...alertList].reverse().map(a=>`<div class="row" data-n="${a.num}"><span class="kind">${KIND[a.kind]||esc(a.kind)}</span><span>${esc(a.text)}</span><time>${hhmm(a.time)}</time></div>`).join('');
+}
+document.getElementById('alerts').onclick=e=>{const r=e.target.closest('.row[data-n]');if(r)selectNode(+r.dataset.n,true)};
+document.getElementById('seenBtn').onclick=()=>{const ids=alertList.map(a=>a.id).filter(Number.isFinite);if(ids.length)send({type:'alertsSeen',upTo:Math.max(...ids)});alertList=[];renderAlerts()};
+document.getElementById('notifyBtn').onclick=()=>{if(typeof Notification!=='undefined')Promise.resolve(Notification.requestPermission()).then(renderAlerts)};
+function onAlert(a){
+  alertList.push(a); if(alertList.length>100)alertList.shift(); renderAlerts();
+  if(typeof Notification!=='undefined'&&Notification.permission==='granted'){
+    try{const n=new Notification('Meshtastic Watch',{body:a.text,tag:`${a.kind}-${a.num}`});n.onclick=()=>{window.focus();selectNode(a.num,true)}}catch{}
+  }
+}
+function loadAlerts(m){
+  if(m.alertDefaults)alertDefaults=m.alertDefaults;
+  if(m.alertSettings){alertSettings.clear();m.alertSettings.forEach(({num,...s})=>alertSettings.set(num,s))}
+  if(m.alerts)alertList=m.alerts.slice();
+  renderAlerts();
+}
+
+// ---- node history charts (one metric per chart, single series, one axis; hover for exact values) ----
+let cardTab='info'; const histCache=new Map(); let charts=[];
+document.getElementById('card').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b){cardTab=b.dataset.tab;renderCard()}});
+function nodeHistory(num){
+  const c=histCache.get(num); if(c&&(c.loading||Date.now()-c.at<60e3))return c;
+  const e={at:Date.now(),loading:true,data:c?.data}; histCache.set(num,e);
+  fetch(`/api/nodes/${num}/history?hours=24`)
+    .then(r=>r.json().then(j=>r.ok?j:Promise.reject(new Error(j.error||('HTTP '+r.status)))))
+    .then(d=>{e.data=d;e.error=null},err=>{e.error=err.message})
+    .finally(()=>{e.loading=false;e.at=Date.now();if(selected===num&&cardTab==='history')renderCard()});
+  return e;
+}
+function historyBody(num){
+  const h=nodeHistory(num);
+  if(!h.data)return `<div class="hop">${h.error?`Could not load history: ${esc(h.error)}`:'Loading the last 24 hours…'}</div>`;
+  const d=h.data, T=d.telemetry, A=d.activity, from=d.since, to=d.since+d.hours*3600e3, H=3600e3;
+  charts=[
+    {name:'Battery',pts:T.filter(r=>r.battery!=null).map(r=>[r.time,r.battery]),fmt:v=>Math.round(v)+'%'},
+    {name:'Voltage',pts:T.filter(r=>r.voltage!=null).map(r=>[r.time,r.voltage]),fmt:v=>v.toFixed(2)+' V'},
+    {name:'Signal to you',note:'direct, hourly avg',pts:A.filter(a=>a.snr!=null).map(a=>[a.t+H/2,a.snr]),fmt:v=>v.toFixed(1)+' dB'},
+    {name:'Channel use',pts:T.filter(r=>r.channelUtil!=null).map(r=>[r.time,r.channelUtil]),fmt:v=>v.toFixed(1)+'%'},
+    {name:'Heard',note:'packets per hour',bars:true,bucket:H,pts:A.map(a=>[a.t,a.count]),fmt:v=>`${v} pkt`},
+  ].map(c=>({...c,from,to}));
+  return `<div class="charts">${charts.map(chartRow).join('')}</div>`;
+}
+const CW=120, CH=34, CP=3; // chart size in px (viewBox), padding
+function chartGeom(c){
+  const vals=c.pts.map(p=>p[1]);
+  let lo=c.bars?0:Math.min(...vals), hi=Math.max(...vals); if(hi===lo){hi+=1;lo-=c.bars?0:1}
+  return {x:t=>CP+(t-c.from)/(c.to-c.from)*(CW-2*CP), y:v=>CH-CP-(v-lo)/(hi-lo)*(CH-2*CP)};
+}
+function chartRow(c,i){
+  const last=c.pts.at(-1);
+  const head=`<div class="nm2">${c.name}${c.note?` <small>${c.note}</small>`:''}</div><div class="val" data-val="${i}">${last?c.fmt(last[1]):'—'}${last?`<small>${ago(last[0])}${ago(last[0])==='now'?'':' ago'}</small>`:''}</div>`;
+  if(!c.pts.length)return `<div class="ch">${head}<div class="none">no data in the last 24 h</div></div>`;
+  const g=chartGeom(c), color=getComputedStyle(document.body).getPropertyValue('--chart').trim()||'#6ab7ff';
+  const summary=`${c.name}: ${c.pts.length} reading${c.pts.length===1?'':'s'}, latest ${c.fmt(last[1])}`;
+  let marks;
+  if(c.bars){const w=Math.max(1,(c.bucket/(c.to-c.from))*(CW-2*CP)-1);
+    marks=c.pts.map(([t,v])=>`<rect x="${g.x(t).toFixed(1)}" y="${g.y(v).toFixed(1)}" width="${w.toFixed(1)}" height="${(CH-CP-g.y(v)).toFixed(1)}" rx="1" fill="${color}"/>`).join('')}
+  else marks=(c.pts.length>1?`<polyline fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="${c.pts.map(([t,v])=>g.x(t).toFixed(1)+','+g.y(v).toFixed(1)).join(' ')}"/>`:'')+
+    `<circle cx="${g.x(last[0]).toFixed(1)}" cy="${g.y(last[1]).toFixed(1)}" r="2.5" fill="${color}"/>`;
+  return `<div class="ch">${head}<svg viewBox="0 0 ${CW} ${CH}" preserveAspectRatio="none" data-ch="${i}" role="img" aria-label="${esc(summary)}"><title>${esc(summary)}</title>
+    <line x1="${CP}" x2="${CW-CP}" y1="${CH-CP}" y2="${CH-CP}" stroke="#3a4656" stroke-width="1"/>${marks}
+    <line class="hx" y1="0" y2="${CH}" stroke="var(--mut)" stroke-width="1" visibility="hidden"/></svg></div>`;
+}
+// hover: nearest reading -> value + time in the value column, plus a guide line
+document.getElementById('card').addEventListener('mousemove',e=>{
+  const svg=e.target.closest('svg[data-ch]'); if(!svg)return;
+  const c=charts[+svg.dataset.ch]; if(!c||!c.pts.length)return;
+  const r=svg.getBoundingClientRect(), x=r.width?(e.clientX-r.left)/r.width*CW:0, g=chartGeom(c);
+  let best=c.pts[0]; for(const p of c.pts)if(Math.abs(g.x(p[0])-x)<Math.abs(g.x(best[0])-x))best=p;
+  const hx=svg.querySelector('.hx'); hx.setAttribute('x1',g.x(best[0]));hx.setAttribute('x2',g.x(best[0]));hx.setAttribute('visibility','visible');
+  svg.parentElement.querySelector('[data-val]').innerHTML=`${c.fmt(best[1])}<small>${hhmm(best[0])}</small>`;
+});
+document.getElementById('card').addEventListener('mouseout',e=>{
+  const svg=e.target.closest('svg[data-ch]'); if(!svg||svg.contains(e.relatedTarget))return;
+  const c=charts[+svg.dataset.ch], last=c?.pts.at(-1); svg.querySelector('.hx')?.setAttribute('visibility','hidden');
+  if(last)svg.parentElement.querySelector('[data-val]').innerHTML=`${c.fmt(last[1])}<small>${ago(last[0])}${ago(last[0])==='now'?'':' ago'}</small>`;
+});
+
+// ---- timeline: scrub / replay the last 24 h ----
+const DAY=24*3600e3, BAR_BUCKET=15*60e3;
+const $tl=id=>document.getElementById(id);
+function tlRange(){return TL.mode==='history'?[TL.from,TL.to]:[Date.now()-DAY,Date.now()]}
+function renderTimeline(){
+  const live=TL.mode==='live', [from,to]=tlRange();
+  $tl('timeline').classList.toggle('hist',!live);
+  $tl('tlLive').classList.toggle('on',live);
+  $tl('tlPlay').textContent=TL.playing?'⏸':'▶'; $tl('tlPlay').title=TL.playing?'Pause':'Replay from here';
+  if(!TL.dragging)$tl('tlRange').value=live?1000:Math.round((TL.t-from)/(to-from)*1000);
+  $tl('tlTime').textContent=live?'Live':(TL.loading?'Loading…':hhmm(TL.t)+(TL.truncated?' *':''));
+  $tl('tlTime').title=TL.truncated?'Only the first 20,000 packets of this period are shown':'';
+}
+async function enterHistory(){
+  if(TL.mode==='history')return true;
+  TL.mode='history'; TL.to=Date.now(); TL.from=TL.to-DAY; TL.t=TL.to; TL.loading=true; renderTimeline();
+  clearAnims();
+  try{
+    const r=await fetch(`/api/packets?from=${TL.from}&to=${TL.to}`), j=await r.json();
+    if(!r.ok)throw new Error(j.error||('HTTP '+r.status));
+    TL.packets=j.packets; TL.truncated=j.truncated;
+  }catch(err){TL.loading=false;status('Could not load history: '+err.message);goLive();return false}
+  TL.loading=false; loadBars(); return true;
+}
+function clearLinks(){links.forEach(l=>l.line.remove());links.clear()}
+function clearAnims(){anims.splice(0).forEach(kill);pulses.splice(0).forEach(p=>p.c.remove())}
+/** Show the mesh as it was at time t: links heard in the 30 min before it, and the 100 packets before it. */
+function seek(t){
+  TL.t=Math.max(TL.from,Math.min(TL.to,t));
+  clearAnims(); clearLinks();
+  const P=TL.packets; let i=0;
+  for(;i<P.length&&P[i].time<=TL.t;i++){const p=P[i]; if(p.mqtt||p.time<TL.t-LINK_TTL)continue;
+    const color=TYPES[typeOf(p.port)].color;
+    pathFor(p).forEach(s=>{if(!s.dashed)noteLink(s.from,s.to,color,1,p.time,s.to===me&&p.snr?p.snr:null)})}
+  TL.idx=i;
+  const feed=$tl('feed'); feed.innerHTML=''; feedTotal=0; Object.keys(counts).forEach(k=>counts[k]=0);
+  P.slice(Math.max(0,i-100),i).forEach(p=>traffic(p,'hist'));
+  if(!feed.children.length)feed.innerHTML='<div class="empty">No packets in the 24 h before this time</div>';
+  renderLegendCounts(); renderTimeline();
+}
+function tick(ts){
+  TL.raf=0; if(!TL.playing)return;
+  const dt=TL.last?Math.min(ts-TL.last,250):0; TL.last=ts; // cap the step if the tab was in the background
+  TL.t+=dt*TL.speed;
+  const P=TL.packets; while(TL.idx<P.length&&P[TL.idx].time<=TL.t)traffic(P[TL.idx++],'replay');
+  if(TL.t>=TL.to){goLive();return}
+  renderTimeline(); TL.raf=requestAnimationFrame(tick);
+}
+async function play(){
+  if(TL.mode==='live'){if(!await enterHistory())return; seek(TL.from)} // from live: replay the whole day
+  TL.playing=true; TL.last=0; renderTimeline(); if(!TL.raf)TL.raf=requestAnimationFrame(tick);
+}
+function pause(){TL.playing=false;if(TL.raf)cancelAnimationFrame(TL.raf);TL.raf=0;renderTimeline()}
+/** Local switch back to live mode (no server request). */
+function leaveHistory(){pause();TL.mode='live';TL.packets=[];clearAnims();clearLinks();renderTimeline()}
+/** Back to live: ask the server for a fresh snapshot, which rebuilds the feed, links and messages. */
+function goLive(){if(TL.mode!=='live')leaveHistory();send({type:'snapshot'});loadBars()}
+$tl('tlPlay').onclick=()=>TL.playing?pause():play();
+$tl('tlLive').onclick=()=>{if(TL.mode!=='live')goLive()};
+$tl('tlSpeed').onchange=e=>{TL.speed=+e.target.value};
+$tl('tlRange').addEventListener('input',async e=>{
+  const v=+e.target.value; TL.dragging=true;
+  if(TL.mode==='live'){if(v>=1000){TL.dragging=false;return} if(!await enterHistory()){TL.dragging=false;return}}
+  const [from,to]=tlRange(); seek(from+(to-from)*v/1000);
+});
+$tl('tlRange').addEventListener('change',()=>{TL.dragging=false;renderTimeline()});
+/** Packet-activity bars behind the slider (15 min buckets). */
+function loadBars(){
+  const [from,to]=tlRange();
+  fetch(`/api/histogram?from=${Math.round(from)}&to=${Math.round(to)}&bucket=${BAR_BUCKET}`).then(r=>r.ok?r.json():null).then(j=>{
+    if(!j)return; const max=Math.max(1,...j.buckets.map(b=>b.count)), span=j.to-j.from;
+    $tl('tlBars').innerHTML=j.buckets.map(b=>`<i style="left:${((b.t-j.from)/span*100).toFixed(2)}%;width:${Math.max(.3,BAR_BUCKET/span*100-.15).toFixed(2)}%;height:${Math.max(4,b.count/max*100).toFixed(1)}%" title="${hhmm(b.t)}: ${b.count} packets"></i>`).join('');
+  }).catch(()=>{});
 }
 // ---- connection status: server (WebSocket) + radio link ----
 let linkStatus=null, flash=null, st=0;
@@ -323,7 +552,7 @@ function noteLink(x,y,color,n=1,last=Date.now(),snr=null){
   l.line.setLatLngs([a,b]);styleLink(l);
 }
 function styleLink(l){
-  const age=Date.now()-l.last, best=MeshPaths.bestSnr(l.snrs);
+  const age=Math.max(0,viewNow()-l.last), best=MeshPaths.bestSnr(l.snrs);
   l.line.setStyle({color:linkMode==='signal'?sigColor(MeshPaths.snrQuality(best)):l.typeColor,
     weight:Math.min(1+Math.log2(Math.max(1,l.count)),6),opacity:Math.max(.12,(linkMode==='signal'?.7:.45)*(1-age/LINK_TTL))});
 }
@@ -331,9 +560,9 @@ function linkTip(l){
   const best=MeshPaths.bestSnr(l.snrs), q=MeshPaths.snrQuality(best);
   return `<b>${esc(label(l.x))} ↔ ${esc(label(l.y))}</b><br>`+
     (best==null?'Signal: no reading':`Signal: <b style="color:${sigColor(q)}">${q}</b>, best ${best} dB${l.lastSnr!=null&&l.lastSnr!==best?`, last ${l.lastSnr} dB`:''}`)+
-    `<br>${l.count} packet${l.count===1?'':'s'} · last ${ago(l.last)}${ago(l.last)==='now'?'':' ago'}<br><small>heard by your radio</small>`;
+    `<br>${l.count} packet${l.count===1?'':'s'} · last ${ago(l.last,viewNow())}${ago(l.last,viewNow())==='now'?'':' ago'}<br><small>heard by your radio</small>`;
 }
-setInterval(()=>{const now=Date.now();links.forEach((l,k)=>{
+setInterval(()=>{const now=viewNow();links.forEach((l,k)=>{
   if(now-l.last>LINK_TTL){l.line.remove();links.delete(k)}else styleLink(l)})},10e3);
 
 // ---- animation engine ----
@@ -379,18 +608,22 @@ function frame(now){
 document.addEventListener('visibilitychange',()=>{if(document.hidden){anims.splice(0).forEach(kill);pulses.splice(0).forEach(p=>p.c.remove())}});
 
 // ---- traffic ----
-// hist = replayed from saved history when the page opens: no animation, links come from the server
-function traffic(p,hist=false){
+// mode: 'live' (default); 'hist' = saved history listed when the page opens or after a seek (no animation,
+// links come from elsewhere); 'replay' = timeline playback (animated, at the packet's own time)
+function traffic(p,mode='live'){
+  if(mode===true)mode='hist';
+  const hist=mode==='hist', replay=mode==='replay';
+  if(mode==='live'&&TL.mode==='history')return; // shown again via a fresh snapshot when returning to Live
   const t=typeOf(p.port), color=TYPES[t].color; counts[t]++; renderLegendCounts();
-  if(!hist&&p.from&&nodes.has(p.from))nodes.get(p.from).lastHeard=Date.now();
+  if(mode==='live'&&p.from&&nodes.has(p.from))nodes.get(p.from).lastHeard=Date.now();
   const segs=p.mqtt||hist?[]:pathFor(p);
-  segs.forEach(s=>{if(!s.dashed)noteLink(s.from,s.to,color,1,Date.now(),s.to===me&&p.snr?p.snr:null)});
+  segs.forEach(s=>{if(!s.dashed)noteLink(s.from,s.to,color,1,replay?p.time:Date.now(),s.to===me&&p.snr?p.snr:null)});
   if(!hist&&animOn&&shown[t]&&!document.hidden){
     const origin=pos(p.from); if(origin&&!p.mqtt)pulse(origin,color);
     if(segs.length)launch(segs,color);
   }
   const r=relayNode(p), f=document.getElementById('feed'), d=document.createElement('div'); d.className=hist?'row hist':'row';
-  d.innerHTML=`${hist?`<time>${hhmm(p.time)}</time>`:''}<span class="dot" style="background:${color}"></span>${esc(label(p.from))} → ${p.to===BROADCAST?'all':esc(label(p.to))}`+
+  d.innerHTML=`${hist||replay?`<time>${hhmm(p.time)}</time>`:''}<span class="dot" style="background:${color}"></span>${esc(label(p.from))} → ${p.to===BROADCAST?'all':esc(label(p.to))}`+
     ` <small>${esc(p.port.replace(/_APP$/,'').toLowerCase())} · ${p.hops==null?'?':p.hops} hop${p.hops===1?'':'s'}${r!=null&&r!==p.from?` · via ${esc(label(r))}`:''}${p.mqtt?' · MQTT':''}${p.snr?` · ${p.snr} dB`:''}</small>`;
   d.onclick=()=>{const o=pos(p.from);if(o)map.panTo(o)};
   f.querySelector('.empty')?.remove();
@@ -432,11 +665,14 @@ function connect(){
   const ws=sock=new WebSocket('ws://'+location.host);
   ws.onopen=renderStatus; ws.onclose=()=>{renderStatus();setTimeout(connect,2000)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);
-    if(m.type==='snapshot'){m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);linkStatus=m.link||null;renderStatus();loadHistory(m)}
+    if(m.type==='snapshot'){if(TL.mode==='history')leaveHistory();loadAlerts(m);m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);linkStatus=m.link||null;renderStatus();loadHistory(m)}
     else if(m.type==='link'){linkStatus=m.link;renderStatus()}
     else if(m.type==='me')setMe(m.num);
     else if(m.type==='node'){upsert(m.node);if(nbReports.size&&m.node.lat!=null)scheduleNb();styleMarker(m.node.num);if(m.node.num===selected)renderCard()}
     else if(m.type==='ping')onPing(m);
+    else if(m.type==='alert')onAlert(m.alert);
+    else if(m.type==='alertSettings'){alertSettings.set(m.num,m.settings);if(selected===m.num)renderCard()}
+    else if(m.type==='alertsSeen'){alertList=alertList.filter(a=>!(a.id<=m.upTo));renderAlerts()}
     else if(m.type==='neighbors'){setNeighborReport(m);if(selected===m.reporter||m.neighbors.some(v=>v.num===selected))renderCard()}
     else if(m.type==='error')status(m.text);
     else if(m.type==='packet')traffic(m); else if(m.type==='text')text(m)};
@@ -446,4 +682,5 @@ document.getElementById('chat').onsubmit=()=>{
   send({type:'send',text:t.value,to:t.dataset.to?+t.dataset.to:undefined}); t.value=''; return false};
 document.getElementById('send').onclick=()=>document.getElementById('chat').onsubmit();
 connect(); setInterval(renderNodes,30000);
+renderTimeline(); loadBars(); renderAlerts(); setInterval(()=>{if(TL.mode==='live')loadBars()},5*60e3);
 </script></body></html>

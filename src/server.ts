@@ -9,6 +9,7 @@ import { RadioLink } from "./device.js";
 import { MeshState } from "./state.js";
 import { createWeb } from "./web.js";
 import { MeshDb, DEFAULT_RETENTION_DAYS } from "./db.js";
+import { AlertMonitor } from "./alerts.js";
 
 const MODES = ["tcp", "serial", "ble"] as const;
 const [mode = "tcp", targetArg] = process.argv.slice(2);
@@ -39,9 +40,15 @@ try {
   process.exit(1);
 }
 db.startPruning();
-const web = createWeb({ port: PORT, state: () => state, link: () => link.status, history: () => db.stats() });
+const web = createWeb({ port: PORT, state: () => state, link: () => link.status, history: () => db.stats(), db: () => db });
 state = new MeshState(web.broadcast, () => link.device, () => Date.now(), db);
 link = new RadioLink(open, label);
+const alerts = new AlertMonitor({
+  emit: web.broadcast, now: () => Date.now(), db,
+  nodes: () => state.nodes.values(), node: (n) => state.nodes.get(n), myNode: () => state.myNode,
+  listeningSince: () => (link.status.state === "connected" ? link.status.since : undefined),
+}).start();
+state.alerts = alerts;
 link.on("device", (d) => state.attach(d));
 link.on("lost", () => state.detach());
 link.on("status", (s) => web.broadcast({ type: "link", link: s }));
@@ -65,6 +72,7 @@ async function quit() {
   if (quitting) process.exit(1); // second Ctrl+C: force
   quitting = true;
   console.log("\nShutting down and releasing the radio...");
+  alerts.stop();
   await link.stop();
   await web.close();
   state.flush();
