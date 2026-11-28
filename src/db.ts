@@ -1,0 +1,241 @@
+// History storage: one SQLite file (Node's built-in node:sqlite, nothing to install).
+// Keeps nodes, packets, messages, telemetry, heard links and pings across restarts.
+import { DatabaseSync } from "node:sqlite";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import type { NodeState } from "./state.js";
+
+export const SCHEMA_VERSION = 2; // 2: neighbor reports
+export const DEFAULT_RETENTION_DAYS = 7;
+
+export interface PacketRow {
+  id?: number; time: number; from: number; to: number; relay: number | null; hops: number | null;
+  port: string; snr?: number | null; rssi?: number | null; mqtt: boolean;
+}
+export interface MessageRow { time: number; from: number; to: number; channel: number; text: string }
+export interface TelemetryRow {
+  time: number; num: number; battery?: number | null; voltage?: number | null;
+  channelUtil?: number | null; airUtilTx?: number | null; uptime?: number | null;
+}
+export interface LinkRow { a: number; b: number; count: number; last: number; snr: number | null }
+export interface NeighborReportRow {
+  reporter: number; time: number; interval: number | null;
+  neighbors: { num: number; snr: number | null }[];
+}
+export interface PingRow {
+  time: number; num: number; ok: boolean; rtt?: number | null; error?: string | null;
+  route?: number[]; routeBack?: number[]; snrTowards?: (number | null)[]; snrBack?: (number | null)[];
+}
+
+const u32 = (v: unknown) => Number(v) >>> 0;
+const num = (v: unknown) => (v == null ? null : Number(v));
+
+export class MeshDb {
+  readonly db: DatabaseSync;
+  readonly retentionDays: number;
+  private pruneTimer?: NodeJS.Timeout;
+
+  /** @param path a file path, or ":memory:" for tests */
+  constructor(path: string, opts: { retentionDays?: number } = {}) {
+    if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+    this.db = new DatabaseSync(path);
+    this.retentionDays = opts.retentionDays ?? DEFAULT_RETENTION_DAYS;
+    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;");
+    this.migrate();
+  }
+
+  private migrate() {
+    const v = Number((this.db.prepare("PRAGMA user_version").get() as any).user_version);
+    if (v >= SCHEMA_VERSION) return;
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+      CREATE TABLE IF NOT EXISTS nodes (
+        num INTEGER PRIMARY KEY, name TEXT, short TEXT, lat REAL, lon REAL, snr REAL,
+        last_heard INTEGER NOT NULL DEFAULT 0, battery REAL, voltage REAL, fav INTEGER NOT NULL DEFAULT 0, hops_away INTEGER);
+      CREATE TABLE IF NOT EXISTS packets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, time INTEGER NOT NULL, from_num INTEGER NOT NULL, to_num INTEGER NOT NULL,
+        relay INTEGER, hops INTEGER, port TEXT NOT NULL, snr REAL, rssi REAL, mqtt INTEGER NOT NULL DEFAULT 0);
+      CREATE INDEX IF NOT EXISTS packets_time ON packets(time);
+      CREATE INDEX IF NOT EXISTS packets_from_time ON packets(from_num, time);
+      CREATE TABLE IF NOT EXISTS messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, time INTEGER NOT NULL, from_num INTEGER NOT NULL, to_num INTEGER NOT NULL,
+        channel INTEGER NOT NULL DEFAULT 0, text TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS messages_time ON messages(time);
+      CREATE TABLE IF NOT EXISTS telemetry (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, time INTEGER NOT NULL, num INTEGER NOT NULL,
+        battery REAL, voltage REAL, channel_util REAL, air_util_tx REAL, uptime INTEGER);
+      CREATE INDEX IF NOT EXISTS telemetry_num_time ON telemetry(num, time);
+      CREATE TABLE IF NOT EXISTS links (
+        a INTEGER NOT NULL, b INTEGER NOT NULL, count INTEGER NOT NULL DEFAULT 0, last INTEGER NOT NULL, snr REAL,
+        PRIMARY KEY (a, b));
+      CREATE TABLE IF NOT EXISTS pings (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, time INTEGER NOT NULL, num INTEGER NOT NULL, ok INTEGER NOT NULL,
+        rtt INTEGER, error TEXT, route TEXT, route_back TEXT, snr_towards TEXT, snr_back TEXT);
+      CREATE INDEX IF NOT EXISTS pings_num_time ON pings(num, time);
+      -- v2: each node's latest neighbor report (who it hears directly); a new report replaces the old one
+      CREATE TABLE IF NOT EXISTS neighbor_reports (reporter INTEGER PRIMARY KEY, time INTEGER NOT NULL, interval INTEGER);
+      CREATE TABLE IF NOT EXISTS neighbors (
+        reporter INTEGER NOT NULL REFERENCES neighbor_reports(reporter) ON DELETE CASCADE,
+        num INTEGER NOT NULL, snr REAL, PRIMARY KEY (reporter, num));
+      PRAGMA user_version = ${SCHEMA_VERSION};
+    `);
+  }
+
+  close() { clearInterval(this.pruneTimer); this.db.close(); }
+
+  // ---- meta ----
+  getMeta(key: string): string | undefined {
+    const r = this.db.prepare("SELECT value FROM meta WHERE key = ?").get(key) as any;
+    return r?.value ?? undefined;
+  }
+  setMeta(key: string, value: string) {
+    this.db.prepare("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
+  }
+  get myNode(): number | undefined { const v = this.getMeta("myNode"); return v == null ? undefined : u32(v); }
+  set myNode(n: number | undefined) { if (n != null) this.setMeta("myNode", String(n >>> 0)); }
+
+  // ---- nodes ----
+  saveNodes(nodes: Iterable<NodeState>) {
+    const stmt = this.db.prepare(`
+      INSERT INTO nodes(num, name, short, lat, lon, snr, last_heard, battery, voltage, fav, hops_away)
+      VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(num) DO UPDATE SET name = excluded.name, short = excluded.short, lat = excluded.lat, lon = excluded.lon,
+        snr = excluded.snr, last_heard = excluded.last_heard, battery = excluded.battery, voltage = excluded.voltage,
+        fav = excluded.fav, hops_away = excluded.hops_away`);
+    this.tx(() => {
+      for (const n of nodes) {
+        stmt.run(n.num >>> 0, n.name ?? null, n.short ?? null, n.lat ?? null, n.lon ?? null, n.snr ?? null,
+          Math.round(n.lastHeard || 0), n.battery ?? null, n.voltage ?? null, n.fav ? 1 : 0, n.hopsAway ?? null);
+      }
+    });
+  }
+  loadNodes(): NodeState[] {
+    return (this.db.prepare("SELECT * FROM nodes").all() as any[]).map((r) => {
+      const n: NodeState = { num: u32(r.num), lastHeard: Number(r.last_heard) };
+      if (r.name != null) n.name = r.name;
+      if (r.short != null) n.short = r.short;
+      if (r.lat != null) { n.lat = r.lat; n.lon = r.lon; }
+      if (r.snr != null) n.snr = r.snr;
+      if (r.battery != null) n.battery = r.battery;
+      if (r.voltage != null) n.voltage = r.voltage;
+      if (r.fav) n.fav = true;
+      if (r.hops_away != null) n.hopsAway = Number(r.hops_away);
+      return n;
+    });
+  }
+
+  // ---- packets ----
+  addPacket(p: PacketRow) {
+    this.db.prepare("INSERT INTO packets(time, from_num, to_num, relay, hops, port, snr, rssi, mqtt) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(p.time, p.from >>> 0, p.to >>> 0, p.relay, p.hops, p.port, p.snr ?? null, p.rssi ?? null, p.mqtt ? 1 : 0);
+  }
+  /** Newest `limit` packets, returned oldest first. */
+  recentPackets(limit = 200): PacketRow[] {
+    return (this.db.prepare("SELECT * FROM packets ORDER BY time DESC, id DESC LIMIT ?").all(limit) as any[]).reverse().map(packetFromRow);
+  }
+  packetsBetween(from: number, to: number, limit = 5000): PacketRow[] {
+    return (this.db.prepare("SELECT * FROM packets WHERE time >= ? AND time <= ? ORDER BY time, id LIMIT ?").all(from, to, limit) as any[]).map(packetFromRow);
+  }
+
+  // ---- messages ----
+  addMessage(m: MessageRow) {
+    this.db.prepare("INSERT INTO messages(time, from_num, to_num, channel, text) VALUES(?, ?, ?, ?, ?)")
+      .run(m.time, m.from >>> 0, m.to >>> 0, m.channel ?? 0, m.text);
+  }
+  /** Newest `limit` messages, returned oldest first. */
+  recentMessages(limit = 100): MessageRow[] {
+    return (this.db.prepare("SELECT * FROM messages ORDER BY time DESC, id DESC LIMIT ?").all(limit) as any[]).reverse()
+      .map((r) => ({ time: Number(r.time), from: u32(r.from_num), to: u32(r.to_num), channel: Number(r.channel), text: r.text }));
+  }
+
+  // ---- telemetry ----
+  addTelemetry(t: TelemetryRow) {
+    this.db.prepare("INSERT INTO telemetry(time, num, battery, voltage, channel_util, air_util_tx, uptime) VALUES(?, ?, ?, ?, ?, ?, ?)")
+      .run(t.time, t.num >>> 0, t.battery ?? null, t.voltage ?? null, t.channelUtil ?? null, t.airUtilTx ?? null, t.uptime ?? null);
+  }
+  telemetryFor(numId: number, since = 0): TelemetryRow[] {
+    return (this.db.prepare("SELECT * FROM telemetry WHERE num = ? AND time >= ? ORDER BY time").all(numId >>> 0, since) as any[])
+      .map((r) => ({ time: Number(r.time), num: u32(r.num), battery: num(r.battery), voltage: num(r.voltage),
+        channelUtil: num(r.channel_util), airUtilTx: num(r.air_util_tx), uptime: num(r.uptime) }));
+  }
+
+  // ---- links (hops our radio actually heard; stored with a < b) ----
+  noteLink(x: number, y: number, time: number, snr: number | null = null) {
+    if (x === y) return;
+    const [a, b] = (x >>> 0) < (y >>> 0) ? [x >>> 0, y >>> 0] : [y >>> 0, x >>> 0];
+    this.db.prepare(`
+      INSERT INTO links(a, b, count, last, snr) VALUES(?, ?, 1, ?, ?)
+      ON CONFLICT(a, b) DO UPDATE SET count = count + 1, last = MAX(last, excluded.last), snr = COALESCE(excluded.snr, snr)`)
+      .run(a, b, time, snr);
+  }
+  recentLinks(since: number): LinkRow[] {
+    return (this.db.prepare("SELECT * FROM links WHERE last >= ? ORDER BY last").all(since) as any[])
+      .map((r) => ({ a: u32(r.a), b: u32(r.b), count: Number(r.count), last: Number(r.last), snr: num(r.snr) }));
+  }
+
+  // ---- pings ----
+  addPing(p: PingRow) {
+    const j = (v: unknown) => (v == null ? null : JSON.stringify(v));
+    this.db.prepare("INSERT INTO pings(time, num, ok, rtt, error, route, route_back, snr_towards, snr_back) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(p.time, p.num >>> 0, p.ok ? 1 : 0, p.rtt ?? null, p.error ?? null, j(p.route), j(p.routeBack), j(p.snrTowards), j(p.snrBack));
+  }
+  /** The latest ping result for every node. */
+  latestPings(): PingRow[] {
+    const rows = this.db.prepare(`
+      SELECT p.* FROM pings p JOIN (SELECT num, MAX(id) id FROM pings GROUP BY num) l ON l.id = p.id ORDER BY p.time`).all() as any[];
+    const parse = (s: string | null) => (s == null ? undefined : JSON.parse(s));
+    return rows.map((r) => ({ time: Number(r.time), num: u32(r.num), ok: !!r.ok, rtt: num(r.rtt), error: r.error,
+      route: parse(r.route), routeBack: parse(r.route_back), snrTowards: parse(r.snr_towards), snrBack: parse(r.snr_back) }));
+  }
+
+  // ---- neighbor reports ----
+  saveNeighborReport(r: NeighborReportRow) {
+    this.tx(() => {
+      this.db.prepare(`INSERT INTO neighbor_reports(reporter, time, interval) VALUES(?, ?, ?)
+        ON CONFLICT(reporter) DO UPDATE SET time = excluded.time, interval = excluded.interval`).run(r.reporter >>> 0, r.time, r.interval);
+      this.db.prepare("DELETE FROM neighbors WHERE reporter = ?").run(r.reporter >>> 0);
+      const ins = this.db.prepare("INSERT OR REPLACE INTO neighbors(reporter, num, snr) VALUES(?, ?, ?)");
+      for (const n of r.neighbors) ins.run(r.reporter >>> 0, n.num >>> 0, n.snr);
+    });
+  }
+  /** Latest report of every node that reported since `since`, oldest first. */
+  neighborReports(since = 0): NeighborReportRow[] {
+    const reports = this.db.prepare("SELECT * FROM neighbor_reports WHERE time >= ? ORDER BY time").all(since) as any[];
+    const nb = this.db.prepare("SELECT num, snr FROM neighbors WHERE reporter = ? ORDER BY num");
+    return reports.map((r) => ({ reporter: u32(r.reporter), time: Number(r.time), interval: num(r.interval),
+      neighbors: (nb.all(r.reporter) as any[]).map((n) => ({ num: u32(n.num), snr: num(n.snr) })) }));
+  }
+
+  // ---- retention ----
+  /** Delete packets (and telemetry) older than the retention window. Returns rows deleted. */
+  prune(now = Date.now()): number {
+    const cutoff = now - this.retentionDays * 86_400_000;
+    let deleted = 0;
+    this.tx(() => {
+      deleted += Number(this.db.prepare("DELETE FROM packets WHERE time < ?").run(cutoff).changes);
+      deleted += Number(this.db.prepare("DELETE FROM telemetry WHERE time < ?").run(cutoff).changes);
+    });
+    return deleted;
+  }
+  startPruning(everyMs = 3_600_000) {
+    this.prune();
+    this.pruneTimer = setInterval(() => this.prune(), everyMs);
+    this.pruneTimer.unref();
+  }
+
+  stats() {
+    const c = (t: string) => Number((this.db.prepare(`SELECT COUNT(*) c FROM ${t}`).get() as any).c);
+    return { nodes: c("nodes"), packets: c("packets"), messages: c("messages"), telemetry: c("telemetry"), links: c("links"),
+      pings: c("pings"), neighborReports: c("neighbor_reports"), retentionDays: this.retentionDays };
+  }
+
+  private tx(fn: () => void) {
+    this.db.exec("BEGIN");
+    try { fn(); this.db.exec("COMMIT"); } catch (e) { this.db.exec("ROLLBACK"); throw e; }
+  }
+}
+
+function packetFromRow(r: any): PacketRow {
+  return { id: Number(r.id), time: Number(r.time), from: u32(r.from_num), to: u32(r.to_num), relay: num(r.relay), hops: num(r.hops),
+    port: r.port, snr: num(r.snr), rssi: num(r.rssi), mqtt: !!r.mqtt };
+}

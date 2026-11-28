@@ -14,6 +14,21 @@ const frame = (payload: number[]) => Buffer.from([0x94, 0xc3, payload.length >> 
 const myInfoFrame = (nodeNum: number) => { const inner = [...varint(1 << 3), ...varint(nodeNum)]; return frame([...varint((3 << 3) | 2), ...varint(inner.length), ...inner]); };
 const configDoneFrame = (id: number) => frame([...varint(7 << 3), ...varint(id)]);
 
+// Protobuf building blocks for packets heard "over the air"
+const tag = (field: number, wire: number) => varint((field << 3) | wire);
+const lenField = (field: number, bytes: number[]) => [...tag(field, 2), ...varint(bytes.length), ...bytes];
+const fixed32 = (field: number, v: number) => { const b = Buffer.alloc(4); b.writeUInt32LE(v >>> 0); return [...tag(field, 5), ...b]; };
+const float32 = (field: number, v: number) => { const b = Buffer.alloc(4); b.writeFloatLE(v); return [...tag(field, 5), ...b]; };
+const uint = (field: number, v: number) => [...tag(field, 0), ...varint(v)];
+let nextPacketId = 1000;
+/** FromRadio{ packet: MeshPacket{ from, to, id, hop_limit, hop_start, decoded: Data{ portnum, payload } } } */
+function meshPacketFrame(from: number, to: number, portnum: number, payload: number[], hops = { start: 3, limit: 3 }) {
+  const data = [...uint(1, portnum), ...lenField(2, payload)];
+  const pkt = [...fixed32(1, from), ...fixed32(2, to), ...lenField(4, data), ...fixed32(6, nextPacketId++),
+    ...uint(9, hops.limit), ...uint(15, hops.start)];
+  return frame(lenField(2, pkt));
+}
+
 export interface FakeNodeOptions {
   nodeNum?: number;
   /** Don't answer wantConfigId (simulates a radio that never finishes setup). */
@@ -33,6 +48,14 @@ export class FakeNode {
   listen(): Promise<number> {
     return new Promise((resolve) => this.server.listen(0, "127.0.0.1", () => resolve((this.server.address() as net.AddressInfo).port)));
   }
+  /** Broadcast a NEIGHBORINFO_APP packet (port 71) from `from` listing who it hears, as if heard over the air. */
+  sendNeighborInfo(from: number, neighbors: { num: number; snr: number }[], intervalSecs = 10800) {
+    const info = [...uint(1, from), ...uint(3, intervalSecs),
+      ...neighbors.flatMap((n) => lenField(4, [...uint(1, n.num), ...float32(2, n.snr)]))];
+    const f = meshPacketFrame(from, 0xffffffff, 71, info);
+    for (const s of this.sockets) s.write(f);
+  }
+
   /** Cut every open connection, like a radio rebooting or going out of range. */
   dropAll() { for (const s of this.sockets) s.destroy(); this.sockets.clear(); }
   close(): Promise<void> { this.dropAll(); return new Promise((r) => this.server.close(() => r())); }
