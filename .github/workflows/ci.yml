@@ -1,0 +1,21 @@
+name: Build check
+
+on:
+  push:
+    branches: [development, staging, main]
+  pull_request:
+    branches: [development, staging, main]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # Native Bluetooth/USB modules (noble, serialport) need these headers to install on Linux
+      - run: sudo apt-get update && sudo apt-get install -y libbluetooth-dev libudev-dev
+      - run: npm ci
+      - run: npm run check

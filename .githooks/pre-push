@@ -1,0 +1,4 @@
+#!/bin/sh
+# Blocks the push if the app doesn't build. Skip in an emergency with: git push --no-verify
+echo "pre-push: running build checks (npm run check)..."
+npm run --silent check || { echo; echo "Push blocked: fix the errors above, then push again."; exit 1; }
