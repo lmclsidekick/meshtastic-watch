@@ -89,7 +89,7 @@ export function createWeb(opts: {
       const state = opts.state();
       try {
         if (m.type === "send" && typeof m.text === "string" && m.text) {
-          await state.sendText(m.text, Number.isInteger(m.to) ? m.to >>> 0 : undefined, m.channel ?? 0);
+          await state.sendText(m.text, Number.isInteger(m.to) ? m.to >>> 0 : undefined, m.channel === undefined ? 0 : m.channel);
         } else if (m.type === "ping" && Number.isInteger(m.num)) {
           state.ping(m.num >>> 0);
         } else if (m.type === "favorite" && Number.isInteger(m.num)) {

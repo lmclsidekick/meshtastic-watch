@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Protobuf } from "@meshtastic/core";
 import {
-  MeshState, NotConnectedError, adminU32, decodeSnr, packetHops, packetMessage, portName, routingError, varint,
+  MeshState, NotConnectedError, adminU32, presetName, decodeSnr, packetHops, packetMessage, portName, routingError, varint,
   FAVORITE_SET, FAVORITE_REMOVE, PING_COOLDOWN_MS, PING_TIMEOUT_MS,
 } from "../src/state.js";
 
@@ -165,6 +165,61 @@ describe("MeshState", () => {
       current = undefined;
       state.ping(9);
       expect(last("ping")).toMatchObject({ state: "fail", error: expect.stringMatching(/not connected/) });
+    });
+  });
+
+  describe("channels", () => {
+    it("names channels like the Meshtastic apps: own name, else the preset for the primary, else Channel N", () => {
+      dev.emit("onChannelPacket", { index: 0, role: 1, settings: { name: "" } });
+      dev.emit("onChannelPacket", { index: 1, role: 2, settings: { name: "Family" } });
+      dev.emit("onChannelPacket", { index: 2, role: 2, settings: {} });
+      expect(state.channels().map((c) => c.name)).toEqual(["Primary", "Family", "Channel 2"]);
+      dev.emit("onConfigPacket", { payloadVariant: { case: "lora", value: { usePreset: true, modemPreset: 7 } } });
+      expect(state.channels()[0].name).toBe("LongModerate");
+      dev.emit("onConfigPacket", { payloadVariant: { case: "lora", value: { usePreset: false } } });
+      expect(state.channels()[0].name).toBe("Custom");
+      dev.emit("onChannelPacket", { index: 2, role: 0 }); // disabled
+      expect(state.channels().map((c) => c.index)).toEqual([0, 1]);
+      expect(last("channels").channels).toHaveLength(2);
+      expect((state.snapshot() as any).channels).toHaveLength(2);
+    });
+
+    it("ignores out-of-range channel indexes and other config sections", () => {
+      dev.emit("onChannelPacket", { index: 9, role: 2, settings: { name: "bad" } });
+      dev.emit("onConfigPacket", { payloadVariant: { case: "position", value: {} } });
+      expect(state.channels()).toEqual([]);
+    });
+
+    it("presetName formats modem presets", () => {
+      expect([0, 4, 8].map(presetName)).toEqual(["LongFast", "MediumFast", "ShortTurbo"]);
+      expect(presetName(undefined)).toBeUndefined();
+    });
+  });
+
+  describe("sending text", () => {
+    it("sends on the chosen channel and reports delivery as a textStatus", async () => {
+      dev.sendText = vi.fn(async () => 777) as any;
+      await state.sendText("hi", undefined, 2);
+      expect(dev.sendText).toHaveBeenCalledWith("hi", "broadcast", true, 2);
+      await Promise.resolve(); await Promise.resolve();
+      expect(last("textStatus")).toEqual({ type: "textStatus", id: 777, ok: true });
+    });
+
+    it("reports a failed delivery with a readable reason", async () => {
+      dev.sendText = vi.fn(() => Promise.reject({ id: 778, error: Protobuf.Mesh.Routing_Error.MAX_RETRANSMIT })) as any;
+      await state.sendText("hi", 42);
+      await Promise.resolve(); await Promise.resolve();
+      expect(last("textStatus")).toEqual({ type: "textStatus", id: 778, ok: false, error: "No response after retries" });
+    });
+
+    it("rejects channels outside 0 to 7", async () => {
+      await expect(state.sendText("hi", undefined, 8)).rejects.toThrow(/Channel must be 0 to 7/);
+      await expect(state.sendText("hi", undefined, -1)).rejects.toThrow();
+    });
+
+    it("includes the packet id on messages so the page can match the delivery status", () => {
+      dev.emit("onMessagePacket", { id: 777, from: 1, to: 0xffffffff, channel: 2, data: "hi" });
+      expect(last("text")).toMatchObject({ id: 777, channel: 2, text: "hi" });
     });
   });
 

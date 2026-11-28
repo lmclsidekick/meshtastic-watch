@@ -48,6 +48,18 @@ export function packetMessage(p: any, now = Date.now()) {
   };
 }
 
+/** "LONG_FAST" -> "LongFast", the way Meshtastic apps name the primary channel when it has no name. */
+export function presetName(preset: number | undefined): string | undefined {
+  const raw: string | undefined = preset == null ? undefined : Protobuf.Config.Config_LoRaConfig_ModemPreset[preset];
+  return raw ? raw.toLowerCase().split("_").map((w: string) => w[0].toUpperCase() + w.slice(1)).join("") : undefined;
+}
+export interface ChannelInfo { index: number; name: string; role: "primary" | "secondary"; named: boolean }
+/** Display name: the channel's own name, else the preset for the primary channel, else "Channel N". */
+export function channelName(index: number, role: "primary" | "secondary", name: string | undefined, preset: string | undefined) {
+  return name || (role === "primary" ? preset ?? "Primary" : `Channel ${index}`);
+}
+export const MAX_CHANNEL = 7;
+
 // ---------- stateful ----------
 
 export const PING_COOLDOWN_MS = 30_000, PING_TIMEOUT_MS = 60_000;
@@ -62,6 +74,9 @@ export class MeshState {
   private pings = new Map<number, { t0: number; timer: NodeJS.Timeout }>();
   private lastPing = 0;
   private dirty = new Set<number>();
+  /** Channels configured on the radio (raw), and the LoRa preset name used for an unnamed primary channel. */
+  private rawChannels = new Map<number, { role: "primary" | "secondary"; name?: string }>();
+  private preset?: string;
   /** Favorite alerts; set after construction (it reads this state's nodes). */
   alerts?: AlertMonitor;
   /** Latest neighbor report per reporting node: who it hears directly. */
@@ -72,6 +87,10 @@ export class MeshState {
     if (db) {
       for (const n of db.loadNodes()) this.nodes.set(n.num, n);
       this.myNode = db.myNode;
+      try {
+        const saved = JSON.parse(db.getMeta("channels") ?? "null");
+        if (saved) { this.preset = saved.preset; for (const c of saved.channels) this.rawChannels.set(c.index, { role: c.role, name: c.name }); }
+      } catch { /* ignore a damaged entry */ }
       for (const r of db.neighborReports(now() - globalThis.MeshPaths.NEIGHBOR_MAX_AGE_MS)) {
         this.neighbors.set(r.reporter, { time: r.time, interval: r.interval, neighbors: r.neighbors });
       }
@@ -108,7 +127,7 @@ export class MeshState {
 
   /** What a newly opened page needs: nodes plus recent history. */
   snapshot() {
-    const base = { me: this.myNode, nodes: [...this.nodes.values()], ...this.alerts?.snapshot() };
+    const base = { me: this.myNode, nodes: [...this.nodes.values()], channels: this.channels(), ...this.alerts?.snapshot() };
     if (!this.db) return base;
     return {
       ...base,
@@ -118,6 +137,17 @@ export class MeshState {
       pings: this.db.latestPings(),
       neighbors: this.neighborList(),
     };
+  }
+
+  /** Channels for the page's message tabs, by index. */
+  channels(): ChannelInfo[] {
+    return [...this.rawChannels].sort((a, b) => a[0] - b[0])
+      .map(([index, c]) => ({ index, role: c.role, named: !!c.name, name: channelName(index, c.role, c.name, this.preset) }));
+  }
+  private channelsChanged() {
+    this.save("channels", (db) => db.setMeta("channels", JSON.stringify({ preset: this.preset,
+      channels: [...this.rawChannels].map(([index, c]) => ({ index, ...c })) })));
+    this.emit({ type: "channels", channels: this.channels() });
   }
 
   /** Neighbor reports as a list for the page (also sent without a database). */
@@ -147,6 +177,23 @@ export class MeshState {
       this.myNode = i.myNodeNum;
       this.save("this node", (db) => { db.myNode = i.myNodeNum; });
       this.emit({ type: "me", num: this.myNode });
+    });
+
+    ev.onChannelPacket.subscribe((c: any) => {
+      if (!live()) return;
+      const index = Number(c.index ?? 0);
+      if (!Number.isInteger(index) || index < 0 || index > MAX_CHANNEL) return;
+      if (c.role === Protobuf.Channel.Channel_Role.PRIMARY || c.role === Protobuf.Channel.Channel_Role.SECONDARY) {
+        this.rawChannels.set(index, { role: c.role === Protobuf.Channel.Channel_Role.PRIMARY ? "primary" : "secondary", name: c.settings?.name || undefined });
+      } else this.rawChannels.delete(index); // disabled
+      this.channelsChanged();
+    });
+
+    ev.onConfigPacket.subscribe((cfg: any) => {
+      if (!live() || cfg?.payloadVariant?.case !== "lora") return;
+      const lora = cfg.payloadVariant.value ?? {};
+      const preset = lora.usePreset === false ? "Custom" : presetName(lora.modemPreset ?? 0);
+      if (preset !== this.preset) { this.preset = preset; this.channelsChanged(); }
     });
 
     ev.onNodeInfoPacket.subscribe((p: any) => {
@@ -184,7 +231,7 @@ export class MeshState {
       if (!live()) return;
       const m = { time: this.now(), from: p.from, to: p.to, channel: p.channel ?? 0, text: String(p.data) };
       this.save("message", (db) => db.addMessage(m));
-      this.emit({ type: "text", ...m });
+      this.emit({ type: "text", ...m, id: p.id }); // id lets the page match a later delivery status
       this.alerts?.message(m);
     });
 
@@ -275,7 +322,15 @@ export class MeshState {
     this.emit({ type: "node", node: n });
   }
 
+  /**
+   * Send a text. Returns once it is queued; the library echoes it back as a message event (with its packet id),
+   * and the delivery result follows as {type:"textStatus", id, ok, error?}.
+   */
   async sendText(text: string, to?: number, channel = 0) {
-    await this.device().sendText(text, to ?? "broadcast", true, channel as any);
+    if (!Number.isInteger(channel) || channel < 0 || channel > MAX_CHANNEL) throw new Error(`Channel must be 0 to ${MAX_CHANNEL}`);
+    const device = this.device();
+    device.sendText(text, to ?? "broadcast", true, channel as any).then(
+      (id) => this.emit({ type: "textStatus", id, ok: true }),
+      (e) => this.emit({ type: "textStatus", id: e?.id, ok: false, error: routingError(e) }));
   }
 }

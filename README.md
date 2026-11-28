@@ -25,6 +25,18 @@ waiting 2s, 4s, 8s ... up to 60s between attempts. Nodes, links and messages alr
 Code layout: `src/server.ts` (startup), `src/device.ts` (radio connection + reconnect), `src/state.ts` (nodes, pings,
 favorites), `src/db.ts` (history), `src/alerts.ts` (favorite alerts), `src/web.ts` (page + WebSocket), `src/transport-ble.ts` (Bluetooth).
 
+## Messages and channels
+
+The Messages box has a tab for each channel configured on your radio, named like the Meshtastic apps do (the
+primary channel shows its preset, e.g. **LongFast**, when it has no name), plus **Direct** for direct messages in
+both directions. Tabs show how many unread messages arrived since you last opened them.
+
+- Typing in a channel tab sends to that channel. Click a node to send it a direct message (the box switches to
+  Direct after sending); click the map to cancel.
+- Your own messages show with their delivery status: **…** sending, **✓ sent** (heard by the mesh) or
+  **✓ delivered** (a DM was acknowledged), or **✕** with the reason.
+- Channel names are remembered, so the tabs keep their names while the radio is offline.
+
 ## Favorite alerts
 
 Star a node to get alerts about it. The server does the checking, so nothing is missed while no page is open:

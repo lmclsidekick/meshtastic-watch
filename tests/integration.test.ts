@@ -15,8 +15,8 @@ const until = async (cond: () => boolean, ms = 3000) => {
 let cleanup: (() => Promise<void>) | undefined;
 afterEach(async () => { await cleanup?.(); cleanup = undefined; });
 
-async function setup() {
-  const node = new FakeNode();
+async function setup(opts: ConstructorParameters<typeof FakeNode>[0] = {}) {
+  const node = new FakeNode(opts);
   const port = await node.listen();
   const db = new MeshDb(":memory:");
   const out: any[] = [];
@@ -51,6 +51,22 @@ describe("end to end with a fake node", () => {
     // the packet itself is also recorded as traffic
     await until(() => db.stats().packets > 0);
     expect(db.recentPackets(5).at(-1)).toMatchObject({ from: A, port: "NEIGHBORINFO_APP", hops: 0 });
+  });
+
+  it("names channels from the radio's real channel and LoRa config packets", async () => {
+    const { state, out } = await setup({ preset: 4, channels: [
+      { index: 0, role: 1 },                       // primary, unnamed -> preset name
+      { index: 1, name: "Family", role: 2 },
+      { index: 2, role: 2 },                       // secondary, unnamed
+      { index: 3, name: "Old", role: 0 },          // disabled: not shown
+    ] });
+    await until(() => state.channels().length === 3);
+    expect(state.channels()).toEqual([
+      { index: 0, role: "primary", named: false, name: "MediumFast" },
+      { index: 1, role: "secondary", named: true, name: "Family" },
+      { index: 2, role: "secondary", named: false, name: "Channel 2" },
+    ]);
+    expect(out.filter((m) => m.type === "channels").at(-1).channels).toHaveLength(3);
   });
 
   it("raises an alert for a real direct message from a favorite, but not for broadcasts or non-favorites", async () => {

@@ -47,6 +47,12 @@
  .alert-cfg label{display:block;cursor:pointer} .alert-cfg input[type=number]{width:54px;background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:4px;padding:0 4px;font:12px system-ui,sans-serif}
  .alert-cfg .hint{color:var(--mut)}
  #feed{flex:1.4} #msgs .row{cursor:default} #msgs time,#feed time{float:right;color:var(--mut);font-size:12px}
+ #msgtabs{display:flex;gap:2px;padding:0 10px;overflow-x:auto;scrollbar-width:none;flex:none}
+ #msgtabs button{background:none;border:0;border-bottom:2px solid transparent;color:var(--mut);padding:4px 8px 5px;font:12px system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+ #msgtabs button:hover{color:var(--fg)} #msgtabs button.on{color:var(--fg);border-bottom-color:var(--acc)}
+ #msgtabs .badge{display:inline-block;min-width:16px;margin-left:5px;padding:0 4px;border-radius:8px;background:var(--acc);color:#0b1016;font-size:10px;font-weight:700;line-height:16px;text-align:center}
+ #msgs .row.mine{background:rgba(106,183,255,.06)} #msgs .st{margin-left:6px;font-size:11px;color:var(--mut)} #msgs .st.fail{color:#ff8080}
+ #msgs .who small{color:var(--mut);font-weight:400}
  #feed .row.hist{opacity:.6}
  #chat{display:flex;gap:6px;padding:10px;border-top:1px solid #26313f} #chat input{flex:1;min-width:0;background:var(--bg);color:var(--fg);border:1px solid #2b3848;padding:8px;border-radius:6px;font:inherit}
  #chat button{background:var(--acc);color:#0b1016;border:0;border-radius:6px;padding:0 14px;font-weight:600;cursor:pointer}
@@ -110,8 +116,8 @@
  <div id="alertsBox"><h3>Alerts <span class="n" id="acount"></span><button id="notifyBtn" hidden>Turn on notifications</button><button id="seenBtn" hidden>Mark read</button></h3>
   <div class="pane" id="alerts"><div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you.</div></div></div>
  <h3>Traffic <span class="n" id="fcount"></span></h3><div class="pane" id="feed"><div class="empty">Waiting for packets…</div></div>
- <h3>Messages</h3><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
- <form id="chat" onsubmit="return false"><input id="txt" placeholder="Broadcast message…"><button id="send">Send</button></form>
+ <h3>Messages</h3><div id="msgtabs" role="tablist" aria-label="Channels"></div><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
+ <form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><button id="send">Send</button></form>
 </aside>
 <script>
 const BROADCAST=0xffffffff, SEG_MS=900, FADE_MS=1600, MAX_ANIMS=80, LINK_TTL=30*60e3;
@@ -231,11 +237,12 @@ document.getElementById('nodes').onclick=e=>{
 function selectNode(num,zoom){
   const n=nodes.get(num); if(zoom&&n?.lat!=null)map.setView([n.lat,n.lon],Math.max(map.getZoom(),14));
   const t=document.getElementById('txt');
-  if(num===me){delete t.dataset.to;t.placeholder='Broadcast message…';selected=null}
-  else{selected=num;t.dataset.to=num;t.placeholder='DM to '+label(num)+'  (click map for broadcast)'}
+  if(num===me){delete t.dataset.to;selected=null}
+  else{selected=num;t.dataset.to=num}
+  renderComposer();
   renderNodes();renderCard();
 }
-function clearDm(){const t=document.getElementById('txt');delete t.dataset.to;t.placeholder='Broadcast message…';selected=null;renderNodes();renderCard()}
+function clearDm(){const t=document.getElementById('txt');delete t.dataset.to;selected=null;renderComposer();renderNodes();renderCard()}
 map.on('click',clearDm);
 
 // ---- favorites (stored on the radio, so they sync with the phone app) ----
@@ -503,7 +510,7 @@ function renderStatus(){
   }
   s.className='box st-'+cls;
   s.innerHTML=flash?`${esc(flash)}`:`<i class="led"></i>${text}`;
-  document.getElementById('send').disabled=!(sock?.readyState===1&&linkStatus?.state==='connected');
+  renderComposer();
 }
 setInterval(()=>{if(linkStatus?.state==='reconnecting'&&!flash)renderStatus()},1000);
 
@@ -633,29 +640,77 @@ function traffic(p,mode='live'){
 let feedTotal=0;
 let lc=0;function renderLegendCounts(){if(lc)return;lc=setTimeout(()=>{lc=0;document.querySelectorAll('#legend .k[data-k]').forEach(e=>e.querySelector('b').textContent=counts[e.dataset.k])},250)}
 
-function text(m){
-  const el=document.getElementById('msgs'), d=document.createElement('div'); d.className='row';
-  d.innerHTML=`<time>${hhmm(m.time)}</time><b>${esc(label(m.from))}</b>${m.to!==BROADCAST?' <small>(DM)</small>':''}<br>${esc(m.text)}`;
-  el.querySelector('.empty')?.remove(); el.prepend(d);
+// ---- messages: one tab per channel on the radio, plus Direct for DMs (both directions) ----
+let channels=[]; const msgs=[];
+let msgTab='ch0'; try{msgTab=localStorage.getItem('msgTab')||'ch0'}catch{}
+let lastRead={}; try{lastRead=JSON.parse(localStorage.getItem('msgRead')||'{}')}catch{}
+const tabOf=m=>m.to!==BROADCAST?'dm':'ch'+(m.channel||0);
+function msgTabs(){
+  const t=channels.map(c=>({key:'ch'+c.index,name:c.name,index:c.index}));
+  for(const m of msgs){const k=tabOf(m);if(k!=='dm'&&!t.some(x=>x.key===k))t.push({key:k,name:'Channel '+k.slice(2),index:+k.slice(2)})}
+  if(!t.some(x=>x.key.startsWith('ch')))t.push({key:'ch0',name:'Primary',index:0});
+  t.sort((a,b)=>a.index-b.index); t.push({key:'dm',name:'Direct'});
+  return t;
 }
+const unread=key=>msgs.filter(m=>tabOf(m)===key&&m.from!==me&&m.time>(lastRead[key]||0)).length;
+function markRead(){if(document.hidden)return;lastRead[msgTab]=Date.now();try{localStorage.setItem('msgRead',JSON.stringify(lastRead))}catch{}}
+function renderMsgTabs(){
+  const tabs=msgTabs(); if(!tabs.some(t=>t.key===msgTab))msgTab=tabs[0].key;
+  document.getElementById('msgtabs').innerHTML=tabs.map(t=>{const n=t.key===msgTab?0:unread(t.key);
+    return `<button role="tab" data-mt="${t.key}" class="${t.key===msgTab?'on':''}" aria-selected="${t.key===msgTab}">${esc(t.name)}${n?`<span class="badge" aria-label="${n} unread">${n>99?'99+':n}</span>`:''}</button>`}).join('');
+}
+function msgStatus(m){
+  if(m.from!==me||!m.status)return '';
+  if(m.status==='sending')return '<span class="st" title="Sending">…</span>';
+  if(m.status==='ok')return `<span class="st" title="${m.to===BROADCAST?'Heard by the mesh':'Delivered'}">✓ ${m.to===BROADCAST?'sent':'delivered'}</span>`;
+  return `<span class="st fail" title="${esc(m.error||'')}">✕ ${esc(m.error||'failed')}</span>`;
+}
+function renderMsgs(){
+  renderMsgTabs();
+  const el=document.getElementById('msgs'), list=msgs.filter(m=>tabOf(m)===msgTab);
+  if(!list.length){el.innerHTML=`<div class="empty">${msgTab==='dm'?'No direct messages yet. Click a node to send it one.':'No messages on this channel yet'}</div>`;return}
+  el.innerHTML=list.slice(-200).reverse().map(m=>{
+    const who=msgTab==='dm'?(m.from===me?`You <small>→ ${esc(label(m.to))}</small>`:`${esc(label(m.from))} <small>→ you</small>`):(m.from===me?'You':esc(label(m.from)));
+    return `<div class="row${m.from===me?' mine':''}"><time>${hhmm(m.time)}</time><b class="who">${who}</b>${msgStatus(m)}<br>${esc(m.text)}</div>`}).join('');
+}
+function renderComposer(){
+  const t=document.getElementById('txt'), b=document.getElementById('send'), dm=t.dataset.to?+t.dataset.to:null;
+  const radioUp=sock?.readyState===1&&linkStatus?.state==='connected';
+  const tab=msgTabs().find(x=>x.key===msgTab);
+  if(dm!=null)t.placeholder=`Direct message to ${label(dm)}  (click the map to cancel)`;
+  else if(msgTab==='dm')t.placeholder='Click a node to send it a direct message';
+  else t.placeholder=`Message ${tab?tab.name:'channel'}…`;
+  b.disabled=!radioUp||(msgTab==='dm'&&dm==null);
+}
+document.getElementById('msgtabs').onclick=e=>{const b=e.target.closest('[data-mt]');if(!b)return;
+  msgTab=b.dataset.mt;try{localStorage.setItem('msgTab',msgTab)}catch{}markRead();renderMsgs();renderComposer()};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){markRead();renderMsgTabs()}});
+function text(m,fromHistory=false){
+  if(m.id!=null&&msgs.some(x=>x.id===m.id&&x.from===m.from))return; // already shown
+  const msg={...m}; if(!fromHistory&&m.from===me&&m.id!=null)msg.status='sending';
+  msgs.push(msg); if(msgs.length>1000)msgs.shift();
+  if(tabOf(msg)===msgTab)markRead();
+  renderMsgs();
+}
+function textStatus(s){const m=msgs.find(x=>x.id===s.id&&x.from===me);if(!m)return;m.status=s.ok?'ok':'fail';m.error=s.error;renderMsgs()}
 function hhmm(t){const d=new Date(t||Date.now()), today=new Date().toDateString()===d.toDateString();
   return (today?'':d.toLocaleDateString([],{month:'short',day:'numeric'})+' ')+d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}
 
 // ---- saved history, sent with every snapshot (also after the page reconnects) ----
 function loadHistory(m){
   if(!m.packets&&!m.messages)return;
-  const feed=document.getElementById('feed'), msgs=document.getElementById('msgs');
-  feed.innerHTML=''; msgs.innerHTML=''; feedTotal=0; Object.keys(counts).forEach(k=>counts[k]=0);
+  const feed=document.getElementById('feed');
+  feed.innerHTML=''; msgs.length=0; feedTotal=0; Object.keys(counts).forEach(k=>counts[k]=0);
   links.forEach(l=>l.line.remove()); links.clear();
   const linkColor=getComputedStyle(document.body).getPropertyValue('--mut').trim()||'#8b98a8';
   (m.links||[]).forEach(l=>noteLink(l.a,l.b,linkColor,l.count,l.last,l.snr));
   nbReports.clear(); (m.neighbors||[]).forEach(setNeighborReport);
   isNeighbor=MeshPaths.neighborCheck(nbReports,Date.now()); scheduleNb(); // also redraw when the list is now empty
   (m.packets||[]).forEach(p=>traffic(p,true));
-  (m.messages||[]).forEach(text);
+  if(!Object.keys(lastRead).length){const now=Date.now();for(const t of ['dm',...Array.from({length:8},(_,i)=>'ch'+i)])lastRead[t]=now} // first visit: history counts as read
+  (m.messages||[]).forEach(x=>text(x,true)); renderMsgs();
   (m.pings||[]).forEach(p=>pings.set(p.num,p.ok?{state:'ok',rtt:p.rtt,route:p.route||[],routeBack:p.routeBack||[],snrTowards:p.snrTowards||[],snrBack:p.snrBack||[],at:p.time}:{state:'fail',error:p.error,at:p.time}));
   if(!feed.children.length)feed.innerHTML='<div class="empty">Waiting for packets…</div>';
-  if(!msgs.children.length)msgs.innerHTML='<div class="empty">No messages yet</div>';
   renderLegendCounts(); renderNodes(); renderCard();
 }
 
@@ -665,7 +720,7 @@ function connect(){
   const ws=sock=new WebSocket('ws://'+location.host);
   ws.onopen=renderStatus; ws.onclose=()=>{renderStatus();setTimeout(connect,2000)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);
-    if(m.type==='snapshot'){if(TL.mode==='history')leaveHistory();loadAlerts(m);m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);linkStatus=m.link||null;renderStatus();loadHistory(m)}
+    if(m.type==='snapshot'){if(TL.mode==='history')leaveHistory();loadAlerts(m);if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);linkStatus=m.link||null;renderStatus();loadHistory(m)}
     else if(m.type==='link'){linkStatus=m.link;renderStatus()}
     else if(m.type==='me')setMe(m.num);
     else if(m.type==='node'){upsert(m.node);if(nbReports.size&&m.node.lat!=null)scheduleNb();styleMarker(m.node.num);if(m.node.num===selected)renderCard()}
@@ -675,12 +730,17 @@ function connect(){
     else if(m.type==='alertsSeen'){alertList=alertList.filter(a=>!(a.id<=m.upTo));renderAlerts()}
     else if(m.type==='neighbors'){setNeighborReport(m);if(selected===m.reporter||m.neighbors.some(v=>v.num===selected))renderCard()}
     else if(m.type==='error')status(m.text);
+    else if(m.type==='channels'){channels=m.channels;renderMsgs();renderComposer()}
+    else if(m.type==='textStatus')textStatus(m);
     else if(m.type==='packet')traffic(m); else if(m.type==='text')text(m)};
 }
 document.getElementById('chat').onsubmit=()=>{
   const t=document.getElementById('txt'); if(!t.value)return false;
-  send({type:'send',text:t.value,to:t.dataset.to?+t.dataset.to:undefined}); t.value=''; return false};
+  if(document.getElementById('send').disabled)return false;
+  if(t.dataset.to){send({type:'send',text:t.value,to:+t.dataset.to});if(msgTab!=='dm'){msgTab='dm';try{localStorage.setItem('msgTab','dm')}catch{}renderMsgs()}}
+  else{const tab=msgTabs().find(x=>x.key===msgTab);if(!tab||msgTab==='dm')return false;send({type:'send',text:t.value,channel:tab.index})}
+  t.value=''; return false};
 document.getElementById('send').onclick=()=>document.getElementById('chat').onsubmit();
 connect(); setInterval(renderNodes,30000);
-renderTimeline(); loadBars(); renderAlerts(); setInterval(()=>{if(TL.mode==='live')loadBars()},5*60e3);
+renderTimeline(); loadBars(); renderAlerts(); renderMsgs(); renderComposer(); setInterval(()=>{if(TL.mode==='live')loadBars()},5*60e3);
 </script></body></html>
