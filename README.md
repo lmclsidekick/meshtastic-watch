@@ -33,7 +33,19 @@ Branches: `development` → `staging` → `main`
 2. When ready for a release candidate, open a PR **development → staging** and test the staging build.
 3. When staging is good, open a PR **staging → main** to release.
 
-Build checks (`npm run check`) type-check the server, syntax-check the page, and bundle the server.
+Build checks (`npm run check`) type-check the server and tests, syntax-check the page scripts, bundle the server,
+and run the unit tests.
 They run automatically:
 - **Before every `git push`** (pre-push hook in `.githooks/`, enabled by `npm install`). A failing check blocks the push.
 - **On GitHub** for every push and PR to `development`, `staging` and `main` (GitHub Actions, `.github/workflows/ci.yml`).
+
+## Tests
+
+    npm test             # run all tests once
+    npm run test:watch   # re-run on every save
+
+- `tests/device.test.ts`: reconnect backoff, and `RadioLink` against a **fake Meshtastic node** over real TCP
+  (`tests/helpers/fake-node.ts`): connect, drop and reconnect, unreachable radio, a radio that never finishes setup, stop.
+- `tests/state.test.ts`: protobuf/favorite encoding, packet decoding, pings (route, cooldown, timeout, errors,
+  disconnect) and favorites, using a fake device.
+- `tests/mesh-paths.test.ts`: how the map infers packet paths (`public/mesh-paths.js`, shared with the page).

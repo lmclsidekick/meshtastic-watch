@@ -140,7 +140,10 @@ export class RadioLink extends EventEmitter {
       if (device) {
         if (this.device === device) this.device = undefined;
         this.emit("lost", "radio disconnected");
-        await withTimeout(device.disconnect(), 5_000, "disconnect timed out").catch(() => {});
+        // On a link that already dropped, disconnect() hangs until its timeout, so only wait for it when
+        // stopping on purpose (to release the radio); otherwise clean up in the background and retry now.
+        const closing = withTimeout(device.disconnect(), 5_000, "disconnect timed out").catch(() => {});
+        if (this.stopped) await closing;
       }
     }
   }
