@@ -3,6 +3,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="mesh-paths.js"></script>
 <style>
  :root{--bg:#10151c;--panel:#18202b;--fg:#e6edf3;--mut:#8b98a8;--acc:#3ddc97;--gold:#ffc84a;--ping:#5eead4}
  *{box-sizing:border-box} body{margin:0;height:100vh;display:grid;grid-template-columns:280px 1fr 340px;background:var(--bg);color:var(--fg);font:13px/1.4 system-ui,sans-serif}
@@ -38,7 +39,12 @@
  #chat{display:flex;gap:6px;padding:10px;border-top:1px solid #26313f} #chat input{flex:1;min-width:0;background:var(--bg);color:var(--fg);border:1px solid #2b3848;padding:8px;border-radius:6px;font:inherit}
  #chat button{background:var(--acc);color:#0b1016;border:0;border-radius:6px;padding:0 14px;font-weight:600;cursor:pointer}
  .box{position:absolute;z-index:999;background:rgba(24,32,43,.92);border-radius:8px;padding:6px 10px}
- #status{left:50px;top:10px}
+ #status{left:50px;top:10px;max-width:calc(100% - 66px)} #status small{color:var(--mut);margin-left:4px}
+ #status br+small{margin-left:0}
+ .led{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px;vertical-align:0;background:#ff5c5c}
+ .st-ok .led{background:var(--acc)} .st-warn .led{background:#ffd166;animation:blink 1s infinite} .st-bad .led{animation:blink 1s infinite}
+ @keyframes blink{50%{opacity:.3}}
+ #chat button:disabled{opacity:.45;cursor:default}
  #legend{right:10px;bottom:24px;line-height:1.7;min-width:170px}
  #legend .k{display:flex;align-items:center;gap:7px;cursor:pointer;user-select:none}
  #legend .k.off{opacity:.35} #legend .k b{margin-left:auto;font-weight:500;color:var(--mut);font-variant-numeric:tabular-nums}
@@ -193,8 +199,7 @@ function onPing(m){
   else pings.set(m.num,{...m});
   if(m.state==='ok'){
     const there=[me,...m.route,m.num], back=[m.num,...m.routeBack,me];
-    const segsOf=path=>{const pts=path.filter(n=>pos(n)),out=[];for(let i=1;i<pts.length;i++){
-      const gap=path.indexOf(pts[i])-path.indexOf(pts[i-1])>1; out.push({a:pos(pts[i-1]),b:pos(pts[i]),dashed:gap,from:pts[i-1],to:pts[i]})}return out};
+    const segsOf=path=>MeshPaths.routeSegments(path,nodes);
     const s1=segsOf(there), s2=segsOf(back), c=getComputedStyle(document.body).getPropertyValue('--ping').trim();
     if(s1.length){pulse(s1[0].a,c);launch(s1,c)}
     if(s2.length)setTimeout(()=>launch(s2,c),s1.length*SEG_MS+300);
@@ -220,27 +225,33 @@ function renderCard(){
     ${pingLine(n.num)}${route}`;
   el.classList.add('show');
 }
-let st=0;function status(t){const s=document.getElementById('status');s.textContent=t;clearTimeout(st);st=setTimeout(()=>s.textContent=sock?.readyState===1?'connected':'reconnecting…',6000)}
+// ---- connection status: server (WebSocket) + radio link ----
+let linkStatus=null, flash=null, st=0;
+function status(t){flash=t;clearTimeout(st);st=setTimeout(()=>{flash=null;renderStatus()},6000);renderStatus()}
+function renderStatus(){
+  const s=document.getElementById('status');
+  let cls='bad', text;
+  if(sock?.readyState!==1)text='Server offline, retrying…';
+  else if(!linkStatus)text='Connected to server';
+  else{const l=linkStatus, who=esc(l.label);
+    if(l.state==='connected'){cls='ok';text=`Radio connected <small>${who}</small>`}
+    else if(l.state==='configuring'){cls='warn';text=`Loading node data… <small>${who}</small>`}
+    else if(l.state==='connecting'){cls='warn';text=`Connecting to radio… <small>${who}${l.attempt?` · attempt ${l.attempt+1}`:''}</small>`}
+    else if(l.state==='reconnecting'){const w=Math.max(0,Math.ceil(((l.retryAt||0)-Date.now())/1000));
+      text=`Radio disconnected, retrying ${w?`in ${w}s`:'now'} <small>attempt ${l.attempt}</small>${l.error?`<br><small>${esc(l.error)}</small>`:''}`}
+    else text='Radio stopped';
+  }
+  s.className='box st-'+cls;
+  s.innerHTML=flash?`${esc(flash)}`:`<i class="led"></i>${text}`;
+  document.getElementById('send').disabled=!(sock?.readyState===1&&linkStatus?.state==='connected');
+}
+setInterval(()=>{if(linkStatus?.state==='reconnecting'&&!flash)renderStatus()},1000);
 
 // ---- path inference ----
 // We only see the last RF hop: who handed the packet to our node. relay = last byte of that node's id.
-function relayNode(p){
-  if(p.relay==null||p.hops===0)return null;
-  if(p.relay===(p.from&0xff))return p.from;
-  const c=[...nodes.values()].filter(n=>(n.num&0xff)===p.relay&&n.num!==me);
-  c.sort((a,b)=>(b.lat!=null)-(a.lat!=null)||b.lastHeard-a.lastHeard);
-  return c[0]?.num??null;
-}
-function pathFor(p){ // -> [{a,b,dashed,from,to}]
-  const segs=[], add=(x,y,dashed)=>{const a=pos(x),b=pos(y);if(a&&b&&x!==y)segs.push({a,b,dashed,from:x,to:y})};
-  if(p.from===me){ if(p.to!==BROADCAST)add(me,p.to,true); return segs }
-  if(me==null)return segs;
-  if(p.hops===0){add(p.from,me,false);return segs}
-  const r=relayNode(p);
-  if(r!=null&&r!==p.from){add(p.from,r,true);add(r,me,false)}
-  else add(p.from,me,true);
-  return segs;
-}
+// Path logic lives in mesh-paths.js (shared with the unit tests)
+const relayNode=p=>MeshPaths.relayNode(p,nodes,me);
+const pathFor=p=>MeshPaths.pathFor(p,nodes,me);
 
 // ---- link history (heard hops) ----
 const links=new Map();
@@ -325,10 +336,11 @@ function text(m){
 let sock=null;
 function send(obj){if(sock?.readyState===1)sock.send(JSON.stringify(obj));else status('Not connected to server')}
 function connect(){
-  const ws=sock=new WebSocket('ws://'+location.host), s=document.getElementById('status');
-  ws.onopen=()=>s.textContent='connected'; ws.onclose=()=>{s.textContent='reconnecting…';setTimeout(connect,2000)};
+  const ws=sock=new WebSocket('ws://'+location.host);
+  ws.onopen=renderStatus; ws.onclose=()=>{renderStatus();setTimeout(connect,2000)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);
-    if(m.type==='snapshot'){m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me)}
+    if(m.type==='snapshot'){m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);linkStatus=m.link||null;renderStatus()}
+    else if(m.type==='link'){linkStatus=m.link;renderStatus()}
     else if(m.type==='me')setMe(m.num);
     else if(m.type==='node'){upsert(m.node);styleMarker(m.node.num);if(m.node.num===selected)renderCard()}
     else if(m.type==='ping')onPing(m);

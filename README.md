@@ -10,6 +10,21 @@ On macOS, allow your terminal (or VS Code) under System Settings > Privacy & Sec
 When asked to pair, enter the PIN shown on the node's screen (default 123456 on nodes without a screen).
 Open http://localhost:3000
 
+## Connection and reconnecting
+
+The web page starts right away; the radio connects in the background. The status box (top left of the map) shows
+the radio's state: connecting, loading node data, connected, or disconnected with a countdown to the next retry.
+If the link drops (out of Bluetooth range, node rebooted, WiFi blip, USB unplugged) the server reconnects by itself,
+waiting 2s, 4s, 8s ... up to 60s between attempts. Nodes, links and messages already on the page are kept.
+
+- Quit with **Ctrl+C**: it releases the radio cleanly so the next start (or your phone) can connect.
+- Avoid **Ctrl+Z**: it only pauses the server, keeps port 3000 busy, and the page will hang. If you did, type `fg`, then Ctrl+C.
+- Run a second copy on another port with `PORT=3001 npm start -- ...`
+- `GET /api/status` returns the radio link state as JSON.
+
+Code layout: `src/server.ts` (startup), `src/device.ts` (radio connection + reconnect), `src/state.ts` (nodes, pings,
+favorites), `src/web.ts` (page + WebSocket), `src/transport-ble.ts` (Bluetooth).
+
 ## Development workflow
 
 Branches: `development` → `staging` → `main`
@@ -18,7 +33,19 @@ Branches: `development` → `staging` → `main`
 2. When ready for a release candidate, open a PR **development → staging** and test the staging build.
 3. When staging is good, open a PR **staging → main** to release.
 
-Build checks (`npm run check`) type-check the server, syntax-check the page, and bundle the server.
+Build checks (`npm run check`) type-check the server and tests, syntax-check the page scripts, bundle the server,
+and run the unit tests.
 They run automatically:
 - **Before every `git push`** (pre-push hook in `.githooks/`, enabled by `npm install`). A failing check blocks the push.
 - **On GitHub** for every push and PR to `development`, `staging` and `main` (GitHub Actions, `.github/workflows/ci.yml`).
+
+## Tests
+
+    npm test             # run all tests once
+    npm run test:watch   # re-run on every save
+
+- `tests/device.test.ts`: reconnect backoff, and `RadioLink` against a **fake Meshtastic node** over real TCP
+  (`tests/helpers/fake-node.ts`): connect, drop and reconnect, unreachable radio, a radio that never finishes setup, stop.
+- `tests/state.test.ts`: protobuf/favorite encoding, packet decoding, pings (route, cooldown, timeout, errors,
+  disconnect) and favorites, using a fake device.
+- `tests/mesh-paths.test.ts`: how the map infers packet paths (`public/mesh-paths.js`, shared with the page).

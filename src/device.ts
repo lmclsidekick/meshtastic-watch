@@ -1,0 +1,150 @@
+// Radio connection with automatic reconnect.
+// Opens a transport (TCP, serial or Bluetooth), wraps it in a MeshDevice, waits until the node
+// reports DeviceConfigured, and reconnects with backoff whenever the link drops or setup stalls.
+import { EventEmitter } from "node:events";
+import { MeshDevice, Types } from "@meshtastic/core";
+
+export type LinkState = "connecting" | "configuring" | "connected" | "reconnecting" | "stopped";
+export interface LinkStatus {
+  state: LinkState;
+  label: string;        // e.g. "ble Meshtastic_dd24"
+  attempt: number;      // failed attempts in a row (0 once connected)
+  since: number;        // when this state began (ms epoch)
+  retryAt?: number;     // when the next attempt starts (reconnecting only)
+  error?: string;       // why the last attempt or session ended
+}
+export interface LinkOptions {
+  connectTimeoutMs: number;   // opening the transport (TCP connect, BLE scan + connect)
+  configTimeoutMs: number;    // from "configure" until the node says it is configured
+  heartbeatMs: number;        // keep-alive; also surfaces dead links as write errors
+  baseDelayMs: number;
+  maxDelayMs: number;
+}
+export const DEFAULT_LINK_OPTIONS: LinkOptions = {
+  connectTimeoutMs: 45_000, configTimeoutMs: 120_000, heartbeatMs: 30_000, baseDelayMs: 2_000, maxDelayMs: 60_000,
+};
+
+/** Wait before retry number `attempt` (1-based): 2s, 4s, 8s, ... capped at maxDelayMs. */
+export function backoffMs(attempt: number, baseDelayMs = DEFAULT_LINK_OPTIONS.baseDelayMs, maxDelayMs = DEFAULT_LINK_OPTIONS.maxDelayMs) {
+  return Math.min(maxDelayMs, baseDelayMs * 2 ** Math.max(0, attempt - 1));
+}
+
+const errText = (e: unknown) => (e instanceof Error ? e.message : typeof e === "string" ? e : JSON.stringify(e));
+function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
+  let t: NodeJS.Timeout;
+  return Promise.race([p, new Promise<never>((_, rej) => { t = setTimeout(() => rej(new Error(message)), ms); })])
+    .finally(() => clearTimeout(t));
+}
+
+/**
+ * Events:
+ *  - "status" (LinkStatus): every state change
+ *  - "device" (MeshDevice): a new device object, before configuration starts; subscribe to its events here
+ *  - "lost" (reason: string): the current device is gone; drop anything tied to it
+ */
+export class RadioLink extends EventEmitter {
+  device?: MeshDevice;
+  status: LinkStatus;
+  private opts: LinkOptions;
+  private stopped = false;
+  private wake?: () => void;
+  private endSession?: (reason: string) => void;
+
+  constructor(private open: () => Promise<Types.Transport>, label: string, opts: Partial<LinkOptions> = {}) {
+    super();
+    this.opts = { ...DEFAULT_LINK_OPTIONS, ...opts };
+    this.status = { state: "connecting", label, attempt: 0, since: Date.now() };
+  }
+
+  /** True when the node is fully configured and usable. */
+  get ready() { return this.status.state === "connected" && !!this.device; }
+
+  private running?: Promise<void>;
+  start() { this.running ??= this.loop(); return this; }
+
+  /** Disconnect for good (e.g. on Ctrl+C) so the radio is released cleanly. */
+  async stop(timeoutMs = 6_000) {
+    this.stopped = true;
+    this.wake?.();
+    this.endSession?.("stopped"); // the session's cleanup disconnects the device
+    if (this.running) await withTimeout(this.running, timeoutMs, "stop timed out").catch(() => {});
+    this.set({ state: "stopped" });
+  }
+
+  private set(patch: Partial<LinkStatus>) {
+    const next = { ...this.status, ...patch };
+    if (patch.state && patch.state !== this.status.state) next.since = Date.now();
+    if (next.state !== "reconnecting") delete next.retryAt;
+    this.status = next;
+    this.emit("status", next);
+  }
+
+  private async loop() {
+    let failures = 0;
+    while (!this.stopped) {
+      const { configured, reason } = await this.session(failures);
+      if (this.stopped) break;
+      failures = configured ? 1 : failures + 1; // after a good session, retry fast
+      const delay = backoffMs(failures, this.opts.baseDelayMs, this.opts.maxDelayMs);
+      console.warn(`[radio] ${reason}. Reconnecting in ${Math.round(delay / 1000)}s (attempt ${failures})`);
+      this.set({ state: "reconnecting", attempt: failures, error: reason, retryAt: Date.now() + delay });
+      await new Promise<void>((r) => { const t = setTimeout(r, delay); this.wake = () => { clearTimeout(t); r(); }; });
+      this.wake = undefined;
+    }
+  }
+
+  /** One connection from open to loss. Resolves (never rejects) with why it ended. */
+  private async session(failures: number): Promise<{ configured: boolean; reason: string }> {
+    let configured = false;
+    let device: MeshDevice | undefined;
+    try {
+      this.set({ state: "connecting", attempt: failures });
+      const transport = await withTimeout(this.open(), this.opts.connectTimeoutMs, "Timed out connecting to the radio");
+      if (this.stopped) { await transport.disconnect().catch(() => {}); return { configured, reason: "stopped" }; }
+
+      device = new MeshDevice(transport);
+      this.device = device;
+      const ended = new Promise<string>((resolve) => {
+        this.endSession = resolve;
+        device!.events.onDeviceStatus.subscribe((s: Types.DeviceStatusEnum) => {
+          if (s === Types.DeviceStatusEnum.DeviceConfigured && !configured) {
+            configured = true;
+            this.set({ state: "connected", attempt: 0, error: undefined });
+            console.log(`[radio] connected (${this.status.label})`);
+          } else if (s === Types.DeviceStatusEnum.DeviceDisconnected) {
+            resolve("Connection to the radio was lost");
+          }
+        });
+      });
+      this.emit("device", device);
+
+      this.set({ state: "configuring" });
+      // configure() only settles when the packet queue gives up waiting for an ack the radio never
+      // sends (~60s), so don't await it: completion is signalled by DeviceConfigured instead.
+      const configureFailed = device.configure().then(
+        () => new Promise<string>(() => {}),
+        (e) => `Radio did not accept the configuration request: ${errText(e)}`);
+      device.setHeartbeatInterval(this.opts.heartbeatMs);
+
+      let cfgTimer: NodeJS.Timeout | undefined;
+      const stalled = new Promise<string>((resolve) => {
+        cfgTimer = setTimeout(() => { if (!configured) resolve(`Radio did not finish setup within ${this.opts.configTimeoutMs / 1000}s`); }, this.opts.configTimeoutMs);
+      });
+      const reason = await Promise.race([ended, stalled, configureFailed]);
+      clearTimeout(cfgTimer);
+      return { configured, reason };
+    } catch (e) {
+      return { configured, reason: errText(e) };
+    } finally {
+      this.endSession = undefined;
+      if (device) {
+        if (this.device === device) this.device = undefined;
+        this.emit("lost", "radio disconnected");
+        // On a link that already dropped, disconnect() hangs until its timeout, so only wait for it when
+        // stopping on purpose (to release the radio); otherwise clean up in the background and retry now.
+        const closing = withTimeout(device.disconnect(), 5_000, "disconnect timed out").catch(() => {});
+        if (this.stopped) await closing;
+      }
+    }
+  }
+}
