@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Meshtastic Watch</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+ :root{--bg:#10151c;--panel:#18202b;--fg:#e6edf3;--mut:#8b98a8;--acc:#3ddc97;--gold:#ffc84a;--ping:#5eead4}
+ *{box-sizing:border-box} body{margin:0;height:100vh;display:grid;grid-template-columns:280px 1fr 340px;background:var(--bg);color:var(--fg);font:13px/1.4 system-ui,sans-serif}
+ #wrap{position:relative;min-height:0;min-width:0} #map{height:100%;background:#0b1016}
+ aside{display:flex;flex-direction:column;background:var(--panel);min-height:0;min-width:0}
+ #left{border-right:1px solid #26313f} #right{border-left:1px solid #26313f}
+ h3{margin:0;padding:12px 14px 8px;font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);display:flex;align-items:center;gap:8px}
+ h3 .n{margin-left:auto;font-weight:500;letter-spacing:0;font-variant-numeric:tabular-nums}
+ .pane{overflow:auto;flex:1;min-height:0} #right .pane+h3{border-top:1px solid #26313f}
+ .row{padding:7px 14px;border-top:1px solid #1f2935;cursor:pointer} .row:hover{background:#1e2835}
+ .row small{color:var(--mut)} .row .sub{display:block;color:var(--mut);font-size:12px;margin-top:1px}
+ .row.me{background:rgba(61,220,151,.08);box-shadow:inset 3px 0 var(--acc)}
+ .row.sel{background:#223044}
+ .nm{display:flex;align-items:center;gap:6px;min-width:0} .nm span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .tag{font-size:10px;font-weight:600;padding:0 5px;border-radius:4px;background:#26313f;color:var(--fg);flex:none}
+ .ago{margin-left:auto;color:var(--mut);font-size:12px;flex:none;font-variant-numeric:tabular-nums}
+ .fresh{width:7px;height:7px;border-radius:50%;flex:none;background:#3a4656} .fresh.on{background:var(--acc)} .fresh.warm{background:#ffd166}
+ .search{margin:0 14px 10px;background:var(--bg);color:var(--fg);border:1px solid #2b3848;padding:7px 9px;border-radius:6px;font:inherit}
+ .empty{padding:14px;color:var(--mut)}
+ .chips{display:flex;gap:6px;margin:0 14px 10px} .chips button{flex:1;background:transparent;color:var(--mut);border:1px solid #2b3848;border-radius:6px;padding:4px 0;font:inherit;cursor:pointer}
+ .chips button.on{background:#26313f;color:var(--fg);border-color:#3a4656}
+ .star{background:none;border:0;padding:0 2px;font-size:15px;line-height:1;cursor:pointer;color:#4a5668;flex:none} .star.on{color:var(--gold)} .star:hover{color:var(--gold)}
+ .act{background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 8px;font:12px system-ui,sans-serif;cursor:pointer;flex:none}
+ .act:hover:not(:disabled){background:#33415a} .act:disabled{opacity:.5;cursor:default}
+ .sub2{display:flex;align-items:center;gap:6px;margin-top:2px} .sub2 .sub{margin:0;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .pr{font-size:12px;margin-top:2px} .pr.ok{color:var(--ping)} .pr.fail{color:#ff8080} .pr.wait{color:var(--mut)}
+ #card{left:50px;top:46px;width:300px;max-width:calc(100% - 66px);display:none} #card.show{display:block}
+ #card .hd{display:flex;align-items:center;gap:6px} #card .hd b{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ #card .x{background:none;border:0;color:var(--mut);font-size:16px;cursor:pointer} #card .btns{display:flex;gap:6px;margin:8px 0 2px}
+ #card .btns .act{padding:4px 10px;font-size:13px} .hop{color:var(--mut);font-size:12px;margin-top:4px;line-height:1.6}
+ .hop span{color:var(--fg)} .hop em{font-style:normal;color:var(--mut)}
+ #feed{flex:1.4} #msgs .row{cursor:default} #msgs time{float:right;color:var(--mut);font-size:12px}
+ #chat{display:flex;gap:6px;padding:10px;border-top:1px solid #26313f} #chat input{flex:1;min-width:0;background:var(--bg);color:var(--fg);border:1px solid #2b3848;padding:8px;border-radius:6px;font:inherit}
+ #chat button{background:var(--acc);color:#0b1016;border:0;border-radius:6px;padding:0 14px;font-weight:600;cursor:pointer}
+ .box{position:absolute;z-index:999;background:rgba(24,32,43,.92);border-radius:8px;padding:6px 10px}
+ #status{left:50px;top:10px}
+ #legend{right:10px;bottom:24px;line-height:1.7;min-width:170px}
+ #legend .k{display:flex;align-items:center;gap:7px;cursor:pointer;user-select:none}
+ #legend .k.off{opacity:.35} #legend .k b{margin-left:auto;font-weight:500;color:var(--mut);font-variant-numeric:tabular-nums}
+ #legend i{width:18px;height:3px;border-radius:2px;display:inline-block}
+ #legend .ctl{display:flex;gap:10px;border-top:1px solid #2b3848;margin-top:5px;padding-top:5px;color:var(--mut)}
+ #legend label{cursor:pointer} .dash{background:repeating-linear-gradient(90deg,var(--mut) 0 4px,transparent 4px 7px)!important}
+ .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:1px}
+ .leaflet-tile-pane{filter:brightness(.6) saturate(.6) contrast(1.1)}
+ @media(max-width:1000px){body{grid-template-columns:240px 1fr 300px}}
+ @media(max-width:800px){body{height:auto;grid-template-columns:1fr;grid-template-rows:55vh auto auto}
+  #wrap{order:1} #left{order:2;height:45vh} #right{order:3;height:70vh} #left,#right{border:0;border-top:1px solid #26313f} #legend{bottom:10px;font-size:12px}}
+</style></head><body>
+<aside id="left">
+ <h3>Nodes <span class="n" id="ncount"></span></h3>
+ <input id="nfilter" class="search" placeholder="Search nodes…" autocomplete="off">
+ <div class="chips" id="chips"><button data-f="all" class="on">All</button><button data-f="fav">★ Favorites</button></div>
+ <div class="pane" id="nodes"></div>
+</aside>
+<div id="wrap"><div id="map"></div><div id="status" class="box">connecting…</div><div id="card" class="box"></div><div id="legend" class="box"></div></div>
+<aside id="right">
+ <h3>Traffic <span class="n" id="fcount"></span></h3><div class="pane" id="feed"><div class="empty">Waiting for packets…</div></div>
+ <h3>Messages</h3><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
+ <form id="chat" onsubmit="return false"><input id="txt" placeholder="Broadcast message…"><button id="send">Send</button></form>
+</aside>
+<script>
+const BROADCAST=0xffffffff, SEG_MS=900, FADE_MS=1600, MAX_ANIMS=80, LINK_TTL=30*60e3;
+const map=L.map('map',{zoomControl:true}).setView([47.3,-122.3],9);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap'}).addTo(map);
+// Layer order: link history < moving packets < node markers
+for(const [name,z] of [['links',350],['anims',380]]){const p=map.createPane(name);p.style.zIndex=z;p.style.pointerEvents='none'}
+const linkR=L.canvas({pane:'links'}), animR=L.canvas({pane:'anims'});
+
+const nodes=new Map(), markers=new Map(); let me=null, fitted=false;
+const hex=n=>'!'+(n>>>0).toString(16).padStart(8,'0');
+const label=n=>{const x=nodes.get(n);return x?.short||x?.name||hex(n)};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const pos=n=>{const x=nodes.get(n);return x?.lat!=null?[x.lat,x.lon]:null};
+
+// ---- packet types ----
+const TYPES={
+  text:{name:'Messages',color:'#ff6bcb',ports:['TEXT_MESSAGE_APP','TEXT_MESSAGE_COMPRESSED_APP','REPLY_APP']},
+  position:{name:'Position',color:'#6ab7ff',ports:['POSITION_APP','WAYPOINT_APP','MAP_REPORT_APP']},
+  nodeinfo:{name:'Node info',color:'#b48cff',ports:['NODEINFO_APP']},
+  telemetry:{name:'Telemetry',color:'#ffd166',ports:['TELEMETRY_APP']},
+  routing:{name:'Routing / acks',color:'#9aa5b1',ports:['ROUTING_APP','ADMIN_APP']},
+  trace:{name:'Traceroute / neighbors',color:'#ff8c42',ports:['TRACEROUTE_APP','NEIGHBORINFO_APP']},
+  encrypted:{name:'Encrypted / other',color:'#ff5c5c',ports:['ENCRYPTED']},
+};
+const typeOf=port=>Object.keys(TYPES).find(k=>TYPES[k].ports.includes(port))||'encrypted';
+const shown=Object.fromEntries(Object.keys(TYPES).map(k=>[k,true])), counts=Object.fromEntries(Object.keys(TYPES).map(k=>[k,0]));
+let showLinks=true, animOn=true;
+
+function renderLegend(){
+  document.getElementById('legend').innerHTML=Object.entries(TYPES).map(([k,t])=>
+    `<div class="k${shown[k]?'':' off'}" data-k="${k}"><i style="background:${t.color}"></i>${t.name}<b>${counts[k]}</b></div>`).join('')+
+    `<div class="k" style="cursor:default"><i class="dash"></i><small style="color:var(--mut)">guessed leg</small></div>`+
+    `<div class="ctl"><label><input type="checkbox" id="cl" ${showLinks?'checked':''}> links</label><label><input type="checkbox" id="ca" ${animOn?'checked':''}> animate</label></div>`;
+}
+document.getElementById('legend').onclick=e=>{
+  const k=e.target.closest('.k[data-k]')?.dataset.k; if(k){shown[k]=!shown[k];renderLegend();return}
+  if(e.target.id==='cl'){showLinks=e.target.checked;links.forEach(l=>showLinks?l.line.addTo(map):l.line.remove())}
+  if(e.target.id==='ca')animOn=e.target.checked;
+};
+renderLegend();
+
+// ---- nodes ----
+function upsert(n){
+  nodes.set(n.num,{...nodes.get(n.num),...n}); n=nodes.get(n.num);
+  if(n.lat!=null){
+    let m=markers.get(n.num);
+    if(!m){m=L.circleMarker([n.lat,n.lon]).addTo(map);markers.set(n.num,m);
+      if(!fitted){map.setView([n.lat,n.lon],12);fitted=true}}
+    styleMarker(n.num);
+    m.setLatLng([n.lat,n.lon]).bindTooltip(`<b>${esc(n.name||label(n.num))}</b>${n.num===me?' (this node)':''}<br>${hex(n.num)}${n.snr!=null?` · ${n.snr} dB`:''}${n.battery?` · ${n.battery}%`:''}`);
+  }
+  renderNodes();
+}
+function styleMarker(num){
+  const m=markers.get(num); if(!m)return;
+  const fav=nodes.get(num)?.fav;
+  m.setStyle(num===me?{radius:9,color:'#fff',weight:3,fillColor:'#3ddc97',fillOpacity:1}
+    :fav?{radius:7,color:'#ffc84a',weight:3,fillColor:'#3ddc97',fillOpacity:.9}
+    :{radius:6,color:'#3ddc97',weight:2,fillColor:'#3ddc97',fillOpacity:.75});
+  if(num===me||fav)m.bringToFront();
+  if(!m._sel){m._sel=true;m.on('click',e=>{L.DomEvent.stopPropagation(e);selectNode(num,false)})}
+}
+function setMe(num){const old=me;me=num;styleMarker(old);styleMarker(num);renderNodes()}
+const ago=t=>{const s=(Date.now()-t)/1000;return !t?'—':s<60?'now':s<3600?Math.floor(s/60)+'m':s<86400?Math.floor(s/3600)+'h':Math.floor(s/86400)+'d'};
+let selected=null, rn=0;
+function renderNodes(){ if(rn)return; rn=requestAnimationFrame(()=>{rn=0;drawNodes()}) }
+function drawNodes(){
+  const el=document.getElementById('nodes'), q=document.getElementById('nfilter').value.trim().toLowerCase();
+  const all=[...nodes.values()].sort((a,b)=>(b.num===me)-(a.num===me)||(!!b.fav-!!a.fav)||b.lastHeard-a.lastHeard);
+  let list=favOnly?all.filter(n=>n.fav):all;
+  if(q)list=list.filter(n=>[n.name,n.short,hex(n.num)].some(v=>v&&v.toLowerCase().includes(q)));
+  const favs=all.filter(n=>n.fav).length;
+  document.getElementById('ncount').textContent=list.length===all.length?all.length:`${list.length} / ${all.length}`;
+  document.querySelector('#chips [data-f=fav]').textContent=`★ Favorites${favs?` (${favs})`:''}`;
+  if(!list.length){el.innerHTML=`<div class="empty">${!all.length?'Waiting for nodes…':favOnly&&!favs?'No favorites yet. Click ☆ on a node to add it.':'No matching nodes'}</div>`;return}
+  el.innerHTML=list.map(n=>{const age=Date.now()-n.lastHeard, isMe=n.num===me;
+    const sub=[hex(n.num),n.hopsAway!=null&&!isMe&&`${n.hopsAway} hop${n.hopsAway===1?'':'s'}`,n.snr!=null&&`${n.snr} dB`,n.battery&&`${n.battery}%`,n.lat==null&&'no GPS'].filter(Boolean).join(' · ');
+    return `<div class="row${isMe?' me':''}${n.num===selected?' sel':''}" data-n="${n.num}">
+      <div class="nm">${isMe?'<i class="fresh on"></i>':`<button class="star${n.fav?' on':''}" data-fav="${n.num}" title="${n.fav?'Remove from':'Add to'} favorites">${n.fav?'★':'☆'}</button>`}<span>${esc(n.name||hex(n.num))}</span>${n.short?`<b class="tag">${esc(n.short)}</b>`:''}<span class="ago">${isMe?'you':ago(n.lastHeard)}</span></div>
+      <div class="sub2"><span class="sub">${!isMe?`<i class="fresh${age<15*60e3?' on':age<2*3600e3?' warm':''}" style="display:inline-block;vertical-align:0;margin-right:5px"></i>`:''}${sub}</span>${isMe?'':pingBtn(n.num)}</div>
+      ${isMe?'':pingLine(n.num)}</div>`}).join('');
+}
+document.getElementById('nfilter').oninput=renderNodes;
+let favOnly=false;
+document.getElementById('chips').onclick=e=>{const b=e.target.closest('button');if(!b)return;favOnly=b.dataset.f==='fav';
+  document.querySelectorAll('#chips button').forEach(x=>x.classList.toggle('on',x===b));renderNodes()};
+// star / ping buttons anywhere (node list or map card)
+document.addEventListener('click',e=>{
+  const f=e.target.closest('[data-fav]'), p=e.target.closest('[data-ping]');
+  if(f){e.stopPropagation();toggleFav(+f.dataset.fav)} else if(p){e.stopPropagation();doPing(+p.dataset.ping)}
+},true);
+document.getElementById('nodes').onclick=e=>{
+  if(e.target.closest('[data-fav],[data-ping]'))return;
+  const r=e.target.closest('.row'); if(r)selectNode(+r.dataset.n,true);
+};
+function selectNode(num,zoom){
+  const n=nodes.get(num); if(zoom&&n?.lat!=null)map.setView([n.lat,n.lon],Math.max(map.getZoom(),14));
+  const t=document.getElementById('txt');
+  if(num===me){delete t.dataset.to;t.placeholder='Broadcast message…';selected=null}
+  else{selected=num;t.dataset.to=num;t.placeholder='DM to '+label(num)+'  (click map for broadcast)'}
+  renderNodes();renderCard();
+}
+function clearDm(){const t=document.getElementById('txt');delete t.dataset.to;t.placeholder='Broadcast message…';selected=null;renderNodes();renderCard()}
+map.on('click',clearDm);
+
+// ---- favorites (stored on the radio, so they sync with the phone app) ----
+function toggleFav(num){const n=nodes.get(num);if(!n||num===me)return;
+  n.fav=!n.fav;styleMarker(num);renderNodes();renderCard(); // optimistic, server confirms
+  send({type:'favorite',num,fav:n.fav})}
+
+// ---- ping (traceroute) ----
+const pings=new Map(); let pingReadyAt=0;
+const COOLDOWN=30e3;
+function doPing(num){ if(Date.now()<pingReadyAt||pings.get(num)?.state==='sending')return; send({type:'ping',num}) }
+function pingBtn(num){const p=pings.get(num), wait=Math.ceil((pingReadyAt-Date.now())/1000);
+  if(p?.state==='sending')return `<button class="act" disabled>Pinging…</button>`;
+  return wait>0?`<button class="act" disabled title="Meshtastic allows one ping every 30s">${wait}s</button>`:`<button class="act" data-ping="${num}">Ping</button>`}
+function pingLine(num){const p=pings.get(num); if(!p)return '';
+  if(p.state==='sending')return `<div class="pr wait">Waiting for reply… ${Math.floor((Date.now()-p.t0)/1000)}s</div>`;
+  if(p.state==='fail')return `<div class="pr fail">✕ ${esc(p.error)}</div>`;
+  return `<div class="pr ok">✓ ${(p.rtt/1000).toFixed(1)}s round trip · ${p.route.length+1} hop${p.route.length?'s':''} there, ${p.routeBack.length+1} back</div>`}
+function routeText(path,snrs){ // path: [start,...relays,end], snrs[i]=SNR heard at path[i+1]
+  return path.map((n,i)=>`<span>${esc(n===BROADCAST?'?':n===me?'You':label(n))}</span>${i<path.length-1?` <em>→${snrs[i]!=null?` ${snrs[i]} dB`:''}</em> `:''}`).join('')}
+function onPing(m){
+  const prev=pings.get(m.num);
+  if(m.state==='sending'){pingReadyAt=Date.now()+COOLDOWN;pings.set(m.num,{state:'sending',t0:Date.now()})}
+  else if(m.state==='fail'&&prev?.state!=='sending'){status(m.error);return} // refused before sending (e.g. cooldown)
+  else pings.set(m.num,{...m});
+  if(m.state==='ok'){
+    const there=[me,...m.route,m.num], back=[m.num,...m.routeBack,me];
+    const segsOf=path=>{const pts=path.filter(n=>pos(n)),out=[];for(let i=1;i<pts.length;i++){
+      const gap=path.indexOf(pts[i])-path.indexOf(pts[i-1])>1; out.push({a:pos(pts[i-1]),b:pos(pts[i]),dashed:gap,from:pts[i-1],to:pts[i]})}return out};
+    const s1=segsOf(there), s2=segsOf(back), c=getComputedStyle(document.body).getPropertyValue('--ping').trim();
+    if(s1.length){pulse(s1[0].a,c);launch(s1,c)}
+    if(s2.length)setTimeout(()=>launch(s2,c),s1.length*SEG_MS+300);
+    [...s1,...s2].forEach(s=>{if(!s.dashed)noteLink(s.from,s.to,c)});
+    const f=document.getElementById('feed'),d=document.createElement('div');d.className='row';
+    d.innerHTML=`<span class="dot" style="background:${c}"></span>Ping ${esc(label(m.num))} <small>${(m.rtt/1000).toFixed(1)}s · ${m.route.length+1}↗ ${m.routeBack.length+1}↙ hops</small>`;
+    d.onclick=()=>selectNode(m.num,true);f.querySelector('.empty')?.remove();f.prepend(d);
+  }
+  renderNodes();renderCard();
+}
+setInterval(()=>{if(pingReadyAt>Date.now()-1500||[...pings.values()].some(p=>p.state==='sending')){renderNodes();renderCard()}},1000);
+
+// ---- node card on the map ----
+function renderCard(){
+  const el=document.getElementById('card'), n=nodes.get(selected);
+  if(!n){el.classList.remove('show');return}
+  const p=pings.get(n.num);
+  let route='';
+  if(p?.state==='ok')route=`<div class="hop">There: ${routeText([me,...p.route,n.num],p.snrTowards)}<br>Back: ${routeText([n.num,...p.routeBack,me],p.snrBack)}</div>`;
+  el.innerHTML=`<div class="hd"><button class="star${n.fav?' on':''}" data-fav="${n.num}">${n.fav?'★':'☆'}</button><b>${esc(n.name||hex(n.num))}</b>${n.short?`<span class="tag">${esc(n.short)}</span>`:''}<button class="x" onclick="clearDm()" title="Close">×</button></div>
+    <small style="color:var(--mut)">${hex(n.num)} · heard ${ago(n.lastHeard)}${n.lastHeard&&ago(n.lastHeard)!=='now'?' ago':''}${n.hopsAway!=null?` · ${n.hopsAway} hops away`:''}${n.battery?` · ${n.battery}%`:''}</small>
+    <div class="btns">${pingBtn(n.num)}<button class="act" data-fav="${n.num}">${n.fav?'Unfavorite':'Favorite'}</button></div>
+    ${pingLine(n.num)}${route}`;
+  el.classList.add('show');
+}
+let st=0;function status(t){const s=document.getElementById('status');s.textContent=t;clearTimeout(st);st=setTimeout(()=>s.textContent=sock?.readyState===1?'connected':'reconnecting…',6000)}
+
+// ---- path inference ----
+// We only see the last RF hop: who handed the packet to our node. relay = last byte of that node's id.
+function relayNode(p){
+  if(p.relay==null||p.hops===0)return null;
+  if(p.relay===(p.from&0xff))return p.from;
+  const c=[...nodes.values()].filter(n=>(n.num&0xff)===p.relay&&n.num!==me);
+  c.sort((a,b)=>(b.lat!=null)-(a.lat!=null)||b.lastHeard-a.lastHeard);
+  return c[0]?.num??null;
+}
+function pathFor(p){ // -> [{a,b,dashed,from,to}]
+  const segs=[], add=(x,y,dashed)=>{const a=pos(x),b=pos(y);if(a&&b&&x!==y)segs.push({a,b,dashed,from:x,to:y})};
+  if(p.from===me){ if(p.to!==BROADCAST)add(me,p.to,true); return segs }
+  if(me==null)return segs;
+  if(p.hops===0){add(p.from,me,false);return segs}
+  const r=relayNode(p);
+  if(r!=null&&r!==p.from){add(p.from,r,true);add(r,me,false)}
+  else add(p.from,me,true);
+  return segs;
+}
+
+// ---- link history (heard hops) ----
+const links=new Map();
+function noteLink(x,y,color){
+  const k=x<y?x+'-'+y:y+'-'+x; let l=links.get(k);
+  const a=pos(x),b=pos(y); if(!a||!b)return;
+  if(!l){l={count:0,line:L.polyline([a,b],{renderer:linkR,interactive:false,color,weight:1,opacity:.4})};links.set(k,l);if(showLinks)l.line.addTo(map)}
+  l.count++;l.last=Date.now();l.line.setLatLngs([a,b]).setStyle({color,weight:Math.min(1+Math.log2(l.count),6),opacity:.45});
+}
+setInterval(()=>{const now=Date.now();links.forEach((l,k)=>{const age=now-l.last;
+  if(age>LINK_TTL){l.line.remove();links.delete(k)}else l.line.setStyle({opacity:Math.max(.08,.45*(1-age/LINK_TTL))})})},10e3);
+
+// ---- animation engine ----
+const anims=[], pulses=[]; let raf=0;
+const lerp=(a,b,f)=>[a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f];
+const ease=f=>f<.5?2*f*f:1-Math.pow(-2*f+2,2)/2;
+function launch(segs,color){
+  if(anims.length>=MAX_ANIMS)kill(anims.shift());
+  const dot=L.circleMarker(segs[0].a,{renderer:animR,interactive:false,radius:4,stroke:true,color:'#fff',weight:1,fillColor:color,fillOpacity:1}).addTo(map);
+  anims.push({segs,color,t0:performance.now(),dot,lines:[]});kick();
+}
+function pulse(at,color){
+  if(pulses.length>40)pulses.shift().c.remove();
+  pulses.push({c:L.circleMarker(at,{renderer:animR,interactive:false,radius:6,color,weight:2,fill:false}).addTo(map),t0:performance.now()});kick();
+}
+function kill(a){a.dot.remove();a.lines.forEach(l=>l.remove())}
+function kick(){if(!raf)raf=requestAnimationFrame(frame)}
+function frame(now){
+  raf=0;
+  for(let i=anims.length-1;i>=0;i--){
+    const a=anims[i], el=now-a.t0, total=a.segs.length*SEG_MS;
+    if(el<total){
+      const s=Math.floor(el/SEG_MS), f=ease((el%SEG_MS)/SEG_MS);
+      while(a.lines.length<=s){const g=a.segs[a.lines.length];
+        if(a.lines.length)pulse(g.a,a.color); // packet rebroadcast at the relay
+        a.lines.push(L.polyline([g.a,g.a],{renderer:animR,interactive:false,color:a.color,weight:3,opacity:.9,dashArray:g.dashed?'6 6':null}).addTo(map))}
+      a.lines.forEach((l,j)=>{const g=a.segs[j];l.setLatLngs([g.a,j<s?g.b:lerp(g.a,g.b,f)])});
+      a.dot.setLatLng(lerp(a.segs[s].a,a.segs[s].b,f));
+    }else{
+      if(!a.arrived){a.arrived=true;a.dot.setLatLng(a.segs.at(-1).b);pulse(a.segs.at(-1).b,a.color)}
+      const k=(el-total)/FADE_MS;
+      if(k>=1){kill(a);anims.splice(i,1);continue}
+      a.lines.forEach(l=>l.setStyle({opacity:.9*(1-k)}));a.dot.setStyle({fillOpacity:1-k,opacity:1-k});
+    }
+  }
+  for(let i=pulses.length-1;i>=0;i--){
+    const p=pulses[i], k=(now-p.t0)/1000;
+    if(k>=1){p.c.remove();pulses.splice(i,1);continue}
+    p.c.setRadius(6+k*22).setStyle({opacity:1-k});
+  }
+  if(anims.length||pulses.length)kick();
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden){anims.splice(0).forEach(kill);pulses.splice(0).forEach(p=>p.c.remove())}});
+
+// ---- traffic ----
+function traffic(p){
+  const t=typeOf(p.port), color=TYPES[t].color; counts[t]++; renderLegendCounts();
+  if(p.from&&nodes.has(p.from))nodes.get(p.from).lastHeard=Date.now();
+  const segs=p.mqtt?[]:pathFor(p);
+  segs.forEach(s=>{if(!s.dashed)noteLink(s.from,s.to,color)});
+  if(animOn&&shown[t]&&!document.hidden){
+    const origin=pos(p.from); if(origin&&!p.mqtt)pulse(origin,color);
+    if(segs.length)launch(segs,color);
+  }
+  const r=relayNode(p), f=document.getElementById('feed'), d=document.createElement('div'); d.className='row';
+  d.innerHTML=`<span class="dot" style="background:${color}"></span>${esc(label(p.from))} → ${p.to===BROADCAST?'all':esc(label(p.to))}`+
+    ` <small>${esc(p.port.replace(/_APP$/,'').toLowerCase())} · ${p.hops==null?'?':p.hops} hop${p.hops===1?'':'s'}${r!=null&&r!==p.from?` · via ${esc(label(r))}`:''}${p.mqtt?' · MQTT':''}${p.snr?` · ${p.snr} dB`:''}</small>`;
+  d.onclick=()=>{const o=pos(p.from);if(o)map.panTo(o)};
+  f.querySelector('.empty')?.remove();
+  f.prepend(d); while(f.children.length>200)f.lastChild.remove();
+  document.getElementById('fcount').textContent=++feedTotal;
+}
+let feedTotal=0;
+let lc=0;function renderLegendCounts(){if(lc)return;lc=setTimeout(()=>{lc=0;document.querySelectorAll('#legend .k[data-k]').forEach(e=>e.querySelector('b').textContent=counts[e.dataset.k])},250)}
+
+function text(m){
+  const el=document.getElementById('msgs'), d=document.createElement('div'); d.className='row';
+  const time=new Date(m.time||Date.now()).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+  d.innerHTML=`<time>${time}</time><b>${esc(label(m.from))}</b>${m.to!==BROADCAST?' <small>(DM)</small>':''}<br>${esc(m.text)}`;
+  el.querySelector('.empty')?.remove(); el.prepend(d);
+}
+let sock=null;
+function send(obj){if(sock?.readyState===1)sock.send(JSON.stringify(obj));else status('Not connected to server')}
+function connect(){
+  const ws=sock=new WebSocket('ws://'+location.host), s=document.getElementById('status');
+  ws.onopen=()=>s.textContent='connected'; ws.onclose=()=>{s.textContent='reconnecting…';setTimeout(connect,2000)};
+  ws.onmessage=e=>{const m=JSON.parse(e.data);
+    if(m.type==='snapshot'){m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me)}
+    else if(m.type==='me')setMe(m.num);
+    else if(m.type==='node'){upsert(m.node);styleMarker(m.node.num);if(m.node.num===selected)renderCard()}
+    else if(m.type==='ping')onPing(m);
+    else if(m.type==='error')status(m.text);
+    else if(m.type==='packet')traffic(m); else if(m.type==='text')text(m)};
+}
+document.getElementById('chat').onsubmit=()=>{
+  const t=document.getElementById('txt'); if(!t.value)return false;
+  send({type:'send',text:t.value,to:t.dataset.to?+t.dataset.to:undefined}); t.value=''; return false};
+document.getElementById('send').onclick=()=>document.getElementById('chat').onsubmit();
+connect(); setInterval(renderNodes,30000);
+</script></body></html>

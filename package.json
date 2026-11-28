@@ -1,0 +1,23 @@
+{
+  "name": "meshtastic-watch",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/server.ts"
+  },
+  "dependencies": {
+    "@abandonware/noble": "^1.9.2-26",
+    "@meshtastic/core": "^2.6.0",
+    "@meshtastic/transport-node": "^0.0.2",
+    "@meshtastic/transport-node-serial": "^0.0.2",
+    "express": "^4.19.2",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.0.0",
+    "@types/ws": "^8.5.12",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}
