@@ -1,10 +1,12 @@
 // Mesh state that survives reconnects: nodes, this node's id, pings, favorites.
 // Device events are translated into small JSON messages for the browser via `emit`.
 import { MeshDevice, Protobuf } from "@meshtastic/core";
+import type { MeshDb } from "./db.js";
+import "../public/mesh-paths.js"; // defines globalThis.MeshPaths (same path logic as the map)
 
 export type NodeState = {
   num: number; name?: string; short?: string; lat?: number; lon?: number; snr?: number;
-  lastHeard: number; battery?: number; fav?: boolean; hopsAway?: number;
+  lastHeard: number; battery?: number; voltage?: number; fav?: boolean; hopsAway?: number;
 };
 export type Emit = (msg: unknown) => void;
 
@@ -48,6 +50,9 @@ export function packetMessage(p: any, now = Date.now()) {
 // ---------- stateful ----------
 
 export const PING_COOLDOWN_MS = 30_000, PING_TIMEOUT_MS = 60_000;
+/** How much history a newly opened page gets. */
+export const HISTORY = { packets: 200, messages: 100, linkWindowMs: 30 * 60_000 };
+const NODE_FLUSH_MS = 5_000;
 export class NotConnectedError extends Error { constructor() { super("Radio is not connected right now"); } }
 
 export class MeshState {
@@ -55,17 +60,62 @@ export class MeshState {
   myNode?: number;
   private pings = new Map<number, { t0: number; timer: NodeJS.Timeout }>();
   private lastPing = 0;
+  private dirty = new Set<number>();
+  private flushTimer?: NodeJS.Timeout;
 
-  constructor(private emit: Emit, private getDevice: () => MeshDevice | undefined, private now = () => Date.now()) {}
+  constructor(private emit: Emit, private getDevice: () => MeshDevice | undefined, private now = () => Date.now(), private db?: MeshDb) {
+    if (db) {
+      for (const n of db.loadNodes()) this.nodes.set(n.num, n);
+      this.myNode = db.myNode;
+    }
+  }
 
   touch(num: number, patch: Partial<NodeState> = {}) {
     const n = this.nodes.get(num) ?? { num, lastHeard: 0 };
     Object.assign(n, { lastHeard: this.now() }, patch);
     this.nodes.set(num, n);
+    this.markDirty(num);
     return n;
   }
 
-  snapshot() { return { me: this.myNode, nodes: [...this.nodes.values()] }; }
+  /** Node rows are written in batches (every few seconds), not on every packet. */
+  private markDirty(num: number) {
+    if (!this.db) return;
+    this.dirty.add(num);
+    this.flushTimer ??= setTimeout(() => this.flush(), NODE_FLUSH_MS);
+    this.flushTimer.unref?.();
+  }
+  /** Write pending node changes now (also called on shutdown). */
+  flush() {
+    clearTimeout(this.flushTimer); this.flushTimer = undefined;
+    if (!this.db || !this.dirty.size) return;
+    const list = [...this.dirty].map((n) => this.nodes.get(n)).filter((n): n is NodeState => !!n);
+    this.dirty.clear();
+    try { this.db.saveNodes(list); } catch (e) { console.error("[db] saving nodes failed", e); }
+  }
+  private save(what: string, fn: (db: MeshDb) => void) {
+    if (!this.db) return;
+    try { fn(this.db); } catch (e) { console.error(`[db] saving ${what} failed`, e); }
+  }
+
+  /** What a newly opened page needs: nodes plus recent history. */
+  snapshot() {
+    const base = { me: this.myNode, nodes: [...this.nodes.values()] };
+    if (!this.db) return base;
+    return {
+      ...base,
+      packets: this.db.recentPackets(HISTORY.packets).map((p) => ({ type: "packet", ...p })),
+      messages: this.db.recentMessages(HISTORY.messages).map((m) => ({ type: "text", ...m })),
+      links: this.db.recentLinks(this.now() - HISTORY.linkWindowMs),
+      pings: this.db.latestPings(),
+    };
+  }
+
+  /** The node that handed a packet to our radio (the sender itself when heard directly). */
+  lastHop(p: { from: number; hops: number | null; relay: number | null }): number | null {
+    if (p.hops === 0) return p.from;
+    return globalThis.MeshPaths.relayNode(p, this.nodes, this.myNode);
+  }
 
   private device() { const d = this.getDevice(); if (!d) throw new NotConnectedError(); return d; }
 
@@ -77,6 +127,7 @@ export class MeshState {
     ev.onMyNodeInfo.subscribe((i: any) => {
       if (!live()) return;
       this.myNode = i.myNodeNum;
+      this.save("this node", (db) => { db.myNode = i.myNodeNum; });
       this.emit({ type: "me", num: this.myNode });
     });
 
@@ -99,19 +150,34 @@ export class MeshState {
 
     ev.onTelemetryPacket.subscribe((p: any) => {
       if (!live()) return;
-      const lvl = p.data?.variant?.value?.batteryLevel;
-      if (lvl) this.emit({ type: "node", node: this.touch(p.from, { battery: lvl }) });
+      if (p.data?.variant?.case !== "deviceMetrics") return;
+      const m = p.data.variant.value ?? {};
+      const time = this.now();
+      this.save("telemetry", (db) => db.addTelemetry({ time, num: p.from, battery: m.batteryLevel, voltage: m.voltage,
+        channelUtil: m.channelUtilization, airUtilTx: m.airUtilTx, uptime: m.uptimeSeconds }));
+      const patch: Partial<NodeState> = {};
+      if (m.batteryLevel) patch.battery = m.batteryLevel;
+      if (m.voltage) patch.voltage = Math.round(m.voltage * 100) / 100;
+      if (Object.keys(patch).length) this.emit({ type: "node", node: this.touch(p.from, patch) });
     });
 
     ev.onMessagePacket.subscribe((p: any) => {
       if (!live()) return;
-      this.emit({ type: "text", from: p.from, to: p.to, channel: p.channel, text: p.data, time: this.now() });
+      const m = { time: this.now(), from: p.from, to: p.to, channel: p.channel ?? 0, text: String(p.data) };
+      this.save("message", (db) => db.addMessage(m));
+      this.emit({ type: "text", ...m });
     });
 
     ev.onMeshPacket.subscribe((p: any) => {
       if (!live()) return;
       const msg = packetMessage(p, this.now());
       this.touch(p.from, msg.hops === 0 ? { snr: p.rxSnr } : {});
+      this.save("packet", (db) => {
+        db.addPacket(msg);
+        // A hop our radio actually heard: last hop -> us (RF only, not our own packets)
+        const hop = msg.mqtt || this.myNode == null || p.from === this.myNode ? null : this.lastHop(msg);
+        if (hop != null) db.noteLink(hop, this.myNode!, msg.time, typeof p.rxSnr === "number" && p.rxSnr !== 0 ? p.rxSnr : null);
+      });
       this.emit(msg);
     });
 
@@ -121,20 +187,26 @@ export class MeshState {
       if (!pend) return;
       clearTimeout(pend.timer); this.pings.delete(p.from);
       const d = p.data;
-      this.emit({ type: "ping", num: p.from, state: "ok", rtt: this.now() - pend.t0,
-        route: d.route ?? [], routeBack: d.routeBack ?? [], snrTowards: decodeSnr(d.snrTowards), snrBack: decodeSnr(d.snrBack) });
+      const result = { num: p.from, rtt: this.now() - pend.t0, route: d.route ?? [], routeBack: d.routeBack ?? [],
+        snrTowards: decodeSnr(d.snrTowards), snrBack: decodeSnr(d.snrBack) };
+      this.save("ping", (db) => db.addPing({ time: this.now(), ok: true, ...result }));
+      this.emit({ type: "ping", state: "ok", ...result });
     });
   }
 
   /** The device went away: anything waiting on it fails now instead of timing out later. */
   detach() {
-    for (const [num, p] of this.pings) { clearTimeout(p.timer); this.failPing(num, "Radio disconnected before the reply arrived"); }
+    for (const [num, p] of this.pings) { clearTimeout(p.timer); this.failPing(num, "Radio disconnected before the reply arrived", true); }
     this.pings.clear();
   }
 
   // ---- actions from the browser ----
 
-  private failPing(num: number, error: string) { this.emit({ type: "ping", num, state: "fail", error }); }
+  /** @param record store it in history (only for pings that were actually sent) */
+  private failPing(num: number, error: string, record = false) {
+    if (record) this.save("ping", (db) => db.addPing({ time: this.now(), num, ok: false, error }));
+    this.emit({ type: "ping", num, state: "fail", error });
+  }
 
   /** Ping = traceroute: round-trip time plus the actual route there and back. */
   ping(num: number) {
@@ -146,14 +218,14 @@ export class MeshState {
     if (wait > 0) return this.failPing(num, `Wait ${Math.ceil(wait / 1000)}s: Meshtastic allows one ping every 30s`);
     const t0 = this.lastPing = this.now();
     const timer = setTimeout(() => {
-      if (this.pings.get(num)?.t0 === t0) { this.pings.delete(num); this.failPing(num, "No response within 60s"); }
+      if (this.pings.get(num)?.t0 === t0) { this.pings.delete(num); this.failPing(num, "No response within 60s", true); }
     }, PING_TIMEOUT_MS);
     this.pings.set(num, { t0, timer });
     this.emit({ type: "ping", num, state: "sending", t0 });
     device.traceRoute(num).catch((e) => {
       const p = this.pings.get(num);
       if (p?.t0 !== t0) return; // already answered or cleared
-      clearTimeout(p.timer); this.pings.delete(num); this.failPing(num, routingError(e));
+      clearTimeout(p.timer); this.pings.delete(num); this.failPing(num, routingError(e), true);
     });
   }
 
@@ -162,6 +234,7 @@ export class MeshState {
     await this.device().sendPacket(adminU32(fav ? FAVORITE_SET : FAVORITE_REMOVE, num), Protobuf.Portnums.PortNum.ADMIN_APP, "self");
     const n = this.nodes.get(num) ?? { num, lastHeard: 0 };
     n.fav = fav; this.nodes.set(num, n);
+    this.markDirty(num);
     this.emit({ type: "node", node: n });
   }
 

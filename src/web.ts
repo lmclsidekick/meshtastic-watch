@@ -12,10 +12,10 @@ export interface Web {
   close: () => Promise<void>;
 }
 
-export function createWeb(opts: { port: number; state: () => MeshState; link: () => LinkStatus }): Web {
+export function createWeb(opts: { port: number; state: () => MeshState; link: () => LinkStatus; history?: () => unknown }): Web {
   const app = express();
   app.use(express.static("public"));
-  app.get("/api/status", (_req, res) => res.json({ link: opts.link(), nodes: opts.state().nodes.size }));
+  app.get("/api/status", (_req, res) => res.json({ link: opts.link(), nodes: opts.state().nodes.size, history: opts.history?.() }));
   const server = createServer(app);
   const wss = new WebSocketServer({ server });
 
