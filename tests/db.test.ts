@@ -225,6 +225,14 @@ describe("MeshState with history", () => {
     expect(pairs).toContain([ME, R].sort().join("-"));      // relayed by R (the neighbor), not R2
   });
 
+  it("remembers channel names across a restart (so tabs have names while the radio is offline)", () => {
+    dev.emit("onChannelPacket", { index: 0, role: 1, settings: {} });
+    dev.emit("onChannelPacket", { index: 1, role: 2, settings: { name: "Family" } });
+    dev.emit("onConfigPacket", { payloadVariant: { case: "lora", value: { usePreset: true, modemPreset: 0 } } });
+    const restarted = new MeshState(() => {}, () => undefined, () => now, db);
+    expect(restarted.channels().map((c) => c.name)).toEqual(["LongFast", "Family"]);
+  });
+
   it("does not record refused pings (cooldown) as results", () => {
     state.ping(A);
     state.ping(R); // refused: cooldown

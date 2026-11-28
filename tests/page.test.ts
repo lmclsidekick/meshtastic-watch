@@ -340,3 +340,117 @@ describe("favorite alerts", () => {
     expect(page.errors).toEqual([]);
   });
 });
+
+describe("message channel tabs", () => {
+  const CH = [{ index: 0, name: "LongFast", role: "primary", named: false }, { index: 1, name: "Family", role: "secondary", named: true }];
+  const msg = (from: number, to: number, channel: number, txt: string, extra: object = {}) =>
+    ({ type: "text", time: Date.now(), from, to, channel, text: txt, ...extra });
+  const tabs = (p: Page) => p.$$("#msgtabs button").map((b) => text(b));
+  const clickTab = (p: Page, key: string) => p.click(p.$('#msgtabs [data-mt="' + key + '"]'));
+  const rows = (p: Page) => p.$$("#msgs .row").map((r) => text(r));
+
+  it("shows a tab per channel plus Direct, and files messages under the right tab", async () => {
+    page = await bootPage();
+    page.send(snapshot({ channels: CH, messages: [
+      msg(A, BCAST, 0, "on longfast"), msg(B, BCAST, 1, "on family"), msg(A, ME, 0, "a dm for you"),
+    ] }));
+    await page.wait(100);
+    expect(tabs(page)).toEqual(["LongFast", "Family", "Direct"]);
+    expect(page.$("#msgtabs .on").dataset.mt).toBe("ch0");
+    expect(rows(page)).toEqual([expect.stringContaining("on longfast")]);
+    clickTab(page, "ch1");
+    expect(rows(page)).toEqual([expect.stringContaining("on family")]);
+    clickTab(page, "dm");
+    expect(rows(page)).toEqual([expect.stringMatching(/AL → you.*a dm for you/)]); // labels use the short name
+    expect(page.window.localStorage.getItem("msgTab")).toBe("dm");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("counts unread messages on other tabs and clears them when opened", async () => {
+    page = await bootPage();
+    page.send(snapshot({ channels: CH }));
+    await page.wait(100);
+    page.send(msg(B, BCAST, 1, "family news"));
+    page.send(msg(B, BCAST, 1, "more news"));
+    page.send(msg(A, BCAST, 0, "seen right away")); // on the open tab
+    await page.wait(20);
+    expect(tabs(page)).toEqual(["LongFast", "Family2", "Direct"]);
+    clickTab(page, "ch1");
+    expect(tabs(page)).toEqual(["LongFast", "Family", "Direct"]);
+    expect(page.errors).toEqual([]);
+  });
+
+  it("sends to the open channel, shows own messages with delivery status", async () => {
+    page = await bootPage();
+    page.send(snapshot({ channels: CH }));
+    await page.wait(100);
+    clickTab(page, "ch1");
+    expect(page.$("#txt").placeholder).toBe("Message Family…");
+    page.$("#txt").value = "dinner at 6";
+    page.click(page.$("#send"));
+    expect(page.sent()).toContainEqual({ type: "send", text: "dinner at 6", channel: 1 });
+
+    page.send(msg(ME, BCAST, 1, "dinner at 6", { id: 901 })); // the radio echoes it back
+    await page.wait(20);
+    expect(rows(page)[0]).toMatch(/You….*dinner at 6/); // "…" = sending
+    page.send({ type: "textStatus", id: 901, ok: true });
+    await page.wait(20);
+    expect(rows(page)[0]).toContain("✓ sent");
+    expect(page.$("#msgs .row.mine")).not.toBeNull();
+    expect(page.errors).toEqual([]);
+  });
+
+  it("sends a direct message to the selected node, switches to Direct, and shows failures", async () => {
+    page = await bootPage();
+    page.send(snapshot({ channels: CH }));
+    await page.wait(100);
+    clickTab(page, "dm");
+    expect(page.$("#send").disabled).toBe(true); // nobody selected
+    expect(page.$("#txt").placeholder).toBe("Click a node to send it a direct message");
+    clickTab(page, "ch0");
+
+    page.click(page.$('#nodes .row[data-n="' + A + '"]'));
+    expect(page.$("#txt").placeholder).toMatch(/^Direct message to AL/);
+    page.$("#txt").value = "you there?";
+    page.click(page.$("#send"));
+    expect(page.sent()).toContainEqual({ type: "send", text: "you there?", to: A });
+    expect(page.$("#msgtabs .on").dataset.mt).toBe("dm");
+
+    page.send(msg(ME, A, 0, "you there?", { id: 902 }));
+    page.send({ type: "textStatus", id: 902, ok: false, error: "No response after retries" });
+    await page.wait(20);
+    expect(rows(page)[0]).toMatch(/You → AL.*✕ No response after retries.*you there\?/);
+    expect(page.errors).toEqual([]);
+  });
+
+  it("replies on the Direct tab without selecting a node first, and clicking a message picks who to reply to", async () => {
+    page = await bootPage();
+    page.send(snapshot({ channels: CH, messages: [msg(B, ME, 0, "from bravo"), msg(A, ME, 0, "from alpha, latest")] }));
+    await page.wait(100);
+    clickTab(page, "dm");
+    expect(page.$("#send").disabled).toBe(false);
+    expect(page.$("#txt").placeholder).toMatch(/^Reply to AL/); // the last person who messaged
+    page.$("#txt").value = "got it";
+    page.click(page.$("#send"));
+    expect(page.sent()).toContainEqual({ type: "send", text: "got it", to: A });
+
+    page.click(page.$('#msgs .row[data-peer="' + B + '"]'));      // pick Bravo's conversation
+    expect(page.$("#txt").placeholder).toMatch(/^Direct message to Bravo/);
+    expect(page.$('#msgs .row[data-peer="' + B + '"]').classList.contains("to")).toBe(true);
+    page.$("#txt").value = "hi bravo";
+    page.click(page.$("#send"));
+    expect(page.sent()).toContainEqual({ type: "send", text: "hi bravo", to: B });
+    expect(page.errors).toEqual([]);
+  });
+
+  it("names the channel tabs from the live channel list and keeps messages from unknown channels", async () => {
+    page = await bootPage();
+    page.send(snapshot({ channels: [], messages: [msg(A, BCAST, 3, "old channel")] }));
+    await page.wait(100);
+    expect(tabs(page)).toEqual(["Channel 3", "Direct"]);
+    page.send({ type: "channels", channels: CH });
+    await page.wait(20);
+    expect(tabs(page)).toEqual(["LongFast", "Family", "Channel 3", "Direct"]);
+    expect(page.errors).toEqual([]);
+  });
+});

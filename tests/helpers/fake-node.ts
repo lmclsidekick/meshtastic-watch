@@ -33,6 +33,10 @@ export interface FakeNodeOptions {
   nodeNum?: number;
   /** Don't answer wantConfigId (simulates a radio that never finishes setup). */
   neverConfigure?: boolean;
+  /** Channels to report during setup (role 1 = primary, 2 = secondary, 0 = disabled). */
+  channels?: { index: number; name?: string; role: number }[];
+  /** LoRa modem preset to report during setup (0 = LONG_FAST, 4 = MEDIUM_FAST ...). */
+  preset?: number;
 }
 
 export class FakeNode {
@@ -85,6 +89,13 @@ export class FakeNode {
           if (this.opts.neverConfigure) continue;
           const [id] = readVarint(p, 1);
           sock.write(myInfoFrame(this.nodeNum));
+          // FromRadio.channel = 10: Channel{ index = 1, settings = 2 { name = 3 }, role = 3 }
+          for (const c of this.opts.channels ?? []) {
+            const settings = c.name ? lenField(3, [...Buffer.from(c.name, "utf8")]) : [];
+            sock.write(frame(lenField(10, [...uint(1, c.index), ...lenField(2, settings), ...uint(3, c.role)])));
+          }
+          // FromRadio.config = 5: Config{ lora = 6 { use_preset = 1, modem_preset = 2 } }
+          if (this.opts.preset !== undefined) sock.write(frame(lenField(5, lenField(6, [...uint(1, 1), ...uint(2, this.opts.preset)]))));
           sock.write(configDoneFrame(id));
         } else if (p[0] === 7 << 3) this.heartbeats++;
       }
