@@ -1,0 +1,171 @@
+// Mesh state that survives reconnects: nodes, this node's id, pings, favorites.
+// Device events are translated into small JSON messages for the browser via `emit`.
+import { MeshDevice, Protobuf } from "@meshtastic/core";
+
+export type NodeState = {
+  num: number; name?: string; short?: string; lat?: number; lon?: number; snr?: number;
+  lastHeard: number; battery?: number; fav?: boolean; hopsAway?: number;
+};
+export type Emit = (msg: unknown) => void;
+
+// ---------- pure helpers (no device, no state) ----------
+
+/** Protobuf base-128 varint. */
+export const varint = (v: number) => { const b: number[] = []; v >>>= 0; while (v > 0x7f) { b.push((v & 0x7f) | 0x80); v >>>= 7; } b.push(v); return b; };
+/** A one-field AdminMessage carrying a uint32 (e.g. set_favorite_node = 39, remove_favorite_node = 40). */
+export const adminU32 = (field: number, v: number) => new Uint8Array([...varint(field << 3), ...varint(v)]);
+export const FAVORITE_SET = 39, FAVORITE_REMOVE = 40;
+
+/** Traceroute SNRs arrive as dB x4; -128 means unknown. */
+export const decodeSnr = (a: number[] = []) => a.map((v) => (v === -128 ? null : v / 4));
+
+/** Hops a packet travelled, or null when the sender's firmware doesn't report hop_start. */
+export const packetHops = (p: { hopStart?: number; hopLimit?: number }) => (p.hopStart ? p.hopStart - (p.hopLimit ?? 0) : null);
+
+export const portName = (portnum: number | undefined) =>
+  portnum === undefined ? "ENCRYPTED" : (Protobuf.Portnums.PortNum[portnum] ?? String(portnum));
+
+const ROUTING_TEXT: Record<string, string> = {
+  TIMEOUT: "No response", MAX_RETRANSMIT: "No response after retries", NO_ROUTE: "No route to node",
+  NO_RESPONSE: "Node did not answer", NO_CHANNEL: "Node is on a different channel", RATE_LIMIT_EXCEEDED: "Rate limited by the mesh",
+};
+/** Human text for a send failure: either { error: Routing_Error } from the packet queue, or an Error. */
+export function routingError(e: any): string {
+  const name = typeof e?.error === "number" ? Protobuf.Mesh.Routing_Error[e.error] : undefined;
+  if (name) return ROUTING_TEXT[name] ?? name;
+  return String(e?.message ?? e);
+}
+
+/** Browser message for one heard MeshPacket. relayNode = last byte of the node that handed it to us (firmware 2.5+). */
+export function packetMessage(p: any, now = Date.now()) {
+  const portnum = p.payloadVariant?.case === "decoded" ? p.payloadVariant.value.portnum : undefined;
+  return {
+    type: "packet", id: p.id, from: p.from, to: p.to, snr: p.rxSnr, rssi: p.rxRssi, hops: packetHops(p),
+    relay: p.relayNode || null, mqtt: !!p.viaMqtt, port: portName(portnum), time: now,
+  };
+}
+
+// ---------- stateful ----------
+
+export const PING_COOLDOWN_MS = 30_000, PING_TIMEOUT_MS = 60_000;
+export class NotConnectedError extends Error { constructor() { super("Radio is not connected right now"); } }
+
+export class MeshState {
+  nodes = new Map<number, NodeState>();
+  myNode?: number;
+  private pings = new Map<number, { t0: number; timer: NodeJS.Timeout }>();
+  private lastPing = 0;
+
+  constructor(private emit: Emit, private getDevice: () => MeshDevice | undefined, private now = () => Date.now()) {}
+
+  touch(num: number, patch: Partial<NodeState> = {}) {
+    const n = this.nodes.get(num) ?? { num, lastHeard: 0 };
+    Object.assign(n, { lastHeard: this.now() }, patch);
+    this.nodes.set(num, n);
+    return n;
+  }
+
+  snapshot() { return { me: this.myNode, nodes: [...this.nodes.values()] }; }
+
+  private device() { const d = this.getDevice(); if (!d) throw new NotConnectedError(); return d; }
+
+  /** Subscribe to a freshly created device. Events from a device that has since been replaced are ignored. */
+  attach(device: MeshDevice) {
+    const live = () => this.getDevice() === device;
+    const ev = device.events;
+
+    ev.onMyNodeInfo.subscribe((i: any) => {
+      if (!live()) return;
+      this.myNode = i.myNodeNum;
+      this.emit({ type: "me", num: this.myNode });
+    });
+
+    ev.onNodeInfoPacket.subscribe((p: any) => {
+      if (!live()) return;
+      const n = this.touch(p.num, {
+        name: p.user?.longName, short: p.user?.shortName, snr: p.snr, fav: !!p.isFavorite, hopsAway: p.hopsAway,
+        ...(p.lastHeard ? { lastHeard: p.lastHeard * 1000 } : {}), // radio's own "last heard", not app start time
+      });
+      if (p.position?.latitudeI) { n.lat = p.position.latitudeI / 1e7; n.lon = p.position.longitudeI / 1e7; }
+      this.emit({ type: "node", node: n });
+    });
+
+    ev.onPositionPacket.subscribe((p: any) => {
+      if (!live()) return;
+      const d = p.data;
+      if (!d?.latitudeI) return;
+      this.emit({ type: "node", node: this.touch(p.from, { lat: d.latitudeI / 1e7, lon: d.longitudeI / 1e7 }) });
+    });
+
+    ev.onTelemetryPacket.subscribe((p: any) => {
+      if (!live()) return;
+      const lvl = p.data?.variant?.value?.batteryLevel;
+      if (lvl) this.emit({ type: "node", node: this.touch(p.from, { battery: lvl }) });
+    });
+
+    ev.onMessagePacket.subscribe((p: any) => {
+      if (!live()) return;
+      this.emit({ type: "text", from: p.from, to: p.to, channel: p.channel, text: p.data, time: this.now() });
+    });
+
+    ev.onMeshPacket.subscribe((p: any) => {
+      if (!live()) return;
+      const msg = packetMessage(p, this.now());
+      this.touch(p.from, msg.hops === 0 ? { snr: p.rxSnr } : {});
+      this.emit(msg);
+    });
+
+    ev.onTraceRoutePacket.subscribe((p: any) => {
+      if (!live()) return;
+      const pend = this.pings.get(p.from);
+      if (!pend) return;
+      clearTimeout(pend.timer); this.pings.delete(p.from);
+      const d = p.data;
+      this.emit({ type: "ping", num: p.from, state: "ok", rtt: this.now() - pend.t0,
+        route: d.route ?? [], routeBack: d.routeBack ?? [], snrTowards: decodeSnr(d.snrTowards), snrBack: decodeSnr(d.snrBack) });
+    });
+  }
+
+  /** The device went away: anything waiting on it fails now instead of timing out later. */
+  detach() {
+    for (const [num, p] of this.pings) { clearTimeout(p.timer); this.failPing(num, "Radio disconnected before the reply arrived"); }
+    this.pings.clear();
+  }
+
+  // ---- actions from the browser ----
+
+  private failPing(num: number, error: string) { this.emit({ type: "ping", num, state: "fail", error }); }
+
+  /** Ping = traceroute: round-trip time plus the actual route there and back. */
+  ping(num: number) {
+    if (num === this.myNode) return this.failPing(num, "That is this node");
+    if (this.pings.has(num)) return;
+    const device = this.getDevice();
+    if (!device) return this.failPing(num, "Radio is not connected right now");
+    const wait = PING_COOLDOWN_MS - (this.now() - this.lastPing);
+    if (wait > 0) return this.failPing(num, `Wait ${Math.ceil(wait / 1000)}s: Meshtastic allows one ping every 30s`);
+    const t0 = this.lastPing = this.now();
+    const timer = setTimeout(() => {
+      if (this.pings.get(num)?.t0 === t0) { this.pings.delete(num); this.failPing(num, "No response within 60s"); }
+    }, PING_TIMEOUT_MS);
+    this.pings.set(num, { t0, timer });
+    this.emit({ type: "ping", num, state: "sending", t0 });
+    device.traceRoute(num).catch((e) => {
+      const p = this.pings.get(num);
+      if (p?.t0 !== t0) return; // already answered or cleared
+      clearTimeout(p.timer); this.pings.delete(num); this.failPing(num, routingError(e));
+    });
+  }
+
+  /** Favorites live on the radio, so they sync with the phone app. */
+  async setFavorite(num: number, fav: boolean) {
+    await this.device().sendPacket(adminU32(fav ? FAVORITE_SET : FAVORITE_REMOVE, num), Protobuf.Portnums.PortNum.ADMIN_APP, "self");
+    const n = this.nodes.get(num) ?? { num, lastHeard: 0 };
+    n.fav = fav; this.nodes.set(num, n);
+    this.emit({ type: "node", node: n });
+  }
+
+  async sendText(text: string, to?: number, channel = 0) {
+    await this.device().sendText(text, to ?? "broadcast", true, channel as any);
+  }
+}
