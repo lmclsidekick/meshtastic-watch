@@ -5,17 +5,73 @@ import { WebSocketServer, WebSocket } from "ws";
 import type { MeshState } from "./state.js";
 import { routingError } from "./state.js";
 import type { LinkStatus } from "./device.js";
+import type { MeshDb } from "./db.js";
 
 export interface Web {
+  /** Bound port (useful with port 0 in tests). */
+  port: () => number;
   broadcast: (msg: unknown) => void;
   listen: () => Promise<void>;
   close: () => Promise<void>;
 }
 
-export function createWeb(opts: { port: number; state: () => MeshState; link: () => LinkStatus; history?: () => unknown }): Web {
+export const API_LIMITS = { maxPackets: 20_000, maxRangeMs: 31 * 86_400_000, minBucketMs: 60_000, maxBuckets: 2_000 };
+const HOUR = 3_600_000;
+
+/** Parse an integer query value; undefined when missing, NaN when present but invalid. */
+const qint = (v: unknown) => (v === undefined || v === "" ? undefined : /^-?\d+$/.test(String(v)) ? Number(v) : NaN);
+
+export function createWeb(opts: {
+  port: number; state: () => MeshState; link: () => LinkStatus; history?: () => unknown; db?: () => MeshDb | undefined;
+  now?: () => number;
+}): Web {
+  const now = opts.now ?? (() => Date.now());
   const app = express();
   app.use(express.static("public"));
   app.get("/api/status", (_req, res) => res.json({ link: opts.link(), nodes: opts.state().nodes.size, history: opts.history?.() }));
+
+  // ---- history API (timeline + node charts) ----
+  const needDb = (res: express.Response) => { const db = opts.db?.(); if (!db) res.status(503).json({ error: "History is not available" }); return db; };
+  const bad = (res: express.Response, error: string) => res.status(400).json({ error });
+  /** from/to (ms epoch) with defaults: the last 24 h. */
+  function range(q: any, res: express.Response): { from: number; to: number } | undefined {
+    const to = qint(q.to) ?? now(), from = qint(q.from) ?? to - 24 * HOUR;
+    if (Number.isNaN(from) || Number.isNaN(to)) { bad(res, "from and to must be times in milliseconds"); return; }
+    if (from > to) { bad(res, "from must be before to"); return; }
+    if (to - from > API_LIMITS.maxRangeMs) { bad(res, "range is limited to 31 days"); return; }
+    return { from, to };
+  }
+
+  /** GET /api/packets?from=&to=&limit= : packets in a time range, oldest first. */
+  app.get("/api/packets", (req, res) => {
+    const db = needDb(res); if (!db) return;
+    const r = range(req.query, res); if (!r) return;
+    const limit = qint(req.query.limit) ?? API_LIMITS.maxPackets;
+    if (Number.isNaN(limit) || limit < 1) return bad(res, "limit must be a positive number");
+    const capped = Math.min(limit, API_LIMITS.maxPackets);
+    const packets = db.packetsBetween(r.from, r.to, capped + 1);
+    res.json({ ...r, truncated: packets.length > capped, packets: packets.slice(0, capped) });
+  });
+
+  /** GET /api/histogram?from=&to=&bucket= : packet counts per bucket (default 15 min). */
+  app.get("/api/histogram", (req, res) => {
+    const db = needDb(res); if (!db) return;
+    const r = range(req.query, res); if (!r) return;
+    const bucket = qint(req.query.bucket) ?? 15 * 60_000;
+    if (Number.isNaN(bucket) || bucket < API_LIMITS.minBucketMs) return bad(res, "bucket must be at least 60000 ms");
+    if ((r.to - r.from) / bucket > API_LIMITS.maxBuckets) return bad(res, "too many buckets; use a larger bucket");
+    res.json({ ...r, bucket, buckets: db.packetHistogram(r.from, r.to, bucket) });
+  });
+
+  /** GET /api/nodes/:num/history?hours= : telemetry and per-hour activity for one node (default 24 h). */
+  app.get("/api/nodes/:num/history", (req, res) => {
+    const db = needDb(res); if (!db) return;
+    const num = qint(req.params.num), hours = qint(req.query.hours) ?? 24;
+    if (num === undefined || Number.isNaN(num) || num < 0 || num > 0xffffffff) return bad(res, "node number must be 0 to 4294967295");
+    if (Number.isNaN(hours) || hours < 1 || hours > 31 * 24) return bad(res, "hours must be 1 to 744");
+    const since = now() - hours * HOUR;
+    res.json({ num, hours, since, telemetry: db.telemetryFor(num, since), activity: db.nodeActivity(num, since, HOUR) });
+  });
   const server = createServer(app);
   const wss = new WebSocketServer({ server });
 
@@ -38,9 +94,17 @@ export function createWeb(opts: { port: number; state: () => MeshState; link: ()
           state.ping(m.num >>> 0);
         } else if (m.type === "favorite" && Number.isInteger(m.num)) {
           await state.setFavorite(m.num >>> 0, !!m.fav);
+        } else if (m.type === "alertSettings" && Number.isInteger(m.num) && m.settings && typeof m.settings === "object") {
+          if (!state.alerts) throw new Error("Alerts are not available");
+          state.alerts.setSettings(m.num >>> 0, m.settings);
+        } else if (m.type === "alertsSeen" && Number.isInteger(m.upTo)) {
+          state.alerts?.markSeen(m.upTo);
+        } else if (m.type === "snapshot") {
+          reply({ type: "snapshot", ...state.snapshot(), link: opts.link() }); // the page returning to Live
         }
       } catch (e) {
-        const what = m.type === "favorite" ? "Could not update favorite" : m.type === "send" ? "Message not sent" : "Request failed";
+        const what = m.type === "favorite" ? "Could not update favorite" : m.type === "send" ? "Message not sent"
+          : m.type === "alertSettings" ? "Could not save alert settings" : "Request failed";
         reply({ type: "error", text: `${what}: ${routingError(e)}` });
         if (m.type === "favorite") { const n = state.nodes.get(m.num >>> 0); if (n) reply({ type: "node", node: n }); } // undo optimistic star
       }
@@ -48,6 +112,7 @@ export function createWeb(opts: { port: number; state: () => MeshState; link: ()
   });
 
   return {
+    port: () => { const a = server.address(); return typeof a === "object" && a ? a.port : opts.port; },
     broadcast,
     listen: () => new Promise((resolve, reject) => {
       server.once("error", (e: NodeJS.ErrnoException) => {
