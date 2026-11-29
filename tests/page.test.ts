@@ -513,6 +513,25 @@ describe("radio picker", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("lists likely radio USB ports first and tucks the computer's own ports away", async () => {
+    const ports = [
+      { path: "/dev/tty.usbmodem2101", manufacturer: "RAKwireless", likely: true },
+      { path: "/dev/tty.debug-console", likely: false },
+      { path: "/dev/tty.Bluetooth-Incoming-Port", likely: false },
+    ];
+    page = await bootPage({ api: (url) => (url.pathname === "/api/radios/serial" ? { body: { ports } } : radiosApi(url)) });
+    page.send(snapshot({ radio: DD24 }));
+    await page.wait(50);
+    page.click(page.$("#radioBtn")); await page.wait(50);
+    const visible = page.$$("#radios > .opt").map((o) => o.dataset.target);
+    expect(visible).toContain("/dev/tty.usbmodem2101");
+    expect(visible).not.toContain("/dev/tty.debug-console");
+    const other = page.$("#radios details.other");
+    expect(text(other.querySelector("summary"))).toBe("Other ports (2) built into this computer, not a radio");
+    expect(other.open).toBe(false);
+    expect(page.errors).toEqual([]);
+  });
+
   it("shows a server error in the picker", async () => {
     page = await bootPage({ api: radiosApi });
     page.send(snapshot({ radio: DD24 }));

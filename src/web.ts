@@ -15,7 +15,7 @@ export interface RadioControl {
   recent: () => RecentRadio[];
   connect: (c: Connection) => Promise<void>;
   disconnect: () => Promise<void>;
-  listSerial: () => Promise<{ path: string; manufacturer?: string; vendorId?: string }[]>;
+  listSerial: () => Promise<{ path: string; manufacturer?: string; vendorId?: string; likely?: boolean }[]>;
   scanBle: (ms: number) => Promise<{ name: string; id: string; rssi: number }[]>;
 }
 

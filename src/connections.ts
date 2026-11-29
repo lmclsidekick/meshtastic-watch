@@ -44,16 +44,58 @@ export function validConnection(x: any): Connection {
 
 /** Open the transport for a connection. */
 export async function openTransport(c: Connection): Promise<Types.Transport> {
-  if (c.mode === "serial") return (await import("@meshtastic/transport-node-serial")).TransportNodeSerial.create(c.target);
+  if (c.mode === "serial") return openSerial(c.target);
   if (c.mode === "ble") return (await import("./transport-ble.js")).TransportNodeBle.create(c.target);
   const { host, port } = parseTcpTarget(c.target);
   return (await import("@meshtastic/transport-node")).TransportNode.create(host, port);
 }
 
-/** USB serial ports on this machine. */
+// ---------- USB serial ----------
+
+/** Readable text for common errors when opening a USB serial port. */
+export function serialErrorText(msg: string): string {
+  if (/lock|busy|resource temporarily unavailable/i.test(msg)) return "This USB port is busy (another program, or another copy of this app, is using it)";
+  if (/no such file|does not exist|ENOENT|not found/i.test(msg)) return "That USB port isn't there any more (was the radio unplugged?)";
+  if (/permission|EACCES|access denied/i.test(msg)) return "No permission to open that USB port";
+  return msg;
+}
+
+type PortLike = { open(cb: (err: Error | null) => void): void; on(ev: string, fn: (...a: any[]) => void): unknown; removeListener(ev: string, fn: (...a: any[]) => void): unknown };
+
+/**
+ * Open a USB serial radio. Replaces TransportNodeSerial.create, which on a failed open calls close() on a port
+ * that never opened; that throws from an 'error' event nobody listens to and crashes the whole server.
+ * Here the port is opened explicitly with a guard listener, so a failure is just a rejected promise.
+ * `makePort` is for tests (a mock port); by default a real SerialPort at 115200 baud.
+ */
+export async function openSerial(path: string, makePort?: (o: { path: string; baudRate: number; autoOpen: false }) => PortLike): Promise<Types.Transport> {
+  const opts = { path, baudRate: 115200, autoOpen: false as const };
+  const port: PortLike = makePort ? makePort(opts) : new (await import("serialport")).SerialPort(opts);
+  const guard = () => {}; // stray 'error' events during open must not crash the process
+  port.on("error", guard);
+  try {
+    await new Promise<void>((resolve, reject) => port.open((err) => (err ? reject(err) : resolve())));
+  } catch (e) {
+    throw new Error(serialErrorText((e as Error).message));
+  }
+  const { TransportNodeSerial } = await import("@meshtastic/transport-node-serial");
+  const transport = new TransportNodeSerial(port as any); // adds its own 'error' listener
+  port.removeListener("error", guard);
+  return transport;
+}
+
+/** Ports that are probably a radio (USB serial adapters), vs. the computer's own (debug console, Bluetooth audio...). */
+export function isLikelyRadioPort(p: { path: string; vendorId?: string }) {
+  if (/debug-console|Bluetooth-Incoming-Port/i.test(p.path)) return false;
+  return /usbmodem|usbserial|wchusbserial|SLAB_USBtoUART|ttyACM|ttyUSB|cu\.usb|^COM\d+$/i.test(p.path) || !!p.vendorId;
+}
+
+/** USB serial ports on this machine, likely radios first. */
 export async function listSerialPorts() {
   const { SerialPort } = await import("serialport");
-  return (await SerialPort.list()).map((p) => ({ path: p.path, manufacturer: p.manufacturer, vendorId: p.vendorId }));
+  return (await SerialPort.list())
+    .map((p) => ({ path: p.path, manufacturer: p.manufacturer, vendorId: p.vendorId, likely: isLikelyRadioPort(p) }))
+    .sort((a, b) => Number(b.likely) - Number(a.likely) || a.path.localeCompare(b.path));
 }
 
 /** Nearby Meshtastic radios over Bluetooth. */

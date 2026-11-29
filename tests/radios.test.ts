@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { RadioManager, migrateLegacyDb, hexId } from "../src/radios.js";
 import { AppConfig } from "../src/app-config.js";
 import { MeshDb } from "../src/db.js";
-import { connKey, connLabel, parseTcpTarget, validConnection } from "../src/connections.js";
+import { connKey, connLabel, parseTcpTarget, validConnection, openSerial, serialErrorText, isLikelyRadioPort } from "../src/connections.js";
+import { SerialPortMock } from "serialport";
 import { FakeNode } from "./helpers/fake-node.js";
 
 const until = async (cond: () => boolean, ms = 4000) => {
@@ -37,6 +38,49 @@ describe("connections", () => {
     expect(connLabel({ mode: "ble", target: "" })).toBe("Bluetooth (first radio found)");
     expect(connLabel({ mode: "serial", target: "/dev/ttyACM0" })).toBe("USB /dev/ttyACM0");
     expect(connKey({ mode: "tcp", target: "10.0.0.2" })).toBe("tcp:10.0.0.2");
+  });
+});
+
+describe("USB serial", () => {
+  // serialport's built-in fake driver: ports exist only once created here
+  const mockPort = (o: any) => new SerialPortMock(o);
+  beforeEach(() => { SerialPortMock.binding.reset(); SerialPortMock.binding.createPort("/dev/tty.usbmodem2101", { echo: false }); });
+
+  it("a port that can't be opened is a clear error, not a crash", async () => {
+    // TransportNodeSerial.create crashed the server here (close() on a port that never opened)
+    await expect(openSerial("/dev/tty.nothing-here", mockPort)).rejects.toThrow("That USB port isn't there any more (was the radio unplugged?)");
+  });
+
+  it("a busy port says so", async () => {
+    const first = await openSerial("/dev/tty.usbmodem2101", mockPort);
+    await expect(openSerial("/dev/tty.usbmodem2101", mockPort)).rejects.toThrow(/This USB port is busy/);
+    await first.disconnect();
+  });
+
+  it("opens a port and hands it to the Meshtastic transport", async () => {
+    const t = await openSerial("/dev/tty.usbmodem2101", mockPort);
+    expect(t.toDevice).toBeDefined();
+    expect(t.fromDevice).toBeDefined();
+    await t.disconnect();
+  });
+
+  it("explains common open errors", () => {
+    expect(serialErrorText("Error Resource temporarily unavailable Cannot lock port")).toMatch(/busy/);
+    expect(serialErrorText("Error: No such file or directory, cannot open /dev/x")).toMatch(/isn't there/);
+    expect(serialErrorText("Error: Permission denied, cannot open /dev/x")).toMatch(/No permission/);
+    expect(serialErrorText("something else")).toBe("something else");
+  });
+
+  it("tells radio ports from the computer's own ports", () => {
+    const likely = (path: string, vendorId?: string) => isLikelyRadioPort({ path, vendorId });
+    expect(likely("/dev/tty.usbmodem2101")).toBe(true);
+    expect(likely("/dev/tty.usbserial-0001")).toBe(true);
+    expect(likely("/dev/ttyACM0")).toBe(true);
+    expect(likely("COM3")).toBe(true);
+    expect(likely("/dev/tty.SomethingElse", "239a")).toBe(true);   // has a USB vendor id
+    expect(likely("/dev/tty.debug-console")).toBe(false);
+    expect(likely("/dev/tty.Bluetooth-Incoming-Port")).toBe(false);
+    expect(likely("/dev/tty.BriansBeatsStudio")).toBe(false);      // Bluetooth headphones
   });
 });
 
