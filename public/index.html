@@ -876,9 +876,13 @@ function loadHistory(m){
 
 let sock=null;
 function send(obj){if(sock?.readyState===1)sock.send(JSON.stringify(obj));else status('Not connected to server')}
+function goLogin(){location.href='/login'}
+// When the server has an access token and this page's sign-in is no longer valid, the socket is refused:
+// go to the sign-in page instead of retrying forever.
+function checkSignedIn(){fetch('/api/status').then(r=>{if(r.status===401)goLogin()}).catch(()=>{})}
 function connect(){
   const ws=sock=new WebSocket('ws://'+location.host);
-  ws.onopen=renderStatus; ws.onclose=()=>{renderStatus();setTimeout(connect,2000)};
+  ws.onopen=renderStatus; ws.onclose=()=>{renderStatus();checkSignedIn();setTimeout(connect,2000)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);
     if(m.type==='snapshot'){if(m.radio&&onRadio(m.radio))return;if(TL.mode==='history')leaveHistory();loadAlerts(m);if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);linkStatus=m.link||null;renderStatus();loadHistory(m)}
     else if(m.type==='link'){linkStatus=m.link;renderStatus()}

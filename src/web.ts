@@ -8,6 +8,7 @@ import type { LinkStatus } from "./device.js";
 import type { MeshDb } from "./db.js";
 import { validConnection, type Connection } from "./connections.js";
 import type { RecentRadio } from "./app-config.js";
+import { createAccess } from "./access.js";
 
 /** Switching radios from the page. */
 export interface RadioControl {
@@ -39,9 +40,17 @@ const qint = (v: unknown) => (v === undefined || v === "" ? undefined : /^-?\d+$
 export function createWeb(opts: {
   port: number; state: () => MeshState; link: () => LinkStatus; history?: () => unknown; db?: () => MeshDb | undefined;
   now?: () => number; radios?: RadioControl;
+  /** Address to listen on; default 127.0.0.1 (this computer only). */
+  bind?: string;
+  /** When set, the page, API and WebSocket need it (see access.ts). */
+  accessToken?: string;
 }): Web {
   const now = opts.now ?? (() => Date.now());
+  const bind = opts.bind ?? "127.0.0.1";
+  const access = createAccess({ bind, token: opts.accessToken, now });
   const app = express();
+  app.disable("x-powered-by");
+  access.install(app); // before the page and the API
   app.use(express.static("public"));
   app.get("/api/status", (_req, res) => res.json({ link: opts.link(), nodes: opts.state().nodes.size, history: opts.history?.() }));
 
@@ -122,7 +131,10 @@ export function createWeb(opts: {
       activity: db.nodeActivity(num, since, HOUR) });
   });
   const server = createServer(app);
-  const wss = new WebSocketServer({ server });
+  const wss = new WebSocketServer({
+    server,
+    verifyClient: (info, done) => { const r = access.allowUpgrade(info.req); if (r.ok) done(true); else done(false, r.code, r.reason); },
+  });
 
   const broadcast = (msg: unknown) => {
     const s = JSON.stringify(msg);
@@ -183,7 +195,7 @@ export function createWeb(opts: {
             `  • Or run this copy on another port: PORT=${opts.port + 1} npm start -- ...`));
         } else reject(e);
       });
-      server.listen(opts.port, () => resolve());
+      server.listen(opts.port, bind, () => resolve());
     }),
     close: () => new Promise((resolve) => { wss.clients.forEach((c) => c.terminate()); server.close(() => resolve()); }),
   };

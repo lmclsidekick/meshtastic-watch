@@ -24,6 +24,32 @@ open pages reload so nothing from the previous radio stays on screen. The recent
 Upgrading: the old single `data/mesh.db` is moved to its radio's file on first start. Stop the old server first.
 `DB_PATH=/path/to/mesh.db` still forces one shared file for every radio; `DATA_DIR` moves the whole `data/` folder.
 
+## Access from other devices
+
+By default only **this computer** can open the page: the server listens on 127.0.0.1 and only answers requests
+addressed to `localhost` / `127.0.0.1`, and the page's live connection (WebSocket) is refused when it comes from any
+other website open in your browser. So nothing else on your network, and no other site you visit, can read your mesh
+or send messages from your radio.
+
+To use it from a phone or another computer, open it to the network **with an access token** (a password for the page,
+at least 8 characters; a long random one is best):
+
+    # macOS / Linux
+    BIND_ADDRESS=0.0.0.0 ACCESS_TOKEN='a-long-random-secret' npm start
+    # Windows PowerShell
+    $env:BIND_ADDRESS="0.0.0.0"; $env:ACCESS_TOKEN="a-long-random-secret"; npm start
+
+The server prints the address to open from other devices (e.g. `http://192.168.1.20:3000`). Each browser signs in
+once on a small sign-in page and stays signed in for 30 days; `/logout` signs out. Scripts can send the token as an
+`Authorization: Bearer <token>` header instead. After 5 wrong tries from the same address, sign-in waits 15 minutes.
+Windows may ask whether to allow Node.js through the firewall; allow it on private networks only.
+
+- `ACCESS_TOKEN` also works on its own (this computer only, but behind a sign-in).
+- Without a token, `BIND_ADDRESS=0.0.0.0` lets anyone who can reach this computer use the page; the server prints a
+  warning when started that way.
+- The connection is plain `http`, so the token and your mesh traffic are readable on the network: use it on a network
+  you trust (home WiFi, a VPN such as Tailscale), not on public WiFi or the internet.
+
 ## Connection and reconnecting
 
 The web page starts right away; the radio connects in the background. The status box (top left of the map) shows
@@ -37,7 +63,7 @@ waiting 2s, 4s, 8s ... up to 60s between attempts. Nodes, links and messages alr
 - `GET /api/status` returns the radio link state as JSON.
 
 Code layout: `src/server.ts` (startup), `src/radios.ts` (current radio session, per-radio history), `src/connections.ts`, `src/app-config.ts` (recent radios), `src/device.ts` (radio connection + reconnect), `src/state.ts` (nodes, pings,
-favorites), `src/db.ts` (history), `src/alerts.ts` (favorite alerts), `src/web.ts` (page + WebSocket), `src/transport-ble.ts` (Bluetooth).
+favorites), `src/db.ts` (history), `src/alerts.ts` (favorite alerts), `src/web.ts` (page + WebSocket), `src/access.ts` (who may use the page), `src/transport-ble.ts` (Bluetooth).
 
 ## Messages and channels
 
@@ -209,4 +235,6 @@ They run automatically:
 - `tests/page.test.ts`: the map page in a simulated browser (jsdom): boots without errors, renders history and
   live messages, node card, link colors by signal, radio down, page reconnect, timeline scrub/replay/Live, node charts.
 - `tests/web.test.ts`: the history HTTP API (ranges, limits, bucketing, validation).
+- `tests/access.test.ts`: localhost-only by default, forged Host names and WebSockets from other sites refused, access token
+  sign-in (cookie and Bearer), wrong tokens and the sign-in wait, opening to the network.
 - `tests/integration.test.ts`: fake node over TCP → Meshtastic library → app state → database, including a real encoded neighbor report.
