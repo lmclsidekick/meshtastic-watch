@@ -43,7 +43,13 @@ export class AlertMonitor {
   readonly lowBattery = new Set<number>();
   private timer?: NodeJS.Timeout;
 
-  constructor(private d: AlertDeps) {
+  constructor(private d: AlertDeps) { this.load(); }
+
+  /** Switch to another radio's database (its settings and "already alerted" state). */
+  useDb(db: MeshDb) { this.d.db = db; this.settings.clear(); this.quiet.clear(); this.lowBattery.clear(); this.load(); }
+
+  private load() {
+    const d = this.d;
     if (d.db) {
       this.settings = d.db.alertSettings();
       // Restore "already alerted" state so a restart doesn't repeat alerts

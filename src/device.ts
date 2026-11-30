@@ -4,7 +4,7 @@
 import { EventEmitter } from "node:events";
 import { MeshDevice, Types } from "@meshtastic/core";
 
-export type LinkState = "connecting" | "configuring" | "connected" | "reconnecting" | "stopped";
+export type LinkState = "none" | "connecting" | "configuring" | "connected" | "reconnecting" | "stopped";
 export interface LinkStatus {
   state: LinkState;
   label: string;        // e.g. "ble Meshtastic_dd24"

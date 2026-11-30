@@ -1,57 +1,51 @@
 // Bridge: Meshtastic node (TCP, serial or Bluetooth) -> WebSocket -> browser UI.
-// Usage: npm start -- tcp 192.168.1.50  |  npm start -- serial /dev/ttyACM0  |  npm start -- ble [name]
-// The web page starts immediately; the radio connects (and reconnects) in the background.
-import { TransportNode } from "@meshtastic/transport-node";
-import { TransportNodeSerial } from "@meshtastic/transport-node-serial";
-import type { Types } from "@meshtastic/core";
-import { TransportNodeBle } from "./transport-ble.js";
-import { RadioLink } from "./device.js";
-import { MeshState } from "./state.js";
+// Usage: npm start                     (reconnects to the last radio, or pick one on the page)
+//        npm start -- ble [name]  |  npm start -- serial /dev/ttyACM0  |  npm start -- tcp 192.168.1.50[:4403]
+// The web page starts immediately; the radio connects (and reconnects) in the background, and can be switched
+// from the page. History is kept per radio in data/radios/<node id>.db (or one file with DB_PATH).
 import { createWeb } from "./web.js";
-import { MeshDb, DEFAULT_RETENTION_DAYS } from "./db.js";
-import { AlertMonitor } from "./alerts.js";
+import { DEFAULT_RETENTION_DAYS } from "./db.js";
+import { AppConfig } from "./app-config.js";
+import { RadioManager, migrateLegacyDb } from "./radios.js";
+import { MODES, connLabel, validConnection, listSerialPorts, scanBluetooth, type Connection } from "./connections.js";
 
-const MODES = ["tcp", "serial", "ble"] as const;
-const [mode = "tcp", targetArg] = process.argv.slice(2);
-if (!(MODES as readonly string[]).includes(mode)) {
-  console.error(`Unknown connection type "${mode}". Use one of: ${MODES.join(", ")}\n` +
-    `  npm start -- tcp 192.168.1.50\n  npm start -- serial /dev/ttyACM0\n  npm start -- ble [name]`);
-  process.exit(1);
-}
-const target = targetArg ?? (mode === "ble" ? "" : "meshtastic.local");
+const DATA_DIR = process.env.DATA_DIR ?? "data";
 const PORT = Number(process.env.PORT ?? 3000);
-const label = `${mode} ${target || "(first node found)"}`;
-const DB_PATH = process.env.DB_PATH ?? "data/mesh.db";
 const RETENTION_DAYS = Number(process.env.RETENTION_DAYS ?? DEFAULT_RETENTION_DAYS);
+const DB_PATH = process.env.DB_PATH; // optional: one database for every radio
 
-const open = (): Promise<Types.Transport> =>
-  mode === "serial" ? TransportNodeSerial.create(target)
-  : mode === "ble" ? TransportNodeBle.create(target)
-  : TransportNode.create(target);
+// Command line: optional "<mode> [target]"
+const [modeArg, targetArg] = process.argv.slice(2);
+let initial: Connection | undefined;
+const config = new AppConfig(`${DATA_DIR}/app.json`);
+if (modeArg) {
+  try {
+    initial = validConnection({ mode: modeArg, target: targetArg ?? (modeArg === "tcp" ? "meshtastic.local" : "") });
+  } catch (e) {
+    console.error(`${(e as Error).message}\n  npm start\n  npm start -- ble [name]\n  npm start -- serial /dev/ttyACM0\n  npm start -- tcp 192.168.1.50`);
+    process.exit(1);
+  }
+} else initial = config.last();
 
-// web <-> state <-> link reference each other through getters
-let state: MeshState;
-let link: RadioLink;
-let db: MeshDb;
-try {
-  db = new MeshDb(DB_PATH, { retentionDays: RETENTION_DAYS });
-} catch (e) {
-  console.error(`Could not open the history database at ${DB_PATH}: ${(e as Error).message}`);
-  process.exit(1);
+if (!DB_PATH) {
+  const moved = migrateLegacyDb(DATA_DIR);
+  if (moved) console.log(`History moved to per-radio storage: ${moved}`);
 }
-db.startPruning();
-const web = createWeb({ port: PORT, state: () => state, link: () => link.status, history: () => db.stats(), db: () => db });
-state = new MeshState(web.broadcast, () => link.device, () => Date.now(), db);
-link = new RadioLink(open, label);
-const alerts = new AlertMonitor({
-  emit: web.broadcast, now: () => Date.now(), db,
-  nodes: () => state.nodes.values(), node: (n) => state.nodes.get(n), myNode: () => state.myNode,
-  listeningSince: () => (link.status.state === "connected" ? link.status.since : undefined),
-}).start();
-state.alerts = alerts;
-link.on("device", (d) => state.attach(d));
-link.on("lost", () => state.detach());
-link.on("status", (s) => web.broadcast({ type: "link", link: s }));
+
+let manager: RadioManager;
+const web = createWeb({
+  port: PORT,
+  state: () => manager.state, link: () => manager.status, db: () => manager.db, history: () => manager.db?.stats(),
+  radios: {
+    info: () => manager.info(),
+    recent: () => config.recent(),
+    connect: (c) => manager.connect(c),
+    disconnect: () => manager.disconnect(),
+    listSerial: listSerialPorts,
+    scanBle: scanBluetooth,
+  },
+});
+manager = new RadioManager({ dataDir: DATA_DIR, emit: web.broadcast, retentionDays: RETENTION_DAYS, fixedDbPath: DB_PATH }, config);
 
 // A library promise rejecting in the background must not take the whole server down.
 process.on("unhandledRejection", (e) => console.error("[unhandled]", e));
@@ -62,21 +56,23 @@ try {
   console.error((e as Error).message);
   process.exit(1);
 }
-console.log(`Open http://localhost:${PORT}   (radio: ${label})`);
-const st = db.stats();
-console.log(`History: ${DB_PATH} (${st.nodes} nodes, ${st.packets} packets, ${st.messages} messages; packets kept ${RETENTION_DAYS} days)`);
-link.start();
+console.log(`Open http://localhost:${PORT}`);
+if (initial) {
+  console.log(`Radio: ${connLabel(initial)}${modeArg ? "" : " (last used; pick another on the page)"}`);
+  await manager.connect(initial);
+  const st = manager.db?.stats();
+  if (st) console.log(`History: ${manager.info().history} (${st.nodes} nodes, ${st.packets} packets, ${st.messages} messages; packets kept ${RETENTION_DAYS} days)`);
+} else {
+  console.log(`No radio yet: choose one on the page (types: ${MODES.join(", ")})`);
+}
 
 let quitting = false;
 async function quit() {
   if (quitting) process.exit(1); // second Ctrl+C: force
   quitting = true;
   console.log("\nShutting down and releasing the radio...");
-  alerts.stop();
-  await link.stop();
+  await manager.disconnect(false);
   await web.close();
-  state.flush();
-  db.close();
   process.exit(0);
 }
 process.on("SIGINT", quit);
