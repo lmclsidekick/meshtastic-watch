@@ -24,6 +24,54 @@ beforeEach(async () => {
 });
 afterEach(async () => { await web.close(); db.close(); });
 
+describe("GET /api/messages/search", () => {
+  beforeEach(() => {
+    db.saveNodes([{ num: BIG, name: "Ridge", lastHeard: 1 }]);
+    db.addMessage({ time: NOW - 3 * HOUR, from: 5, to: 0xffffffff, channel: 0, text: "Storm warning" });
+    db.addMessage({ time: NOW - 2 * HOUR, from: BIG, to: 0xffffffff, channel: 1, text: "it is calm" });
+    db.addMessage({ time: NOW - 1 * HOUR, from: 5, to: BIG, channel: 0, text: "storm is over" });
+  });
+
+  it("returns saved messages containing the text, newest first, and echoes the query", async () => {
+    const { status, body } = await get("/api/messages/search?q=%20STORM%20");
+    expect(status).toBe(200);
+    expect(body.q).toBe("STORM");
+    expect(body.truncated).toBe(false);
+    expect(body.messages.map((m: any) => m.text)).toEqual(["storm is over", "Storm warning"]);
+    expect(body.messages[0]).toEqual({ time: NOW - HOUR, from: 5, to: BIG, channel: 0, text: "storm is over" });
+  });
+
+  it("also matches the name of the sender", async () => {
+    expect((await get("/api/messages/search?q=ridge")).body.messages.map((m: any) => m.text)).toEqual(["it is calm"]);
+  });
+
+  it("reports when there are more results than the limit", async () => {
+    const { body } = await get("/api/messages/search?q=storm&limit=1");
+    expect(body.messages).toHaveLength(1);
+    expect(body.truncated).toBe(true);
+    expect(body.messages[0].text).toBe("storm is over");        // the newest is kept
+  });
+
+  it("validates the query and the limit", async () => {
+    expect((await get("/api/messages/search")).status).toBe(400);
+    expect((await get("/api/messages/search?q=")).status).toBe(400);
+    expect((await get("/api/messages/search?q=%20%20")).status).toBe(400);
+    expect((await get(`/api/messages/search?q=${"x".repeat(API_LIMITS.maxSearchChars + 1)}`)).status).toBe(400);
+    expect((await get("/api/messages/search?q=a&limit=abc")).status).toBe(400);
+    expect((await get("/api/messages/search?q=a&limit=0")).status).toBe(400);
+    expect((await get(`/api/messages/search?q=${"x".repeat(API_LIMITS.maxSearchChars)}`)).status).toBe(200);
+    expect((await get("/api/messages/search?q=a&limit=999999")).status).toBe(200); // capped, not rejected
+  });
+
+  it("answers 503 without a database", async () => {
+    const state = new MeshState(() => {}, () => undefined);
+    const w = createWeb({ port: 0, state: () => state, link: () => ({ state: "none", label: "", attempt: 0, since: 0 }) });
+    await w.listen();
+    expect((await fetch(`http://127.0.0.1:${w.port()}/api/messages/search?q=a`)).status).toBe(503);
+    await w.close();
+  });
+});
+
 describe("GET /api/packets", () => {
   it("defaults to the last 24 hours, oldest first", async () => {
     const { status, body } = await get("/api/packets");

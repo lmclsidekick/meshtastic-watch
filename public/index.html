@@ -55,6 +55,9 @@
  #msgtabs .badge{display:inline-block;min-width:16px;margin-left:5px;padding:0 4px;border-radius:8px;background:var(--acc);color:#0b1016;font-size:10px;font-weight:700;line-height:16px;text-align:center}
  #msgs .row.mine{background:rgba(106,183,255,.06)} #msgs .st{margin-left:6px;font-size:11px;color:var(--mut)} #msgs .st.fail{color:#ff8080}
  #msgs .who small{color:var(--mut);font-weight:400}
+ #msgq{margin-left:auto;width:42%;min-width:90px;background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:6px;padding:2px 8px;font:12px system-ui,sans-serif;text-transform:none;letter-spacing:0}
+ #msgs .sr-head{padding:6px 14px;color:var(--mut);font-size:12px;border-bottom:1px solid #26313f} #msgs .row.hit{cursor:pointer} #msgs .row.hit:hover{background:#1e2835}
+ #msgs .where{margin-left:6px;font-size:10px;font-weight:600;padding:0 5px;border-radius:4px;background:#26313f;color:var(--fg);text-transform:uppercase;letter-spacing:.04em} #msgs mark{background:rgba(255,200,74,.3);color:inherit;border-radius:2px}
  #msgs .row[data-peer]{cursor:pointer} #msgs .row[data-peer]:hover{background:#1e2835} #msgs .row.to{box-shadow:inset 3px 0 var(--chart)}
  #feed .row.hist{opacity:.6}
  #chat{display:flex;gap:6px;padding:10px;border-top:1px solid #26313f} #chat input{flex:1;min-width:0;background:var(--bg);color:var(--fg);border:1px solid #2b3848;padding:8px;border-radius:6px;font:inherit}
@@ -131,7 +134,7 @@
  <div id="alertsBox"><h3>Alerts <span class="n" id="acount"></span><label title="Alert when a node this radio has never heard before shows up"><input type="checkbox" id="newNodesBox" checked>New nodes</label><button id="notifyBtn" hidden>Turn on notifications</button><button id="seenBtn" hidden>Mark read</button></h3>
   <div class="pane" id="alerts"><div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you.</div></div></div>
  <h3>Traffic <span class="n" id="fcount"></span></h3><div class="pane" id="feed"><div class="empty">Waiting for packets…</div></div>
- <h3>Messages</h3><div id="msgtabs" role="tablist" aria-label="Channels"></div><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
+ <h3>Messages <input id="msgq" type="search" placeholder="Search messages…" aria-label="Search saved messages" autocomplete="off" maxlength="100"></h3><div id="msgtabs" role="tablist" aria-label="Channels"></div><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
  <form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><button id="send">Send</button></form>
 </aside>
 <script>
@@ -750,8 +753,36 @@ function msgStatus(m){
   if(m.status==='ok')return `<span class="st" title="${m.to===BROADCAST?'Heard by the mesh':'Delivered'}">✓ ${m.to===BROADCAST?'sent':'delivered'}</span>`;
   return `<span class="st fail" title="${esc(m.error||'')}">✕ ${esc(m.error||'failed')}</span>`;
 }
+// ---- search: looks through every saved message (not just the ones on the page), across all channels ----
+let msgSearch=null, msgSearchTimer=0; // {q, loading, error, results, truncated}
+const markHits=(t,q)=>{const re=new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'gi');let o='',i=0,m;
+  while((m=re.exec(t))&&m[0]){o+=esc(t.slice(i,m.index))+'<mark>'+esc(m[0])+'</mark>';i=m.index+m[0].length}return o+esc(t.slice(i))};
+function whereLabel(m){const k=tabOf(m);return k==='dm'?'Direct':(msgTabs().find(t=>t.key===k)||{name:'Channel '+(m.channel||0)}).name}
+function renderSearch(){
+  const el=document.getElementById('msgs'), s=msgSearch;
+  if(s.loading){el.innerHTML='<div class="sr-head">Searching…</div>';return}
+  if(s.error){el.innerHTML=`<div class="sr-head">Search failed: ${esc(s.error)}</div>`;return}
+  if(!s.results.length){el.innerHTML=`<div class="sr-head">No saved messages match “${esc(s.q)}”.</div>`;return}
+  el.innerHTML=`<div class="sr-head">${s.results.length}${s.truncated?'+':''} match${s.results.length===1?'':'es'} for “${esc(s.q)}”${s.truncated?' (newest shown)':''}</div>`+
+    s.results.map((m,i)=>`<div class="row hit" data-hit="${i}" title="Open this conversation"><time>${hhmm(m.time)}</time><b class="who">${m.from===me?'You':esc(label(m.from))}</b><span class="where">${esc(whereLabel(m))}</span><br>${markHits(m.text,s.q)}</div>`).join('');
+}
+function runSearch(q){
+  q=q.trim(); clearTimeout(msgSearchTimer);
+  if(!q){msgSearch=null;renderMsgs();return}
+  msgSearch={q,loading:true}; renderMsgs();
+  const mine=msgSearch;
+  fetch('/api/messages/search?q='+encodeURIComponent(q)).then(r=>r.json().then(j=>r.ok?j:Promise.reject(new Error(j.error||('HTTP '+r.status)))))
+    .then(j=>{if(msgSearch!==mine)return;mine.loading=false;mine.results=j.messages;mine.truncated=j.truncated},
+          e=>{if(msgSearch!==mine)return;mine.loading=false;mine.error=e.message})
+    .finally(()=>{if(msgSearch===mine)renderMsgs()});
+}
+const $q=document.getElementById('msgq');
+$q.addEventListener('input',()=>{clearTimeout(msgSearchTimer);msgSearchTimer=setTimeout(()=>runSearch($q.value),250)});
+$q.addEventListener('keydown',e=>{if(e.key==='Escape'){$q.value='';runSearch('')}else if(e.key==='Enter')runSearch($q.value)});
+$q.addEventListener('search',()=>{if(!$q.value)runSearch('')}); // the clear (x) button of a search field
 function renderMsgs(){
   renderMsgTabs();
+  if(msgSearch){renderSearch();return}
   const el=document.getElementById('msgs'), list=msgs.filter(m=>tabOf(m)===msgTab);
   if(!list.length){el.innerHTML=`<div class="empty">${msgTab==='dm'?'No direct messages yet. Click a node to send it one.':'No messages on this channel yet'}</div>`;return}
   el.innerHTML=list.slice(-200).reverse().map(m=>{
@@ -775,7 +806,14 @@ function renderComposer(){
   b.disabled=!radioUp||(msgTab==='dm'&&dm==null);
   document.querySelectorAll('#msgs .row[data-peer]').forEach(r=>r.classList.toggle('to',+r.dataset.peer===dm));
 }
-document.getElementById('msgs').onclick=e=>{const r=e.target.closest('.row[data-peer]');if(!r)return;
+document.getElementById('msgs').onclick=e=>{
+  const hit=e.target.closest('.row[data-hit]');
+  if(hit&&msgSearch?.results){ // open the conversation the match came from, and leave the search
+    const m=msgSearch.results[+hit.dataset.hit]; if(!m)return;
+    msgTab=tabOf(m); try{localStorage.setItem('msgTab',msgTab)}catch{}
+    $q.value=''; msgSearch=null; markRead(); renderMsgs(); renderComposer(); return;
+  }
+  const r=e.target.closest('.row[data-peer]');if(!r)return;
   const peer=+r.dataset.peer; if(peer===me)return;
   const t=document.getElementById('txt'); t.dataset.to=peer; selected=peer; renderNodes(); renderCard(); renderComposer(); t.focus()};
 document.getElementById('msgtabs').onclick=e=>{const b=e.target.closest('[data-mt]');if(!b)return;

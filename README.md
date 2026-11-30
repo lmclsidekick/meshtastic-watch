@@ -52,6 +52,11 @@ both directions. Tabs show how many unread messages arrived since you last opene
 - Your own messages show with their delivery status: **…** sending, **✓ sent** (heard by the mesh) or
   **✓ delivered** (a DM was acknowledged), or **✕** with the reason.
 - Channel names are remembered, so the tabs keep their names while the radio is offline.
+- **Search** (box in the Messages header) looks through every saved message on every channel and in direct messages,
+  not just the ones on the page. It matches the text (any case, `%` and `_` are ordinary characters) or the name of
+  the sender, newest first, with the match highlighted and the channel it was on. Click a result to open that
+  conversation; **Esc** or an empty box returns to the live channel. `GET /api/messages/search?q=&limit=` returns the
+  same (limit default 100, up to 500). Messages are kept indefinitely, so this reaches back to the start of the history.
 
 ## Favorite alerts
 

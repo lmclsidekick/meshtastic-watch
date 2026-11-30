@@ -200,6 +200,20 @@ export class MeshDb {
       .map((r) => ({ time: Number(r.time), from: u32(r.from_num), to: u32(r.to_num), channel: Number(r.channel), text: r.text }));
   }
 
+  /**
+   * Messages whose text contains `query`, or that were sent by a node whose name contains it (case-insensitive for
+   * plain letters), newest first. The query is matched literally: % and _ are not wildcards.
+   */
+  searchMessages(query: string, limit = 100): MessageRow[] {
+    const like = "%" + query.replace(/[\\%_]/g, "\\$&") + "%";
+    return (this.db.prepare(`
+      SELECT * FROM messages
+      WHERE text LIKE ?1 ESCAPE '\\'
+         OR from_num IN (SELECT num FROM nodes WHERE name LIKE ?1 ESCAPE '\\' OR short LIKE ?1 ESCAPE '\\')
+      ORDER BY time DESC, id DESC LIMIT ?2`).all(like, limit) as any[])
+      .map((r) => ({ time: Number(r.time), from: u32(r.from_num), to: u32(r.to_num), channel: Number(r.channel), text: r.text }));
+  }
+
   // ---- telemetry ----
   addTelemetry(t: TelemetryRow) {
     this.db.prepare("INSERT INTO telemetry(time, num, battery, voltage, channel_util, air_util_tx, uptime) VALUES(?, ?, ?, ?, ?, ?, ?)")

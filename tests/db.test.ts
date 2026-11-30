@@ -142,6 +142,41 @@ function fakeDevice() {
   };
 }
 
+describe("searchMessages", () => {
+  const msg = (time: number, from: number, text: string, to = 0xffffffff, channel = 0) => db.addMessage({ time, from, to, channel, text });
+  beforeEach(() => {
+    db.saveNodes([{ num: BIG, name: "Ridge Top", short: "RDG", lastHeard: 1 }, { num: 7, name: "Valley", lastHeard: 1 }]);
+    msg(1, 7, "Storm coming in from the west");
+    msg(2, BIG, "all quiet up here");
+    msg(3, 7, "STORM passed, 100% sure", 99, 2);
+    msg(4, 7, "1000 sure?");
+  });
+
+  it("finds text anywhere in a message, ignoring case, newest first, from every channel and DMs", () => {
+    expect(db.searchMessages("storm").map((m) => m.time)).toEqual([3, 1]);
+    expect(db.searchMessages("storm")[0]).toEqual({ time: 3, from: 7, to: 99, channel: 2, text: "STORM passed, 100% sure" });
+  });
+
+  it("finds messages by the name of the node that sent them", () => {
+    expect(db.searchMessages("ridge").map((m) => m.text)).toEqual(["all quiet up here"]);
+    expect(db.searchMessages("RDG").map((m) => m.time)).toEqual([2]);       // short name
+    expect(db.searchMessages("valley").map((m) => m.time)).toEqual([4, 3, 1]);
+  });
+
+  it("matches % and _ literally, not as wildcards", () => {
+    expect(db.searchMessages("100%").map((m) => m.time)).toEqual([3]);      // not "1000 sure?"
+    expect(db.searchMessages("%").map((m) => m.time)).toEqual([3]);
+    expect(db.searchMessages("_")).toEqual([]);
+    expect(db.searchMessages("a\\b")).toEqual([]);
+    expect(db.searchMessages("it's \"x\"")).toEqual([]);                    // quotes are just text
+  });
+
+  it("limits the number of results and returns none for no match", () => {
+    expect(db.searchMessages("valley", 2).map((m) => m.time)).toEqual([4, 3]);
+    expect(db.searchMessages("nothing like this")).toEqual([]);
+  });
+});
+
 describe("environment (sensor) telemetry", () => {
   it("stores readings per node, returns them oldest first from a start time, and keeps missing values as null", () => {
     db.addEnvironment({ time: 300, num: BIG, temperature: 21.5, humidity: 40, pressure: 1012.5, gasResistance: 12.3 });
