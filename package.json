@@ -6,7 +6,7 @@
     "start": "tsx src/server.ts",
     "check": "node scripts/check.mjs",
     "build": "node scripts/check.mjs",
-    "prepare": "git config core.hooksPath .githooks || true",
+    "prepare": "git config core.hooksPath .githooks || exit 0",
     "test": "vitest run",
     "test:watch": "vitest"
   },
