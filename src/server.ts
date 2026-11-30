@@ -3,7 +3,9 @@
 //        npm start -- ble [name]  |  npm start -- serial /dev/ttyACM0  |  npm start -- tcp 192.168.1.50[:4403]
 // The web page starts immediately; the radio connects (and reconnects) in the background, and can be switched
 // from the page. History is kept per radio in data/radios/<node id>.db (or one file with DB_PATH).
+import { networkInterfaces } from "node:os";
 import { createWeb } from "./web.js";
+import { isLoopback, MIN_TOKEN_LENGTH } from "./access.js";
 import { DEFAULT_RETENTION_DAYS } from "./db.js";
 import { AppConfig } from "./app-config.js";
 import { RadioManager, migrateLegacyDb } from "./radios.js";
@@ -13,6 +15,14 @@ const DATA_DIR = process.env.DATA_DIR ?? "data";
 const PORT = Number(process.env.PORT ?? 3000);
 const RETENTION_DAYS = Number(process.env.RETENTION_DAYS ?? DEFAULT_RETENTION_DAYS);
 const DB_PATH = process.env.DB_PATH; // optional: one database for every radio
+// Who can reach the page: this computer only by default. BIND_ADDRESS=0.0.0.0 opens it to the network
+// (not HOST: some shells set HOST to the computer's name, which would quietly expose the server).
+const BIND = process.env.BIND_ADDRESS?.trim() || "127.0.0.1";
+const ACCESS_TOKEN = process.env.ACCESS_TOKEN?.trim() || undefined;
+if (ACCESS_TOKEN && ACCESS_TOKEN.length < MIN_TOKEN_LENGTH) {
+  console.error(`ACCESS_TOKEN must be at least ${MIN_TOKEN_LENGTH} characters (a long random one is best).`);
+  process.exit(1);
+}
 
 // Command line: optional "<mode> [target]"
 const [modeArg, targetArg] = process.argv.slice(2);
@@ -34,7 +44,7 @@ if (!DB_PATH) {
 
 let manager: RadioManager;
 const web = createWeb({
-  port: PORT,
+  port: PORT, bind: BIND, accessToken: ACCESS_TOKEN,
   state: () => manager.state, link: () => manager.status, db: () => manager.db, history: () => manager.db?.stats(),
   radios: {
     info: () => manager.info(),
@@ -57,6 +67,18 @@ try {
   process.exit(1);
 }
 console.log(`Open http://localhost:${PORT}`);
+if (isLoopback(BIND)) {
+  console.log(`Only this computer can open it${ACCESS_TOKEN ? " (sign in with ACCESS_TOKEN)" : ""}. To use it from other devices, see "Access from other devices" in the README.`);
+} else {
+  const lan = BIND === "0.0.0.0" || BIND === "::"
+    ? Object.values(networkInterfaces()).flat().filter((a) => a && a.family === "IPv4" && !a.internal).map((a) => a!.address)
+    : [BIND];
+  for (const a of lan) console.log(`From other devices: http://${a}:${PORT}`);
+  if (ACCESS_TOKEN) console.log("Sign in with ACCESS_TOKEN. Use it only on a network you trust: the connection is not encrypted (http).");
+  else console.warn(
+    "\n*** WARNING: open to the network WITHOUT an access token. Anyone who can reach this computer can read your mesh,\n" +
+    "*** send messages from your radio and switch radios. Set ACCESS_TOKEN (see the README), or leave BIND_ADDRESS unset.\n");
+}
 if (initial) {
   console.log(`Radio: ${connLabel(initial)}${modeArg ? "" : " (last used; pick another on the page)"}`);
   await manager.connect(initial);

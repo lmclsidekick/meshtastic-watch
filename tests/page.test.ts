@@ -86,6 +86,29 @@ describe("map page", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("goes to the sign-in page when the server refuses it (access token changed or signed out)", async () => {
+    page = await bootPage({ api: (url) => (url.pathname === "/api/status" ? { status: 401, body: { error: "Sign in first" } } : undefined) });
+    page.evalInPage("goLogin=()=>{window.__wentToLogin=true}");
+    page.send(snapshot());
+    await page.wait(50);
+    page.dropSocket();
+    await page.wait(50);
+    expect(page.fetched).toContain("/api/status");
+    expect(page.window.__wentToLogin).toBe(true);
+    expect(page.errors).toEqual([]);
+  });
+
+  it("stays on the page when the server is just restarting", async () => {
+    page = await bootPage();                     // /api/status unavailable (404 here, or a network error)
+    page.evalInPage("goLogin=()=>{window.__wentToLogin=true}");
+    page.send(snapshot());
+    await page.wait(50);
+    page.dropSocket();
+    await page.wait(50);
+    expect(page.window.__wentToLogin).toBeUndefined();
+    expect(page.errors).toEqual([]);
+  });
+
   it("shows the radio going down and rebuilds (not duplicates) history after the page reconnects", async () => {
     page = await bootPage();
     page.send(snapshot());
