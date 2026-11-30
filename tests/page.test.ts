@@ -58,6 +58,18 @@ describe("map page", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("offers downloads in the legend", async () => {
+    page = await bootPage();
+    page.send(snapshot());
+    await page.wait(50);
+    const links = page.$$("#legend .dl a").map((a) => [text(a), a.getAttribute("href"), a.hasAttribute("download")]);
+    expect(links).toEqual([
+      ["nodes", "/api/export/nodes.csv", true], ["GPX", "/api/export/nodes.gpx", true], ["messages", "/api/export/messages.csv", true],
+      ["packets", "/api/export/packets.csv", true], ["backup", "/api/export/history.db", true]]);
+    expect(page.$('#legend .dl a[href$="history.db"]').title).toBe("A copy of this radio's whole history file (SQLite)");
+    expect(page.errors).toEqual([]);
+  });
+
   it("colors links by signal quality when switched, and remembers the choice", async () => {
     page = await bootPage();
     page.send(snapshot());

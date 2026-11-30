@@ -108,6 +108,7 @@
  #legend label{cursor:pointer} #legend select{background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:4px;font:12px system-ui,sans-serif;padding:1px 2px}
  /* the neighbor SVG sits above the links canvas: let the mouse through except on its own lines */
  .leaflet-neighbors-pane>svg{pointer-events:none}
+ #legend .dl{flex-wrap:wrap;gap:2px 8px} #legend .dl a{color:var(--chart);text-decoration:none} #legend .dl a:hover{text-decoration:underline}
  #legend .sig{border-top:1px solid #2b3848;margin-top:5px;padding-top:4px} #legend .sig .k{cursor:default} .dash{background:repeating-linear-gradient(90deg,var(--mut) 0 4px,transparent 4px 7px)!important}
  .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:1px}
  .leaflet-tile-pane{filter:brightness(.6) saturate(.6) contrast(1.1)}
@@ -183,7 +184,11 @@ function renderLegend(){
     (linkMode==='signal'?`<div class="sig">`+[['good',`good ≥ ${MeshPaths.SNR_GOOD} dB`],['fair',`fair ≥ ${MeshPaths.SNR_FAIR} dB`],['poor',`poor < ${MeshPaths.SNR_FAIR} dB`],['unknown','no reading']]
       .map(([q,t])=>`<div class="k"><i style="background:${sigColor(q)}"></i>${t}</div>`).join('')+`</div>`:'')+
     `<div class="ctl"><label><input type="checkbox" id="cl" ${showLinks?'checked':''}> links</label><label><input type="checkbox" id="ca" ${animOn?'checked':''}> animate</label></div>`+
-    `<div class="ctl"><label for="lm">color links by</label><select id="lm"><option value="type"${linkMode==='type'?' selected':''}>packet type</option><option value="signal"${linkMode==='signal'?' selected':''}>signal</option></select></div>`;
+    `<div class="ctl"><label for="lm">color links by</label><select id="lm"><option value="type"${linkMode==='type'?' selected':''}>packet type</option><option value="signal"${linkMode==='signal'?' selected':''}>signal</option></select></div>`+
+    `<div class="ctl dl"><span>download</span>`+[['nodes.csv','nodes','Every node: names, positions, battery, last heard (spreadsheet)'],
+      ['nodes.gpx','GPX','Node positions for map apps (Google Earth, OsmAnd, Gaia GPS...)'],['messages.csv','messages','Every saved message (spreadsheet)'],
+      ['packets.csv','packets','Every packet heard in the kept history (spreadsheet)'],['history.db','backup',"A copy of this radio's whole history file (SQLite)"]]
+      .map(([f,t,title])=>`<a href="/api/export/${f}" download title="${title}">${t}</a>`).join('')+`</div>`;
 }
 document.getElementById('legend').onclick=e=>{
   if(e.target.closest('[data-nb]')){showNb=!showNb;renderLegend();drawNeighbors();return}

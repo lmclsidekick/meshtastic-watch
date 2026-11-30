@@ -200,6 +200,16 @@ export class MeshDb {
       .map((r) => ({ time: Number(r.time), from: u32(r.from_num), to: u32(r.to_num), channel: Number(r.channel), text: r.text }));
   }
 
+  /** Every saved message, oldest first (for export). */
+  allMessages(): MessageRow[] {
+    return (this.db.prepare("SELECT * FROM messages ORDER BY time, id").all() as any[])
+      .map((r) => ({ time: Number(r.time), from: u32(r.from_num), to: u32(r.to_num), channel: Number(r.channel), text: r.text }));
+  }
+  /** Every saved packet (the last RETENTION_DAYS), oldest first (for export). */
+  allPackets(): PacketRow[] {
+    return (this.db.prepare("SELECT * FROM packets ORDER BY time, id").all() as any[]).map(packetFromRow);
+  }
+
   /**
    * Messages whose text contains `query`, or that were sent by a node whose name contains it (case-insensitive for
    * plain letters), newest first. The query is matched literally: % and _ are not wildcards.
@@ -328,6 +338,14 @@ export class MeshDb {
     this.prune();
     this.pruneTimer = setInterval(() => this.prune(), everyMs);
     this.pruneTimer.unref();
+  }
+
+  /**
+   * A consistent copy of the whole database in one file (SQLite's VACUUM INTO), safe while the radio is writing.
+   * The target must not exist yet.
+   */
+  backupTo(path: string) {
+    this.db.prepare("VACUUM INTO ?").run(path);
   }
 
   stats() {

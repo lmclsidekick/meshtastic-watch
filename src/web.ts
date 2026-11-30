@@ -4,6 +4,10 @@ import { createServer } from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import type { MeshState } from "./state.js";
 import { routingError } from "./state.js";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { rm } from "node:fs/promises";
+import { nodesCsv, nodesGpx, messagesCsv, packetsCsv, namesFrom, exportName } from "./export.js";
 import type { LinkStatus } from "./device.js";
 import type { MeshDb } from "./db.js";
 import { validConnection, type Connection } from "./connections.js";
@@ -121,6 +125,36 @@ export function createWeb(opts: {
     res.json({ num, hours, since, telemetry: db.telemetryFor(num, since), environment: db.environmentFor(num, since),
       activity: db.nodeActivity(num, since, HOUR) });
   });
+  // ---- downloads: nodes (CSV, GPX), messages and packets (CSV), and a backup of the whole history ----
+  const download = (res: express.Response, type: string, name: string, body: string) => {
+    res.setHeader("Content-Type", type);
+    res.setHeader("Content-Disposition", `attachment; filename="${name}"`);
+    res.setHeader("Cache-Control", "no-store");
+    res.send(body);
+  };
+  const fileName = (what: string, ext: string) => exportName(what, ext, opts.state().myNode, now());
+  app.get("/api/export/nodes.csv", (_req, res) => download(res, "text/csv; charset=utf-8", fileName("nodes", "csv"), nodesCsv(opts.state().nodes.values())));
+  app.get("/api/export/nodes.gpx", (_req, res) => download(res, "application/gpx+xml; charset=utf-8", fileName("nodes", "gpx"), nodesGpx(opts.state().nodes.values())));
+  app.get("/api/export/messages.csv", (_req, res) => {
+    const db = needDb(res); if (!db) return;
+    download(res, "text/csv; charset=utf-8", fileName("messages", "csv"), messagesCsv(db.allMessages(), namesFrom(opts.state().nodes)));
+  });
+  app.get("/api/export/packets.csv", (_req, res) => {
+    const db = needDb(res); if (!db) return;
+    download(res, "text/csv; charset=utf-8", fileName("packets", "csv"), packetsCsv(db.allPackets(), namesFrom(opts.state().nodes)));
+  });
+  let backupCount = 0;
+  app.get("/api/export/history.db", (_req, res) => {
+    const db = needDb(res); if (!db) return;
+    const tmp = join(tmpdir(), `meshtastic-watch-backup-${process.pid}-${++backupCount}-${Date.now()}.db`);
+    try { db.backupTo(tmp); } catch (e) {
+      void rm(tmp, { force: true });
+      return res.status(500).json({ error: "Could not make the backup: " + (e as Error).message });
+    }
+    res.setHeader("Cache-Control", "no-store");
+    res.download(tmp, fileName("history", "db"), () => void rm(tmp, { force: true }));
+  });
+
   const server = createServer(app);
   const wss = new WebSocketServer({ server });
 
