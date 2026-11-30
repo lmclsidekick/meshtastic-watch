@@ -455,6 +455,105 @@ describe("message channel tabs", () => {
   });
 });
 
+describe("message search", () => {
+  const found = [
+    { time: now - 10e3, from: A, to: BCAST, channel: 0, text: "Storm warning for <Seattle>" },
+    { time: now - 5e3, from: ME, to: B, channel: 0, text: "any storm there?" },
+  ];
+  const searchApi = (body: unknown = { q: "storm", truncated: false, messages: found }, status = 200) =>
+    (url: URL) => (url.pathname === "/api/messages/search" ? { status, body } : api([])(url));
+  const type = async (q: string, wait = 350) => {
+    const box = page!.$("#msgq");
+    box.value = q;
+    box.dispatchEvent(new page!.window.Event("input", { bubbles: true }));
+    await page!.wait(wait);
+  };
+  const searches = () => page!.fetched.filter((f) => f.startsWith("/api/messages/search"));
+
+  it("searches saved messages as you type, highlights matches, and shows where each one is", async () => {
+    page = await bootPage({ api: searchApi() });
+    page.send(snapshot());
+    await page.wait(100);
+    await type("storm");
+    expect(searches()).toEqual(["/api/messages/search?q=storm"]);
+    expect(text(page.$("#msgs .sr-head"))).toBe("2 matches for “storm”");
+    const rows = page.$$("#msgs .row.hit");
+    expect(rows).toHaveLength(2);
+    const part = (row: any, sel: string) => text(row.querySelector(sel));
+    expect([part(rows[0], ".who"), part(rows[0], ".where")]).toEqual(["AL", "Channel 0"]);   // sender (short name) and where it was sent
+    expect(text(rows[0])).toContain("Storm warning for <Seattle>");
+    expect([part(rows[1], ".who"), part(rows[1], ".where")]).toEqual(["You", "Direct"]);
+    expect(text(rows[1])).toContain("any storm there?");
+    expect(page.$$("#msgs mark").map((m) => text(m))).toEqual(["Storm", "storm"]);   // case kept, both found
+    expect(page.$("#msgs Seattle")).toBeNull();                                        // message text is escaped, never HTML
+    expect(page.errors).toEqual([]);
+  });
+
+  it("waits for a pause in typing, and an empty box goes back to the live channel", async () => {
+    page = await bootPage({ api: searchApi() });
+    page.send(snapshot());
+    await page.wait(100);
+    const box = page.$("#msgq");
+    for (const q of ["s", "st", "sto"]) { box.value = q; box.dispatchEvent(new page.window.Event("input", { bubbles: true })); await page.wait(50); }
+    expect(searches()).toEqual([]);                                                    // still typing
+    await page.wait(350);
+    expect(searches()).toEqual(["/api/messages/search?q=sto"]);                        // one search for the finished word
+
+    await type("");
+    expect(page.$$("#msgs .hit")).toHaveLength(0);
+    expect(page.$("#msgs .row").innerHTML).toContain("hello &lt;b&gt;mesh&lt;/b&gt;"); // the channel again
+    expect(searches()).toHaveLength(1);                                                 // clearing does not search
+    expect(page.errors).toEqual([]);
+  });
+
+  it("opens the conversation a result came from, and Escape leaves the search", async () => {
+    page = await bootPage({ api: searchApi() });
+    page.send(snapshot());
+    await page.wait(100);
+    await type("storm");
+    page.click(page.$$("#msgs .row.hit")[1]);                                          // the direct message
+    expect(text(page.$("#msgtabs .on"))).toBe("Direct");
+    expect(page.$("#msgq").value).toBe("");
+    expect(page.$$("#msgs .hit")).toHaveLength(0);
+    expect(page.window.localStorage.getItem("msgTab")).toBe("dm");
+
+    await type("storm");
+    expect(page.$$("#msgs .hit")).toHaveLength(2);
+    page.$("#msgq").dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(page.$$("#msgs .hit")).toHaveLength(0);
+    expect(page.$("#msgq").value).toBe("");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("says so when nothing matches or the search fails, and keeps results while live messages arrive", async () => {
+    page = await bootPage({ api: searchApi({ q: "zzz", truncated: false, messages: [] }) });
+    page.send(snapshot());
+    await page.wait(100);
+    await type("zzz");
+    expect(text(page.$("#msgs .sr-head"))).toBe("No saved messages match “zzz”.");
+    page.close();
+
+    page = await bootPage({ api: searchApi({ error: "History is not available" }, 503) });
+    page.send(snapshot());
+    await page.wait(100);
+    await type("storm");
+    expect(text(page.$("#msgs .sr-head"))).toBe("Search failed: History is not available");
+    page.close();
+
+    page = await bootPage({ api: searchApi() });
+    page.send(snapshot());
+    await page.wait(100);
+    await type("storm");
+    page.send({ type: "text", id: 9, time: Date.now(), from: B, to: BCAST, channel: 0, text: "live message" });
+    await page.wait(30);
+    expect(page.$$("#msgs .row.hit")).toHaveLength(2);                                 // results not replaced
+    expect(text(page.$("#msgs"))).not.toContain("live message");
+    await type("");
+    expect(text(page.$("#msgs"))).toContain("live message");                           // but it was kept
+    expect(page.errors).toEqual([]);
+  });
+});
+
 describe("radio picker", () => {
   const DD24 = { key: "ble:Meshtastic_dd24", connection: { mode: "ble", target: "Meshtastic_dd24" }, label: "Bluetooth Meshtastic_dd24", nodeNum: ME, name: "Motomesh dd24", history: "data/radios/11111111.db" };
   const NONE = { key: null, connection: null, label: "No radio selected", nodeNum: null, name: null, history: null };

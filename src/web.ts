@@ -27,7 +27,10 @@ export interface Web {
   close: () => Promise<void>;
 }
 
-export const API_LIMITS = { maxPackets: 20_000, maxRangeMs: 31 * 86_400_000, minBucketMs: 60_000, maxBuckets: 2_000 };
+export const API_LIMITS = {
+  maxPackets: 20_000, maxRangeMs: 31 * 86_400_000, minBucketMs: 60_000, maxBuckets: 2_000,
+  maxSearchChars: 100, defaultSearchResults: 100, maxSearchResults: 500,
+};
 const HOUR = 3_600_000;
 
 /** Parse an integer query value; undefined when missing, NaN when present but invalid. */
@@ -94,6 +97,18 @@ export function createWeb(opts: {
     if (Number.isNaN(bucket) || bucket < API_LIMITS.minBucketMs) return bad(res, "bucket must be at least 60000 ms");
     if ((r.to - r.from) / bucket > API_LIMITS.maxBuckets) return bad(res, "too many buckets; use a larger bucket");
     res.json({ ...r, bucket, buckets: db.packetHistogram(r.from, r.to, bucket) });
+  });
+
+  /** GET /api/messages/search?q=&limit= : saved messages containing the text (or sent by a node with that name), newest first. */
+  app.get("/api/messages/search", (req, res) => {
+    const db = needDb(res); if (!db) return;
+    const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
+    if (!q || q.length > API_LIMITS.maxSearchChars) return bad(res, `q must be 1 to ${API_LIMITS.maxSearchChars} characters`);
+    const limit = qint(req.query.limit) ?? API_LIMITS.defaultSearchResults;
+    if (Number.isNaN(limit) || limit < 1) return bad(res, "limit must be a positive number");
+    const capped = Math.min(limit, API_LIMITS.maxSearchResults);
+    const found = db.searchMessages(q, capped + 1);
+    res.json({ q, truncated: found.length > capped, messages: found.slice(0, capped) });
   });
 
   /** GET /api/nodes/:num/history?hours= : telemetry and per-hour activity for one node (default 24 h). */
