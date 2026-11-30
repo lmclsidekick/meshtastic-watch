@@ -145,6 +145,7 @@ export class MeshState {
     this.nodes.set(num, n);
     this.markDirty(num);
     if (!known) this.alerts?.newNode(num); // after the patch, so the alert can use the node's name when it has one
+    else if (patch.name || patch.short) this.alerts?.nodeNamed(num);
     return n;
   }
 

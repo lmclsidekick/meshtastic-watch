@@ -79,7 +79,8 @@ Each episode alerts once, also across restarts. Settings and alerts are stored i
 **New nodes:** the **New nodes** switch in the Alerts header (on by default, remembered per radio) raises an alert
 when a node your radio has never heard before shows up. It is not tied to favorites. Nodes the radio lists while it
 is still connecting are not new, and neither is anything already in the saved history, so only genuinely new nodes
-alert. Click the alert to open the node.
+alert. A new node's first packet usually arrives before its name, so the alert waits up to a minute for the name and
+goes out as soon as it arrives (or with just the node id if it doesn't). Click the alert to open the node.
 
 **About the radio and the whole mesh** (⚙ in the Alerts header, remembered per radio):
 
