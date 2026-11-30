@@ -64,6 +64,16 @@ describe("what gets pushed", () => {
     expect(got.map((g) => JSON.parse(g.body).kind)).toEqual(["battery", "message"]);
   });
 
+  it("titles the radio-wide alerts, and pushes radio and keyword alerts at high priority", async () => {
+    const n = notifier({ ntfyUrl: `${base}/t` });
+    await n.alert(alert("radio", "USB COM4 has been disconnected for 2 min"));
+    await n.alert(alert("channel", "The mesh is busy"));
+    await n.alert(alert("keyword", "storm"));
+    expect(got.map((g) => [g.headers.title, g.headers.tags, g.headers.priority])).toEqual([
+      ["Radio", "warning", "high"], ["Busy mesh", "chart_with_upwards_trend", undefined], ["Keyword", "mag", "high"]]);
+    expect(notifyConfigFromEnv({ NOTIFY_KINDS: "radio,keyword,channel" }).kinds).toEqual(["radio", "keyword", "channel"]);
+  });
+
   it("pushes every kind when none are chosen, including kinds it has no title for", async () => {
     const n = notifier({ webhookUrl: `${base}/hook` });
     await n.alert(alert("some-future-kind" as any, "something new"));

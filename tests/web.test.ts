@@ -199,6 +199,25 @@ describe("switching radios", () => {
     ws.close();
   });
 
+  it("saves radio alert settings sent over the WebSocket", async () => {
+    const { AlertMonitor } = await import("../src/alerts.js");
+    const state = new MeshState(() => {}, () => undefined);
+    const out: any[] = [];
+    state.alerts = new AlertMonitor({ emit: (m) => out.push(m), now: () => NOW, nodes: () => state.nodes.values(), node: (n) => state.nodes.get(n),
+      myNode: () => undefined, listeningSince: () => NOW });
+    const w = createWeb({ port: 0, state: () => state, link: () => ({ state: "none", label: "", attempt: 0, since: 0 }) });
+    await w.listen();
+    const ws = new WebSocket(`ws://127.0.0.1:${w.port()}`);
+    await new Promise((r) => ws.once("open", r));
+    ws.send(JSON.stringify({ type: "radioAlerts", settings: "not an object" }));
+    ws.send(JSON.stringify({ type: "radioAlerts", settings: { keywords: ["storm", " help "], radioMin: 9999, mutedChannels: [1] } }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(state.alerts.radioAlerts).toMatchObject({ keywords: ["storm", "help"], radioMin: 120, mutedChannels: [1], radio: true });
+    expect(out.filter((m) => m.type === "radioAlerts")).toHaveLength(1);
+    ws.close();
+    await w.close();
+  });
+
   it("switches new-node alerts on and off over the WebSocket, ignoring anything that isn't a boolean", async () => {
     const { AlertMonitor } = await import("../src/alerts.js");
     const state = new MeshState(() => {}, () => undefined);

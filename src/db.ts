@@ -27,7 +27,7 @@ export interface NeighborReportRow {
   reporter: number; time: number; interval: number | null;
   neighbors: { num: number; snr: number | null }[];
 }
-export type AlertKind = "quiet" | "back" | "battery" | "message" | "new";
+export type AlertKind = "quiet" | "back" | "battery" | "message" | "new" | "radio" | "channel" | "keyword";
 export interface AlertSettings {
   quiet: boolean; quietMin: number;   // not heard for quietMin minutes (while the radio was listening)
   back: boolean;                      // heard again after going quiet

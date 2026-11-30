@@ -274,6 +274,7 @@ export class MeshState {
       if (m.voltage) patch.voltage = Math.round(m.voltage * 100) / 100;
       if (Object.keys(patch).length) this.emit({ type: "node", node: this.touch(p.from, patch) });
       if (typeof m.batteryLevel === "number" && m.batteryLevel > 0) this.alerts?.battery(p.from, m.batteryLevel);
+      if (typeof m.channelUtilization === "number") this.alerts?.channelUse(p.from, m.channelUtilization);
     });
 
     ev.onMessagePacket.subscribe((p: any) => {

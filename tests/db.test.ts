@@ -295,6 +295,20 @@ describe("MeshState with history", () => {
     expect(snap).toHaveProperty("links");
   });
 
+  it("feeds this radio's channel use and every message to the alerts", async () => {
+    const { AlertMonitor } = await import("../src/alerts.js");
+    const out: any[] = [];
+    state.alerts = new AlertMonitor({ emit: (m) => out.push(m), now: () => now, db, myNode: () => state.myNode,
+      nodes: () => state.nodes.values(), node: (n) => state.nodes.get(n), listeningSince: () => now });
+    state.alerts.setRadioAlerts({ keywords: ["storm"] });
+    dev.emit("onTelemetryPacket", { from: ME, data: { variant: { case: "deviceMetrics", value: { channelUtilization: 33.3 } } } });
+    dev.emit("onTelemetryPacket", { from: A, data: { variant: { case: "deviceMetrics", value: { channelUtilization: 80 } } } }); // not this radio
+    dev.emit("onMessagePacket", { from: A, to: 0xffffffff, channel: 2, data: "storm coming" });
+    expect(out.filter((m) => m.type === "alert").map((m) => `${m.alert.kind}: ${m.alert.text}`)).toEqual([
+      "channel: The mesh is busy: channel use on your radio is 33% (above 25%), so messages may be delayed or lost",
+      `keyword: “storm” on channel 2 from n${A}: storm coming`]);
+  });
+
   it("stores neighbor reports, sends them to the page and restores them after a restart", () => {
     const out: any[] = [];
     const s2 = new MeshState((m) => out.push(m), () => dev as any, () => now, db);

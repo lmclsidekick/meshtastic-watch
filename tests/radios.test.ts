@@ -185,6 +185,29 @@ describe("RadioManager with two fake radios", () => {
     expect(out.filter((m) => m.type === "error")).toEqual([]);
   });
 
+  it("alerts when the radio has been unreachable for a while, and when it's back", async () => {
+    let t = Date.now();
+    const got: any[] = [];
+    const m = new RadioManager({ dataDir: dir, emit: (x) => got.push(x), now: () => t,
+      linkOptions: { baseDelayMs: 50, maxDelayMs: 100, heartbeatMs: 60_000 } }, new AppConfig(join(dir, "app3.json")));
+    const radio = () => got.filter((x) => x.type === "alert" && x.alert.kind === "radio").map((x) => x.alert.text);
+    try {
+      await m.connect(connA());
+      await until(() => m.status.state === "connected");
+      await nodeA.close();                                         // the radio goes away and stays away
+      await until(() => m.status.state === "reconnecting");
+      m.alerts.check();
+      expect(radio()).toEqual([]);                                 // not yet
+      t += 3 * 60_000;
+      m.alerts.check();
+      expect(radio()).toEqual([`WiFi 127.0.0.1:${portA} has been disconnected for 3 min: ${m.status.error}`]);
+      nodeA = new FakeNode({ nodeNum: A });                         // back, on the same address
+      await new Promise<void>((r) => (nodeA as any).server.listen(portA, "127.0.0.1", () => r()));
+      await until(() => m.status.state === "connected", 8000);
+      expect(radio()[1]).toBe(`WiFi 127.0.0.1:${portA} is connected again after 3 min`);
+    } finally { await m.disconnect(false); }
+  });
+
   it("disconnect releases the radio and returns to 'no radio'", async () => {
     await mgr.connect(connA());
     await until(() => mgr.status.state === "connected");

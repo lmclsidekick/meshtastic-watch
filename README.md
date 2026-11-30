@@ -81,6 +81,14 @@ when a node your radio has never heard before shows up. It is not tied to favori
 is still connecting are not new, and neither is anything already in the saved history, so only genuinely new nodes
 alert. Click the alert to open the node.
 
+**About the radio and the whole mesh** (⚙ in the Alerts header, remembered per radio):
+
+| Alert | Default | When |
+|---|---|---|
+| Radio disconnected | on, 2 min | The link to your radio has been down that long (unplugged, out of Bluetooth range, rebooting), with the reason, and again when it is back. Disconnecting or switching radios yourself doesn't count. |
+| Channel use | on, 25 % | Your own radio reports channel use above that: the mesh is busy and messages may be delayed or lost. Once per busy spell, re-armed when it drops 5 points below. |
+| Keywords | none | A message from anyone contains one of your words or phrases (whole words, any case, up to 20). Untick a channel to ignore broadcasts there; direct messages always count. A favorite's direct message raises one alert, not two. |
+
 ## Phone alerts
 
 Alerts can also be pushed to your phone (or anywhere else), so they reach you with no page open. Set one or more of
@@ -97,7 +105,8 @@ these before `npm start`, then run `npm run notify:test` to send a test alert an
     # Windows PowerShell
     $env:NOTIFY_NTFY_URL="https://ntfy.sh/mesh-7f3k9q2x"; npm start
 
-- `NOTIFY_KINDS=message,battery` pushes only some kinds (`quiet`, `back`, `battery`, `message`, `new`; default all).
+- `NOTIFY_KINDS=message,battery` pushes only some kinds (`quiet`, `back`, `battery`, `message`, `new`, `radio`,
+  `channel`, `keyword`; default all).
 - At most 20 pushes a minute (`NOTIFY_MAX_PER_MINUTE`, `0` for no limit); the rest are summed up in one "more alerts"
   message, so a burst of new nodes can't flood your phone. Every alert still appears on the page.
 - Pushes are best effort: a service that is down or slow (10 s) is logged and skipped, and never holds anything up.
