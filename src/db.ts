@@ -5,7 +5,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { NodeState } from "./state.js";
 
-export const SCHEMA_VERSION = 3; // 2: neighbor reports, 3: favorite alerts
+export const SCHEMA_VERSION = 4; // 2: neighbor reports, 3: favorite alerts, 4: environment (sensor) telemetry
 export const DEFAULT_RETENTION_DAYS = 7;
 
 export interface PacketRow {
@@ -16,6 +16,11 @@ export interface MessageRow { time: number; from: number; to: number; channel: n
 export interface TelemetryRow {
   time: number; num: number; battery?: number | null; voltage?: number | null;
   channelUtil?: number | null; airUtilTx?: number | null; uptime?: number | null;
+}
+/** A weather/air sensor reading from a node: degrees C, percent, hectopascals, megaohms. Missing values are null. */
+export interface EnvironmentRow {
+  time: number; num: number; temperature?: number | null; humidity?: number | null;
+  pressure?: number | null; gasResistance?: number | null;
 }
 export interface LinkRow { a: number; b: number; count: number; last: number; snr: number | null }
 export interface NeighborReportRow {
@@ -100,6 +105,11 @@ export class MeshDb {
         id INTEGER PRIMARY KEY AUTOINCREMENT, time INTEGER NOT NULL, num INTEGER NOT NULL, kind TEXT NOT NULL,
         text TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0);
       CREATE INDEX IF NOT EXISTS alerts_num_kind ON alerts(num, kind, id);
+      -- v4: weather / air sensor readings (environment telemetry), pruned with the rest of the telemetry
+      CREATE TABLE IF NOT EXISTS environment (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, time INTEGER NOT NULL, num INTEGER NOT NULL,
+        temperature REAL, humidity REAL, pressure REAL, gas_resistance REAL);
+      CREATE INDEX IF NOT EXISTS environment_num_time ON environment(num, time);
       PRAGMA user_version = ${SCHEMA_VERSION};
     `);
   }
@@ -201,6 +211,17 @@ export class MeshDb {
         channelUtil: num(r.channel_util), airUtilTx: num(r.air_util_tx), uptime: num(r.uptime) }));
   }
 
+  // ---- environment (sensor) telemetry ----
+  addEnvironment(e: EnvironmentRow) {
+    this.db.prepare("INSERT INTO environment(time, num, temperature, humidity, pressure, gas_resistance) VALUES(?, ?, ?, ?, ?, ?)")
+      .run(e.time, e.num >>> 0, e.temperature ?? null, e.humidity ?? null, e.pressure ?? null, e.gasResistance ?? null);
+  }
+  environmentFor(numId: number, since = 0): EnvironmentRow[] {
+    return (this.db.prepare("SELECT * FROM environment WHERE num = ? AND time >= ? ORDER BY time").all(numId >>> 0, since) as any[])
+      .map((r) => ({ time: Number(r.time), num: u32(r.num), temperature: num(r.temperature), humidity: num(r.humidity),
+        pressure: num(r.pressure), gasResistance: num(r.gas_resistance) }));
+  }
+
   // ---- links (hops our radio actually heard; stored with a < b) ----
   noteLink(x: number, y: number, time: number, snr: number | null = null) {
     if (x === y) return;
@@ -285,6 +306,7 @@ export class MeshDb {
     this.tx(() => {
       deleted += Number(this.db.prepare("DELETE FROM packets WHERE time < ?").run(cutoff).changes);
       deleted += Number(this.db.prepare("DELETE FROM telemetry WHERE time < ?").run(cutoff).changes);
+      deleted += Number(this.db.prepare("DELETE FROM environment WHERE time < ?").run(cutoff).changes);
     });
     return deleted;
   }
@@ -296,7 +318,7 @@ export class MeshDb {
 
   stats() {
     const c = (t: string) => Number((this.db.prepare(`SELECT COUNT(*) c FROM ${t}`).get() as any).c);
-    return { nodes: c("nodes"), packets: c("packets"), messages: c("messages"), telemetry: c("telemetry"), links: c("links"),
+    return { nodes: c("nodes"), packets: c("packets"), messages: c("messages"), telemetry: c("telemetry"), environment: c("environment"), links: c("links"),
       pings: c("pings"), neighborReports: c("neighbor_reports"), alerts: c("alerts"), retentionDays: this.retentionDays };
   }
 

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MeshDb, SCHEMA_VERSION } from "../src/db.js";
-import { MeshState } from "../src/state.js";
+import { MeshState, environmentReading } from "../src/state.js";
 
 const DAY = 86_400_000;
 const BIG = 0xfedcba98; // node numbers above 2^31 must survive the round trip as unsigned
@@ -142,6 +142,64 @@ function fakeDevice() {
   };
 }
 
+describe("environment (sensor) telemetry", () => {
+  it("stores readings per node, returns them oldest first from a start time, and keeps missing values as null", () => {
+    db.addEnvironment({ time: 300, num: BIG, temperature: 21.5, humidity: 40, pressure: 1012.5, gasResistance: 12.3 });
+    db.addEnvironment({ time: 100, num: BIG, temperature: -3.25 });
+    db.addEnvironment({ time: 200, num: 7, humidity: 55 });
+    expect(db.environmentFor(BIG).map((r) => r.time)).toEqual([100, 300]);
+    expect(db.environmentFor(BIG)[0]).toEqual({ time: 100, num: BIG, temperature: -3.25, humidity: null, pressure: null, gasResistance: null });
+    expect(db.environmentFor(BIG, 200).map((r) => r.time)).toEqual([300]);
+    expect(db.environmentFor(7)).toEqual([{ time: 200, num: 7, temperature: null, humidity: 55, pressure: null, gasResistance: null }]);
+    expect(db.stats().environment).toBe(3);
+  });
+
+  it("is pruned with the other telemetry after the retention window", () => {
+    db.addEnvironment({ time: 1 * DAY, num: 7, temperature: 10 });
+    db.addEnvironment({ time: 9 * DAY, num: 7, temperature: 11 });
+    db.prune(10 * DAY);                                  // 7-day window: the day-1 reading goes
+    expect(db.environmentFor(7).map((r) => r.temperature)).toEqual([11]);
+  });
+
+  it("adds the table when opening a database from before it existed (schema 3)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "env-"));
+    const file = join(dir, "old.db");
+    try {
+      const old = new MeshDb(file);
+      old.setMeta("keep", "me");
+      old.db.exec("DROP TABLE environment; PRAGMA user_version = 3;");
+      old.close();
+      const upgraded = new MeshDb(file);
+      expect(Number((upgraded.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(SCHEMA_VERSION);
+      expect(upgraded.getMeta("keep")).toBe("me");       // existing data untouched
+      upgraded.addEnvironment({ time: 1, num: 7, temperature: 5 });
+      expect(upgraded.environmentFor(7)).toHaveLength(1);
+      upgraded.close();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+describe("environmentReading", () => {
+  it("keeps real readings, rounded", () => {
+    expect(environmentReading({ temperature: 21.456, relativeHumidity: 40.004, barometricPressure: 1013.249, gasResistance: 12.346 }))
+      .toEqual({ temperature: 21.46, humidity: 40, pressure: 1013.25, gasResistance: 12.35 });
+  });
+  it("treats 0 as 'no sensor' for humidity, pressure and gas, so a temperature-only node is just a temperature", () => {
+    expect(environmentReading({ temperature: 18.5, relativeHumidity: 0, barometricPressure: 0, gasResistance: 0 }))
+      .toEqual({ temperature: 18.5, humidity: null, pressure: null, gasResistance: null });
+  });
+  it("only accepts exactly 0 °C when another sensor reported with it", () => {
+    expect(environmentReading({ temperature: 0 })).toBeNull();                              // an empty packet
+    expect(environmentReading({ temperature: 0, relativeHumidity: 80 })).toMatchObject({ temperature: 0, humidity: 80 });
+  });
+  it("drops impossible values from a faulty sensor, and a packet with nothing usable", () => {
+    expect(environmentReading({ temperature: 999, relativeHumidity: 250, barometricPressure: 5, gasResistance: -1 })).toBeNull();
+    expect(environmentReading({ temperature: NaN, relativeHumidity: Infinity })).toBeNull();
+    expect(environmentReading({ temperature: 20, relativeHumidity: 250 })).toMatchObject({ temperature: 20, humidity: null });
+    expect(environmentReading({})).toBeNull();
+  });
+});
+
 describe("MeshState with history", () => {
   const ME = 0x11111111, A = 0x222222aa, R = 0x333333bb;
   let now: number;
@@ -187,13 +245,14 @@ describe("MeshState with history", () => {
   it("stores messages, telemetry and ping results, and serves them in the snapshot", () => {
     dev.emit("onMessagePacket", { from: A, to: 0xffffffff, channel: 0, data: "hello" });
     dev.emit("onTelemetryPacket", { from: A, data: { variant: { case: "deviceMetrics", value: { batteryLevel: 77, voltage: 3.987, channelUtilization: 9.5 } } } });
-    dev.emit("onTelemetryPacket", { from: A, data: { variant: { case: "environmentMetrics", value: { temperature: 20 } } } }); // ignored
+    dev.emit("onTelemetryPacket", { from: A, data: { variant: { case: "environmentMetrics", value: { temperature: 20, relativeHumidity: 41.256, barometricPressure: 1013.2 } } } }); // sensor table, not device telemetry
     state.ping(A);
     now += 3000;
     dev.emit("onTraceRoutePacket", { from: A, data: { route: [], routeBack: [], snrTowards: [24], snrBack: [8] } });
 
     expect(state.nodes.get(A)).toMatchObject({ battery: 77, voltage: 3.99 });
     expect(db.telemetryFor(A)).toHaveLength(1);
+    expect(db.environmentFor(A)).toEqual([{ time: now - 3000, num: A, temperature: 20, humidity: 41.26, pressure: 1013.2, gasResistance: null }]);
     const snap: any = state.snapshot();
     expect(snap.messages).toEqual([{ type: "text", time: now - 3000, from: A, to: 0xffffffff, channel: 0, text: "hello" }]);
     expect(snap.pings).toEqual([expect.objectContaining({ num: A, ok: true, rtt: 3000, snrTowards: [6] })]);
