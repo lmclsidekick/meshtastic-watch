@@ -202,6 +202,21 @@ the last 200 packets (faded, with times), the last 100 messages and links heard 
 - To start fresh, stop the server and delete the `data/` folder.
 - `GET /api/status` includes row counts.
 
+**Downloads** (the **download** row at the bottom of the map legend), for the radio in use:
+
+| Link | What | Opens in |
+|---|---|---|
+| nodes | Every node: id, names, position, last heard, battery, voltage, signal, hops, favorite | Excel, Google Sheets, LibreOffice |
+| GPX | Node positions as waypoints | Google Earth, OsmAnd, Gaia GPS, QGIS |
+| messages | Every saved message: time, from, to, channel, direct or not, text | spreadsheets |
+| packets | Every packet in the kept history (`RETENTION_DAYS`) | spreadsheets |
+| backup | A consistent copy of this radio's whole history file, safe to take while it runs | Meshtastic Watch (`DB_PATH`), any SQLite tool |
+
+Files are named after the radio and the day (`meshtastic-watch-7574036c-nodes-2026-11-30.csv`); times are UTC. Text
+that a spreadsheet would run as a formula (a node named `=...`) is kept as plain text. To restore a backup, stop the
+server and copy it over `data/radios/<node id>.db`, or point `DB_PATH` at it. The same files are at
+`GET /api/export/nodes.csv`, `nodes.gpx`, `messages.csv`, `packets.csv` and `history.db`.
+
 ## Development workflow
 
 Branches: `development` → `staging` → `main`
@@ -231,6 +246,7 @@ They run automatically:
 - `tests/notify.test.ts`: phone alerts against a local stand-in for ntfy, Telegram and a webhook: what each receives,
   kinds, the per-minute cap, failures and settings.
 - `tests/db.test.ts`: history storage (save/load, retention, links, pings) and what survives a restart.
+- `tests/export.test.ts`: downloads: CSV quoting and formula safety, GPX, file names, and that a backup opens as a full history.
 - `tests/mesh-paths.test.ts`: how the map infers packet paths and uses neighbor reports (`public/mesh-paths.js`, shared with the page).
 - `tests/page.test.ts`: the map page in a simulated browser (jsdom): boots without errors, renders history and
   live messages, node card, link colors by signal, radio down, page reconnect, timeline scrub/replay/Live, node charts.
