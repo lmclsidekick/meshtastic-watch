@@ -149,6 +149,9 @@ export function createWeb(opts: {
         } else if (m.type === "newNodeAlerts" && typeof m.on === "boolean") {
           if (!state.alerts) throw new Error("Alerts are not available");
           state.alerts.setNewNodes(m.on);
+        } else if (m.type === "radioAlerts" && m.settings && typeof m.settings === "object") {
+          if (!state.alerts) throw new Error("Alerts are not available");
+          state.alerts.setRadioAlerts(m.settings);
         } else if (m.type === "alertsSeen" && Number.isInteger(m.upTo)) {
           state.alerts?.markSeen(m.upTo);
         } else if (m.type === "connect") {
@@ -161,7 +164,7 @@ export function createWeb(opts: {
         }
       } catch (e) {
         const what = m.type === "favorite" ? "Could not update favorite" : m.type === "send" ? "Message not sent"
-          : m.type === "alertSettings" ? "Could not save alert settings" : m.type === "connect" ? "Could not switch radio" : "Request failed";
+          : m.type === "alertSettings" || m.type === "radioAlerts" ? "Could not save alert settings" : m.type === "connect" ? "Could not switch radio" : "Request failed";
         reply({ type: "error", text: `${what}: ${routingError(e)}` });
         if (m.type === "favorite") { const n = state.nodes.get(m.num >>> 0); if (n) reply({ type: "node", node: n }); } // undo optimistic star
       }

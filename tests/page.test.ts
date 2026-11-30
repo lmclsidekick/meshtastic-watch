@@ -390,6 +390,38 @@ describe("favorite alerts", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("edits the alerts about the radio and the mesh in the ⚙ panel", async () => {
+    page = await bootPage();
+    page.send(snapshot({ channels: [{ index: 0, role: "primary", named: false, name: "LongFast" }, { index: 1, role: "secondary", named: true, name: "Family" }],
+      radioAlerts: { radio: true, radioMin: 5, channel: false, channelPct: 30, keywords: ["storm", "help me"], mutedChannels: [1] } }));
+    await page.wait(50);
+    const panel = page.$("#alertCfg");
+    expect(panel.hidden).toBe(true);
+    page.click(page.$("#alertCfgBtn"));
+    expect(panel.hidden).toBe(false);
+    expect(page.$("#alertCfgBtn").getAttribute("aria-expanded")).toBe("true");
+    const v = (k: string) => panel.querySelector(`[data-ra="${k}"]`);
+    expect([v("radio").checked, v("radioMin").value, v("channel").checked, v("channelPct").value, v("keywords").value])
+      .toEqual([true, "5", false, "30", "storm, help me"]);
+    const chs = [...panel.querySelectorAll("[data-rch]")].map((c: any) => [text(c.parentElement), c.checked]);
+    expect(chs).toEqual([["LongFast", true], ["Family", false]]);   // Family is muted for keywords
+
+    v("keywords").value = "storm,  evacuate , ";
+    panel.querySelector('[data-rch="1"]').checked = true;
+    v("channel").checked = true;
+    v("keywords").dispatchEvent(new page.window.Event("change", { bubbles: true }));
+    expect(page.sent().filter((m: any) => m.type === "radioAlerts").at(-1)).toEqual({ type: "radioAlerts", settings: {
+      radio: true, radioMin: 5, channel: true, channelPct: 30, keywords: ["storm", "evacuate"], mutedChannels: [] } });
+
+    page.send({ type: "radioAlerts", settings: { radio: false, radioMin: 5, channel: true, channelPct: 30, keywords: ["storm"], mutedChannels: [] } });
+    await page.wait(20);
+    expect(v("radio").checked).toBe(false);                          // another tab's change shows up
+    page.send({ type: "alert", alert: { id: 9, time: Date.now(), num: ME, kind: "keyword", text: "“storm” on LongFast from Alpha: storm", seen: false } });
+    await page.wait(20);
+    expect(text(page.$("#alerts .row .kind"))).toBe("Keyword");
+    expect(page.errors).toEqual([]);
+  });
+
   it("edits a favorite's alert settings on its card; non-favorites get a hint", async () => {
     page = await bootPage();
     page.send(snapshot({ alertDefaults: { quiet: true, quietMin: 60, back: true, battery: true, batteryPct: 20, message: true },

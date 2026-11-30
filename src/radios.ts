@@ -104,7 +104,7 @@ export class RadioManager {
     this.link = link;
     link.on("device", (d) => { if (id === this.session) this.state.attach(d); });
     link.on("lost", () => { if (id === this.session) this.state.detach(); });
-    link.on("status", (s) => { if (id === this.session) this.o.emit({ type: "link", link: s }); });
+    link.on("status", (s) => { if (id === this.session) { this.o.emit({ type: "link", link: s }); this.alerts.linkChanged(s); } });
     this.config.remember(conn);
     this.alerts.start(this.o.alertCheckMs);
     link.start();
@@ -169,6 +169,7 @@ export class RadioManager {
       emit: this.o.emit, now: this.now, db: this.db,
       nodes: () => this.state.nodes.values(), node: (n) => this.state.nodes.get(n), myNode: () => this.state.myNode,
       listeningSince: () => (this.link?.status.state === "connected" ? this.link.status.since : undefined),
+      channelName: (i) => this.state.channels().find((c) => c.index === i)?.name,
     });
     this.state.alerts = a;
     return a;

@@ -41,6 +41,11 @@
  #alertsBox h3 button+button{margin-left:4px} #alertsBox h3 button[hidden]{display:none}
  #alertsBox h3 label{margin-left:auto;font:11px system-ui,sans-serif;text-transform:none;letter-spacing:0;color:var(--mut);cursor:pointer;white-space:nowrap} #alertsBox h3 label input{vertical-align:-2px;margin:0 3px 0 0}
  #alertsBox h3 label+button{margin-left:6px}
+ #alertCfg{padding:4px 14px 8px;border-bottom:1px solid #26313f;display:grid;gap:6px;font-size:12px;color:var(--mut)} #alertCfg[hidden]{display:none}
+ #alertCfg label{display:flex;align-items:center;gap:5px;flex-wrap:wrap} #alertCfg b{color:var(--fg);font-weight:600}
+ #alertCfg input[type=number]{width:46px} #alertCfg input[type=text]{flex:1;min-width:120px}
+ #alertCfg input[type=number],#alertCfg input[type=text]{background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:4px;padding:2px 5px;font:12px system-ui,sans-serif}
+ #alertCfg .chs{display:flex;gap:4px 10px;flex-wrap:wrap} #alertCfg .hint{font-size:11px}
  #alerts{overflow:auto;min-height:0} #alerts .row{display:flex;gap:6px;align-items:baseline} #alerts .row span{flex:1;min-width:0}
  #alerts time{color:var(--mut);font-size:12px;flex:none} #alerts .kind{font-size:10px;font-weight:600;padding:0 5px;border-radius:4px;background:#26313f;flex:none;text-transform:uppercase;letter-spacing:.04em}
  #alerts .empty{font-size:12px}
@@ -131,7 +136,8 @@
   <span id="tlTime">Live</span>
  </div></div>
 <aside id="right">
- <div id="alertsBox"><h3>Alerts <span class="n" id="acount"></span><label title="Alert when a node this radio has never heard before shows up"><input type="checkbox" id="newNodesBox" checked>New nodes</label><button id="notifyBtn" hidden>Turn on notifications</button><button id="seenBtn" hidden>Mark read</button></h3>
+ <div id="alertsBox"><h3>Alerts <span class="n" id="acount"></span><label title="Alert when a node this radio has never heard before shows up"><input type="checkbox" id="newNodesBox" checked>New nodes</label><button id="alertCfgBtn" title="Alerts about the radio and the whole mesh" aria-expanded="false" aria-controls="alertCfg">⚙</button><button id="notifyBtn" hidden>Turn on notifications</button><button id="seenBtn" hidden>Mark read</button></h3>
+  <div id="alertCfg" hidden></div>
   <div class="pane" id="alerts"><div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you.</div></div></div>
  <h3>Traffic <span class="n" id="fcount"></span></h3><div class="pane" id="feed"><div class="empty">Waiting for packets…</div></div>
  <h3>Messages <input id="msgq" type="search" placeholder="Search messages…" aria-label="Search saved messages" autocomplete="off" maxlength="100"></h3><div id="msgtabs" role="tablist" aria-label="Channels"></div><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
@@ -391,7 +397,26 @@ $p().addEventListener('submit',e=>{e.preventDefault();const h=document.getElemen
 // ---- favorite alerts (raised by the server; settings are stored there too) ----
 let alertDefaults={quiet:true,quietMin:60,back:true,battery:true,batteryPct:20,message:true};
 const alertSettings=new Map(); let alertList=[];
-const KIND={quiet:'Quiet',back:'Back',battery:'Battery',message:'Message',new:'New'};
+const KIND={quiet:'Quiet',back:'Back',battery:'Battery',message:'Message',new:'New',radio:'Radio',channel:'Busy',keyword:'Keyword'};
+// ---- alerts about the radio and the whole mesh (⚙ in the Alerts header) ----
+let radioAlerts={radio:true,radioMin:2,channel:true,channelPct:25,keywords:[],mutedChannels:[]};
+function renderAlertCfg(){
+  const el=document.getElementById('alertCfg'); if(el.hidden||el.contains(document.activeElement))return; // don't redraw under the cursor
+  const r=radioAlerts, chs=msgTabs().filter(t=>t.key!=='dm');
+  el.innerHTML=`<label><input type="checkbox" data-ra="radio"${r.radio?' checked':''}> Radio disconnected for <input type="number" data-ra="radioMin" min="1" max="120" value="${r.radioMin}"> min, and when it's back</label>
+    <label><input type="checkbox" data-ra="channel"${r.channel?' checked':''}> My radio's channel use above <input type="number" data-ra="channelPct" min="5" max="90" value="${r.channelPct}"> %</label>
+    <label><b>Keywords</b> <input type="text" data-ra="keywords" maxlength="900" placeholder="e.g. storm, help, emergency" value="${esc(r.keywords.join(', '))}"></label>
+    <div class="hint">Alert when anyone's message contains one of these words (whole words, any case). Watch these channels:</div>
+    <div class="chs">${chs.map(t=>`<label><input type="checkbox" data-rch="${t.index}"${r.mutedChannels.includes(t.index)?'':' checked'}> ${esc(t.name)}</label>`).join('')}<label><input type="checkbox" checked disabled> Direct</label></div>`;
+}
+function saveAlertCfg(){
+  const el=document.getElementById('alertCfg'), v=k=>el.querySelector(`[data-ra="${k}"]`);
+  send({type:'radioAlerts',settings:{radio:v('radio').checked,radioMin:+v('radioMin').value,channel:v('channel').checked,channelPct:+v('channelPct').value,
+    keywords:v('keywords').value.split(',').map(s=>s.trim()).filter(Boolean),
+    mutedChannels:[...el.querySelectorAll('[data-rch]')].filter(c=>!c.checked).map(c=>+c.dataset.rch)}});
+}
+document.getElementById('alertCfg').addEventListener('change',saveAlertCfg);
+document.getElementById('alertCfgBtn').onclick=e=>{const el=document.getElementById('alertCfg');el.hidden=!el.hidden;e.currentTarget.setAttribute('aria-expanded',String(!el.hidden));renderAlertCfg()};
 const alertsFor=num=>alertSettings.get(num)||alertDefaults;
 function alertCfg(n){
   if(n.num===me)return '';
@@ -432,6 +457,7 @@ function onAlert(a){
 function loadAlerts(m){
   if(m.alertDefaults)alertDefaults=m.alertDefaults;
   if(m.newNodeAlerts!==undefined)document.getElementById('newNodesBox').checked=m.newNodeAlerts;
+  if(m.radioAlerts){radioAlerts=m.radioAlerts;renderAlertCfg()}
   if(m.alertSettings){alertSettings.clear();m.alertSettings.forEach(({num,...s})=>alertSettings.set(num,s))}
   if(m.alerts)alertList=m.alerts.slice();
   renderAlerts();
@@ -861,11 +887,12 @@ function connect(){
     else if(m.type==='ping')onPing(m);
     else if(m.type==='alert')onAlert(m.alert);
     else if(m.type==='newNodeAlerts')document.getElementById('newNodesBox').checked=m.on;
+    else if(m.type==='radioAlerts'){radioAlerts=m.settings;renderAlertCfg()}
     else if(m.type==='alertSettings'){alertSettings.set(m.num,m.settings);if(selected===m.num)renderCard()}
     else if(m.type==='alertsSeen'){alertList=alertList.filter(a=>!(a.id<=m.upTo));renderAlerts()}
     else if(m.type==='neighbors'){setNeighborReport(m);if(selected===m.reporter||m.neighbors.some(v=>v.num===selected))renderCard()}
     else if(m.type==='error'){status(m.text);if(/radio/i.test(m.text)){picker.err=m.text;renderPicker()}}
-    else if(m.type==='channels'){channels=m.channels;renderMsgs();renderComposer()}
+    else if(m.type==='channels'){channels=m.channels;renderMsgs();renderComposer();renderAlertCfg()}
     else if(m.type==='textStatus')textStatus(m);
     else if(m.type==='packet')traffic(m); else if(m.type==='text')text(m)};
 }

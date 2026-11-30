@@ -1,6 +1,8 @@
 // Alerts for favorite nodes, checked on the server so nothing is missed while no page is open.
 // Kinds: quiet (not heard for N minutes), back (heard again after quiet), battery (below N%), message (a DM),
 // and new (a node this radio had never heard before; not tied to favorites, one switch for all nodes).
+// Radio-wide alerts (RadioAlertSettings): radio (the link to the radio is down for N minutes, and back), channel (this
+// radio's channel use is above N%), keyword (a message anywhere contains one of your words).
 import type { MeshDb, AlertKind, AlertRow, AlertSettings } from "./db.js";
 import { DEFAULT_ALERT_SETTINGS } from "./db.js";
 import type { NodeState, Emit } from "./state.js";
@@ -16,7 +18,48 @@ export interface AlertDeps {
    * so a radio outage (or a restart) doesn't make every favorite look "quiet".
    */
   listeningSince: () => number | undefined;
+  /** A channel's display name, for keyword alerts ("on LongFast"). */
+  channelName?: (index: number) => string | undefined;
   db?: MeshDb;
+}
+
+/** Alerts about the radio and the mesh as a whole (not one node). Stored per radio. */
+export interface RadioAlertSettings {
+  radio: boolean; radioMin: number;     // the link to the radio has been down this long (and when it's back)
+  channel: boolean; channelPct: number; // this radio's channel use went above this
+  keywords: string[];                   // a message from anyone contains one of these (whole words, any case)
+  mutedChannels: number[];              // ...except broadcasts on these channels
+}
+export const DEFAULT_RADIO_ALERTS: RadioAlertSettings = { radio: true, radioMin: 2, channel: true, channelPct: 25, keywords: [], mutedChannels: [] };
+export const KEYWORD_LIMITS = { count: 20, length: 40 };
+/** Channel use recovers (re-arming the alert) this many points below the threshold. */
+export const CHANNEL_HYSTERESIS = 5;
+
+/** Link states while the radio is trying to come back (not "none" or "stopped", which are on purpose). */
+const RECONNECTING = new Set(["connecting", "configuring", "reconnecting"]);
+
+export function validRadioAlerts(s: Partial<RadioAlertSettings>, base: RadioAlertSettings = DEFAULT_RADIO_ALERTS): RadioAlertSettings {
+  const clamp = (v: unknown, lo: number, hi: number, d: number) =>
+    (v != null && v !== "" && Number.isFinite(Number(v)) ? Math.min(hi, Math.max(lo, Math.round(Number(v)))) : d);
+  const words = Array.isArray(s.keywords) ? s.keywords : base.keywords;
+  const keywords = [...new Set(words.map((w) => String(w).replace(/\s+/g, " ").trim().slice(0, KEYWORD_LIMITS.length)).filter(Boolean))]
+    .slice(0, KEYWORD_LIMITS.count);
+  const muted = Array.isArray(s.mutedChannels) ? s.mutedChannels : base.mutedChannels;
+  return {
+    radio: typeof s.radio === "boolean" ? s.radio : base.radio, radioMin: clamp(s.radioMin, 1, 120, base.radioMin),
+    channel: typeof s.channel === "boolean" ? s.channel : base.channel, channelPct: clamp(s.channelPct, 5, 90, base.channelPct),
+    keywords,
+    mutedChannels: [...new Set(muted.map(Number).filter((c) => Number.isInteger(c) && c >= 0 && c <= 7))].sort((a, b) => a - b),
+  };
+}
+
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** The first keyword found in `text` as a whole word or phrase (any case, any language), or undefined. */
+export function keywordHit(text: string, keywords: string[]): string | undefined {
+  for (const k of keywords) {
+    if (new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(k)}(?![\\p{L}\\p{N}])`, "iu").test(text)) return k;
+  }
+  return undefined;
 }
 
 /** Battery recovers (re-arming the low alert) this many points above the threshold. */
@@ -44,6 +87,11 @@ export class AlertMonitor {
   readonly lowBattery = new Set<number>();
   /** Alert when a never-before-heard node shows up (one switch for the whole radio, on by default). */
   newNodes = true;
+  radioAlerts: RadioAlertSettings = DEFAULT_RADIO_ALERTS;
+  /** This radio's channel use is above the threshold (so each busy spell alerts once, also across restarts). */
+  channelHigh = false;
+  private everConnected = false;
+  private down?: { since: number; label: string; error?: string; alerted: boolean };
   private timer?: NodeJS.Timeout;
 
   constructor(private d: AlertDeps) { this.load(); }
@@ -55,6 +103,8 @@ export class AlertMonitor {
     const d = this.d;
     if (d.db) {
       this.newNodes = d.db.getMeta("alertNewNodes") !== "0";
+      try { this.radioAlerts = validRadioAlerts(JSON.parse(d.db.getMeta("alertRadio") ?? "{}")); } catch { this.radioAlerts = DEFAULT_RADIO_ALERTS; }
+      this.channelHigh = d.db.getMeta("alertChannelHigh") === "1";
       this.settings = d.db.alertSettings();
       // Restore "already alerted" state so a restart doesn't repeat alerts
       for (const a of d.db.lastAlerts(["quiet", "back"])) if (a.kind === "quiet") this.quiet.add(a.num);
@@ -93,11 +143,55 @@ export class AlertMonitor {
     this.raise(num, "new", `New node heard: ${label ? `${label} (${hex(num)})` : hex(num)}`);
   }
 
+  setRadioAlerts(s: Partial<RadioAlertSettings>) {
+    this.radioAlerts = validRadioAlerts(s, this.radioAlerts);
+    this.d.db?.setMeta("alertRadio", JSON.stringify(this.radioAlerts));
+    this.d.emit({ type: "radioAlerts", settings: this.radioAlerts });
+    return this.radioAlerts;
+  }
+
+  /**
+   * The link to the radio changed. An outage starts when a connected radio starts retrying, and is measured from then
+   * (the state flips between connecting and reconnecting on every retry). Disconnecting or switching radios on
+   * purpose is not an outage.
+   */
+  linkChanged(s: { state: string; label: string; error?: string }) {
+    if (s.state === "connected") {
+      const d = this.down;
+      this.down = undefined; this.everConnected = true;
+      if (d?.alerted && this.radioAlerts.radio) {
+        const min = Math.max(1, Math.round((this.d.now() - d.since) / 60_000));
+        this.raise(this.d.myNode() ?? 0, "radio", `${s.label || d.label} is connected again after ${duration(min)}`);
+      }
+    } else if (RECONNECTING.has(s.state)) {
+      if (!this.everConnected) return;            // still connecting for the first time: nothing was lost yet
+      if (!this.down) this.down = { since: this.d.now(), label: s.label, alerted: false };
+      if (s.error) this.down.error = s.error;
+    } else this.down = undefined;                 // none / stopped: on purpose
+  }
+
+  /** This radio's own channel use, from its device telemetry. */
+  channelUse(num: number, pct: number) {
+    if (num !== this.d.myNode() || !Number.isFinite(pct)) return;
+    const s = this.radioAlerts;
+    const setHigh = (v: boolean) => { this.channelHigh = v; this.d.db?.setMeta("alertChannelHigh", v ? "1" : "0"); };
+    if (pct < s.channelPct - CHANNEL_HYSTERESIS) { if (this.channelHigh) setHigh(false); return; }
+    if (!s.channel || pct < s.channelPct || this.channelHigh) return;
+    setHigh(true);
+    this.raise(num, "channel", `The mesh is busy: channel use on your radio is ${Math.round(pct)}% (above ${s.channelPct}%), so messages may be delayed or lost`);
+  }
+
   start(everyMs = 30_000) { this.timer = setInterval(() => this.check(), everyMs); this.timer.unref?.(); return this; }
   stop() { clearInterval(this.timer); }
 
-  /** Periodic check for favorites that went quiet. */
+  /** Periodic check: a radio outage that has lasted long enough, and favorites that went quiet. */
   check() {
+    const d = this.down;
+    if (d && !d.alerted && this.radioAlerts.radio && this.d.now() - d.since >= this.radioAlerts.radioMin * 60_000) {
+      d.alerted = true;
+      const min = Math.max(1, Math.round((this.d.now() - d.since) / 60_000));
+      this.raise(this.d.myNode() ?? 0, "radio", `${d.label} has been disconnected for ${duration(min)}${d.error ? `: ${d.error}` : ""}`);
+    }
     const since = this.d.listeningSince();
     if (since == null) return; // radio not connected: silence says nothing about the nodes
     const now = this.d.now();
@@ -130,12 +224,23 @@ export class AlertMonitor {
     this.raise(num, "battery", `${this.name(num)} battery is low: ${Math.round(pct)}%`);
   }
 
-  /** A text message arrived; alerts on direct messages from favorites. */
-  message(m: { from: number; to: number; text: string }) {
+  /** A text message arrived: direct messages from favorites, and keywords in anyone's messages. */
+  message(m: { from: number; to: number; text: string; channel?: number }) {
     const me = this.d.myNode();
-    if (me == null || m.to !== me || !this.d.node(m.from)?.fav || !this.settingsFor(m.from).message) return;
     const text = m.text.length > 100 ? m.text.slice(0, 99) + "…" : m.text;
-    this.raise(m.from, "message", `Message from ${this.name(m.from)}: ${text}`);
+    if (me != null && m.to === me && this.d.node(m.from)?.fav && this.settingsFor(m.from).message) {
+      this.raise(m.from, "message", `Message from ${this.name(m.from)}: ${text}`);
+      return;                                     // already alerted: no second alert for a keyword in it
+    }
+    const s = this.radioAlerts;
+    if (!s.keywords.length || m.from === me) return;
+    const direct = m.to >>> 0 !== 0xffffffff;
+    const channel = m.channel ?? 0;
+    if (!direct && s.mutedChannels.includes(channel)) return;
+    const hit = keywordHit(m.text, s.keywords);
+    if (!hit) return;
+    const where = direct ? "in a direct message" : `on ${this.d.channelName?.(channel) ?? `channel ${channel}`}`;
+    this.raise(m.from, "keyword", `“${hit}” ${where} from ${this.name(m.from)}: ${text}`);
   }
 
   markSeen(upTo: number) {
@@ -148,6 +253,7 @@ export class AlertMonitor {
     return {
       alertDefaults: DEFAULT_ALERT_SETTINGS,
       newNodeAlerts: this.newNodes,
+      radioAlerts: this.radioAlerts,
       alertSettings: [...this.settings].map(([num, s]) => ({ num, ...s })),
       alerts: this.d.db?.unseenAlerts() ?? [],
     };
