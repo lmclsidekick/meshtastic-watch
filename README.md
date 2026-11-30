@@ -10,6 +10,30 @@ On macOS, allow your terminal (or VS Code) under System Settings > Privacy & Sec
 When asked to pair, enter the PIN shown on the node's screen (default 123456 on nodes without a screen).
 Open http://localhost:3000
 
+## Windows
+
+- **Start it** by double-clicking `run.cmd`, or from a terminal: `.\run.cmd` (add `serial COM4`, `ble` or
+  `tcp 192.168.1.50` to pick a radio). The first run installs what it needs. It needs Node.js
+  (`winget install OpenJS.NodeJS.LTS`, then open a new window).
+- **Settings** (access token, phone alerts, port...): copy `settings.example.cmd` to `settings.cmd` and remove `rem`
+  from the lines you want. `run.cmd` reads it every time; it is not shared by git, so tokens stay on your PC.
+  In a PowerShell window you can also set one for that window: `$env:ACCESS_TOKEN="..."`.
+- **"running scripts is disabled on this system"** when typing `npm start` in PowerShell: use `run.cmd` or
+  `npm.cmd start`, or allow scripts for your account once with
+  `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+- **Bluetooth** needs its module built once (USB and WiFi work without it). Install the C++ build tools, then
+  rebuild it:
+
+      winget install Microsoft.VisualStudio.2022.BuildTools --override "--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended --passive"
+      npm.cmd rebuild @abandonware/noble
+
+  Rebuild again after reinstalling `node_modules` or upgrading Node (newer npm versions skip install scripts, so it
+  is not rebuilt automatically). `run.cmd` says when it is missing.
+- **Pair the radio in Windows first** (Settings > Bluetooth & devices > Add device, PIN 123456 unless you changed it).
+  Without pairing the radio drops the link about 13 seconds into setup and keeps retrying.
+- **USB**: the radio shows as a COM port (e.g. `COM4`). Close other programs using it (the Meshtastic app, a serial
+  monitor, another copy of this server) or it reports the port as busy.
+
 ## Switching radios
 
 Click **Radio ▾** in the status box (top left of the map) to switch radios without restarting: pick a recent radio,
