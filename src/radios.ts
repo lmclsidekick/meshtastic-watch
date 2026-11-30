@@ -68,8 +68,22 @@ export class RadioManager {
   dbFileFor(nodeNum: number) { return this.o.fixedDbPath ?? join(this.o.dataDir, "radios", `${hexId(nodeNum)}.db`); }
 
   /** Connect to a radio (replacing the current one). Opens its history right away if it was used before. */
-  async connect(conn: Connection) {
-    await this.disconnect(false);
+  connect(conn: Connection) { return this.serialized(() => this.doConnect(conn)); }
+
+  /** Stop the current radio session (releases the radio, saves pending changes). */
+  disconnect(announce = true) { return this.serialized(() => this.doDisconnect(announce)); }
+
+  // Switches can arrive while an earlier one is still running (e.g. waiting for a USB port to close); overlapping
+  // them closed the same history database twice and left the radio half switched, so they run one at a time.
+  private queue: Promise<unknown> = Promise.resolve();
+  private serialized<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(fn);
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
+  private async doConnect(conn: Connection) {
+    await this.doDisconnect(false);
     const id = ++this.session;
     this.conn = conn;
     const known = this.o.fixedDbPath ? undefined : this.config.nodeFor(conn);
@@ -98,8 +112,7 @@ export class RadioManager {
     this.announce();
   }
 
-  /** Stop the current radio session (releases the radio, saves pending changes). */
-  async disconnect(announce = true) {
+  private async doDisconnect(announce: boolean) {
     this.session++;
     const { link, alerts, state, db } = this;
     alerts.stop();
