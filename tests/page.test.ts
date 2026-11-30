@@ -244,6 +244,60 @@ describe("node history charts", () => {
     expect(page.errors).toEqual([]);
   });
 
+  describe("sensor charts", () => {
+    const t0 = Date.now();
+    const withSensors = (environment: any[]) => ({ body: { num: A, hours: 24, since: t0 - 24 * H,
+      telemetry: [{ time: t0 - H, num: A, battery: 81, voltage: 3.95, channelUtil: null }], environment,
+      activity: [{ t: t0 - H, count: 2, snr: 6 }] } });
+    const open = async (history: any) => {
+      page = await bootPage({ api: api([], history) });
+      page.send(snapshot());
+      await page.wait(100);
+      page.click(page.$(`#nodes .row[data-n="${A}"]`));
+      page.click(page.$('#card [data-tab="history"]'));
+      await page.wait(150);
+      const rows = page!.$$("#card .ch");
+      return { names: rows.map((r) => text(r.querySelector(".nm2"))), val: (name: string) => text(rows.find((r) => text(r.querySelector(".nm2")).startsWith(name))!.querySelector(".val")) };
+    };
+    const readings = [
+      { time: t0 - 5 * H, num: A, temperature: 18, humidity: 52, pressure: 1009.6, gasResistance: null },
+      { time: t0 - H, num: A, temperature: 20, humidity: 47.4, pressure: 1011.2, gasResistance: 8.26 },
+    ];
+
+    it("adds temperature, humidity, pressure and gas charts for a node with sensors, in °F for a US browser", async () => {
+      const { names, val } = await open(withSensors(readings));
+      expect(names).toEqual(["Battery", "Voltage", "Temperature", "Humidity", "Pressure", "Gas resistance", "Signal to you direct, hourly avg", "Channel use", "Heard packets per hour"]);
+      expect(val("Temperature")).toMatch(/^68\.0 °F/);   // 20 °C
+      expect(val("Humidity")).toMatch(/^47%/);
+      expect(val("Pressure")).toMatch(/^1011 hPa/);
+      expect(val("Gas")).toMatch(/^8\.3 MΩ/);
+      expect(page!.$$("#card .ch svg")[2].getAttribute("aria-label")).toBe("Temperature: 2 readings, latest 68.0 °F");
+      expect(page!.errors).toEqual([]);
+    });
+
+    it("shows °C outside the US, and only the charts that have readings", async () => {
+      page = await bootPage({ api: api([], withSensors([{ time: t0 - H, num: A, temperature: 20, humidity: null, pressure: null, gasResistance: null }])) });
+      page.evalInPage("TEMP_F=false");
+      page.send(snapshot());
+      await page.wait(100);
+      page.click(page.$(`#nodes .row[data-n="${A}"]`));
+      page.click(page.$('#card [data-tab="history"]'));
+      await page.wait(150);
+      const rows = page.$$("#card .ch");
+      expect(rows.map((r) => text(r.querySelector(".nm2")))).toEqual(["Battery", "Voltage", "Temperature", "Signal to you direct, hourly avg", "Channel use", "Heard packets per hour"]);
+      expect(text(rows[2].querySelector(".val"))).toMatch(/^20\.0 °C/);
+      expect(page.errors).toEqual([]);
+    });
+
+    it("adds no sensor charts for a node without sensors, or from an older server that sends none", async () => {
+      expect((await open(withSensors([]))).names).toEqual(["Battery", "Voltage", "Signal to you direct, hourly avg", "Channel use", "Heard packets per hour"]);
+      page!.close();
+      const old = withSensors([]); delete (old.body as any).environment;
+      expect((await open(old)).names).toHaveLength(5);
+      expect(page!.errors).toEqual([]);
+    });
+  });
+
   it("explains when history can't be loaded", async () => {
     page = await bootPage({ api: api([]) }); // node history answers 500
     page.send(snapshot());

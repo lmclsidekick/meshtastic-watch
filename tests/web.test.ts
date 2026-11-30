@@ -118,6 +118,15 @@ describe("GET /api/nodes/:num/history", () => {
     // the -10 min packet was relayed, so its bucket has no direct SNR
     expect(body.activity).toEqual([{ t: NOW - 2 * HOUR, count: 2, snr: 1 }, { t: NOW - HOUR, count: 1, snr: null }]);
   });
+  it("includes the node's sensor readings for the window, and an empty list for nodes without sensors", async () => {
+    db.addEnvironment({ time: NOW - 2 * HOUR, num: BIG, temperature: 19.5, humidity: 48, pressure: 1011.8 });
+    db.addEnvironment({ time: NOW - 30 * HOUR, num: BIG, temperature: 5 });          // older than 24 h
+    db.addEnvironment({ time: NOW - HOUR, num: 5, humidity: 70 });                   // another node
+    expect((await get(`/api/nodes/${BIG}/history`)).body.environment)
+      .toEqual([{ time: NOW - 2 * HOUR, num: BIG, temperature: 19.5, humidity: 48, pressure: 1011.8, gasResistance: null }]);
+    expect((await get(`/api/nodes/${BIG}/history?hours=48`)).body.environment).toHaveLength(2);
+    expect((await get(`/api/nodes/99/history`)).body.environment).toEqual([]);
+  });
   it("respects hours and validates input", async () => {
     expect((await get(`/api/nodes/5/history?hours=48`)).body.activity).toHaveLength(1);
     expect((await get(`/api/nodes/5/history`)).body.activity).toHaveLength(0);

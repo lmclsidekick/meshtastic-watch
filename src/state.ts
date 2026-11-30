@@ -48,6 +48,21 @@ export function packetMessage(p: any, now = Date.now()) {
   };
 }
 
+/**
+ * The usable readings in an environment telemetry packet (°C, %, hPa, MΩ), or null when there are none.
+ * Protobuf reports a field the sensor doesn't have as 0, so a humidity, pressure or gas value of 0 means "absent",
+ * and a temperature of exactly 0 only counts when another sensor value came with it. Impossible values are dropped.
+ */
+export function environmentReading(m: any) {
+  const pick = (v: unknown, lo: number, hi: number) =>
+    (typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi ? Math.round(v * 100) / 100 : null);
+  const humidity = pick(m.relativeHumidity, 0.01, 100), pressure = pick(m.barometricPressure, 300, 1100), gasResistance = pick(m.gasResistance, 0.0001, 100_000);
+  const others = humidity != null || pressure != null || gasResistance != null;
+  const t = pick(m.temperature, -60, 125);
+  const temperature = t === 0 && !others ? null : t;
+  return temperature == null && !others ? null : { temperature, humidity, pressure, gasResistance };
+}
+
 /** "LONG_FAST" -> "LongFast", the way Meshtastic apps name the primary channel when it has no name. */
 export function presetName(preset: number | undefined): string | undefined {
   const raw: string | undefined = preset == null ? undefined : Protobuf.Config.Config_LoRaConfig_ModemPreset[preset];
@@ -242,6 +257,11 @@ export class MeshState {
 
     ev.onTelemetryPacket.subscribe((p: any) => {
       if (!live()) return;
+      if (p.data?.variant?.case === "environmentMetrics") {
+        const reading = environmentReading(p.data.variant.value ?? {});
+        if (reading) this.save("environment telemetry", (db) => db.addEnvironment({ time: this.now(), num: p.from, ...reading }));
+        return;
+      }
       if (p.data?.variant?.case !== "deviceMetrics") return;
       const m = p.data.variant.value ?? {};
       const time = this.now();

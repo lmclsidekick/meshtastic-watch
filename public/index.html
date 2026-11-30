@@ -435,6 +435,7 @@ function loadAlerts(m){
 
 // ---- node history charts (one metric per chart, single series, one axis; hover for exact values) ----
 let cardTab='info'; const histCache=new Map(); let charts=[];
+let TEMP_F=/^en-US/i.test(navigator.language||''); // sensor temperatures in °F for US browsers, °C elsewhere
 document.getElementById('card').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b){cardTab=b.dataset.tab;renderCard()}});
 function nodeHistory(num){
   const c=histCache.get(num); if(c&&(c.loading||Date.now()-c.at<60e3))return c;
@@ -448,14 +449,20 @@ function nodeHistory(num){
 function historyBody(num){
   const h=nodeHistory(num);
   if(!h.data)return `<div class="hop">${h.error?`Could not load history: ${esc(h.error)}`:'Loading the last 24 hours…'}</div>`;
-  const d=h.data, T=d.telemetry, A=d.activity, from=d.since, to=d.since+d.hours*3600e3, H=3600e3;
+  const d=h.data, T=d.telemetry, E=d.environment||[], A=d.activity, from=d.since, to=d.since+d.hours*3600e3, H=3600e3;
+  // weather / air sensor charts: only for nodes that have reported that reading (most nodes have no sensors)
+  const sensor=(name,key,fmt,conv=v=>v,note)=>{const pts=E.filter(r=>r[key]!=null).map(r=>[r.time,conv(r[key])]);return pts.length?{name,note,pts,fmt}:null};
   charts=[
     {name:'Battery',pts:T.filter(r=>r.battery!=null).map(r=>[r.time,r.battery]),fmt:v=>Math.round(v)+'%'},
     {name:'Voltage',pts:T.filter(r=>r.voltage!=null).map(r=>[r.time,r.voltage]),fmt:v=>v.toFixed(2)+' V'},
+    sensor('Temperature','temperature',v=>v.toFixed(1)+(TEMP_F?' °F':' °C'),c=>TEMP_F?c*9/5+32:c),
+    sensor('Humidity','humidity',v=>Math.round(v)+'%'),
+    sensor('Pressure','pressure',v=>Math.round(v)+' hPa'),
+    sensor('Gas','gasResistance',v=>v.toFixed(1)+' MΩ',undefined,'resistance'),
     {name:'Signal to you',note:'direct, hourly avg',pts:A.filter(a=>a.snr!=null).map(a=>[a.t+H/2,a.snr]),fmt:v=>v.toFixed(1)+' dB'},
     {name:'Channel use',pts:T.filter(r=>r.channelUtil!=null).map(r=>[r.time,r.channelUtil]),fmt:v=>v.toFixed(1)+'%'},
     {name:'Heard',note:'packets per hour',bars:true,bucket:H,pts:A.map(a=>[a.t,a.count]),fmt:v=>`${v} pkt`},
-  ].map(c=>({...c,from,to}));
+  ].filter(Boolean).map(c=>({...c,from,to}));
   return `<div class="charts">${charts.map(chartRow).join('')}</div>`;
 }
 const CW=120, CH=34, CP=3; // chart size in px (viewBox), padding

@@ -111,14 +111,15 @@ export function createWeb(opts: {
     res.json({ q, truncated: found.length > capped, messages: found.slice(0, capped) });
   });
 
-  /** GET /api/nodes/:num/history?hours= : telemetry and per-hour activity for one node (default 24 h). */
+  /** GET /api/nodes/:num/history?hours= : telemetry, sensor readings and per-hour activity for one node (default 24 h). */
   app.get("/api/nodes/:num/history", (req, res) => {
     const db = needDb(res); if (!db) return;
     const num = qint(req.params.num), hours = qint(req.query.hours) ?? 24;
     if (num === undefined || Number.isNaN(num) || num < 0 || num > 0xffffffff) return bad(res, "node number must be 0 to 4294967295");
     if (Number.isNaN(hours) || hours < 1 || hours > 31 * 24) return bad(res, "hours must be 1 to 744");
     const since = now() - hours * HOUR;
-    res.json({ num, hours, since, telemetry: db.telemetryFor(num, since), activity: db.nodeActivity(num, since, HOUR) });
+    res.json({ num, hours, since, telemetry: db.telemetryFor(num, since), environment: db.environmentFor(num, since),
+      activity: db.nodeActivity(num, since, HOUR) });
   });
   const server = createServer(app);
   const wss = new WebSocketServer({ server });
