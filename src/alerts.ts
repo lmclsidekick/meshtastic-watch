@@ -1,5 +1,6 @@
 // Alerts for favorite nodes, checked on the server so nothing is missed while no page is open.
-// Kinds: quiet (not heard for N minutes), back (heard again after quiet), battery (below N%), message (a DM).
+// Kinds: quiet (not heard for N minutes), back (heard again after quiet), battery (below N%), message (a DM),
+// and new (a node this radio had never heard before; not tied to favorites, one switch for all nodes).
 import type { MeshDb, AlertKind, AlertRow, AlertSettings } from "./db.js";
 import { DEFAULT_ALERT_SETTINGS } from "./db.js";
 import type { NodeState, Emit } from "./state.js";
@@ -41,6 +42,8 @@ export class AlertMonitor {
   /** Favorites currently flagged quiet / low battery (so each episode alerts once). */
   readonly quiet = new Set<number>();
   readonly lowBattery = new Set<number>();
+  /** Alert when a never-before-heard node shows up (one switch for the whole radio, on by default). */
+  newNodes = true;
   private timer?: NodeJS.Timeout;
 
   constructor(private d: AlertDeps) { this.load(); }
@@ -51,6 +54,7 @@ export class AlertMonitor {
   private load() {
     const d = this.d;
     if (d.db) {
+      this.newNodes = d.db.getMeta("alertNewNodes") !== "0";
       this.settings = d.db.alertSettings();
       // Restore "already alerted" state so a restart doesn't repeat alerts
       for (const a of d.db.lastAlerts(["quiet", "back"])) if (a.kind === "quiet") this.quiet.add(a.num);
@@ -69,6 +73,24 @@ export class AlertMonitor {
     this.d.db?.saveAlertSettings(num, v);
     this.d.emit({ type: "alertSettings", num: num >>> 0, settings: v });
     return v;
+  }
+
+  setNewNodes(on: boolean) {
+    this.newNodes = on;
+    this.d.db?.setMeta("alertNewNodes", on ? "1" : "0");
+    this.d.emit({ type: "newNodeAlerts", on });
+    return on;
+  }
+
+  /**
+   * A node this radio had never heard of was just added. Only counts while listening: the radio's own node list
+   * arrives during setup, and those nodes are not new, just new to this app.
+   */
+  newNode(num: number) {
+    if (!this.newNodes || num === this.d.myNode() || this.d.listeningSince() == null) return;
+    const n = this.d.node(num);
+    const label = n?.name || n?.short;
+    this.raise(num, "new", `New node heard: ${label ? `${label} (${hex(num)})` : hex(num)}`);
   }
 
   start(everyMs = 30_000) { this.timer = setInterval(() => this.check(), everyMs); this.timer.unref?.(); return this; }
@@ -125,6 +147,7 @@ export class AlertMonitor {
   snapshot() {
     return {
       alertDefaults: DEFAULT_ALERT_SETTINGS,
+      newNodeAlerts: this.newNodes,
       alertSettings: [...this.settings].map(([num, s]) => ({ num, ...s })),
       alerts: this.d.db?.unseenAlerts() ?? [],
     };

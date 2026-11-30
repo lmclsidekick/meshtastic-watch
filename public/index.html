@@ -39,6 +39,8 @@
  #alertsBox h3 .n{background:#ff6b6b;color:#10151c;border-radius:9px;padding:0 6px;font-weight:700;margin-left:4px}
  #alertsBox h3 .n:empty{display:none} #alertsBox h3 button{margin-left:auto;background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 7px;font:11px system-ui,sans-serif;cursor:pointer;text-transform:none;letter-spacing:0}
  #alertsBox h3 button+button{margin-left:4px} #alertsBox h3 button[hidden]{display:none}
+ #alertsBox h3 label{margin-left:auto;font:11px system-ui,sans-serif;text-transform:none;letter-spacing:0;color:var(--mut);cursor:pointer;white-space:nowrap} #alertsBox h3 label input{vertical-align:-2px;margin:0 3px 0 0}
+ #alertsBox h3 label+button{margin-left:6px}
  #alerts{overflow:auto;min-height:0} #alerts .row{display:flex;gap:6px;align-items:baseline} #alerts .row span{flex:1;min-width:0}
  #alerts time{color:var(--mut);font-size:12px;flex:none} #alerts .kind{font-size:10px;font-weight:600;padding:0 5px;border-radius:4px;background:#26313f;flex:none;text-transform:uppercase;letter-spacing:.04em}
  #alerts .empty{font-size:12px}
@@ -126,7 +128,7 @@
   <span id="tlTime">Live</span>
  </div></div>
 <aside id="right">
- <div id="alertsBox"><h3>Alerts <span class="n" id="acount"></span><button id="notifyBtn" hidden>Turn on notifications</button><button id="seenBtn" hidden>Mark read</button></h3>
+ <div id="alertsBox"><h3>Alerts <span class="n" id="acount"></span><label title="Alert when a node this radio has never heard before shows up"><input type="checkbox" id="newNodesBox" checked>New nodes</label><button id="notifyBtn" hidden>Turn on notifications</button><button id="seenBtn" hidden>Mark read</button></h3>
   <div class="pane" id="alerts"><div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you.</div></div></div>
  <h3>Traffic <span class="n" id="fcount"></span></h3><div class="pane" id="feed"><div class="empty">Waiting for packets…</div></div>
  <h3>Messages</h3><div id="msgtabs" role="tablist" aria-label="Channels"></div><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
@@ -386,7 +388,7 @@ $p().addEventListener('submit',e=>{e.preventDefault();const h=document.getElemen
 // ---- favorite alerts (raised by the server; settings are stored there too) ----
 let alertDefaults={quiet:true,quietMin:60,back:true,battery:true,batteryPct:20,message:true};
 const alertSettings=new Map(); let alertList=[];
-const KIND={quiet:'Quiet',back:'Back',battery:'Battery',message:'Message'};
+const KIND={quiet:'Quiet',back:'Back',battery:'Battery',message:'Message',new:'New'};
 const alertsFor=num=>alertSettings.get(num)||alertDefaults;
 function alertCfg(n){
   if(n.num===me)return '';
@@ -411,9 +413,10 @@ function renderAlerts(){
   nb.hidden=perm!=='default'&&perm!=='denied'; nb.textContent=perm==='denied'?'Notifications blocked':'Turn on notifications';
   nb.disabled=perm==='denied'; nb.title=perm==='denied'?'Allow notifications for this site in your browser settings':'Show a desktop notification for each alert';
   document.title=(n?`(${n}) `:'')+'Meshtastic Watch';
-  if(!n){el.innerHTML='<div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you.</div>';return}
+  if(!n){el.innerHTML='<div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you. You also get one when a new node shows up.</div>';return}
   el.innerHTML=[...alertList].reverse().map(a=>`<div class="row" data-n="${a.num}"><span class="kind">${KIND[a.kind]||esc(a.kind)}</span><span>${esc(a.text)}</span><time>${hhmm(a.time)}</time></div>`).join('');
 }
+document.getElementById('newNodesBox').onchange=e=>send({type:'newNodeAlerts',on:e.target.checked});
 document.getElementById('alerts').onclick=e=>{const r=e.target.closest('.row[data-n]');if(r)selectNode(+r.dataset.n,true)};
 document.getElementById('seenBtn').onclick=()=>{const ids=alertList.map(a=>a.id).filter(Number.isFinite);if(ids.length)send({type:'alertsSeen',upTo:Math.max(...ids)});alertList=[];renderAlerts()};
 document.getElementById('notifyBtn').onclick=()=>{if(typeof Notification!=='undefined')Promise.resolve(Notification.requestPermission()).then(renderAlerts)};
@@ -425,6 +428,7 @@ function onAlert(a){
 }
 function loadAlerts(m){
   if(m.alertDefaults)alertDefaults=m.alertDefaults;
+  if(m.newNodeAlerts!==undefined)document.getElementById('newNodesBox').checked=m.newNodeAlerts;
   if(m.alertSettings){alertSettings.clear();m.alertSettings.forEach(({num,...s})=>alertSettings.set(num,s))}
   if(m.alerts)alertList=m.alerts.slice();
   renderAlerts();
@@ -811,6 +815,7 @@ function connect(){
     else if(m.type==='node'){upsert(m.node);if(nbReports.size&&m.node.lat!=null)scheduleNb();styleMarker(m.node.num);if(m.node.num===selected)renderCard()}
     else if(m.type==='ping')onPing(m);
     else if(m.type==='alert')onAlert(m.alert);
+    else if(m.type==='newNodeAlerts')document.getElementById('newNodesBox').checked=m.on;
     else if(m.type==='alertSettings'){alertSettings.set(m.num,m.settings);if(selected===m.num)renderCard()}
     else if(m.type==='alertsSeen'){alertList=alertList.filter(a=>!(a.id<=m.upTo));renderAlerts()}
     else if(m.type==='neighbors'){setNeighborReport(m);if(selected===m.reporter||m.neighbors.some(v=>v.num===selected))renderCard()}

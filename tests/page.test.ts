@@ -315,6 +315,27 @@ describe("favorite alerts", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("shows new-node alerts and lets the New nodes switch be turned off and on", async () => {
+    page = await bootPage();
+    page.send(snapshot({ newNodeAlerts: false }));
+    await page.wait(50);
+    const box = page.$("#newNodesBox");
+    expect(box.checked).toBe(false);
+    page.click(box);
+    expect(page.sent()).toContainEqual({ type: "newNodeAlerts", on: true });
+
+    page.send({ type: "newNodeAlerts", on: false });       // changed in another tab
+    await page.wait(20);
+    expect(box.checked).toBe(false);
+
+    page.send({ type: "alert", alert: alert(1, "new", "New node heard: Alpha (!0000abcd)") });
+    await page.wait(20);
+    const row = page.$("#alerts .row");
+    expect(text(row.querySelector(".kind"))).toBe("New");
+    expect(text(row.querySelector("span:not(.kind)"))).toBe("New node heard: Alpha (!0000abcd)");
+    expect(page.errors).toEqual([]);
+  });
+
   it("edits a favorite's alert settings on its card; non-favorites get a hint", async () => {
     page = await bootPage();
     page.send(snapshot({ alertDefaults: { quiet: true, quietMin: 60, back: true, battery: true, batteryPct: 20, message: true },

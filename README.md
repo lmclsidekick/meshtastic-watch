@@ -71,6 +71,11 @@ Per favorite (on its card, Info tab):
 
 Each episode alerts once, also across restarts. Settings and alerts are stored in the history database.
 
+**New nodes:** the **New nodes** switch in the Alerts header (on by default, remembered per radio) raises an alert
+when a node your radio has never heard before shows up. It is not tied to favorites. Nodes the radio lists while it
+is still connecting are not new, and neither is anything already in the saved history, so only genuinely new nodes
+alert. Click the alert to open the node.
+
 ## Timeline and node charts
 
 The bar along the bottom of the map replays the last 24 hours. The grey bars behind the slider show how busy each

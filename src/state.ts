@@ -124,10 +124,12 @@ export class MeshState {
   }
 
   touch(num: number, patch: Partial<NodeState> = {}) {
+    const known = this.nodes.has(num);
     const n = this.nodes.get(num) ?? { num, lastHeard: 0 };
     Object.assign(n, { lastHeard: this.now() }, patch);
     this.nodes.set(num, n);
     this.markDirty(num);
+    if (!known) this.alerts?.newNode(num); // after the patch, so the alert can use the node's name when it has one
     return n;
   }
 

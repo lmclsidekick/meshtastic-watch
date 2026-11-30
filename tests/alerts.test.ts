@@ -116,6 +116,61 @@ describe("messages", () => {
   });
 });
 
+describe("new nodes", () => {
+  const NEW = 0xabcd, NEWBIE = { num: NEW, name: "Newbie", lastHeard: 0 };
+
+  it("alerts once for a node heard for the first time, by name when it has one", () => {
+    nodes.set(NEW, NEWBIE);
+    mon.newNode(NEW);
+    expect(alerts()).toEqual(["new: New node heard: Newbie (!0000abcd)"]);
+    nodes.set(0xff, { num: 0xff, lastHeard: 0 });
+    mon.newNode(0xff);                                     // no name yet: just its id
+    expect(alerts()).toEqual(["new: New node heard: Newbie (!0000abcd)", "new: New node heard: !000000ff"]);
+    expect(db.unseenAlerts().map((a) => [a.kind, a.num])).toEqual([["new", NEW], ["new", 0xff]]);
+  });
+
+  it("is not raised for this radio, or while the radio is still loading its own node list", () => {
+    mon.newNode(ME);
+    listening = undefined;                                 // setup: the radio dumps every node it knows
+    nodes.set(NEW, NEWBIE);
+    mon.newNode(NEW);
+    expect(alerts()).toEqual([]);
+  });
+
+  it("can be switched off, tells pages, and remembers the choice after a restart", () => {
+    expect(mon.snapshot().newNodeAlerts).toBe(true);
+    mon.setNewNodes(false);
+    expect(out.at(-1)).toEqual({ type: "newNodeAlerts", on: false });
+    nodes.set(NEW, NEWBIE);
+    mon.newNode(NEW);
+    expect(alerts()).toEqual([]);
+    const restarted = monitor();
+    expect(restarted.newNodes).toBe(false);
+    expect(restarted.snapshot().newNodeAlerts).toBe(false);
+    restarted.setNewNodes(true);
+    expect(monitor().newNodes).toBe(true);
+  });
+
+  it("MeshState raises it only for nodes it had not seen, and only while listening", async () => {
+    const { MeshState } = await import("../src/state.js");
+    db.saveNodes([{ num: OTHER, name: "Valley", lastHeard: 1 }]);
+    const state = new MeshState((m) => out.push(m), () => undefined, () => now, db);   // OTHER is restored from history
+    state.alerts = new AlertMonitor({
+      emit: (m) => out.push(m), now: () => now, db, myNode: () => ME,
+      nodes: () => state.nodes.values(), node: (n) => state.nodes.get(n), listeningSince: () => listening,
+    });
+    listening = undefined;
+    state.touch(0x111, { name: "During setup" });          // part of the radio's own list
+    listening = now;
+    state.touch(OTHER, { name: "Valley" });                // known from history
+    state.touch(0x111, {});                                // already added
+    expect(alerts()).toEqual([]);
+    state.touch(NEW, { name: "Newbie" });
+    state.touch(NEW, { name: "Newbie" });
+    expect(alerts()).toEqual(["new: New node heard: Newbie (!0000abcd)"]);
+  });
+});
+
 describe("settings, storage and snapshot", () => {
   it("validates and clamps settings", () => {
     expect(validSettings({ quietMin: 1, batteryPct: 500 })).toMatchObject({ quietMin: 5, batteryPct: 99 });

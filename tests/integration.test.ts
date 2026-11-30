@@ -73,13 +73,13 @@ describe("end to end with a fake node", () => {
     const { node, state, db, out, link } = await setup();
     await until(() => state.myNode === node.nodeNum);
     const FAV = 0x222222aa, OTHER = 0x333333bb;
+    state.touch(FAV, { name: "Ridge", fav: true });   // (before the monitor exists: these are not "new node" alerts here)
+    state.touch(OTHER, { name: "Valley" });
     state.alerts = new AlertMonitor({
       emit: (m) => out.push(m), now: () => Date.now(), db, myNode: () => state.myNode,
       nodes: () => state.nodes.values(), node: (n) => state.nodes.get(n),
       listeningSince: () => (link.status.state === "connected" ? link.status.since : undefined),
     });
-    state.touch(FAV, { name: "Ridge", fav: true });
-    state.touch(OTHER, { name: "Valley" });
 
     node.sendText(FAV, 0xffffffff, "to everyone");   // broadcast: no alert
     node.sendText(OTHER, node.nodeNum, "hello?");    // DM, not a favorite: no alert
