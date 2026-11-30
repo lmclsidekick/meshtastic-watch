@@ -32,6 +32,8 @@ export interface RadioAlertSettings {
 }
 export const DEFAULT_RADIO_ALERTS: RadioAlertSettings = { radio: true, radioMin: 2, channel: true, channelPct: 25, keywords: [], mutedChannels: [] };
 export const KEYWORD_LIMITS = { count: 20, length: 40 };
+/** How long a new node's alert waits for the node's name before going out with just its id. */
+export const NEW_NODE_NAME_WAIT_MS = 60_000;
 /** Channel use recovers (re-arming the alert) this many points below the threshold. */
 export const CHANNEL_HYSTERESIS = 5;
 
@@ -92,6 +94,8 @@ export class AlertMonitor {
   channelHigh = false;
   private everConnected = false;
   private down?: { since: number; label: string; error?: string; alerted: boolean };
+  /** New nodes whose alert is waiting for their name. */
+  private readonly waitingForName = new Map<number, NodeJS.Timeout>();
   private timer?: NodeJS.Timeout;
 
   constructor(private d: AlertDeps) { this.load(); }
@@ -135,11 +139,28 @@ export class AlertMonitor {
   /**
    * A node this radio had never heard of was just added. Only counts while listening: the radio's own node list
    * arrives during setup, and those nodes are not new, just new to this app.
+   * A new node's first packet usually comes before its name, so an unnamed node's alert waits (up to
+   * NEW_NODE_NAME_WAIT_MS) for the name; without one it goes out with just the id.
    */
   newNode(num: number) {
-    if (!this.newNodes || num === this.d.myNode() || this.d.listeningSince() == null) return;
-    const n = this.d.node(num);
-    const label = n?.name || n?.short;
+    if (!this.newNodes || num === this.d.myNode() || this.d.listeningSince() == null || this.waitingForName.has(num)) return;
+    if (this.label(num)) return this.raiseNewNode(num);
+    const t = setTimeout(() => { this.waitingForName.delete(num); this.raiseNewNode(num); }, NEW_NODE_NAME_WAIT_MS);
+    t.unref?.();
+    this.waitingForName.set(num, t);
+  }
+
+  /** A node's name became known: a new-node alert waiting for it goes out now. */
+  nodeNamed(num: number) {
+    const t = this.waitingForName.get(num);
+    if (!t || !this.label(num)) return;
+    clearTimeout(t); this.waitingForName.delete(num);
+    this.raiseNewNode(num);
+  }
+
+  private label(num: number) { const n = this.d.node(num); return n?.name || n?.short; }
+  private raiseNewNode(num: number) {
+    const label = this.label(num);
     this.raise(num, "new", `New node heard: ${label ? `${label} (${hex(num)})` : hex(num)}`);
   }
 
@@ -182,7 +203,12 @@ export class AlertMonitor {
   }
 
   start(everyMs = 30_000) { this.timer = setInterval(() => this.check(), everyMs); this.timer.unref?.(); return this; }
-  stop() { clearInterval(this.timer); }
+  /** Stop checking. New-node alerts still waiting for a name go out now (with whatever is known). */
+  stop() {
+    clearInterval(this.timer);
+    for (const [num, t] of this.waitingForName) { clearTimeout(t); this.raiseNewNode(num); }
+    this.waitingForName.clear();
+  }
 
   /** Periodic check: a radio outage that has lasted long enough, and favorites that went quiet. */
   check() {

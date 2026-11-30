@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it } from "vitest";
-import { AlertMonitor, BATTERY_HYSTERESIS, POWERED, validSettings, validRadioAlerts, keywordHit, DEFAULT_RADIO_ALERTS, CHANNEL_HYSTERESIS, KEYWORD_LIMITS } from "../src/alerts.js";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { AlertMonitor, BATTERY_HYSTERESIS, POWERED, validSettings, validRadioAlerts, keywordHit, DEFAULT_RADIO_ALERTS, CHANNEL_HYSTERESIS, KEYWORD_LIMITS,
+  NEW_NODE_NAME_WAIT_MS } from "../src/alerts.js";
 import { MeshDb, DEFAULT_ALERT_SETTINGS, SCHEMA_VERSION } from "../src/db.js";
 import type { NodeState } from "../src/state.js";
 
@@ -119,14 +120,48 @@ describe("messages", () => {
 describe("new nodes", () => {
   const NEW = 0xabcd, NEWBIE = { num: NEW, name: "Newbie", lastHeard: 0 };
 
-  it("alerts once for a node heard for the first time, by name when it has one", () => {
+  it("alerts right away for a new node that already has a name", () => {
     nodes.set(NEW, NEWBIE);
     mon.newNode(NEW);
     expect(alerts()).toEqual(["new: New node heard: Newbie (!0000abcd)"]);
-    nodes.set(0xff, { num: 0xff, lastHeard: 0 });
-    mon.newNode(0xff);                                     // no name yet: just its id
-    expect(alerts()).toEqual(["new: New node heard: Newbie (!0000abcd)", "new: New node heard: !000000ff"]);
-    expect(db.unseenAlerts().map((a) => [a.kind, a.num])).toEqual([["new", NEW], ["new", 0xff]]);
+    expect(db.unseenAlerts().map((a) => [a.kind, a.num])).toEqual([["new", NEW]]);
+  });
+
+  it("waits up to a minute for an unnamed node's name, and alerts as soon as it arrives", () => {
+    vi.useFakeTimers();
+    try {
+      nodes.set(0xff, { num: 0xff, lastHeard: 0 });
+      mon.newNode(0xff); mon.newNode(0xff);
+      expect(alerts()).toEqual([]);                               // waiting for the name
+      vi.advanceTimersByTime(20_000);
+      nodes.get(0xff)!.name = "Late Name";
+      mon.nodeNamed(0xff);
+      expect(alerts()).toEqual(["new: New node heard: Late Name (!000000ff)"]);
+      vi.advanceTimersByTime(NEW_NODE_NAME_WAIT_MS);
+      expect(alerts()).toHaveLength(1);                           // only once
+
+      nodes.set(0xee, { num: 0xee, lastHeard: 0 });
+      mon.newNode(0xee);
+      vi.advanceTimersByTime(NEW_NODE_NAME_WAIT_MS - 1);
+      expect(alerts()).toHaveLength(1);
+      vi.advanceTimersByTime(1);
+      expect(alerts()[1]).toBe("new: New node heard: !000000ee");  // no name in time: its id
+      nodes.get(0xee)!.name = "Too Late";
+      mon.nodeNamed(0xee);                                        // a name afterwards changes nothing
+      expect(alerts()).toHaveLength(2);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("sends alerts still waiting for a name when it stops (disconnecting or switching radios)", () => {
+    vi.useFakeTimers();
+    try {
+      nodes.set(0xff, { num: 0xff, lastHeard: 0 });
+      mon.newNode(0xff);
+      mon.stop();
+      expect(alerts()).toEqual(["new: New node heard: !000000ff"]);
+      vi.advanceTimersByTime(NEW_NODE_NAME_WAIT_MS);
+      expect(alerts()).toHaveLength(1);
+    } finally { vi.useRealTimers(); }
   });
 
   it("is not raised for this radio, or while the radio is still loading its own node list", () => {
@@ -165,6 +200,11 @@ describe("new nodes", () => {
     state.touch(OTHER, { name: "Valley" });                // known from history
     state.touch(0x111, {});                                // already added
     expect(alerts()).toEqual([]);
+    state.touch(0x333, {});                                // first packet, no name yet: waits...
+    expect(alerts()).toEqual([]);
+    state.touch(0x333, { name: "Named Later" });            // ...and goes out with the name as soon as it arrives
+    expect(alerts()).toEqual(["new: New node heard: Named Later (!00000333)"]);
+    out = [];
     state.touch(NEW, { name: "Newbie" });
     state.touch(NEW, { name: "Newbie" });
     expect(alerts()).toEqual(["new: New node heard: Newbie (!0000abcd)"]);
