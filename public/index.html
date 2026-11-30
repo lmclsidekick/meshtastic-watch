@@ -348,6 +348,9 @@ function connectTo(mode,target){
   picker.err=''; send({type:'connect',mode,target}); closePicker();
   status(`Switching to ${mode==='ble'?'Bluetooth':mode==='serial'?'USB':'WiFi'} ${target||'(first radio found)'}…`);
 }
+// A scanned radio is connected to by its name, or by its id when it advertises none (Windows often doesn't):
+// the server's "(no name)" placeholder must never be used as a target, it matches nothing.
+const bleTarget=r=>r.name&&r.name!=='(no name)'?r.name:r.id;
 const optRow=(mode,target,title,sub,cur)=>`<div class="opt${cur?' cur':''}" data-mode="${mode}" data-target="${esc(target)}" role="button" tabindex="0"><span>${esc(title)}${sub?` <small>${esc(sub)}</small>`:''}</span>${cur?'<small>current</small>':''}</div>`;
 function renderPicker(){
   const el=$p(); if(!el.classList.contains('show'))return;
@@ -355,7 +358,7 @@ function renderPicker(){
   const cur=radioInfo?.connection?`<div class="cur-line">Now: ${esc(radioInfo.name||radioInfo.label)}${radioInfo.name?` · ${esc(radioInfo.label)}`:''} <button class="act" id="pDisc">Disconnect</button></div>`:'<div class="cur-line">No radio selected.</div>';
   const recent=picker.recent.length?picker.recent.map(r=>optRow(r.mode,r.target,r.name||r.target||'(first radio found)',`${kind[r.mode]}${r.name?' '+(r.target||''):''}`,`${r.mode}:${r.target}`===ck)).join(''):'<div class="note">None yet.</div>';
   const ble=picker.scanning?'<div class="note">Scanning for 6 seconds…</div>':picker.ble==null?'<div class="note">Scan to find radios nearby. Turn off Bluetooth on your phone first: a radio takes one Bluetooth connection at a time.</div>'
-    :picker.ble.length?picker.ble.map(r=>optRow('ble',r.name,r.name,`signal ${r.rssi} dBm`,`ble:${r.name}`===ck)).join(''):'<div class="note">No Meshtastic radios found.</div>';
+    :picker.ble.length?picker.ble.map(r=>{const t=bleTarget(r);return optRow('ble',t,t,`signal ${r.rssi} dBm`,`ble:${t}`===ck)}).join(''):'<div class="note">No Meshtastic radios found.</div>';
   const usbRow=p=>optRow('serial',p.path,p.path,p.manufacturer||'',`serial:${p.path}`===ck);
   const likely=(picker.serial||[]).filter?.(p=>p.likely!==false)||[], other=(picker.serial||[]).filter?.(p=>p.likely===false)||[];
   const usb=picker.serial==='loading'?'<div class="note">Looking for USB ports…</div>'

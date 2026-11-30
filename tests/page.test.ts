@@ -513,6 +513,23 @@ describe("radio picker", () => {
     expect(page.errors).toEqual([]);
   });
 
+  // Regression: Windows scans return no name; the page used the placeholder "(no name)" as the connect target,
+  // which matches nothing, so unnamed radios could never be connected from the picker.
+  it("connects to an unnamed Bluetooth radio by its id, not by the '(no name)' placeholder", async () => {
+    const ble = [{ name: "(no name)", id: "3cdc7574036d", rssi: -58 }, { name: "Meshtastic_036c", id: "a4cb8fcbdd25", rssi: -70 }];
+    page = await bootPage({ api: (url) => (url.pathname === "/api/radios/ble" ? { body: { radios: ble } } : radiosApi(url)) });
+    page.send(snapshot({ radio: DD24 }));
+    await page.wait(50);
+    page.click(page.$("#radioBtn")); await page.wait(50);
+    page.click(page.$("#pScan")); await page.wait(50);
+    const rows = page.$$("#radios .opt").map((o) => text(o));
+    expect(rows).toContainEqual(expect.stringMatching(/^3cdc7574036d signal -58 dBm/));
+    expect(rows.join("|")).not.toContain("(no name)");
+    page.click(page.$('#radios .opt[data-target="3cdc7574036d"]'));
+    expect(page.sent()).toContainEqual({ type: "connect", mode: "ble", target: "3cdc7574036d" });
+    expect(page.errors).toEqual([]);
+  });
+
   it("lists likely radio USB ports first and tucks the computer's own ports away", async () => {
     const ports = [
       { path: "/dev/tty.usbmodem2101", manufacturer: "RAKwireless", likely: true },
