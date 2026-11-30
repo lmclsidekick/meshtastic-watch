@@ -64,6 +64,12 @@ describe("what gets pushed", () => {
     expect(got.map((g) => JSON.parse(g.body).kind)).toEqual(["battery", "message"]);
   });
 
+  it("pushes every kind when none are chosen, including kinds it has no title for", async () => {
+    const n = notifier({ webhookUrl: `${base}/hook` });
+    await n.alert(alert("some-future-kind" as any, "something new"));
+    expect(JSON.parse(got[0].body)).toMatchObject({ title: "Alert", text: "something new", kind: "some-future-kind" });
+  });
+
   it("caps a burst per minute, then sends one message saying how many were held back", async () => {
     let t = 0;
     const n = notifier({ webhookUrl: `${base}/hook`, maxPerMinute: 3 }, () => t);

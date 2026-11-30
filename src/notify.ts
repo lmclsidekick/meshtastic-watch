@@ -95,11 +95,12 @@ export class Notifier {
   private minuteStart = 0;
   private held = 0;
   private flushTimer?: NodeJS.Timeout;
-  private readonly kinds: Set<AlertKind>;
+  /** Only these kinds, when NOTIFY_KINDS is set; otherwise every kind (including ones added later). */
+  private readonly kinds?: Set<AlertKind>;
   private readonly max: number;
 
   constructor(private channels: Channel[], c: NotifyConfig = {}, private now = () => Date.now(), private log = console) {
-    this.kinds = new Set(c.kinds?.length ? c.kinds : ALL_KINDS);
+    this.kinds = c.kinds?.length ? new Set(c.kinds) : undefined;
     this.max = c.maxPerMinute ?? 20;
   }
 
@@ -107,7 +108,7 @@ export class Notifier {
 
   /** An alert was raised: push it (without waiting). Returns the send, for tests. */
   alert(a: AlertRow): Promise<void> {
-    if (!this.enabled || !this.kinds.has(a.kind)) return Promise.resolve();
+    if (!this.enabled || (this.kinds && !this.kinds.has(a.kind))) return Promise.resolve();
     const t = this.now();
     if (t - this.minuteStart >= 60_000) { this.minuteStart = t; this.sentThisMinute = 0; }
     if (this.max > 0 && this.sentThisMinute >= this.max) {
