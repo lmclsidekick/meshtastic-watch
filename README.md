@@ -87,8 +87,14 @@ Click a node and open the **History (24 h)** tab on its card for small charts of
 radio (hourly average of packets heard directly), channel use and packets heard per hour. Hover a chart for exact
 values and times.
 
+Nodes with weather or air sensors (the Environment telemetry module) also get **Temperature**, **Humidity**,
+**Pressure** and **Gas** (resistance) charts. They only appear for a node that has reported that reading, so most
+nodes look the same as before. Temperatures are in °F for a US browser and °C elsewhere. Readings are stored in the
+history database and kept as long as the other telemetry (7 days by default); impossible values from a faulty sensor
+are dropped.
+
 API: `GET /api/packets?from=&to=&limit=`, `GET /api/histogram?from=&to=&bucket=`,
-`GET /api/nodes/<num>/history?hours=` (times in ms; default the last 24 h).
+`GET /api/nodes/<num>/history?hours=` (times in ms; default the last 24 h; includes the node's `environment` sensor readings).
 
 ## Link colors
 
