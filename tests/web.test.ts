@@ -151,6 +151,27 @@ describe("switching radios", () => {
     ws.close();
   });
 
+  it("switches new-node alerts on and off over the WebSocket, ignoring anything that isn't a boolean", async () => {
+    const { AlertMonitor } = await import("../src/alerts.js");
+    const state = new MeshState(() => {}, () => undefined);
+    const out: any[] = [];
+    state.alerts = new AlertMonitor({ emit: (m) => out.push(m), now: () => NOW, nodes: () => state.nodes.values(), node: (n) => state.nodes.get(n),
+      myNode: () => undefined, listeningSince: () => NOW });
+    const w3 = createWeb({ port: 0, state: () => state, link: () => ({ state: "none", label: "", attempt: 0, since: 0 }) });
+    await w3.listen();
+    const ws = new WebSocket(`ws://127.0.0.1:${w3.port()}`);
+    await new Promise((r) => ws.once("open", r));
+    ws.send(JSON.stringify({ type: "newNodeAlerts", on: "yes" }));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(state.alerts.newNodes).toBe(true);
+    ws.send(JSON.stringify({ type: "newNodeAlerts", on: false }));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(state.alerts.newNodes).toBe(false);
+    expect(out).toContainEqual({ type: "newNodeAlerts", on: false });
+    ws.close();
+    await w3.close();
+  });
+
   it("answers 503 when switching isn't available", async () => {
     const state = new MeshState(() => {}, () => undefined);
     const w2 = createWeb({ port: 0, state: () => state, link: () => ({ state: "none", label: "", attempt: 0, since: 0 }) });

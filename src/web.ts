@@ -131,6 +131,9 @@ export function createWeb(opts: {
         } else if (m.type === "alertSettings" && Number.isInteger(m.num) && m.settings && typeof m.settings === "object") {
           if (!state.alerts) throw new Error("Alerts are not available");
           state.alerts.setSettings(m.num >>> 0, m.settings);
+        } else if (m.type === "newNodeAlerts" && typeof m.on === "boolean") {
+          if (!state.alerts) throw new Error("Alerts are not available");
+          state.alerts.setNewNodes(m.on);
         } else if (m.type === "alertsSeen" && Number.isInteger(m.upTo)) {
           state.alerts?.markSeen(m.upTo);
         } else if (m.type === "connect") {
