@@ -49,8 +49,14 @@ export class MeshDb {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
     this.retentionDays = opts.retentionDays ?? DEFAULT_RETENTION_DAYS;
-    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;");
-    this.migrate();
+    try {
+      this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;");
+      this.migrate();
+    } catch (e) {
+      // A damaged file fails here; don't leave it open (on Windows that locks the file against deletion)
+      try { this.db.close(); } catch { /* already closed */ }
+      throw e;
+    }
   }
 
   private migrate() {

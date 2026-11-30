@@ -40,6 +40,32 @@ async function startNode(opts = {}) {
 }
 
 describe("RadioLink", () => {
+  // Regression: on a real USB radio MeshDevice.disconnect() hangs in toDevice.close() and never reaches
+  // transport.disconnect(), so the serial port stayed open and switching back to the radio was refused.
+  it("closes the transport itself when MeshDevice.disconnect() hangs", async () => {
+    node = new FakeNode();
+    const port = await node.listen();
+    let transportDisconnects = 0;
+    link = new RadioLink(async () => {
+      const real = await TransportNode.create("127.0.0.1", port);
+      const toDevice = new Proxy(real.toDevice, {
+        get(t, p) {
+          if (p === "close") return () => new Promise<void>(() => {}); // never settles
+          const v = Reflect.get(t, p, t);
+          return typeof v === "function" ? v.bind(t) : v;
+        },
+      });
+      return { toDevice, fromDevice: real.fromDevice, disconnect: () => { transportDisconnects++; return real.disconnect(); } } as any;
+    }, `tcp test:${port}`, FAST);
+    link.start();
+    await waitFor(link, (s) => s.state === "connected");
+
+    const t0 = Date.now();
+    await link.stop();
+    expect(transportDisconnects).toBeGreaterThan(0);
+    expect(Date.now() - t0).toBeLessThan(2000); // doesn't wait out the hung MeshDevice.disconnect() timeout
+  });
+
   it("connects and reports connected once the node finishes setup", async () => {
     const { link, node } = await startNode();
     const states: string[] = [];

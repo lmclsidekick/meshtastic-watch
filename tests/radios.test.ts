@@ -172,6 +172,19 @@ describe("RadioManager with two fake radios", () => {
     expect(recent.map((r) => [r.target, r.nodeNum])).toEqual([[connA().target, A], [connB().target, B]]);
   });
 
+  // Regression: a disconnect still running when the next connect arrived closed the same history db twice
+  // ("database is not open") and left the radio half switched.
+  it("overlapping disconnect/connect requests run one at a time", async () => {
+    await mgr.connect(connA());
+    await until(() => mgr.status.state === "connected" && mgr.state.myNode === A);
+    await until(() => existsSync(join(dir, "radios", `${hexId(A)}.db`)));
+
+    await Promise.all([mgr.disconnect(), mgr.connect(connB()), mgr.disconnect(), mgr.connect(connA())]);
+    expect(mgr.info().key).toBe(connKey(connA()));
+    await until(() => mgr.status.state === "connected" && mgr.state.myNode === A);
+    expect(out.filter((m) => m.type === "error")).toEqual([]);
+  });
+
   it("disconnect releases the radio and returns to 'no radio'", async () => {
     await mgr.connect(connA());
     await until(() => mgr.status.state === "connected");
