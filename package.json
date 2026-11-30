@@ -8,7 +8,8 @@
     "build": "node scripts/check.mjs",
     "prepare": "git config core.hooksPath .githooks || true",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "notify:test": "tsx src/notify-test.ts"
   },
   "dependencies": {
     "@abandonware/noble": "^1.9.2-26",

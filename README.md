@@ -81,6 +81,29 @@ when a node your radio has never heard before shows up. It is not tied to favori
 is still connecting are not new, and neither is anything already in the saved history, so only genuinely new nodes
 alert. Click the alert to open the node.
 
+## Phone alerts
+
+Alerts can also be pushed to your phone (or anywhere else), so they reach you with no page open. Set one or more of
+these before `npm start`, then run `npm run notify:test` to send a test alert and see whether it arrived.
+
+| Service | Set | Notes |
+|---|---|---|
+| [ntfy](https://ntfy.sh) (easiest) | `NOTIFY_NTFY_URL=https://ntfy.sh/<topic>` | Install the ntfy app and subscribe to the same topic. Optional `NOTIFY_NTFY_TOKEN` for a protected topic or your own ntfy server. |
+| Telegram | `NOTIFY_TELEGRAM_TOKEN=<bot token>` and `NOTIFY_TELEGRAM_CHAT=<chat id>` | Create a bot with Telegram's `BotFather`, send it a message, then open `https://api.telegram.org/bot<token>/getUpdates` to find your chat id. |
+| Webhook | `NOTIFY_WEBHOOK_URL=https://...` | A JSON POST: `{ title, text, kind, node, num, time }`. Works with Home Assistant, Node-RED, Discord-style relays, your own script. |
+
+    # macOS / Linux
+    NOTIFY_NTFY_URL=https://ntfy.sh/mesh-7f3k9q2x npm start
+    # Windows PowerShell
+    $env:NOTIFY_NTFY_URL="https://ntfy.sh/mesh-7f3k9q2x"; npm start
+
+- `NOTIFY_KINDS=message,battery` pushes only some kinds (`quiet`, `back`, `battery`, `message`, `new`; default all).
+- At most 20 pushes a minute (`NOTIFY_MAX_PER_MINUTE`, `0` for no limit); the rest are summed up in one "more alerts"
+  message, so a burst of new nodes can't flood your phone. Every alert still appears on the page.
+- Pushes are best effort: a service that is down or slow (10 s) is logged and skipped, and never holds anything up.
+- Privacy: alerts contain node names and the text of direct messages. Anyone who knows an ntfy.sh topic name can read
+  it, so use a long random topic (as above), a protected topic, or your own ntfy server.
+
 ## Timeline and node charts
 
 The bar along the bottom of the map replays the last 24 hours. The grey bars behind the slider show how busy each
@@ -169,6 +192,8 @@ They run automatically:
 - `tests/radios.test.ts`: switching between two fake radios with separate histories, recent list, connection parsing,
   legacy migration, damaged history file.
 - `tests/alerts.test.ts`: favorite alert rules with a fake clock (listening-only silence, hysteresis, restarts).
+- `tests/notify.test.ts`: phone alerts against a local stand-in for ntfy, Telegram and a webhook: what each receives,
+  kinds, the per-minute cap, failures and settings.
 - `tests/db.test.ts`: history storage (save/load, retention, links, pings) and what survives a restart.
 - `tests/mesh-paths.test.ts`: how the map infers packet paths and uses neighbor reports (`public/mesh-paths.js`, shared with the page).
 - `tests/page.test.ts`: the map page in a simulated browser (jsdom): boots without errors, renders history and

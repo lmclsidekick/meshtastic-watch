@@ -8,6 +8,7 @@ import { DEFAULT_RETENTION_DAYS } from "./db.js";
 import { AppConfig } from "./app-config.js";
 import { RadioManager, migrateLegacyDb } from "./radios.js";
 import { MODES, connLabel, validConnection, listSerialPorts, scanBluetooth, type Connection } from "./connections.js";
+import { Notifier, channelsFor, notifyConfigFromEnv, describe as describeNotify } from "./notify.js";
 
 const DATA_DIR = process.env.DATA_DIR ?? "data";
 const PORT = Number(process.env.PORT ?? 3000);
@@ -32,6 +33,17 @@ if (!DB_PATH) {
   if (moved) console.log(`History moved to per-radio storage: ${moved}`);
 }
 
+// Phone alerts (ntfy / Telegram / webhook), from NOTIFY_* environment variables; off when none are set.
+let notifier: Notifier;
+try {
+  const nc = notifyConfigFromEnv();
+  notifier = new Notifier(channelsFor(nc), nc);
+} catch (e) {
+  console.error((e as Error).message);
+  process.exit(1);
+}
+if (notifier.enabled) console.log(`Phone alerts: ${describeNotify(notifyConfigFromEnv())}`);
+
 let manager: RadioManager;
 const web = createWeb({
   port: PORT,
@@ -45,7 +57,7 @@ const web = createWeb({
     scanBle: scanBluetooth,
   },
 });
-manager = new RadioManager({ dataDir: DATA_DIR, emit: web.broadcast, retentionDays: RETENTION_DAYS, fixedDbPath: DB_PATH }, config);
+manager = new RadioManager({ dataDir: DATA_DIR, emit: (m: any) => { web.broadcast(m); if (m?.type === "alert") void notifier.alert(m.alert); }, retentionDays: RETENTION_DAYS, fixedDbPath: DB_PATH }, config);
 
 // A library promise rejecting in the background must not take the whole server down.
 process.on("unhandledRejection", (e) => console.error("[unhandled]", e));
