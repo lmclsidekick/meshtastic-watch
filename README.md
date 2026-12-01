@@ -34,11 +34,26 @@ Open http://localhost:3000
 - **USB**: the radio shows as a COM port (e.g. `COM4`). Close other programs using it (the Meshtastic app, a serial
   monitor, another copy of this server) or it reports the port as busy.
 
+## Node list
+
+Each node shows a colored badge with its short name (or the last 4 digits of its id), its name and id, its role and
+hardware, and a line of stats: hops (or **Direct**), signal, battery (**Plugged in** on external power), and distance
+from your radio. The line above the list counts the nodes known and heard in the last 2 hours.
+
+- **Chips** filter the list: All, Favorites, Heard < 2 h, Direct, Has position (each with its count).
+- **Sort** by last heard (favorites first), name, hops, signal, distance or battery. Your radio always stays on top.
+- **Search** by name, short name or node id. The filter and sort are remembered.
+- Point at a node (or select it) for its **Ping** button; it is always on the node card too. The card also shows the
+  node's role, hardware, channel use and air time when known.
+
 ## Switching radios
 
-Click **Radio ▾** in the status box (top left of the map) to switch radios without restarting: pick a recent radio,
-**Scan** for Bluetooth radios nearby, choose a **USB** port, or type a **WiFi** address. With no radio selected the
-picker opens by itself. The server remembers the last radio, so `npm start` with no arguments reconnects to it.
+Click **Radio ▾** in the status box (top left of the map) to open the radio panel. It shows the radio in use: its
+name and link state, power, firmware, channel use and air time, hardware and role, and **Disconnect**. Below are
+**your radios** (the one in use marked **Active**; click another to switch without restarting) and
+**＋ Connect another device**, which opens **Scan** for Bluetooth radios nearby, the **USB** ports, and a **WiFi**
+address. With no radio selected the panel opens by itself. The server remembers the last radio, so `npm start` with
+no arguments reconnects to it.
 
 Each radio keeps **its own history** in `data/radios/<node id>.db` (nodes, traffic, messages, alerts and settings),
 since each radio hears its own part of the mesh. A radio's history opens as soon as you pick it, even before it has

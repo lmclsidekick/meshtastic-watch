@@ -23,8 +23,27 @@
  .fresh{width:7px;height:7px;border-radius:50%;flex:none;background:#3a4656} .fresh.on{background:var(--acc)} .fresh.warm{background:#ffd166}
  .search{margin:0 14px 10px;background:var(--bg);color:var(--fg);border:1px solid #2b3848;padding:7px 9px;border-radius:6px;font:inherit}
  .empty{padding:14px;color:var(--mut)}
- .chips{display:flex;gap:6px;margin:0 14px 10px} .chips button{flex:1;background:transparent;color:var(--mut);border:1px solid #2b3848;border-radius:6px;padding:4px 0;font:inherit;cursor:pointer}
- .chips button.on{background:#26313f;color:var(--fg);border-color:#3a4656}
+ .chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 14px 8px}
+ .chips button{background:#1e2835;color:var(--fg);border:1px solid #2b3848;border-radius:999px;padding:2px 10px;font:12px system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+ .chips button b{font-weight:500;color:var(--mut);margin-left:1px;font-variant-numeric:tabular-nums}
+ .chips button:hover{border-color:#3a4656} .chips button.on{background:var(--acc);border-color:var(--acc);color:#0b1016} .chips button.on b{color:#0b1016;opacity:.7}
+ /* node badges: the short name on a color that stays the same for a node everywhere */
+ .badge{flex:none;display:inline-grid;place-items:center;min-width:44px;height:26px;padding:0 5px;border-radius:6px;position:relative;
+  font:600 12px ui-monospace,SFMono-Regular,Consolas,monospace;background:hsl(var(--bh) 62% 60%);color:#0b1016;letter-spacing:0}
+ .badge.lt{background:hsl(var(--bh) 52% 46%);color:#fff} .badge.none{background:#2b3848;color:var(--mut)}
+ .badge.fav::after{content:"★";position:absolute;top:-7px;right:-6px;font-size:11px;color:var(--gold);text-shadow:0 0 2px #000}
+ .nsum{margin:0 14px 8px;color:var(--mut);font-size:12px}
+ .ntools{display:flex;gap:6px;align-items:center;margin:0 14px 10px} .ntools label{color:var(--mut);font-size:12px}
+ .ntools select{flex:1;min-width:0;background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:6px;padding:4px 6px;font:12px system-ui,sans-serif}
+ #nodes .row{display:flex;gap:10px;align-items:flex-start;padding:8px 12px 8px 14px} #nodes .row>.badge{margin-top:2px}
+ #nodes .nb{flex:1;min-width:0} #nodes .nm{gap:5px} #nodes .nm>span:first-child{font-weight:600}
+ #nodes .meta{color:var(--mut);font-size:11px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ #nodes .stats{display:flex;align-items:center;gap:4px 10px;flex-wrap:wrap;margin-top:3px;font-size:12px;font-variant-numeric:tabular-nums}
+ #nodes .stats span{color:var(--fg)} #nodes .ago{display:flex;align-items:center;gap:5px}
+ /* Ping shows on the row you point at or picked (it is always on the node card), so rows keep one height */
+ #nodes .row{position:relative} #nodes .stats .act{position:absolute;right:12px;bottom:7px;display:none;padding:2px 10px;box-shadow:0 0 0 6px #1e2835}
+ #nodes .row:hover .stats .act,#nodes .row.sel .stats .act,#nodes .row:focus-within .stats .act{display:block} #nodes .row.sel .stats .act{box-shadow:0 0 0 6px #223044}
+ .me-tag{font-size:10px;font-weight:600;padding:0 5px;border-radius:4px;background:rgba(61,220,151,.18);color:var(--acc);flex:none}
  .star{background:none;border:0;padding:0 2px;font-size:15px;line-height:1;cursor:pointer;color:#4a5668;flex:none} .star.on{color:var(--gold)} .star:hover{color:var(--gold)}
  .act{background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 8px;font:12px system-ui,sans-serif;cursor:pointer;flex:none}
  .act:hover:not(:disabled){background:#33415a} .act:disabled{opacity:.5;cursor:default}
@@ -76,7 +95,23 @@
  #chat button:disabled{opacity:.45;cursor:default}
  #radioBtn{margin-left:8px;background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 8px;font:12px system-ui,sans-serif;cursor:pointer;vertical-align:1px}
  #radioBtn:hover{background:#33415a}
- #radios{left:50px;top:46px;width:340px;max-width:calc(100% - 66px);max-height:calc(100% - 140px);overflow:auto;z-index:1001;display:none;background:var(--panel)}
+ #radios{left:50px;top:46px;width:360px;max-width:calc(100% - 66px);max-height:calc(100% - 140px);overflow:auto;z-index:1001;display:none;background:var(--panel);padding:12px;border:1px solid #2b3848;box-shadow:0 10px 30px rgba(0,0,0,.45)}
+ #radios .rp-hd{display:flex;align-items:center;gap:10px;padding-bottom:10px;border-bottom:1px solid #26313f}
+ #radios .rp-hd .badge{height:34px;min-width:52px;font-size:13px} #radios .rp-t{flex:1;min-width:0}
+ #radios .rp-t b{display:block;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #radios .rp-t small{color:var(--mut);font-size:12px}
+ #radios .rp-t small i{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:0;background:#ff5c5c}
+ #radios .rp-t small i.ok{background:var(--acc)} #radios .rp-t small i.warn{background:#ffd166}
+ #radios .x{background:none;border:0;color:var(--mut);font-size:18px;cursor:pointer;padding:0 4px} #radios .x:hover{color:var(--fg)}
+ #radios .rp-stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0 8px}
+ #radios .rp-stats div{background:#1e2835;border-radius:8px;padding:8px 10px;min-width:0} #radios .rp-stats small{display:block;color:var(--mut);font-size:11px}
+ #radios .rp-stats b{display:block;font-size:15px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #radios .rp-stats em{display:block;font-style:normal;color:var(--mut);font-size:11px;font-family:ui-monospace,Consolas,monospace}
+ #radios .rp-hw{color:var(--mut);font-size:12px;margin-bottom:8px} #radios .rp-acts{display:flex;gap:6px;margin-bottom:4px}
+ #radios .opt span.badge{flex:none} #radios .rp-dev{padding:7px 8px} #radios .rp-dev span b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis} #radios .rp-dev span small{display:block}
+ #radios .active{font-style:normal;color:var(--acc);font-size:12px;font-weight:600;flex:none}
+ #radios .rp-add{display:block;width:100%;margin:10px 0 4px;padding:10px;border:1px dashed #3a4656;border-radius:8px;background:transparent;color:var(--fg);font:600 13px system-ui,sans-serif;cursor:pointer}
+ #radios .rp-add:hover{border-color:var(--acc);color:var(--acc)} #radios .rp-add[aria-expanded=true]{border-style:solid;color:var(--mut)}
+ #radios .rp-new{border-left:2px solid #26313f;padding-left:10px;margin:6px 0 4px} #radios .rp-new[hidden]{display:none}
+ #radios .rp-foot{color:var(--mut);font-size:12px;margin:8px 0 0}
  #radios.show{display:block} #radios .hd{display:flex;align-items:center;gap:6px} #radios .hd b{flex:1}
  #radios h4{margin:10px 0 4px;font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);display:flex;align-items:center;gap:6px}
  #radios h4 button{margin-left:auto}
@@ -124,8 +159,11 @@
 </style></head><body>
 <aside id="left">
  <h3>Nodes <span class="n" id="ncount"></span></h3>
- <input id="nfilter" class="search" placeholder="Search nodes…" autocomplete="off">
- <div class="chips" id="chips"><button data-f="all" class="on">All</button><button data-f="fav">★ Favorites</button></div>
+ <div class="nsum" id="nsum"></div>
+ <input id="nfilter" class="search" placeholder="Search by name, short name or node ID" aria-label="Search nodes" autocomplete="off">
+ <div class="chips" id="chips" role="group" aria-label="Show"></div>
+ <div class="ntools"><label for="nsort">Sort</label><select id="nsort"><option value="heard">Last heard</option><option value="name">Name</option>
+  <option value="hops">Hops</option><option value="snr">Signal</option><option value="dist">Distance</option><option value="battery">Battery</option></select></div>
  <div class="pane" id="nodes"></div>
 </aside>
 <div id="wrap"><div id="map"></div><div id="status" class="box">connecting…</div><div id="card" class="box"></div><div id="radios" class="box" role="dialog" aria-label="Choose a radio"></div><div id="legend" class="box"></div>
@@ -234,26 +272,57 @@ function setMe(num){const old=me;me=num;styleMarker(old);styleMarker(num);render
 const ago=(t,ref=Date.now())=>{const s=(ref-t)/1000;return !t?'—':s<60?'now':s<3600?Math.floor(s/60)+'m':s<86400?Math.floor(s/3600)+'h':Math.floor(s/86400)+'d'};
 let selected=null, rn=0;
 function renderNodes(){ if(rn)return; rn=requestAnimationFrame(()=>{rn=0;drawNodes()}) }
+// ---- node badges: the short name (or the last 4 hex digits of the id, the Meshtastic default) on a steady color ----
+const badgeText=(num,short)=>short||(num>>>0).toString(16).padStart(8,'0').slice(-4);
+function badge(num,short,{fav=false,title=''}={}){
+  if(num==null)return `<span class="badge none"${title?` title="${esc(title)}"`:''}>${esc(short||'?')}</span>`;
+  const hue=(Math.imul(num>>>0,0x9E3779B1)>>>0)%360, light=hue>=200&&hue<=320; // blue/purple read better with white text
+  return `<span class="badge${light?' lt':''}${fav?' fav':''}" style="--bh:${hue}"${title?` title="${esc(title)}"`:''}>${esc(badgeText(num,short))}</span>`;
+}
+const fmtBattery=b=>b==null||!(b>0)?null:b>100?'Plugged in':Math.round(b)+'%';
+const fmtHops=n=>n.num===me?'This radio':n.hopsAway==null?null:n.hopsAway===0?'Direct':`${n.hopsAway} hop${n.hopsAway===1?'':'s'}`;
+/** Distance in km from this radio, when both have a position. */
+function distKm(n){const m=nodes.get(me); if(!m||n.num===me||m.lat==null||n.lat==null)return null;
+  const r=Math.PI/180, a=Math.sin((n.lat-m.lat)*r/2)**2+Math.cos(m.lat*r)*Math.cos(n.lat*r)*Math.sin((n.lon-m.lon)*r/2)**2;
+  return 12742*Math.asin(Math.sqrt(a))}
+const fmtKm=d=>d==null?null:d<10?d.toFixed(1)+' km':Math.round(d)+' km';
+const RECENT_MS=2*3600e3;
+const FILTERS=[['all','All',()=>true],['fav','Favorites',n=>n.fav],['recent','Heard < 2 h',n=>n.num!==me&&Date.now()-n.lastHeard<RECENT_MS],
+  ['direct','Direct',n=>n.num!==me&&n.hopsAway===0],['pos','Has position',n=>n.lat!=null]];
+const SORTS={heard:(a,b)=>(!!b.fav-!!a.fav)||b.lastHeard-a.lastHeard,
+  name:(a,b)=>(a.name||a.short||hex(a.num)).localeCompare(b.name||b.short||hex(b.num),undefined,{sensitivity:'base'}),
+  hops:(a,b)=>(a.hopsAway??99)-(b.hopsAway??99)||b.lastHeard-a.lastHeard, snr:(a,b)=>(b.snr??-999)-(a.snr??-999),
+  dist:(a,b)=>(distKm(a)??1e9)-(distKm(b)??1e9), battery:(a,b)=>(fmtBattery(b.battery)?b.battery:-1)-(fmtBattery(a.battery)?a.battery:-1)};
+let nodeFilter='all', nodeSort='heard';
+try{nodeFilter=localStorage.getItem('nodeFilter')||'all';nodeSort=localStorage.getItem('nodeSort')||'heard'}catch{}
+if(!FILTERS.some(f=>f[0]===nodeFilter))nodeFilter='all'; if(!SORTS[nodeSort])nodeSort='heard';
+document.getElementById('nsort').value=nodeSort;
 function drawNodes(){
   const el=document.getElementById('nodes'), q=document.getElementById('nfilter').value.trim().toLowerCase();
-  const all=[...nodes.values()].sort((a,b)=>(b.num===me)-(a.num===me)||(!!b.fav-!!a.fav)||b.lastHeard-a.lastHeard);
-  let list=favOnly?all.filter(n=>n.fav):all;
-  if(q)list=list.filter(n=>[n.name,n.short,hex(n.num)].some(v=>v&&v.toLowerCase().includes(q)));
-  const favs=all.filter(n=>n.fav).length;
+  const all=[...nodes.values()], pass=FILTERS.find(f=>f[0]===nodeFilter)[2];
+  let list=all.filter(pass);
+  if(q)list=list.filter(n=>[n.name,n.short,hex(n.num),hex(n.num).slice(1)].some(v=>v&&v.toLowerCase().includes(q)));
+  list.sort((a,b)=>(b.num===me)-(a.num===me)||SORTS[nodeSort](a,b));
+  const heard=all.filter(n=>n.num!==me&&Date.now()-n.lastHeard<RECENT_MS).length;
   document.getElementById('ncount').textContent=list.length===all.length?all.length:`${list.length} / ${all.length}`;
-  document.querySelector('#chips [data-f=fav]').textContent=`★ Favorites${favs?` (${favs})`:''}`;
-  if(!list.length){el.innerHTML=`<div class="empty">${!all.length?'Waiting for nodes…':favOnly&&!favs?'No favorites yet. Click ☆ on a node to add it.':'No matching nodes'}</div>`;return}
+  document.getElementById('nsum').textContent=all.length?`${all.length} known · ${heard} heard in the last 2 h`:'';
+  document.getElementById('chips').innerHTML=FILTERS.map(([k,name,f])=>`<button data-f="${k}" class="${k===nodeFilter?'on':''}" aria-pressed="${k===nodeFilter}">${name}${k==='all'?'':` <b>${all.filter(f).length}</b>`}</button>`).join('');
+  if(!list.length){el.innerHTML=`<div class="empty">${!all.length?'Waiting for nodes…':nodeFilter==='fav'&&!q&&!all.some(n=>n.fav)?'No favorites yet. Click ☆ on a node to add it.':'No matching nodes'}</div>`;return}
   el.innerHTML=list.map(n=>{const age=Date.now()-n.lastHeard, isMe=n.num===me;
-    const sub=[hex(n.num),n.hopsAway!=null&&!isMe&&`${n.hopsAway} hop${n.hopsAway===1?'':'s'}`,n.snr!=null&&`${n.snr} dB`,n.battery&&`${n.battery}%`,n.lat==null&&'no GPS'].filter(Boolean).join(' · ');
-    return `<div class="row${isMe?' me':''}${n.num===selected?' sel':''}" data-n="${n.num}">
-      <div class="nm">${isMe?'<i class="fresh on"></i>':`<button class="star${n.fav?' on':''}" data-fav="${n.num}" title="${n.fav?'Remove from':'Add to'} favorites">${n.fav?'★':'☆'}</button>`}<span>${esc(n.name||hex(n.num))}</span>${n.short?`<b class="tag">${esc(n.short)}</b>`:''}<span class="ago">${isMe?'you':ago(n.lastHeard)}</span></div>
-      <div class="sub2"><span class="sub">${!isMe?`<i class="fresh${age<15*60e3?' on':age<2*3600e3?' warm':''}" style="display:inline-block;vertical-align:0;margin-right:5px"></i>`:''}${sub}</span>${isMe?'':pingBtn(n.num)}</div>
-      ${isMe?'':pingLine(n.num)}</div>`}).join('');
+    const meta=[hex(n.num),n.role,n.hw].filter(Boolean).map(esc).join(' · ');
+    const stats=[fmtHops(n),n.snr!=null&&!isMe?`${n.snr} dB`:null,fmtBattery(n.battery),fmtKm(distKm(n)),n.lat==null&&!isMe?'no GPS':null].filter(Boolean);
+    return `<div class="row${isMe?' me':''}${n.num===selected?' sel':''}" data-n="${n.num}">${badge(n.num,n.short,{fav:n.fav})}
+      <div class="nb"><div class="nm"><span>${esc(n.name||hex(n.num))}</span>${isMe?'<b class="me-tag">YOU</b>':`<button class="star${n.fav?' on':''}" data-fav="${n.num}" title="${n.fav?'Remove from':'Add to'} favorites">${n.fav?'★':'☆'}</button>`}
+        <span class="ago">${isMe?'':`<i class="fresh${age<15*60e3?' on':age<RECENT_MS?' warm':''}"></i>${ago(n.lastHeard)}${ago(n.lastHeard)==='now'||!n.lastHeard?'':' ago'}`}</span></div>
+      <div class="meta">${meta}</div>
+      <div class="stats">${stats.map(s=>`<span>${esc(s)}</span>`).join(' ')}${isMe?'':pingBtn(n.num)}</div>
+      ${isMe?'':pingLine(n.num)}</div></div>`}).join('');
 }
 document.getElementById('nfilter').oninput=renderNodes;
-let favOnly=false;
-document.getElementById('chips').onclick=e=>{const b=e.target.closest('button');if(!b)return;favOnly=b.dataset.f==='fav';
-  document.querySelectorAll('#chips button').forEach(x=>x.classList.toggle('on',x===b));renderNodes()};
+document.getElementById('chips').onclick=e=>{const b=e.target.closest('button[data-f]');if(!b)return;nodeFilter=b.dataset.f;
+  try{localStorage.setItem('nodeFilter',nodeFilter)}catch{} renderNodes()};
+document.getElementById('nsort').onchange=e=>{nodeSort=e.target.value;try{localStorage.setItem('nodeSort',nodeSort)}catch{} renderNodes()};
+setInterval(renderNodes,60e3); // "heard in the last 2 h" and the ages move on even when nothing new arrives
 // star / ping buttons anywhere (node list or map card)
 document.addEventListener('click',e=>{
   const f=e.target.closest('[data-fav]'), p=e.target.closest('[data-ping]');
@@ -329,8 +398,10 @@ function renderCard(){
   const p=pings.get(n.num);
   let route='';
   if(p?.state==='ok')route=`<div class="hop">There: ${routeText([me,...p.route,n.num],p.snrTowards)}<br>Back: ${routeText([n.num,...p.routeBack,me],p.snrBack)}</div>`;
-  el.innerHTML=`<div class="hd"><button class="star${n.fav?' on':''}" data-fav="${n.num}">${n.fav?'★':'☆'}</button><b>${esc(n.name||hex(n.num))}</b>${n.short?`<span class="tag">${esc(n.short)}</span>`:''}<button class="x" onclick="clearDm()" title="Close">×</button></div>
-    <small style="color:var(--mut)">${hex(n.num)} · heard ${ago(n.lastHeard)}${n.lastHeard&&ago(n.lastHeard)!=='now'?' ago':''}${n.hopsAway!=null?` · ${n.hopsAway} hops away`:''}${n.battery?` · ${n.battery}%`:''}</small>
+  const device=[n.role,n.hw].filter(Boolean).join(' · '), use=[n.channelUtil!=null&&`channel use ${n.channelUtil}%`,n.airUtilTx!=null&&`air time ${n.airUtilTx}%`].filter(Boolean).join(' · ');
+  el.innerHTML=`<div class="hd">${badge(n.num,n.short)}<button class="star${n.fav?' on':''}" data-fav="${n.num}">${n.fav?'★':'☆'}</button><b>${esc(n.name||hex(n.num))}</b><button class="x" onclick="clearDm()" title="Close">×</button></div>
+    <small style="color:var(--mut)">${hex(n.num)} · heard ${ago(n.lastHeard)}${n.lastHeard&&ago(n.lastHeard)!=='now'?' ago':''}${fmtHops(n)?` · ${fmtHops(n)}`:''}${fmtBattery(n.battery)?` · ${fmtBattery(n.battery)}`:''}${fmtKm(distKm(n))?` · ${fmtKm(distKm(n))}`:''}</small>
+    ${device||use?`<div class="hop">${esc([device,use].filter(Boolean).join(' · '))}</div>`:''}
     <div class="tabs" role="tablist"><button data-tab="info" role="tab" class="${cardTab==='info'?'on':''}">Info</button><button data-tab="history" role="tab" class="${cardTab==='history'?'on':''}">History (24 h)</button></div>
     ${cardTab==='history'?historyBody(n.num):`
     ${neighborLine(n.num)}
@@ -368,11 +439,34 @@ function connectTo(mode,target){
 // the server's "(no name)" placeholder must never be used as a target, it matches nothing.
 const bleTarget=r=>r.name&&r.name!=='(no name)'?r.name:r.id;
 const optRow=(mode,target,title,sub,cur)=>`<div class="opt${cur?' cur':''}" data-mode="${mode}" data-target="${esc(target)}" role="button" tabindex="0"><span>${esc(title)}${sub?` <small>${esc(sub)}</small>`:''}</span>${cur?'<small>current</small>':''}</div>`;
+const KIND_NAME={ble:'Bluetooth',serial:'USB',tcp:'WiFi'}, KIND_BADGE={ble:'BT',serial:'USB',tcp:'IP'};
+/** A radio you have used: its badge, name and how it connects; "Active" for the one in use. */
+const deviceRow=(r,cur)=>`<div class="opt rp-dev${cur?' cur':''}" data-mode="${r.mode}" data-target="${esc(r.target)}" role="button" tabindex="0" title="${cur?'In use':'Switch to this radio'}">
+  ${r.nodeNum!=null?badge(r.nodeNum,nodes.get(r.nodeNum>>>0)?.short):badge(null,KIND_BADGE[r.mode])}
+  <span><b>${esc(r.name||r.target||'(first radio found)')}</b> <small>${KIND_NAME[r.mode]} ${esc(r.target||'')}</small></span>${cur?'<em class="active">Active</em>':''}</div>`;
+let firmware=null;
+/** The radio in use: badge, name, link state, and its power, firmware, channel use and air time. */
+function radioHeader(){
+  const close='<button class="x" id="pClose" title="Close" aria-label="Close">×</button>';
+  if(!radioInfo?.connection)return `<div class="rp-hd"><div class="rp-t"><b>No radio selected</b> <small>Choose one below</small></div> ${close}</div>`;
+  const l=linkStatus?.state, m=nodes.get(me);
+  const [dot,word]=l==='connected'?['ok','Connected']:l==='configuring'?['warn','Loading node data…']:l==='connecting'?['warn','Connecting…']
+    :l==='reconnecting'?['bad','Reconnecting…']:['bad','Not connected'];
+  const fw=(firmware||'').match(/^(\d+\.\d+\.\d+)\.?(.*)$/);
+  const stat=(name,val,extra='')=>`<div><small>${name}</small> <b>${val==null?'—':esc(val)}</b> ${extra}</div>`;
+  return `<div class="rp-hd">${badge(m?.num??radioInfo.nodeNum??null,m?.short||KIND_BADGE[radioInfo.connection.mode])}
+      <div class="rp-t"><b>${esc(radioInfo.name||radioInfo.label)}</b> <small><i class="${dot}"></i>${word} · ${esc(radioInfo.label)}</small></div> ${close}</div>
+    <div class="rp-stats">${stat('Power',m?fmtBattery(m.battery):null)}${stat('Firmware',fw?fw[1]:firmware,fw?.[2]?`<em>${esc(fw[2])}</em>`:'')}
+      ${stat('Channel util.',m?.channelUtil!=null?m.channelUtil+'%':null)}${stat('Air time TX',m?.airUtilTx!=null?m.airUtilTx+'%':null)}</div>
+    ${m?.hw||m?.role?`<div class="rp-hw">${esc([m.hw,m.role].filter(Boolean).join(' · '))}</div>`:''}
+    <div class="rp-acts"><button class="act" id="pDisc">Disconnect</button></div>`;
+}
 function renderPicker(){
   const el=$p(); if(!el.classList.contains('show'))return;
-  const ck=radioInfo?.key, kind={ble:'Bluetooth',serial:'USB',tcp:'WiFi'};
-  const cur=radioInfo?.connection?`<div class="cur-line">Now: ${esc(radioInfo.name||radioInfo.label)}${radioInfo.name?` · ${esc(radioInfo.label)}`:''} <button class="act" id="pDisc">Disconnect</button></div>`:'<div class="cur-line">No radio selected.</div>';
-  const recent=picker.recent.length?picker.recent.map(r=>optRow(r.mode,r.target,r.name||r.target||'(first radio found)',`${kind[r.mode]}${r.name?' '+(r.target||''):''}`,`${r.mode}:${r.target}`===ck)).join(''):'<div class="note">None yet.</div>';
+  const ck=radioInfo?.key, kind=KIND_NAME;
+  const cur=radioHeader();
+  if(picker.addOpen==null)picker.addOpen=!radioInfo?.connection;
+  const recent=picker.recent.length?picker.recent.map(r=>deviceRow(r,`${r.mode}:${r.target}`===ck)).join(''):'<div class="note">None yet.</div>';
   const ble=picker.scanning?'<div class="note">Scanning for 6 seconds…</div>':picker.ble==null?'<div class="note">Scan to find radios nearby. Turn off Bluetooth on your phone first: a radio takes one Bluetooth connection at a time.</div>'
     :picker.ble.length?picker.ble.map(r=>{const t=bleTarget(r);return optRow('ble',t,t,`signal ${r.rssi} dBm`,`ble:${t}`===ck)}).join(''):'<div class="note">No Meshtastic radios found.</div>';
   const usbRow=p=>optRow('serial',p.path,p.path,p.manufacturer||'',`serial:${p.path}`===ck);
@@ -380,11 +474,15 @@ function renderPicker(){
   const usb=picker.serial==='loading'?'<div class="note">Looking for USB ports…</div>'
     :(likely.length?likely.map(usbRow).join(''):'<div class="note">No radio found on USB. Plug it in, then Refresh.</div>')+
      (other.length?`<details class="other"><summary>Other ports (${other.length}) <small>built into this computer, not a radio</small></summary>${other.map(usbRow).join('')}</details>`:'');
-  el.innerHTML=`<div class="hd"><b>Radio</b><button class="x" id="pClose" title="Close">×</button></div>${cur}
-    <h4>Recent</h4>${recent}
-    <h4>Bluetooth <button class="act" id="pScan"${picker.scanning?' disabled':''}>Scan</button></h4>${ble}
-    <h4>USB <button class="act" id="pUsb">Refresh</button></h4>${usb}
-    <h4>WiFi</h4><form class="wifi" id="pWifi"><input id="pHost" placeholder="192.168.1.50 or name.local[:port]" autocomplete="off"><button class="act">Connect</button></form>
+  el.innerHTML=`${cur}
+    <h4>Your radios</h4>${recent}
+    <button class="rp-add" id="pAdd" aria-expanded="${picker.addOpen}" aria-controls="pNew">${picker.addOpen?'Connect another device':'＋ Connect another device'}</button>
+    <div class="rp-new" id="pNew"${picker.addOpen?'':' hidden'}>
+      <h4>Bluetooth <button class="act" id="pScan"${picker.scanning?' disabled':''}>Scan</button></h4>${ble}
+      <h4>USB <button class="act" id="pUsb">Refresh</button></h4>${usb}
+      <h4>WiFi</h4><form class="wifi" id="pWifi"><input id="pHost" placeholder="192.168.1.50 or name.local[:port]" autocomplete="off"><button class="act">Connect</button></form>
+    </div>
+    <p class="rp-foot">Bluetooth, USB or WiFi. Each radio keeps its own history.</p>
     ${picker.err?`<div class="err">${esc(picker.err)}</div>`:''}`;
 }
 document.getElementById('status').addEventListener('click',e=>{if(e.target.id==='radioBtn')$p().classList.contains('show')?closePicker():openPicker()});
@@ -394,6 +492,7 @@ $p().addEventListener('click',e=>{
   if(t.id==='pScan')return scanBle();
   if(t.id==='pUsb')return loadSerial();
   if(t.id==='pDisc'){send({type:'disconnect'});closePicker();return}
+  if(t.closest('#pAdd')){picker.addOpen=!picker.addOpen;renderPicker();return}
   const o=t.closest('.opt[data-mode]'); if(o)connectTo(o.dataset.mode,o.dataset.target);
 });
 $p().addEventListener('keydown',e=>{const o=e.target.closest('.opt[data-mode]');if(o&&(e.key==='Enter'||e.key===' ')){e.preventDefault();connectTo(o.dataset.mode,o.dataset.target)}});
@@ -889,10 +988,11 @@ function connect(){
   const ws=sock=new WebSocket('ws://'+location.host);
   ws.onopen=renderStatus; ws.onclose=()=>{renderStatus();checkSignedIn();setTimeout(connect,2000)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);
-    if(m.type==='snapshot'){if(m.radio&&onRadio(m.radio))return;if(TL.mode==='history')leaveHistory();loadAlerts(m);if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);linkStatus=m.link||null;renderStatus();loadHistory(m)}
-    else if(m.type==='link'){linkStatus=m.link;renderStatus()}
+    if(m.type==='snapshot'){if(m.radio&&onRadio(m.radio))return;if(TL.mode==='history')leaveHistory();loadAlerts(m);if('firmware' in m)firmware=m.firmware??null;if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);linkStatus=m.link||null;renderStatus();loadHistory(m)}
+    else if(m.type==='link'){linkStatus=m.link;renderStatus();renderPicker()}
+    else if(m.type==='firmware'){firmware=m.firmware;renderPicker()}
     else if(m.type==='me')setMe(m.num);
-    else if(m.type==='node'){upsert(m.node);if(nbReports.size&&m.node.lat!=null)scheduleNb();styleMarker(m.node.num);if(m.node.num===selected)renderCard()}
+    else if(m.type==='node'){upsert(m.node);if(nbReports.size&&m.node.lat!=null)scheduleNb();styleMarker(m.node.num);if(m.node.num===selected)renderCard();if(m.node.num===me)renderPicker()}
     else if(m.type==='ping')onPing(m);
     else if(m.type==='alert')onAlert(m.alert);
     else if(m.type==='newNodeAlerts')document.getElementById('newNodesBox').checked=m.on;

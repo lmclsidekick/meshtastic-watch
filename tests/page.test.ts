@@ -696,6 +696,87 @@ describe("message search", () => {
   });
 });
 
+describe("node list", () => {
+  const listNodes = () => [
+    { num: ME, name: "Me", short: "036c", lat: 47, lon: -122, lastHeard: now, battery: 101 },
+    { num: A, name: "Alpha", short: "AL", lat: 47.1, lon: -122.1, lastHeard: now, fav: true, hopsAway: 0, snr: -8.3, battery: 101, role: "CLIENT", hw: "RAK4631" },
+    { num: B, name: "Bravo", lat: 47.2, lon: -122.2, lastHeard: now - 3600e3, hopsAway: 2, snr: -15.8, battery: 47 },
+    { num: 0x444444dd, name: "Charlie", lastHeard: now - 5 * 3600e3 },          // old, no position, no hops
+  ];
+  const rows = () => page!.$$("#nodes .row").map((r) => Number(r.dataset.n));
+  const chip = (f: string) => page!.$(`#chips [data-f="${f}"]`);
+
+  it("shows each node with its badge, id, role and hardware, and a line of stats", async () => {
+    page = await bootPage();
+    page.send(snapshot({ nodes: listNodes() }));
+    await page.wait(50);
+    expect(rows()).toEqual([ME, A, B, 0x444444dd]);                             // this radio first, then favorites, then last heard
+    const a = page.$(`#nodes .row[data-n="${A}"]`);
+    expect(text(a.querySelector(".badge"))).toBe("AL");
+    expect(a.querySelector(".badge").classList.contains("fav")).toBe(true);
+    expect(text(a.querySelector(".meta"))).toBe("!222222aa · CLIENT · RAK4631");
+    expect([...a.querySelectorAll(".stats span")].map((s: any) => text(s))).toEqual(["Direct", "-8.3 dB", "Plugged in", "13 km"]);
+    const b = page.$(`#nodes .row[data-n="${B}"]`);
+    expect([...b.querySelectorAll(".stats span")].map((s: any) => text(s))).toEqual(["2 hops", "-15.8 dB", "47%", "27 km"]);
+    expect(text(b.querySelector(".ago"))).toBe("1h ago");
+    expect(text(page.$(`#nodes .row[data-n="${0x444444dd}"] .badge`))).toBe("44dd");   // no short name: the id's last 4 digits
+    expect(text(page.$(`#nodes .row[data-n="${ME}"]`))).toContain("YOU");
+    expect(text(page.$(`#nodes .row[data-n="${ME}"] .stats`))).toBe("This radio Plugged in");
+    expect(text(page.$("#nsum"))).toBe("4 known · 2 heard in the last 2 h");
+    expect(page.$$("#chips button").map((c) => text(c))).toEqual(["All", "Favorites 1", "Heard < 2 h 2", "Direct 1", "Has position 3"]);
+    expect(page.errors).toEqual([]);
+  });
+
+  it("filters with the chips, sorts, searches by id, and remembers the choices", async () => {
+    page = await bootPage();
+    page.send(snapshot({ nodes: listNodes() }));
+    await page.wait(50);
+    page.click(chip("direct")); await page.wait(30);                            // (the list redraws on the next frame)
+    expect(rows()).toEqual([A]);
+    expect(chip("direct").classList.contains("on")).toBe(true);
+    page.click(chip("pos")); await page.wait(30);
+    expect(rows()).toEqual([ME, A, B]);
+    page.click(chip("all")); await page.wait(30);
+    const sort = page.$("#nsort");
+    for (const [by, order] of [["name", [ME, A, B, 0x444444dd]], ["dist", [ME, A, B, 0x444444dd]], ["battery", [ME, A, B, 0x444444dd]],
+      ["snr", [ME, A, B, 0x444444dd]], ["hops", [ME, A, B, 0x444444dd]]] as const) {
+      sort.value = by; sort.dispatchEvent(new page.window.Event("change", { bubbles: true }));
+      await page.wait(30);
+      expect(rows()).toEqual(order);
+    }
+    page.send({ type: "node", node: { num: B, battery: 101 } });                 // Bravo now plugged in too: battery sort keeps it near the top
+    sort.value = "battery"; sort.dispatchEvent(new page.window.Event("change", { bubbles: true }));
+    await page.wait(30);
+    expect(rows().slice(0, 3)).toEqual([ME, A, B]);
+    const q = page.$("#nfilter");
+    q.value = "444444"; q.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+    await page.wait(30);
+    expect(rows()).toEqual([0x444444dd]);
+    expect(page.window.localStorage.getItem("nodeSort")).toBe("battery");
+    expect(page.window.localStorage.getItem("nodeFilter")).toBe("all");
+
+    page.close();
+    page = await bootPage({ localStorage: { nodeFilter: "fav", nodeSort: "name" } });   // a fresh page keeps them
+    page.send(snapshot({ nodes: listNodes() }));
+    await page.wait(50);
+    expect(rows()).toEqual([A]);
+    expect(page.$("#nsort").value).toBe("name");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("puts role, hardware, channel use and air time on the node card", async () => {
+    page = await bootPage();
+    const ns = listNodes(); Object.assign(ns[1], { channelUtil: 18.2, airUtilTx: 1.1 });
+    page.send(snapshot({ nodes: ns }));
+    await page.wait(50);
+    page.click(page.$(`#nodes .row[data-n="${A}"]`));
+    expect(text(page.$("#card"))).toContain("CLIENT · RAK4631 · channel use 18.2% · air time 1.1%");
+    expect(text(page.$("#card small"))).toContain("Direct · Plugged in · 13 km");
+    expect(text(page.$("#card .hd .badge"))).toBe("AL");
+    expect(page.errors).toEqual([]);
+  });
+});
+
 describe("radio picker", () => {
   const DD24 = { key: "ble:Meshtastic_dd24", connection: { mode: "ble", target: "Meshtastic_dd24" }, label: "Bluetooth Meshtastic_dd24", nodeNum: ME, name: "Motomesh dd24", history: "data/radios/11111111.db" };
   const NONE = { key: null, connection: null, label: "No radio selected", nodeNum: null, name: null, history: null };
@@ -717,10 +798,12 @@ describe("radio picker", () => {
     expect(text(page.$("#status"))).toMatch(/^No radio selected/);
     expect(page.$("#radios").classList.contains("show")).toBe(true);
     expect(opts()).toEqual([
-      expect.stringMatching(/^Motomesh dd24 Bluetooth Meshtastic_dd24/),
-      expect.stringMatching(/^Motomesh HomeBase WiFi 192\.168\.1\.60/),
+      expect.stringMatching(/^1111 Motomesh dd24 Bluetooth Meshtastic_dd24/),   // badge: no short name, so the id's last 4 digits
+      expect.stringMatching(/^AL Motomesh HomeBase WiFi 192\.168\.1\.60/),      // badge: the node's short name
       expect.stringMatching(/^\/dev\/tty\.usbmodem1101 RAKwireless/),
     ]);
+    expect(text(page.$("#radios .rp-hd"))).toMatch(/^No radio selected/);
+    expect(page.$("#pNew").hidden).toBe(false);                               // nothing connected: the ways to connect are open
     expect(page.errors).toEqual([]);
   });
 
@@ -771,6 +854,33 @@ describe("radio picker", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("shows the radio in use like a device panel: link, power, firmware, channel use, air time", async () => {
+    page = await bootPage({ api: radiosApi });
+    page.send(snapshot({ radio: DD24, firmware: "2.7.26.54e0d8d", nodes: [
+      { num: ME, name: "Me", short: "036c", lat: 47, lon: -122, lastHeard: now, battery: 101, channelUtil: 12.5, airUtilTx: 0.4, hw: "THINKNODE M7", role: "CLIENT" },
+      { num: A, name: "Alpha", short: "AL", lastHeard: now }] }));
+    await page.wait(50);
+    page.click(page.$("#radioBtn")); await page.wait(50);
+    expect(text(page.$("#radios .rp-hd"))).toBe("036c Motomesh dd24 Connected · Bluetooth Meshtastic_dd24 ×");
+    const stats = page.$$("#radios .rp-stats > div").map((d) => text(d));
+    expect(stats).toEqual(["Power Plugged in", "Firmware 2.7.26 54e0d8d", "Channel util. 12.5%", "Air time TX 0.4%"]);
+    expect(text(page.$("#radios .rp-hw"))).toBe("THINKNODE M7 · CLIENT");
+    expect(text(page.$("#radios .opt.cur .active"))).toBe("Active");
+    expect(page.$("#pNew").hidden).toBe(true);                                // connected: the ways to connect are tucked away...
+    page.click(page.$("#pAdd"));
+    expect(page.$("#pNew").hidden).toBe(false);                               // ...until asked for
+    expect(page.$("#pAdd").getAttribute("aria-expanded")).toBe("true");
+
+    page.send({ type: "link", link: { state: "reconnecting", label: "Bluetooth Meshtastic_dd24", attempt: 2, since: now } });
+    page.send({ type: "firmware", firmware: "2.8.0.abc1234" });
+    page.send({ type: "node", node: { num: ME, channelUtil: 31 } });
+    await page.wait(20);
+    expect(text(page.$("#radios .rp-hd small"))).toBe("Reconnecting… · Bluetooth Meshtastic_dd24");
+    expect(page.$$("#radios .rp-stats > div").map((d) => text(d))).toContain("Firmware 2.8.0 abc1234");
+    expect(page.$$("#radios .rp-stats > div").map((d) => text(d))).toContain("Channel util. 31%");
+    expect(page.errors).toEqual([]);
+  });
+
   it("lists likely radio USB ports first and tucks the computer's own ports away", async () => {
     const ports = [
       { path: "/dev/tty.usbmodem2101", manufacturer: "RAKwireless", likely: true },
@@ -781,7 +891,7 @@ describe("radio picker", () => {
     page.send(snapshot({ radio: DD24 }));
     await page.wait(50);
     page.click(page.$("#radioBtn")); await page.wait(50);
-    const visible = page.$$("#radios > .opt").map((o) => o.dataset.target);
+    const visible = page.$$("#pNew > .opt").map((o) => o.dataset.target);
     expect(visible).toContain("/dev/tty.usbmodem2101");
     expect(visible).not.toContain("/dev/tty.debug-console");
     const other = page.$("#radios details.other");
