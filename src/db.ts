@@ -5,7 +5,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { NodeState } from "./state.js";
 
-export const SCHEMA_VERSION = 4; // 2: neighbor reports, 3: favorite alerts, 4: environment (sensor) telemetry
+export const SCHEMA_VERSION = 5; // 2: neighbor reports, 3: favorite alerts, 4: environment (sensor) telemetry, 5: node role, hardware, channel use
 export const DEFAULT_RETENTION_DAYS = 7;
 
 export interface PacketRow {
@@ -71,7 +71,8 @@ export class MeshDb {
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
       CREATE TABLE IF NOT EXISTS nodes (
         num INTEGER PRIMARY KEY, name TEXT, short TEXT, lat REAL, lon REAL, snr REAL,
-        last_heard INTEGER NOT NULL DEFAULT 0, battery REAL, voltage REAL, fav INTEGER NOT NULL DEFAULT 0, hops_away INTEGER);
+        last_heard INTEGER NOT NULL DEFAULT 0, battery REAL, voltage REAL, fav INTEGER NOT NULL DEFAULT 0, hops_away INTEGER,
+        role TEXT, hw TEXT, channel_util REAL, air_util_tx REAL);
       CREATE TABLE IF NOT EXISTS packets (
         id INTEGER PRIMARY KEY AUTOINCREMENT, time INTEGER NOT NULL, from_num INTEGER NOT NULL, to_num INTEGER NOT NULL,
         relay INTEGER, hops INTEGER, port TEXT NOT NULL, snr REAL, rssi REAL, mqtt INTEGER NOT NULL DEFAULT 0);
@@ -110,8 +111,13 @@ export class MeshDb {
         id INTEGER PRIMARY KEY AUTOINCREMENT, time INTEGER NOT NULL, num INTEGER NOT NULL,
         temperature REAL, humidity REAL, pressure REAL, gas_resistance REAL);
       CREATE INDEX IF NOT EXISTS environment_num_time ON environment(num, time);
-      PRAGMA user_version = ${SCHEMA_VERSION};
     `);
+    // v5: columns added to an existing nodes table (CREATE TABLE IF NOT EXISTS doesn't add columns)
+    const have = new Set((this.db.prepare("PRAGMA table_info(nodes)").all() as any[]).map((c) => c.name));
+    for (const [col, type] of [["role", "TEXT"], ["hw", "TEXT"], ["channel_util", "REAL"], ["air_util_tx", "REAL"]]) {
+      if (!have.has(col)) this.db.exec(`ALTER TABLE nodes ADD COLUMN ${col} ${type}`);
+    }
+    this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   }
 
   close() { clearInterval(this.pruneTimer); this.db.close(); }
@@ -130,15 +136,17 @@ export class MeshDb {
   // ---- nodes ----
   saveNodes(nodes: Iterable<NodeState>) {
     const stmt = this.db.prepare(`
-      INSERT INTO nodes(num, name, short, lat, lon, snr, last_heard, battery, voltage, fav, hops_away)
-      VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO nodes(num, name, short, lat, lon, snr, last_heard, battery, voltage, fav, hops_away, role, hw, channel_util, air_util_tx)
+      VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(num) DO UPDATE SET name = excluded.name, short = excluded.short, lat = excluded.lat, lon = excluded.lon,
         snr = excluded.snr, last_heard = excluded.last_heard, battery = excluded.battery, voltage = excluded.voltage,
-        fav = excluded.fav, hops_away = excluded.hops_away`);
+        fav = excluded.fav, hops_away = excluded.hops_away, role = excluded.role, hw = excluded.hw,
+        channel_util = excluded.channel_util, air_util_tx = excluded.air_util_tx`);
     this.tx(() => {
       for (const n of nodes) {
         stmt.run(n.num >>> 0, n.name ?? null, n.short ?? null, n.lat ?? null, n.lon ?? null, n.snr ?? null,
-          Math.round(n.lastHeard || 0), n.battery ?? null, n.voltage ?? null, n.fav ? 1 : 0, n.hopsAway ?? null);
+          Math.round(n.lastHeard || 0), n.battery ?? null, n.voltage ?? null, n.fav ? 1 : 0, n.hopsAway ?? null,
+          n.role ?? null, n.hw ?? null, n.channelUtil ?? null, n.airUtilTx ?? null);
       }
     });
   }
@@ -153,6 +161,10 @@ export class MeshDb {
       if (r.voltage != null) n.voltage = r.voltage;
       if (r.fav) n.fav = true;
       if (r.hops_away != null) n.hopsAway = Number(r.hops_away);
+      if (r.role != null) n.role = r.role;
+      if (r.hw != null) n.hw = r.hw;
+      if (r.channel_util != null) n.channelUtil = r.channel_util;
+      if (r.air_util_tx != null) n.airUtilTx = r.air_util_tx;
       return n;
     });
   }

@@ -8,6 +8,8 @@ import "../public/mesh-paths.js"; // defines globalThis.MeshPaths (same path log
 export type NodeState = {
   num: number; name?: string; short?: string; lat?: number; lon?: number; snr?: number;
   lastHeard: number; battery?: number; voltage?: number; fav?: boolean; hopsAway?: number;
+  /** "CLIENT", "ROUTER"...; hardware model as shown, e.g. "HELTEC V3"; channel use and air time (%) from device telemetry. */
+  role?: string; hw?: string; channelUtil?: number; airUtilTx?: number;
 };
 export type Emit = (msg: unknown) => void;
 
@@ -63,6 +65,17 @@ export function environmentReading(m: any) {
   return temperature == null && !others ? null : { temperature, humidity, pressure, gasResistance };
 }
 
+/** A node's role as Meshtastic names it ("CLIENT", "ROUTER_LATE"...), or undefined. */
+export function roleName(role: unknown): string | undefined {
+  return typeof role === "number" ? Protobuf.Config.Config_DeviceConfig_Role[role] : undefined;
+}
+/** A hardware model for display ("HELTEC_V3" -> "HELTEC V3"); undefined when unknown or unset. */
+export function hwName(model: unknown): string | undefined {
+  const raw = typeof model === "number" && model > 0 ? Protobuf.Mesh.HardwareModel[model] : undefined;
+  return raw ? raw.replace(/_/g, " ") : undefined;
+}
+const pct1 = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 100 ? Math.round(v * 10) / 10 : undefined);
+
 /** "LONG_FAST" -> "LongFast", the way Meshtastic apps name the primary channel when it has no name. */
 export function presetName(preset: number | undefined): string | undefined {
   const raw: string | undefined = preset == null ? undefined : Protobuf.Config.Config_LoRaConfig_ModemPreset[preset];
@@ -86,6 +99,8 @@ export class NotConnectedError extends Error { constructor() { super("Radio is n
 export class MeshState {
   nodes = new Map<number, NodeState>();
   myNode?: number;
+  /** This radio's firmware version, from its metadata (kept in history so it shows while the radio is away). */
+  firmware?: string;
   private pings = new Map<number, { t0: number; timer: NodeJS.Timeout }>();
   private lastPing = 0;
   private dirty = new Set<number>();
@@ -129,6 +144,7 @@ export class MeshState {
   private loadFrom(db: MeshDb) {
     for (const n of db.loadNodes()) this.nodes.set(n.num, n);
     this.myNode = db.myNode;
+    this.firmware = db.getMeta("firmware") ?? this.firmware;
     try {
       const saved = JSON.parse(db.getMeta("channels") ?? "null");
       if (saved) { this.preset = saved.preset; for (const c of saved.channels) this.rawChannels.set(c.index, { role: c.role, name: c.name }); }
@@ -171,7 +187,7 @@ export class MeshState {
 
   /** What a newly opened page needs: nodes plus recent history. */
   snapshot() {
-    const base = { me: this.myNode, nodes: [...this.nodes.values()], channels: this.channels(), ...this.alerts?.snapshot() };
+    const base = { me: this.myNode, firmware: this.firmware, nodes: [...this.nodes.values()], channels: this.channels(), ...this.alerts?.snapshot() };
     if (!this.db) return base;
     return {
       ...base,
@@ -234,6 +250,27 @@ export class MeshState {
       this.channelsChanged();
     });
 
+    // The radio's own firmware (and model and role, for its node entry), sent once while it sets up
+    ev.onDeviceMetadataPacket?.subscribe((p: any) => {
+      if (!live()) return;
+      const d = p?.data ?? {};
+      if (typeof d.firmwareVersion === "string" && d.firmwareVersion && d.firmwareVersion !== this.firmware) {
+        this.firmware = d.firmwareVersion;
+        this.save("firmware", (db) => db.setMeta("firmware", d.firmwareVersion));
+        this.emit({ type: "firmware", firmware: this.firmware });
+      }
+      if (this.myNode != null) {
+        const hw = hwName(d.hwModel), role = roleName(d.role);
+        const n = this.nodes.get(this.myNode);
+        if (n && ((hw && hw !== n.hw) || (role && role !== n.role))) {
+          if (hw) n.hw = hw;
+          if (role) n.role = role;
+          this.markDirty(this.myNode);
+          this.emit({ type: "node", node: n });
+        }
+      }
+    });
+
     ev.onConfigPacket.subscribe((cfg: any) => {
       if (!live() || cfg?.payloadVariant?.case !== "lora") return;
       const lora = cfg.payloadVariant.value ?? {};
@@ -246,6 +283,7 @@ export class MeshState {
       const n = this.touch(p.num, {
         name: p.user?.longName, short: p.user?.shortName, snr: p.snr, fav: !!p.isFavorite, hopsAway: p.hopsAway,
         ...(p.lastHeard ? { lastHeard: p.lastHeard * 1000 } : {}), // radio's own "last heard", not app start time
+        ...(p.user ? { role: roleName(p.user.role), ...(hwName(p.user.hwModel) ? { hw: hwName(p.user.hwModel) } : {}) } : {}),
       });
       if (p.position?.latitudeI) { n.lat = p.position.latitudeI / 1e7; n.lon = p.position.longitudeI / 1e7; }
       this.emit({ type: "node", node: n });
@@ -273,6 +311,9 @@ export class MeshState {
       const patch: Partial<NodeState> = {};
       if (m.batteryLevel) patch.battery = m.batteryLevel;
       if (m.voltage) patch.voltage = Math.round(m.voltage * 100) / 100;
+      const cu = pct1(m.channelUtilization), at = pct1(m.airUtilTx);
+      if (cu !== undefined) patch.channelUtil = cu;
+      if (at !== undefined) patch.airUtilTx = at;
       if (Object.keys(patch).length) this.emit({ type: "node", node: this.touch(p.from, patch) });
       if (typeof m.batteryLevel === "number" && m.batteryLevel > 0) this.alerts?.battery(p.from, m.batteryLevel);
       if (typeof m.channelUtilization === "number") this.alerts?.channelUse(p.from, m.channelUtilization);

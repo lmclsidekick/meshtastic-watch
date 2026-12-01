@@ -28,6 +28,29 @@ describe("MeshDb", () => {
     expect(byNum.get(7)).toEqual({ num: 7, name: "Valley", lastHeard: 9 });
   });
 
+  it("saves and loads a node's role, hardware, channel use and air time", () => {
+    db.saveNodes([{ num: 9, name: "Hill", lastHeard: 1, role: "ROUTER", hw: "HELTEC V3", channelUtil: 12.5, airUtilTx: 0.4 }]);
+    expect(db.loadNodes()).toEqual([{ num: 9, name: "Hill", lastHeard: 1, role: "ROUTER", hw: "HELTEC V3", channelUtil: 12.5, airUtilTx: 0.4 }]);
+  });
+
+  it("adds the new node columns to a history file from before them (schema 4), keeping its nodes", () => {
+    const dir = mkdtempSync(join(tmpdir(), "nodes-v4-"));
+    const file = join(dir, "old.db");
+    try {
+      const old = new MeshDb(file);
+      old.saveNodes([{ num: 9, name: "Hill", lastHeard: 1 }]);
+      for (const c of ["role", "hw", "channel_util", "air_util_tx"]) old.db.exec(`ALTER TABLE nodes DROP COLUMN ${c}`);
+      old.db.exec("PRAGMA user_version = 4");
+      old.close();
+      const upgraded = new MeshDb(file);
+      expect(Number((upgraded.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(SCHEMA_VERSION);
+      expect(upgraded.loadNodes()).toEqual([{ num: 9, name: "Hill", lastHeard: 1 }]);
+      upgraded.saveNodes([{ num: 9, name: "Hill", lastHeard: 2, hw: "RAK4631" }]);
+      expect(upgraded.loadNodes()[0]).toMatchObject({ hw: "RAK4631" });
+      upgraded.close();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it("remembers this radio's node number", () => {
     expect(db.myNode).toBeUndefined();
     db.myNode = BIG;
@@ -293,6 +316,34 @@ describe("MeshState with history", () => {
     expect(snap.pings).toEqual([expect.objectContaining({ num: A, ok: true, rtt: 3000, snrTowards: [6] })]);
     expect(snap).toHaveProperty("packets");
     expect(snap).toHaveProperty("links");
+  });
+
+  it("keeps each node's role and hardware, channel use and air time, and this radio's firmware", () => {
+    const out: any[] = [];
+    const s = new MeshState((m) => out.push(m), () => dev as any, () => now, db);
+    s.attach(dev as any);
+    dev.emit("onMyNodeInfo", { myNodeNum: ME });
+    dev.emit("onNodeInfoPacket", { num: A, user: { longName: "Alpha", shortName: "ALP", hwModel: 43, role: 2 } });    // HELTEC_V3, ROUTER
+    dev.emit("onNodeInfoPacket", { num: R, user: { longName: "Relay", shortName: "RLY", hwModel: 0, role: 0 } });     // model unset
+    dev.emit("onNodeInfoPacket", { num: 0x77, snr: 3 });                                                              // no user at all
+    dev.emit("onTelemetryPacket", { from: A, data: { variant: { case: "deviceMetrics", value: { channelUtilization: 12.345, airUtilTx: 0.42 } } } });
+    dev.emit("onTelemetryPacket", { from: R, data: { variant: { case: "deviceMetrics", value: { channelUtilization: 250, airUtilTx: NaN } } } }); // nonsense: ignored
+    expect(s.nodes.get(A)).toMatchObject({ role: "ROUTER", hw: "HELTEC V3", channelUtil: 12.3, airUtilTx: 0.4 });
+    expect(s.nodes.get(R)).toMatchObject({ role: "CLIENT" });
+    expect(s.nodes.get(R)!.hw).toBeUndefined();
+    expect(s.nodes.get(R)!.channelUtil).toBeUndefined();
+    expect(s.nodes.get(0x77)!.role).toBeUndefined();
+
+    dev.emit("onNodeInfoPacket", { num: ME, user: { longName: "Home", shortName: "HOME" } });
+    dev.emit("onDeviceMetadataPacket", { data: { firmwareVersion: "2.7.26.54e0d8d", hwModel: 9, role: 0 } });          // RAK4631
+    expect(s.firmware).toBe("2.7.26.54e0d8d");
+    expect(out).toContainEqual({ type: "firmware", firmware: "2.7.26.54e0d8d" });
+    expect(s.nodes.get(ME)).toMatchObject({ hw: "RAK4631", role: "CLIENT" });
+    expect((s.snapshot() as any).firmware).toBe("2.7.26.54e0d8d");
+    s.flush();
+    const restarted = new MeshState(() => {}, () => undefined, () => now, db);
+    expect(restarted.firmware).toBe("2.7.26.54e0d8d");                                                                // kept in history
+    expect(restarted.nodes.get(A)).toMatchObject({ role: "ROUTER", hw: "HELTEC V3", channelUtil: 12.3 });
   });
 
   it("feeds this radio's channel use and every message to the alerts", async () => {
