@@ -1,6 +1,8 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { TransportNode } from "@meshtastic/transport-node";
+import { SerialPortMock } from "serialport";
 import { RadioLink, backoffMs, type LinkStatus } from "../src/device.js";
+import { openSerial } from "../src/connections.js";
 import { FakeNode } from "./helpers/fake-node.js";
 
 describe("backoffMs", () => {
@@ -42,6 +44,32 @@ async function startNode(opts = {}) {
 describe("RadioLink", () => {
   // Regression: on a real USB radio MeshDevice.disconnect() hangs in toDevice.close() and never reaches
   // transport.disconnect(), so the serial port stayed open and switching back to the radio was refused.
+  // Regression: disconnecting a USB radio on purpose printed "Serial port connection error: AbortError" and an
+  // "[unhandled] AbortError": closing the port aborts its streams, and those aborts were reported as failures.
+  it("stops a USB radio on purpose without logging errors or leaving an unhandled rejection", async () => {
+    SerialPortMock.binding.reset();
+    SerialPortMock.binding.createPort("/dev/tty.usbmodem9", { echo: false });
+    const unhandled: unknown[] = [];
+    const onUnhandled = (e: unknown) => unhandled.push(e);
+    process.on("unhandledRejection", onUnhandled);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      link = new RadioLink(() => openSerial("/dev/tty.usbmodem9", (o) => new SerialPortMock(o)), "USB test", FAST);
+      link.start();
+      await waitFor(link, (s) => s.state === "configuring");   // the mock never answers, which is fine: we only stop it
+      await link.stop();
+      await new Promise((r) => setTimeout(r, 200));               // let any late rejection surface
+      // (the library may also log "Error sending packet" for the setup request this test leaves unanswered; not checked)
+      const logged = errors.mock.calls.map((c) => c.map(String).join(" "));
+      expect(logged.filter((l) => /Serial port connection error/.test(l))).toEqual([]);
+      expect(unhandled).toEqual([]);
+    } finally {
+      errors.mockRestore();
+      process.off("unhandledRejection", onUnhandled);
+      link = undefined;
+    }
+  });
+
   it("closes the transport itself when MeshDevice.disconnect() hangs", async () => {
     node = new FakeNode();
     const port = await node.listen();

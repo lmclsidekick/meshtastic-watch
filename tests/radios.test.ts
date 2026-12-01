@@ -1,12 +1,12 @@
 // Switching radios: per-radio history, recent list, connection parsing, legacy migration.
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RadioManager, migrateLegacyDb, hexId } from "../src/radios.js";
 import { AppConfig } from "../src/app-config.js";
 import { MeshDb } from "../src/db.js";
-import { connKey, connLabel, parseTcpTarget, validConnection, openSerial, serialErrorText, isLikelyRadioPort } from "../src/connections.js";
+import { connKey, connLabel, parseTcpTarget, validConnection, openSerial, serialErrorText, isLikelyRadioPort, quietOnAbort, isAbort } from "../src/connections.js";
 import { SerialPortMock } from "serialport";
 import { FakeNode } from "./helpers/fake-node.js";
 
@@ -62,6 +62,29 @@ describe("USB serial", () => {
     expect(t.toDevice).toBeDefined();
     expect(t.fromDevice).toBeDefined();
     await t.disconnect();
+  });
+
+  it("a deliberate close (AbortError) ends the radio's stream quietly; a real failure still errors it", async () => {
+    const streamOf = (fail: Error) => quietOnAbort({ toDevice: new WritableStream(), disconnect: async () => {},
+      // (the failure comes a moment later, as from a real port: an error at once would discard what is still queued)
+      fromDevice: new ReadableStream({ start(c) { c.enqueue({ type: "status" }); setTimeout(() => c.error(fail), 20); } }) } as any).fromDevice;
+    const drain = async (s: ReadableStream) => { const r = s.getReader(), got = []; for (;;) { const x = await r.read(); if (x.done) return got; got.push(x.value); } };
+    const abort = Object.assign(new Error("This operation was aborted"), { name: "AbortError" });
+    expect(isAbort(abort)).toBe(true);
+    await expect(drain(streamOf(abort))).resolves.toEqual([{ type: "status" }]);          // what came before still arrives
+    await expect(drain(streamOf(new Error("cable unplugged")))).rejects.toThrow("cable unplugged");
+  });
+
+  it("still reports a real port error (only the deliberate abort is silenced)", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      let port: any;
+      const t = await openSerial("/dev/tty.usbmodem2101", (o) => (port = new SerialPortMock(o)));
+      port.emit("error", Object.assign(new Error("x"), { name: "AbortError" }));
+      port.emit("error", new Error("device reports readiness to read but returned no data"));
+      expect(errors.mock.calls.map((c) => String(c[1] ?? c[0]))).toEqual(["Error: device reports readiness to read but returned no data"]);
+      await t.disconnect();
+    } finally { errors.mockRestore(); }
   });
 
   it("explains common open errors", () => {
