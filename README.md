@@ -43,8 +43,13 @@ from your radio. The line above the list counts the nodes known and heard in the
 - **Chips** filter the list: All, Favorites, Heard < 2 h, Direct, Has position (each with its count).
 - **Sort** by last heard (favorites first), name, hops, signal, distance or battery. Your radio always stays on top.
 - **Search** by name, short name or node id. The filter and sort are remembered.
-- Point at a node (or select it) for its **Ping** button; it is always on the node card too. The card also shows the
-  node's role, hardware, channel use and air time when known.
+- Point at a node (or select it) for its **Ping** button; it is always on the node card too.
+
+On the **map** each node is its badge; zoom in (level 13 and closer) and its long name appears beside it. Your radio
+is outlined green, the selected node white, and favorites have a star. Click a node (on the map or in the list) for
+its card: role and hardware, and its latest **telemetry** as tiles (battery, voltage, channel use, air time, signal,
+altitude, and temperature, humidity and pressure from the last 24 hours for nodes with sensors), showing only what
+the node has reported. Your own radio opens a card too ("This radio").
 
 ## Switching radios
 

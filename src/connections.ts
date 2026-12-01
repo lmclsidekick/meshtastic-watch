@@ -60,7 +60,13 @@ export function serialErrorText(msg: string): string {
   return msg;
 }
 
-type PortLike = { open(cb: (err: Error | null) => void): void; on(ev: string, fn: (...a: any[]) => void): unknown; removeListener(ev: string, fn: (...a: any[]) => void): unknown };
+type PortLike = {
+  open(cb: (err: Error | null) => void): void; on(ev: string, fn: (...a: any[]) => void): unknown;
+  removeListener(ev: string, fn: (...a: any[]) => void): unknown; listeners(ev: string): Function[];
+};
+
+/** Closing a connection on purpose aborts its streams; that AbortError is expected, not a failure to report. */
+export const isAbort = (e: unknown) => (e as Error | undefined)?.name === "AbortError";
 
 /**
  * Open a USB serial radio. Replaces TransportNodeSerial.create, which on a failed open calls close() on a port
@@ -81,7 +87,34 @@ export async function openSerial(path: string, makePort?: (o: { path: string; ba
   const { TransportNodeSerial } = await import("@meshtastic/transport-node-serial");
   const transport = new TransportNodeSerial(port as any); // adds its own 'error' listener
   port.removeListener("error", guard);
-  return transport;
+  // The library logs every port error ("Serial port connection error: ..."), including the AbortError that
+  // disconnecting on purpose causes. Pass it real errors only.
+  for (const fn of port.listeners("error")) {
+    port.removeListener("error", fn as (...a: any[]) => void);
+    port.on("error", (e: unknown) => { if (!isAbort(e)) (fn as (e: unknown) => void)(e); });
+  }
+  return quietOnAbort(transport);
+}
+
+/**
+ * The same transport, but its incoming stream ends quietly when it is aborted. On a deliberate disconnect the serial
+ * library clears its "closing on purpose" flag before the port's read side fails, so it errors the stream with an
+ * AbortError; MeshDevice reads that stream without catching, which surfaced as an unhandled rejection.
+ */
+export function quietOnAbort(t: Types.Transport): Types.Transport {
+  const source = t.fromDevice;
+  const fromDevice = new ReadableStream({
+    async start(ctrl) {
+      const reader = source.getReader();
+      try {
+        for (;;) { const { value, done } = await reader.read(); if (done) break; ctrl.enqueue(value); }
+        ctrl.close();
+      } catch (e) {
+        if (isAbort(e)) ctrl.close(); else ctrl.error(e);
+      }
+    },
+  });
+  return { toDevice: t.toDevice, fromDevice, disconnect: () => t.disconnect() } as Types.Transport;
 }
 
 /** Ports that are probably a radio (USB serial adapters), vs. the computer's own (debug console, Bluetooth audio...). */
