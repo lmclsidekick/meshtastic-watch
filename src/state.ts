@@ -10,6 +10,8 @@ export type NodeState = {
   lastHeard: number; battery?: number; voltage?: number; fav?: boolean; hopsAway?: number;
   /** "CLIENT", "ROUTER"...; hardware model as shown, e.g. "HELTEC V3"; channel use and air time (%) from device telemetry. */
   role?: string; hw?: string; channelUtil?: number; airUtilTx?: number;
+  /** Altitude in metres, from the node's position. */
+  alt?: number;
 };
 export type Emit = (msg: unknown) => void;
 
@@ -74,6 +76,8 @@ export function hwName(model: unknown): string | undefined {
   const raw = typeof model === "number" && model > 0 ? Protobuf.Mesh.HardwareModel[model] : undefined;
   return raw ? raw.replace(/_/g, " ") : undefined;
 }
+/** Altitude in metres, or undefined when missing or impossible (protobuf sends 0 for "not set", so 0 is treated as unknown). */
+export const altitude = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v !== 0 && v > -500 && v < 12_000 ? Math.round(v) : undefined);
 const pct1 = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 100 ? Math.round(v * 10) / 10 : undefined);
 
 /** "LONG_FAST" -> "LongFast", the way Meshtastic apps name the primary channel when it has no name. */
@@ -285,7 +289,7 @@ export class MeshState {
         ...(p.lastHeard ? { lastHeard: p.lastHeard * 1000 } : {}), // radio's own "last heard", not app start time
         ...(p.user ? { role: roleName(p.user.role), ...(hwName(p.user.hwModel) ? { hw: hwName(p.user.hwModel) } : {}) } : {}),
       });
-      if (p.position?.latitudeI) { n.lat = p.position.latitudeI / 1e7; n.lon = p.position.longitudeI / 1e7; }
+      if (p.position?.latitudeI) { n.lat = p.position.latitudeI / 1e7; n.lon = p.position.longitudeI / 1e7; const a = altitude(p.position.altitude); if (a !== undefined) n.alt = a; }
       this.emit({ type: "node", node: n });
     });
 
@@ -293,7 +297,8 @@ export class MeshState {
       if (!live()) return;
       const d = p.data;
       if (!d?.latitudeI) return;
-      this.emit({ type: "node", node: this.touch(p.from, { lat: d.latitudeI / 1e7, lon: d.longitudeI / 1e7 }) });
+      const a = altitude(d.altitude);
+      this.emit({ type: "node", node: this.touch(p.from, { lat: d.latitudeI / 1e7, lon: d.longitudeI / 1e7, ...(a !== undefined ? { alt: a } : {}) }) });
     });
 
     ev.onTelemetryPacket.subscribe((p: any) => {

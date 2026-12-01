@@ -28,6 +28,14 @@
  .chips button b{font-weight:500;color:var(--mut);margin-left:1px;font-variant-numeric:tabular-nums}
  .chips button:hover{border-color:#3a4656} .chips button.on{background:var(--acc);border-color:var(--acc);color:#0b1016} .chips button.on b{color:#0b1016;opacity:.7}
  /* node badges: the short name on a color that stays the same for a node everywhere */
+ /* map markers: the badge, plus the long name when zoomed in; outlined for this radio (green) and the selected node (white) */
+ #card .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px 0 4px}
+ #card .tiles div{background:#1e2835;border-radius:6px;padding:5px 7px;min-width:0} #card .tiles small{display:block;color:var(--mut);font-size:10px}
+ #card .tiles b{display:block;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+ .mk-wrap{background:none;border:0} .mk{display:inline-flex;align-items:center;padding:2px;border-radius:8px;background:rgba(16,21,28,.9);box-shadow:0 1px 4px rgba(0,0,0,.6);cursor:pointer;white-space:nowrap}
+ .mk .badge{height:22px;min-width:38px;font-size:11px} .mk.long{padding-right:9px}
+ .mk-name{margin-left:7px;font:600 12px system-ui,sans-serif;color:var(--fg);max-width:170px;overflow:hidden;text-overflow:ellipsis}
+ .mk.me{box-shadow:0 0 0 2px var(--acc),0 1px 4px rgba(0,0,0,.6)} .mk.sel{box-shadow:0 0 0 2px #fff,0 2px 8px rgba(0,0,0,.7)}
  .badge{flex:none;display:inline-grid;place-items:center;min-width:44px;height:26px;padding:0 5px;border-radius:6px;position:relative;
   font:600 12px ui-monospace,SFMono-Regular,Consolas,monospace;background:hsl(var(--bh) 62% 60%);color:#0b1016;letter-spacing:0}
  .badge.lt{background:hsl(var(--bh) 52% 46%);color:#fff} .badge.none{background:#2b3848;color:var(--mut)}
@@ -252,22 +260,25 @@ function upsert(n){
   nodes.set(n.num,{...nodes.get(n.num),...n}); n=nodes.get(n.num);
   if(n.lat!=null){
     let m=markers.get(n.num);
-    if(!m){m=L.circleMarker([n.lat,n.lon]).addTo(map);markers.set(n.num,m);
+    if(!m){const num=n.num;m=L.marker([n.lat,n.lon],{keyboard:false,riseOnHover:true}).addTo(map);markers.set(num,m);
+      m.on('click',e=>{L.DomEvent.stopPropagation(e);selectNode(num,false)});
       if(!fitted){map.setView([n.lat,n.lon],12);fitted=true}}
+    m.setLatLng([n.lat,n.lon]);
     styleMarker(n.num);
-    m.setLatLng([n.lat,n.lon]).bindTooltip(`<b>${esc(n.name||label(n.num))}</b>${n.num===me?' (this node)':''}<br>${hex(n.num)}${n.snr!=null?` · ${n.snr} dB`:''}${n.battery?` · ${n.battery}%`:''}`);
+    m.bindTooltip(`<b>${esc(n.name||label(n.num))}</b>${n.num===me?' (this node)':''}<br>${hex(n.num)}${n.snr!=null?` · ${n.snr} dB`:''}${fmtBattery(n.battery)?` · ${fmtBattery(n.battery)}`:''}`,{direction:'top',offset:[0,-14]});
   }
   renderNodes();
 }
+// ---- map markers: the node's badge; zoomed in, its long name beside it (like the Meshtastic apps) ----
+const LABEL_ZOOM=13;
 function styleMarker(num){
-  const m=markers.get(num); if(!m)return;
-  const fav=nodes.get(num)?.fav;
-  m.setStyle(num===me?{radius:9,color:'#fff',weight:3,fillColor:'#3ddc97',fillOpacity:1}
-    :fav?{radius:7,color:'#ffc84a',weight:3,fillColor:'#3ddc97',fillOpacity:.9}
-    :{radius:6,color:'#3ddc97',weight:2,fillColor:'#3ddc97',fillOpacity:.75});
-  if(num===me||fav)m.bringToFront();
-  if(!m._sel){m._sel=true;m.on('click',e=>{L.DomEvent.stopPropagation(e);selectNode(num,false)})}
+  const m=markers.get(num), n=nodes.get(num); if(!m||!n)return;
+  const long=map.getZoom()>=LABEL_ZOOM&&!!n.name, cls=[num===me&&'me',num===selected&&'sel',long&&'long'].filter(Boolean).join(' ');
+  const html=`<div class="mk ${cls}">${badge(num,n.short,{fav:n.fav})}${long?`<span class="mk-name">${esc(n.name)}</span>`:''}</div>`;
+  if(m._html!==html){m._html=html;m.setIcon(L.divIcon({className:'mk-wrap',html,iconSize:null,iconAnchor:[21,13]}))}
+  m.setZIndexOffset(num===selected?3000:num===me?2000:n.fav?1000:0);
 }
+map.on('zoomend',()=>markers.forEach((_,num)=>styleMarker(num)));
 function setMe(num){const old=me;me=num;styleMarker(old);styleMarker(num);renderNodes()}
 const ago=(t,ref=Date.now())=>{const s=(ref-t)/1000;return !t?'—':s<60?'now':s<3600?Math.floor(s/60)+'m':s<86400?Math.floor(s/3600)+'h':Math.floor(s/86400)+'d'};
 let selected=null, rn=0;
@@ -334,13 +345,14 @@ document.getElementById('nodes').onclick=e=>{
 };
 function selectNode(num,zoom){
   const n=nodes.get(num); if(zoom&&n?.lat!=null)map.setView([n.lat,n.lon],Math.max(map.getZoom(),14));
-  const t=document.getElementById('txt');
-  if(num===me){delete t.dataset.to;selected=null}
-  else{selected=num;t.dataset.to=num}
+  const t=document.getElementById('txt'), prev=selected;
+  selected=num;                                   // your own radio opens its card too ("This radio")...
+  if(num===me)delete t.dataset.to; else t.dataset.to=num; // ...but is not a direct-message target
+  styleMarker(prev);styleMarker(num);
   renderComposer();
   renderNodes();renderCard();
 }
-function clearDm(){const t=document.getElementById('txt');delete t.dataset.to;selected=null;renderComposer();renderNodes();renderCard()}
+function clearDm(){const t=document.getElementById('txt'), prev=selected;delete t.dataset.to;selected=null;styleMarker(prev);renderComposer();renderNodes();renderCard()}
 map.on('click',clearDm);
 
 // ---- favorites (stored on the radio, so they sync with the phone app) ----
@@ -398,16 +410,29 @@ function renderCard(){
   const p=pings.get(n.num);
   let route='';
   if(p?.state==='ok')route=`<div class="hop">There: ${routeText([me,...p.route,n.num],p.snrTowards)}<br>Back: ${routeText([n.num,...p.routeBack,me],p.snrBack)}</div>`;
-  const device=[n.role,n.hw].filter(Boolean).join(' · '), use=[n.channelUtil!=null&&`channel use ${n.channelUtil}%`,n.airUtilTx!=null&&`air time ${n.airUtilTx}%`].filter(Boolean).join(' · ');
-  el.innerHTML=`<div class="hd">${badge(n.num,n.short)}<button class="star${n.fav?' on':''}" data-fav="${n.num}">${n.fav?'★':'☆'}</button><b>${esc(n.name||hex(n.num))}</b><button class="x" onclick="clearDm()" title="Close">×</button></div>
-    <small style="color:var(--mut)">${hex(n.num)} · heard ${ago(n.lastHeard)}${n.lastHeard&&ago(n.lastHeard)!=='now'?' ago':''}${fmtHops(n)?` · ${fmtHops(n)}`:''}${fmtBattery(n.battery)?` · ${fmtBattery(n.battery)}`:''}${fmtKm(distKm(n))?` · ${fmtKm(distKm(n))}`:''}</small>
-    ${device||use?`<div class="hop">${esc([device,use].filter(Boolean).join(' · '))}</div>`:''}
+  const isMe=n.num===me, device=[n.role,n.hw].filter(Boolean).join(' · ');
+  const heard=isMe?'This radio':`heard ${ago(n.lastHeard)}${n.lastHeard&&ago(n.lastHeard)!=='now'?' ago':''}`;
+  el.innerHTML=`<div class="hd">${badge(n.num,n.short,{fav:n.fav})}${isMe?'':`<button class="star${n.fav?' on':''}" data-fav="${n.num}">${n.fav?'★':'☆'}</button>`}<b>${esc(n.name||hex(n.num))}</b><button class="x" onclick="clearDm()" title="Close">×</button></div>
+    <small style="color:var(--mut)">${heard} · ${hex(n.num)}${!isMe&&fmtHops(n)?` · ${fmtHops(n)}`:''}${fmtKm(distKm(n))?` · ${fmtKm(distKm(n))}`:''}</small>
+    ${device?`<div class="hop">${esc(device)}</div>`:''}
     <div class="tabs" role="tablist"><button data-tab="info" role="tab" class="${cardTab==='info'?'on':''}">Info</button><button data-tab="history" role="tab" class="${cardTab==='history'?'on':''}">History (24 h)</button></div>
     ${cardTab==='history'?historyBody(n.num):`
+    ${telemetryTiles(n)}
     ${neighborLine(n.num)}
-    <div class="btns">${pingBtn(n.num)}<button class="act" data-fav="${n.num}">${n.fav?'Unfavorite':'Favorite'}</button></div>
-    ${pingLine(n.num)}${route}${alertCfg(n)}`}`;
+    ${isMe?'':`<div class="btns">${pingBtn(n.num)}<button class="act" data-fav="${n.num}">${n.fav?'Unfavorite':'Favorite'}</button></div>
+    ${pingLine(n.num)}${route}${alertCfg(n)}`}`}`;
   el.classList.add('show');
+}
+const fmtTemp=c=>TEMP_F?(c*9/5+32).toFixed(1)+' °F':c.toFixed(1)+' °C';
+/** The node's latest readings as tiles; only what it has reported. Sensor values come from the last 24 h of history. */
+function telemetryTiles(n){
+  const env=(nodeHistory(n.num).data?.environment||[]).at(-1);
+  const tiles=[['Battery',fmtBattery(n.battery)],['Voltage',n.voltage!=null?n.voltage.toFixed(2)+' V':null],
+    ['Channel util.',n.channelUtil!=null?n.channelUtil+'%':null],['Air time TX',n.airUtilTx!=null?n.airUtilTx+'%':null],
+    ['Signal',n.num!==me&&n.snr!=null?n.snr+' dB':null],['Altitude',n.alt!=null?n.alt+' m':null],
+    ['Temperature',env?.temperature!=null?fmtTemp(env.temperature):null],['Humidity',env?.humidity!=null?Math.round(env.humidity)+'%':null],
+    ['Pressure',env?.pressure!=null?Math.round(env.pressure)+' hPa':null]].filter(([,v])=>v!=null);
+  return tiles.length?`<div class="tiles">${tiles.map(([k,v])=>`<div><small>${k}</small> <b>${esc(v)}</b></div>`).join(' ')}</div>`:'';
 }
 
 // ---- radio picker: recent radios, Bluetooth scan, USB ports, WiFi address ----
@@ -577,7 +602,8 @@ function nodeHistory(num){
   fetch(`/api/nodes/${num}/history?hours=24`)
     .then(r=>r.json().then(j=>r.ok?j:Promise.reject(new Error(j.error||('HTTP '+r.status)))))
     .then(d=>{e.data=d;e.error=null},err=>{e.error=err.message})
-    .finally(()=>{e.loading=false;e.at=Date.now();if(selected===num&&cardTab==='history')renderCard()});
+    // redraw the charts, or the sensor tiles on Info (not if the page has gone away meanwhile)
+    .finally(()=>{e.loading=false;e.at=Date.now();if(selected===num&&globalThis.document?.getElementById('card'))renderCard()});
   return e;
 }
 function historyBody(num){

@@ -764,15 +764,80 @@ describe("node list", () => {
     expect(page.errors).toEqual([]);
   });
 
-  it("puts role, hardware, channel use and air time on the node card", async () => {
-    page = await bootPage();
-    const ns = listNodes(); Object.assign(ns[1], { channelUtil: 18.2, airUtilTx: 1.1 });
+  const tiles = () => page!.$$("#card .tiles > div").map((d) => text(d));
+
+  it("shows a node's telemetry as tiles on its card, with role and hardware", async () => {
+    const history = (url: URL) => (url.pathname === `/api/nodes/${A}/history` ? { body: { num: A, hours: 24, since: now - 24 * 3600e3, telemetry: [], activity: [],
+      environment: [{ time: now - 7200e3, num: A, temperature: 18, humidity: 60, pressure: 1010, gasResistance: null },
+        { time: now - 600e3, num: A, temperature: 20, humidity: 55.4, pressure: 1012.6, gasResistance: null }] } } : undefined);
+    page = await bootPage({ api: history });
+    const ns = listNodes(); Object.assign(ns[1], { channelUtil: 18.2, airUtilTx: 1.1, voltage: 4.12, alt: 141 });
     page.send(snapshot({ nodes: ns }));
     await page.wait(50);
     page.click(page.$(`#nodes .row[data-n="${A}"]`));
-    expect(text(page.$("#card"))).toContain("CLIENT · RAK4631 · channel use 18.2% · air time 1.1%");
-    expect(text(page.$("#card small"))).toContain("Direct · Plugged in · 13 km");
+    await page.wait(50);                                          // the latest sensor reading comes from the node's history
+    expect(text(page.$("#card .hop"))).toBe("CLIENT · RAK4631");
+    expect(text(page.$("#card small"))).toBe("heard now · !222222aa · Direct · 13 km");
+    expect(tiles()).toEqual(["Battery Plugged in", "Voltage 4.12 V", "Channel util. 18.2%", "Air time TX 1.1%", "Signal -8.3 dB",
+      "Altitude 141 m", "Temperature 68.0 °F", "Humidity 55%", "Pressure 1013 hPa"]);   // the newest reading, °F in a US browser
     expect(text(page.$("#card .hd .badge"))).toBe("AL");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("shows only the tiles a node has reported, and opens a card for this radio too", async () => {
+    page = await bootPage();                                       // (history unavailable: no sensor tiles)
+    page.send(snapshot({ nodes: listNodes() }));
+    await page.wait(50);
+    page.click(page.$(`#nodes .row[data-n="${B}"]`)); await page.wait(30);
+    expect(tiles()).toEqual(["Battery 47%", "Signal -15.8 dB"]);
+    page.click(page.$(`#nodes .row[data-n="${0x444444dd}"]`)); await page.wait(30);
+    expect(page.$("#card .tiles")).toBeNull();                     // nothing reported: no empty tiles
+
+    page.click(page.$(`#nodes .row[data-n="${ME}"]`)); await page.wait(30);
+    expect(page.$("#card").classList.contains("show")).toBe(true);
+    expect(text(page.$("#card small"))).toBe("This radio · !11111111");
+    expect(tiles()).toEqual(["Battery Plugged in"]);
+    expect(page.$("#card [data-ping]")).toBeNull();                 // no ping, favorite or alerts for yourself
+    expect(page.$("#card .star")).toBeNull();
+    expect(page.$("#txt").dataset.to).toBeUndefined();              // and not a direct-message target
+    expect(page.errors).toEqual([]);
+  });
+});
+
+describe("map markers", () => {
+  const marker = (num: number) => page!.evalInPage<string>(`markers.get(${num})?._icon?.querySelector('.mk')?.outerHTML ?? ''`);
+  const markerText = (num: number) => page!.evalInPage<string>(`markers.get(${num})?._icon?.textContent ?? ''`);
+
+  it("shows each node as its badge, adds the long name when zoomed in, and marks this radio and the selected node", async () => {
+    page = await bootPage();
+    page.send(snapshot());
+    await page.wait(50);
+    page.evalInPage("map.setZoom(10,{animate:false})"); await page.wait(30);
+    expect(markerText(A)).toBe("AL");                              // zoomed out: the short name
+    expect(markerText(B)).toBe("33bb");                            // no short name: the id's last 4 digits
+    expect(marker(A)).toContain("fav");                            // favorite star on the badge
+    expect(marker(ME)).toMatch(/class="mk me/);
+    page.evalInPage("map.setZoom(14,{animate:false})"); await page.wait(30);
+    expect(markerText(A)).toBe("ALAlpha");                         // zoomed in: badge + long name
+    expect(marker(A)).toMatch(/class="mk [^"]*long/);
+    page.evalInPage(`markers.get(${A}).fire('click')`); await page.wait(30);
+    expect(marker(A)).toMatch(/class="mk [^"]*sel/);
+    expect(page.$("#card").classList.contains("show")).toBe(true);  // clicking a marker opens its card
+    expect(text(page.$("#card .hd b"))).toBe("Alpha");
+    page.evalInPage("map.setZoom(10,{animate:false})"); await page.wait(30);
+    expect(markerText(A)).toBe("AL");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("updates a marker when the node gets a name or becomes a favorite", async () => {
+    page = await bootPage();
+    page.send(snapshot());
+    await page.wait(50);
+    page.evalInPage("map.setZoom(14,{animate:false})"); await page.wait(30);
+    page.send({ type: "node", node: { num: B, short: "BRV", name: "Bravo Base", fav: true } });
+    await page.wait(30);
+    expect(markerText(B)).toBe("BRVBravo Base");
+    expect(marker(B)).toContain("fav");
     expect(page.errors).toEqual([]);
   });
 });

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MeshDb, SCHEMA_VERSION } from "../src/db.js";
-import { MeshState, environmentReading } from "../src/state.js";
+import { MeshState, environmentReading, altitude } from "../src/state.js";
 
 const DAY = 86_400_000;
 const BIG = 0xfedcba98; // node numbers above 2^31 must survive the round trip as unsigned
@@ -47,6 +47,25 @@ describe("MeshDb", () => {
       expect(upgraded.loadNodes()).toEqual([{ num: 9, name: "Hill", lastHeard: 1 }]);
       upgraded.saveNodes([{ num: 9, name: "Hill", lastHeard: 2, hw: "RAK4631" }]);
       expect(upgraded.loadNodes()[0]).toMatchObject({ hw: "RAK4631" });
+      upgraded.close();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it("saves and loads a node's altitude, and adds the column to a schema-5 history file", () => {
+    db.saveNodes([{ num: 9, name: "Hill", lastHeard: 1, alt: 141 }]);
+    expect(db.loadNodes()[0]).toMatchObject({ alt: 141 });
+    const dir = mkdtempSync(join(tmpdir(), "nodes-v5-"));
+    const file = join(dir, "v5.db");
+    try {
+      const old = new MeshDb(file);
+      old.saveNodes([{ num: 9, name: "Hill", lastHeard: 1, hw: "RAK4631" }]);
+      old.db.exec("ALTER TABLE nodes DROP COLUMN alt; PRAGMA user_version = 5");
+      old.close();
+      const upgraded = new MeshDb(file);
+      expect(Number((upgraded.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(SCHEMA_VERSION);
+      expect(upgraded.loadNodes()).toEqual([{ num: 9, name: "Hill", lastHeard: 1, hw: "RAK4631" }]);
+      upgraded.saveNodes([{ num: 9, name: "Hill", lastHeard: 2, alt: -12 }]);
+      expect(upgraded.loadNodes()[0]).toMatchObject({ alt: -12 });
       upgraded.close();
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
@@ -316,6 +335,21 @@ describe("MeshState with history", () => {
     expect(snap.pings).toEqual([expect.objectContaining({ num: A, ok: true, rtt: 3000, snrTowards: [6] })]);
     expect(snap).toHaveProperty("packets");
     expect(snap).toHaveProperty("links");
+  });
+
+  it("keeps a node's altitude from its node info and position packets (0 means not set)", () => {
+    const s = new MeshState(() => {}, () => dev as any, () => now, db);
+    s.attach(dev as any);
+    dev.emit("onNodeInfoPacket", { num: A, user: { longName: "Alpha" }, position: { latitudeI: 47.1e7, longitudeI: -122.1e7, altitude: 141 } });
+    expect(s.nodes.get(A)!.alt).toBe(141);
+    dev.emit("onPositionPacket", { from: A, data: { latitudeI: 47.11e7, longitudeI: -122.1e7, altitude: 0 } });       // not set: keep 141
+    expect(s.nodes.get(A)).toMatchObject({ lat: 47.11, alt: 141 });
+    dev.emit("onPositionPacket", { from: A, data: { latitudeI: 47.12e7, longitudeI: -122.1e7, altitude: 88.6 } });
+    expect(s.nodes.get(A)!.alt).toBe(89);
+    dev.emit("onPositionPacket", { from: A, data: { latitudeI: 47.12e7, longitudeI: -122.1e7, altitude: 99999 } });  // impossible: ignored
+    expect(s.nodes.get(A)!.alt).toBe(89);
+    expect(altitude(-30)).toBe(-30);                                                                                 // below sea level is fine
+    expect([altitude(0), altitude(undefined), altitude(NaN), altitude(-600)]).toEqual([undefined, undefined, undefined, undefined]);
   });
 
   it("keeps each node's role and hardware, channel use and air time, and this radio's firmware", () => {
