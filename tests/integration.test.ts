@@ -91,4 +91,36 @@ describe("end to end with a fake node", () => {
     expect(raised).toEqual([expect.objectContaining({ num: FAV, kind: "message", text: "Message from Ridge: meet at 6 ✓" })]);
     expect(db.unseenAlerts().map((a) => a.kind)).toEqual(["message"]);
   });
+
+  it("refreshes the node list from the radio mid-session and clears stale nodes, staying connected", async () => {
+    const ME = 0x1234abcd, A = 0x222222aa, B = 0x333333bb, s = Math.floor(Date.now() / 1000), DAY = 86_400;
+    const { node, state, link, out, db } = await setup({ nodes: [
+      { num: ME, longName: "Base", shortName: "BS", lastHeard: s },
+      { num: A, longName: "Alpha", shortName: "AL", lastHeard: s - 60 },
+      { num: B, longName: "Bravo", shortName: "BR", lastHeard: s - 9 * DAY },
+    ] });
+    await until(() => state.nodes.size === 3);
+    expect(state.nodes.get(B)!.lastHeard).toBe((s - 9 * DAY) * 1000);
+
+    node.opts.nodes!.push({ num: 0x444444cc, longName: "Charlie", shortName: "CH", lastHeard: s });
+    state.refreshNodes(true);
+    await until(() => out.some((m) => m.type === "nodesRefresh" && m.state === "done"));
+    expect(node.configRequests).toBe(2);
+    expect(out.find((m) => m.type === "nodesRefresh" && m.state === "done")).toMatchObject({ nodes: 3, added: 1, removed: 1 });
+    expect([...state.nodes.keys()].sort()).toEqual([ME, A, 0x444444cc].sort());
+    expect(db.loadNodes().map((n) => n.num)).not.toContain(B);
+    expect(link.status.state).toBe("connected");
+  });
+
+  it("asks one node for fresh details over the mesh and takes its answer", async () => {
+    const ME = 0x1234abcd, A = 0x222222aa;
+    const { node, state, out } = await setup({ nodes: [{ num: ME, longName: "Base", shortName: "BS", lastHeard: Math.floor(Date.now() / 1000) }] });
+    await until(() => state.nodes.has(ME));
+    state.refreshNode(A);
+    await until(() => node.packets.length >= 3);
+    expect(node.packets.map((p) => [p.to, p.portnum]).sort()).toEqual([[A, 3], [A, 4], [A, 67]]); // position, nodeinfo, telemetry
+    node.sendUser(A, ME, "Alpha Renamed", "AR");
+    await until(() => out.some((m) => m.type === "nodeRefresh" && m.state === "ok"));
+    expect(state.nodes.get(A)).toMatchObject({ name: "Alpha Renamed", short: "AR" });
+  });
 });
