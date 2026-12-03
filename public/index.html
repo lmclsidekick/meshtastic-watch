@@ -12,6 +12,8 @@
  #left{border-right:1px solid #26313f} #right{border-left:1px solid #26313f}
  h3{margin:0;padding:12px 14px 8px;font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);display:flex;align-items:center;gap:8px}
  h3 .n{margin-left:auto;font-weight:500;letter-spacing:0;font-variant-numeric:tabular-nums}
+ h3 .hb{background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 7px;font:11px system-ui,sans-serif;cursor:pointer;text-transform:none;letter-spacing:0;white-space:nowrap}
+ h3 .hb:hover:not(:disabled){background:#33415a} h3 .hb:disabled{opacity:.5;cursor:default}
  .pane{overflow:auto;flex:1;min-height:0} #right .pane+h3{border-top:1px solid #26313f}
  .row{padding:7px 14px;border-top:1px solid #1f2935;cursor:pointer} .row:hover{background:#1e2835}
  .row small{color:var(--mut)} .row .sub{display:block;color:var(--mut);font-size:12px;margin-top:1px}
@@ -166,7 +168,7 @@
   #timeline{bottom:8px;gap:5px;padding:5px 6px} #tlSpeed{display:none} #tlTime{min-width:0}}
 </style></head><body>
 <aside id="left">
- <h3>Nodes <span class="n" id="ncount"></span></h3>
+ <h3>Nodes <span class="n" id="ncount"></span><button class="hb" id="nRefresh" title="Refresh the node list from the radio">↻</button><button class="hb" id="nScan">Scan</button></h3>
  <div class="nsum" id="nsum"></div>
  <input id="nfilter" class="search" placeholder="Search by name, short name or node ID" aria-label="Search nodes" autocomplete="off">
  <div class="chips" id="chips" role="group" aria-label="Show"></div>
@@ -336,8 +338,9 @@ document.getElementById('nsort').onchange=e=>{nodeSort=e.target.value;try{localS
 setInterval(renderNodes,60e3); // "heard in the last 2 h" and the ages move on even when nothing new arrives
 // star / ping buttons anywhere (node list or map card)
 document.addEventListener('click',e=>{
-  const f=e.target.closest('[data-fav]'), p=e.target.closest('[data-ping]');
+  const f=e.target.closest('[data-fav]'), p=e.target.closest('[data-ping]'), r=e.target.closest('[data-refresh]');
   if(f){e.stopPropagation();toggleFav(+f.dataset.fav)} else if(p){e.stopPropagation();doPing(+p.dataset.ping)}
+  else if(r){e.stopPropagation();send({type:'refreshNode',num:+r.dataset.refresh})}
 },true);
 document.getElementById('nodes').onclick=e=>{
   if(e.target.closest('[data-fav],[data-ping]'))return;
@@ -393,6 +396,63 @@ function onPing(m){
 }
 setInterval(()=>{if(pingReadyAt>Date.now()-1500||[...pings.values()].some(p=>p.state==='sending')){renderNodes();renderCard()}},1000);
 
+// ---- refreshing nodes: from the radio (↻), asking the mesh (Scan), one node (Refresh on the card) ----
+let resyncing=false, scanReadyAt=0, scanOpen=false, staleDays=7, askedStale=false;
+const nodeRefresh=new Map(); // num -> {state:'sending'|'ok'|'fail', t0, readyAt, error, at}
+const plural=(n,w)=>`${n} ${w}${n===1?'':'s'}`;
+function renderRefreshBtns(){
+  const r=document.getElementById('nRefresh'), s=document.getElementById('nScan'), w=Math.ceil((scanReadyAt-Date.now())/60e3);
+  r.disabled=resyncing; r.textContent=resyncing?'↻ …':'↻';
+  s.disabled=scanOpen||w>0; s.textContent=scanOpen?'Scanning…':w>0?`Scan ${w} min`:'Scan';
+  s.title=w>0&&!scanOpen?`One scan every 10 minutes (${plural(w,'minute')} to go)`:'Ask nearby nodes to announce themselves (uses mesh airtime; once every 10 minutes)';
+}
+document.getElementById('nRefresh').onclick=()=>{if(resyncing)return;askedStale=true;send({type:'staleCount'})};
+document.getElementById('nScan').onclick=()=>send({type:'scanNodes'});
+function onStaleCount(m){
+  if(!askedStale)return; askedStale=false;
+  const clear=m.count>0&&confirm(`Refresh the node list from the radio and clear ${plural(m.count,'node')} not heard in ${plural(m.days,'day')}?\n\n`+
+    `Their saved history (messages, packets, telemetry, pings) is deleted too. Favorites are always kept.\n\nOK: refresh and clear · Cancel: refresh only`);
+  send({type:'refreshNodes',clearStale:clear});
+}
+function onNodesRefresh(m){
+  resyncing=m.state==='running';
+  if(m.state==='done')status(`Node list refreshed: ${plural(m.nodes,'node')}${m.added?`, ${m.added} new`:''}${m.removed?`, ${m.removed} stale cleared`:''}`);
+  else if(m.state==='fail')status('Refresh failed: '+m.error);
+  renderRefreshBtns();
+}
+function onScan(m){
+  scanReadyAt=m.readyAt||0; scanOpen=m.state==='sent';
+  if(m.state==='sent')status('Scan sent: nodes that answer appear in the list');
+  else if(m.state==='done')status(m.added?`Scan done: ${plural(m.added,'new node')}`:'Scan done: no new nodes');
+  else if(m.state==='fail')status('Scan failed: '+m.error);
+  renderRefreshBtns();
+}
+function onNodeRefresh(m){
+  const prev=nodeRefresh.get(m.num);
+  if(m.state==='sending')nodeRefresh.set(m.num,{state:'sending',t0:Date.now(),readyAt:Date.now()+60e3});
+  else nodeRefresh.set(m.num,{...prev,state:m.state,error:m.error,at:Date.now()});
+  if(m.num===selected)renderCard();
+}
+function refreshBtn(num){const r=nodeRefresh.get(num), w=Math.ceil(((r?.readyAt||0)-Date.now())/1000);
+  if(r?.state==='sending')return `<button class="act" disabled>Asking…</button>`;
+  return w>0?`<button class="act" disabled title="One refresh per node every 60s">${w}s</button>`
+    :`<button class="act" data-refresh="${num}" title="Ask this node for its details, position and battery">Refresh</button>`}
+function refreshLine(num){const r=nodeRefresh.get(num); if(!r)return '';
+  if(r.state==='sending')return `<div class="pr wait">Asking for info… ${Math.floor((Date.now()-r.t0)/1000)}s</div>`;
+  if(r.state==='fail')return `<div class="pr fail">✕ Refresh: ${esc(r.error)}</div>`;
+  return `<div class="pr ok">✓ Updated ${ago(r.at)}${ago(r.at)==='now'?'':' ago'}</div>`}
+/** Nodes cleared as stale: forget them everywhere on the page. */
+function removeNodes(nums){
+  const gone=new Set(nums);
+  for(const num of nums){nodes.delete(num);markers.get(num)?.remove();markers.delete(num);pings.delete(num);nodeRefresh.delete(num);alertSettings.delete(num);nbReports.delete(num)}
+  for(const [k,l] of links)if(gone.has(l.x)||gone.has(l.y)){l.line.remove();links.delete(k)}
+  for(const r of nbReports.values())r.neighbors=r.neighbors.filter(v=>!gone.has(v.num));
+  isNeighbor=MeshPaths.neighborCheck(nbReports,Date.now()); scheduleNb();
+  if(gone.has(selected))clearDm(); else{renderNodes();renderCard()}
+}
+setInterval(()=>{renderRefreshBtns();
+  if(selected!=null&&[...nodeRefresh.values()].some(r=>r.state==='sending'||r.readyAt>Date.now()-1500||r.at>Date.now()-60e3))renderCard()},1000);
+
 function neighborLine(num){
   const mine=nbReports.get(num), heardBy=[...nbReports].filter(([r,x])=>r!==num&&x.neighbors.some(v=>v.num===num));
   const fmt=list=>list.slice(0,8).map(([n,snr])=>`${esc(label(n))}${snr!=null?` <em>${snr} dB</em>`:''}`).join(', ')+(list.length>8?` +${list.length-8}`:'');
@@ -419,8 +479,8 @@ function renderCard(){
     ${cardTab==='history'?historyBody(n.num):`
     ${telemetryTiles(n)}
     ${neighborLine(n.num)}
-    ${isMe?'':`<div class="btns">${pingBtn(n.num)}<button class="act" data-fav="${n.num}">${n.fav?'Unfavorite':'Favorite'}</button></div>
-    ${pingLine(n.num)}${route}${alertCfg(n)}`}`}`;
+    ${isMe?'':`<div class="btns">${pingBtn(n.num)}${refreshBtn(n.num)}<button class="act" data-fav="${n.num}">${n.fav?'Unfavorite':'Favorite'}</button></div>
+    ${pingLine(n.num)}${refreshLine(n.num)}${route}${alertCfg(n)}`}`}`;
   el.classList.add('show');
 }
 const fmtTemp=c=>TEMP_F?(c*9/5+32).toFixed(1)+' °F':c.toFixed(1)+' °C';
@@ -532,7 +592,8 @@ let radioAlerts={radio:true,radioMin:2,channel:true,channelPct:25,keywords:[],mu
 function renderAlertCfg(){
   const el=document.getElementById('alertCfg'); if(el.hidden||el.contains(document.activeElement))return; // don't redraw under the cursor
   const r=radioAlerts, chs=msgTabs().filter(t=>t.key!=='dm');
-  el.innerHTML=`<label><input type="checkbox" data-ra="radio"${r.radio?' checked':''}> Radio disconnected for <input type="number" data-ra="radioMin" min="1" max="120" value="${r.radioMin}"> min, and when it's back</label>
+  el.innerHTML=`<label>Node list: when refreshing (↻), offer to clear nodes not heard in <input type="number" data-stale min="1" max="365" value="${staleDays}"> days</label>
+    <label><input type="checkbox" data-ra="radio"${r.radio?' checked':''}> Radio disconnected for <input type="number" data-ra="radioMin" min="1" max="120" value="${r.radioMin}"> min, and when it's back</label>
     <label><input type="checkbox" data-ra="channel"${r.channel?' checked':''}> My radio's channel use above <input type="number" data-ra="channelPct" min="5" max="90" value="${r.channelPct}"> %</label>
     <label><b>Keywords</b> <input type="text" data-ra="keywords" maxlength="900" placeholder="e.g. storm, help, emergency" value="${esc(r.keywords.join(', '))}"></label>
     <div class="hint">Alert when anyone's message contains one of these words (whole words, any case). Watch these channels:</div>
@@ -544,7 +605,9 @@ function saveAlertCfg(){
     keywords:v('keywords').value.split(',').map(s=>s.trim()).filter(Boolean),
     mutedChannels:[...el.querySelectorAll('[data-rch]')].filter(c=>!c.checked).map(c=>+c.dataset.rch)}});
 }
-document.getElementById('alertCfg').addEventListener('change',saveAlertCfg);
+document.getElementById('alertCfg').addEventListener('change',e=>{
+  if(e.target.matches('[data-stale]')){const d=+e.target.value;if(Number.isInteger(d)&&d>=1&&d<=365)send({type:'staleDays',days:d});else status('Days must be 1 to 365');return}
+  saveAlertCfg()});
 document.getElementById('alertCfgBtn').onclick=e=>{const el=document.getElementById('alertCfg');el.hidden=!el.hidden;e.currentTarget.setAttribute('aria-expanded',String(!el.hidden));renderAlertCfg()};
 const alertsFor=num=>alertSettings.get(num)||alertDefaults;
 function alertCfg(n){
@@ -1014,12 +1077,18 @@ function connect(){
   const ws=sock=new WebSocket('ws://'+location.host);
   ws.onopen=renderStatus; ws.onclose=()=>{renderStatus();checkSignedIn();setTimeout(connect,2000)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);
-    if(m.type==='snapshot'){if(m.radio&&onRadio(m.radio))return;if(TL.mode==='history')leaveHistory();loadAlerts(m);if('firmware' in m)firmware=m.firmware??null;if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);linkStatus=m.link||null;renderStatus();loadHistory(m)}
+    if(m.type==='snapshot'){if(m.radio&&onRadio(m.radio))return;if(TL.mode==='history')leaveHistory();loadAlerts(m);if('firmware' in m)firmware=m.firmware??null;if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);if('staleDays' in m)staleDays=m.staleDays;if('scanReadyAt' in m)scanReadyAt=m.scanReadyAt||0;renderRefreshBtns();linkStatus=m.link||null;renderStatus();loadHistory(m)}
     else if(m.type==='link'){linkStatus=m.link;renderStatus();renderPicker()}
     else if(m.type==='firmware'){firmware=m.firmware;renderPicker()}
     else if(m.type==='me')setMe(m.num);
     else if(m.type==='node'){upsert(m.node);if(nbReports.size&&m.node.lat!=null)scheduleNb();styleMarker(m.node.num);if(m.node.num===selected)renderCard();if(m.node.num===me)renderPicker()}
     else if(m.type==='ping')onPing(m);
+    else if(m.type==='nodesRefresh')onNodesRefresh(m);
+    else if(m.type==='staleCount')onStaleCount(m);
+    else if(m.type==='staleDays'){staleDays=m.days;renderAlertCfg()}
+    else if(m.type==='scan')onScan(m);
+    else if(m.type==='nodeRefresh')onNodeRefresh(m);
+    else if(m.type==='nodesRemoved')removeNodes(m.nums);
     else if(m.type==='alert')onAlert(m.alert);
     else if(m.type==='newNodeAlerts')document.getElementById('newNodesBox').checked=m.on;
     else if(m.type==='radioAlerts'){radioAlerts=m.settings;renderAlertCfg()}

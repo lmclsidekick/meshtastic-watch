@@ -17,6 +17,34 @@ describe("MeshDb", () => {
     expect(db.stats()).toMatchObject({ nodes: 0, packets: 0, messages: 0, retentionDays: 7 });
   });
 
+  it("deletes nodes with everything saved about them, leaving other nodes alone", () => {
+    db.saveNodes([{ num: BIG, lastHeard: 1 }, { num: 7, lastHeard: 1 }]);
+    for (const n of [BIG, 7]) {
+      db.addTelemetry({ time: 1, num: n, battery: 50 });
+      db.addEnvironment({ time: 1, num: n, temperature: 20 });
+      db.addPing({ time: 1, num: n, ok: true, rtt: 5 });
+      db.addPacket({ time: 1, from: n, to: 0xffffffff, relay: null, hops: 0, port: "TEXT_MESSAGE_APP", mqtt: false });
+      db.addMessage({ time: 1, from: n, to: 0xffffffff, channel: 0, text: "from " + n });
+      db.saveAlertSettings(n, { quiet: true, quietMin: 60, back: true, battery: true, batteryPct: 20, message: true });
+      db.addAlert({ time: 1, num: n, kind: "quiet", text: "q", seen: false });
+    }
+    db.addMessage({ time: 2, from: 7, to: BIG, channel: 0, text: "dm to big" });
+    db.noteLink(BIG, 7, 1); db.noteLink(7, 9, 1);
+    db.saveNeighborReport({ reporter: BIG, time: 1, interval: null, neighbors: [{ num: 7, snr: 1 }] });
+    db.saveNeighborReport({ reporter: 7, time: 1, interval: null, neighbors: [{ num: BIG, snr: 1 }, { num: 9, snr: 2 }] });
+
+    const counts = db.deleteNodes([BIG]);
+    expect(counts).toMatchObject({ nodes: 1, telemetry: 1, environment: 1, pings: 1, packets: 1, messages: 2, alert_settings: 1, alerts: 1, links: 1, neighbor_reports: 1 });
+    expect(db.loadNodes().map((n) => n.num)).toEqual([7]);
+    expect(db.telemetryFor(BIG)).toEqual([]);
+    expect(db.telemetryFor(7)).toHaveLength(1);
+    expect(db.allMessages().map((m) => m.text)).toEqual(["from 7"]);
+    expect(db.recentLinks(0).map((l) => [l.a, l.b])).toEqual([[7, 9]]);
+    expect(db.neighborReports()).toEqual([{ reporter: 7, time: 1, interval: null, neighbors: [{ num: 9, snr: 2 }] }]);
+    expect([...db.alertSettings().keys()]).toEqual([7]);
+    expect(db.latestPings().map((p) => p.num)).toEqual([7]);
+  });
+
   it("saves and loads nodes, including unsigned node numbers and favorites", () => {
     db.saveNodes([
       { num: BIG, name: "Ridge", short: "RG", lat: 47.5, lon: -122.1, snr: 4.25, lastHeard: 1000, battery: 88, voltage: 4.01, fav: true, hopsAway: 1 },

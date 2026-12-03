@@ -1,6 +1,7 @@
 // Mesh state that survives reconnects: nodes, this node's id, pings, favorites.
 // Device events are translated into small JSON messages for the browser via `emit`.
-import { MeshDevice, Protobuf } from "@meshtastic/core";
+import { MeshDevice, Protobuf, Types } from "@meshtastic/core";
+import { create, toBinary } from "@bufbuild/protobuf";
 import type { MeshDb } from "./db.js";
 import type { AlertMonitor } from "./alerts.js";
 import "../public/mesh-paths.js"; // defines globalThis.MeshPaths (same path logic as the map)
@@ -95,6 +96,29 @@ export const MAX_CHANNEL = 7;
 // ---------- stateful ----------
 
 export const PING_COOLDOWN_MS = 30_000, PING_TIMEOUT_MS = 60_000;
+/** Refreshing: the radio's node list (no airtime), a scan of the mesh, and one node. */
+export const REFRESH = {
+  resyncTimeoutMs: 120_000,
+  scanCooldownMs: 10 * 60_000, scanWindowMs: 2 * 60_000,
+  nodeCooldownMs: 60_000, nodeTimeoutMs: 60_000,
+};
+/** Nodes not heard for this many days are cleared when the node list is refreshed (favorites and this radio never). */
+export const DEFAULT_STALE_DAYS = 7, MAX_STALE_DAYS = 365;
+const DAY = 86_400_000;
+
+/** Our own User, as sent in NodeInfo packets (with its public key, so other nodes keep it). */
+export function encodeUser(user: unknown): Uint8Array {
+  return toBinary(Protobuf.Mesh.UserSchema, create(Protobuf.Mesh.UserSchema, user as any));
+}
+/** A request for a node's device telemetry (battery, voltage, channel use). */
+export const deviceTelemetryRequest = () =>
+  toBinary(Protobuf.Telemetry.TelemetrySchema, create(Protobuf.Telemetry.TelemetrySchema, { variant: { case: "deviceMetrics", value: {} } }));
+
+/**
+ * While the radio sends its node list, the library also re-sends each stored position and user as if it were a packet
+ * from that node to itself. Those are saved data, not something heard now. (A real packet never goes from a node to itself.)
+ */
+const fromRadioDb = (p: { from?: number; to?: number }) => p.from != null && p.from === p.to;
 /** How much history a newly opened page gets. */
 export const HISTORY = { packets: 200, messages: 100, linkWindowMs: 30 * 60_000 };
 const NODE_FLUSH_MS = 5_000;
@@ -116,6 +140,16 @@ export class MeshState {
   /** Latest neighbor report per reporting node: who it hears directly. */
   neighbors = new Map<number, { time: number; interval: number | null; neighbors: { num: number; snr: number | null }[] }>();
   private flushTimer?: NodeJS.Timeout;
+  /** This radio's own User (raw protobuf), needed to ask other nodes for theirs. */
+  private myUser?: unknown;
+  /** Days without being heard before a node counts as stale. */
+  staleDays = DEFAULT_STALE_DAYS;
+  private resync?: { timer: NodeJS.Timeout; before: number; clearStale: boolean };
+  private scan?: { timer: NodeJS.Timeout; added: number };
+  /** When the next scan is allowed (ms epoch). */
+  scanReadyAt = 0;
+  private refreshing = new Map<number, { t0: number; timer: NodeJS.Timeout }>();
+  private lastRefresh = new Map<number, number>();
 
   /** Called when the radio reports its node number (used to pick that radio's history). */
   onMyNode?: (num: number) => void;
@@ -149,6 +183,8 @@ export class MeshState {
     for (const n of db.loadNodes()) this.nodes.set(n.num, n);
     this.myNode = db.myNode;
     this.firmware = db.getMeta("firmware") ?? this.firmware;
+    const days = Number(db.getMeta("staleDays"));
+    if (Number.isInteger(days) && days >= 1 && days <= MAX_STALE_DAYS) this.staleDays = days;
     try {
       const saved = JSON.parse(db.getMeta("channels") ?? "null");
       if (saved) { this.preset = saved.preset; for (const c of saved.channels) this.rawChannels.set(c.index, { role: c.role, name: c.name }); }
@@ -158,12 +194,14 @@ export class MeshState {
     }
   }
 
-  touch(num: number, patch: Partial<NodeState> = {}) {
+  /** Update a node (adding it if new). @param heard it was heard just now (false for data the radio had stored) */
+  touch(num: number, patch: Partial<NodeState> = {}, heard = true) {
     const known = this.nodes.has(num);
     const n = this.nodes.get(num) ?? { num, lastHeard: 0 };
-    Object.assign(n, { lastHeard: this.now() }, patch);
+    Object.assign(n, heard ? { lastHeard: this.now() } : {}, patch);
     this.nodes.set(num, n);
     this.markDirty(num);
+    if (!known && this.scan) this.scan.added++;
     if (!known) this.alerts?.newNode(num); // after the patch, so the alert can use the node's name when it has one
     else if (patch.name || patch.short) this.alerts?.nodeNamed(num);
     return n;
@@ -191,7 +229,8 @@ export class MeshState {
 
   /** What a newly opened page needs: nodes plus recent history. */
   snapshot() {
-    const base = { me: this.myNode, firmware: this.firmware, nodes: [...this.nodes.values()], channels: this.channels(), ...this.alerts?.snapshot() };
+    const base = { me: this.myNode, firmware: this.firmware, nodes: [...this.nodes.values()], channels: this.channels(),
+      staleDays: this.staleDays, scanReadyAt: this.scanReadyAt, ...this.alerts?.snapshot() };
     if (!this.db) return base;
     return {
       ...base,
@@ -235,6 +274,11 @@ export class MeshState {
   attach(device: MeshDevice) {
     const live = () => this.getDevice() === device;
     const ev = device.events;
+
+    // A second "configured" after a node-list refresh (the first one belongs to connecting)
+    ev.onDeviceStatus.subscribe((s: Types.DeviceStatusEnum) => {
+      if (live() && s === Types.DeviceStatusEnum.DeviceConfigured && this.resync) this.finishResync();
+    });
 
     ev.onMyNodeInfo.subscribe((i: any) => {
       if (!live()) return;
@@ -284,9 +328,11 @@ export class MeshState {
 
     ev.onNodeInfoPacket.subscribe((p: any) => {
       if (!live()) return;
+      if (p.num === this.myNode && p.user) this.myUser = p.user;
       const n = this.touch(p.num, {
         name: p.user?.longName, short: p.user?.shortName, snr: p.snr, fav: !!p.isFavorite, hopsAway: p.hopsAway,
-        ...(p.lastHeard ? { lastHeard: p.lastHeard * 1000 } : {}), // radio's own "last heard", not app start time
+        // the radio's own "last heard", not app start time (unless this app heard it more recently)
+        ...(p.lastHeard ? { lastHeard: Math.max(p.lastHeard * 1000, this.nodes.get(p.num)?.lastHeard ?? 0) } : {}),
         ...(p.user ? { role: roleName(p.user.role), ...(hwName(p.user.hwModel) ? { hw: hwName(p.user.hwModel) } : {}) } : {}),
       });
       if (p.position?.latitudeI) { n.lat = p.position.latitudeI / 1e7; n.lon = p.position.longitudeI / 1e7; const a = altitude(p.position.altitude); if (a !== undefined) n.alt = a; }
@@ -295,14 +341,32 @@ export class MeshState {
 
     ev.onPositionPacket.subscribe((p: any) => {
       if (!live()) return;
+      const stored = fromRadioDb(p);
+      if (!stored) this.refreshAnswered(p.from);
       const d = p.data;
       if (!d?.latitudeI) return;
       const a = altitude(d.altitude);
-      this.emit({ type: "node", node: this.touch(p.from, { lat: d.latitudeI / 1e7, lon: d.longitudeI / 1e7, ...(a !== undefined ? { alt: a } : {}) }) });
+      this.emit({ type: "node", node: this.touch(p.from, { lat: d.latitudeI / 1e7, lon: d.longitudeI / 1e7, ...(a !== undefined ? { alt: a } : {}) }, !stored) });
+    });
+
+    // A node's name and details heard over the mesh (NodeInfo packet), e.g. the answer to a refresh or scan
+    ev.onUserPacket?.subscribe((p: any) => {
+      if (!live() || fromRadioDb(p)) return; // stored users already came with onNodeInfoPacket
+      const u = p.data ?? {};
+      if (p.from === this.myNode) this.myUser = u;
+      const patch: Partial<NodeState> = {};
+      if (u.longName) patch.name = u.longName;
+      if (u.shortName) patch.short = u.shortName;
+      const role = roleName(u.role), hw = hwName(u.hwModel);
+      if (role) patch.role = role;
+      if (hw) patch.hw = hw;
+      this.emit({ type: "node", node: this.touch(p.from, patch) });
+      this.refreshAnswered(p.from);
     });
 
     ev.onTelemetryPacket.subscribe((p: any) => {
       if (!live()) return;
+      this.refreshAnswered(p.from);
       if (p.data?.variant?.case === "environmentMetrics") {
         const reading = environmentReading(p.data.variant.value ?? {});
         if (reading) this.save("environment telemetry", (db) => db.addEnvironment({ time: this.now(), num: p.from, ...reading }));
@@ -379,6 +443,10 @@ export class MeshState {
   detach() {
     for (const [num, p] of this.pings) { clearTimeout(p.timer); this.failPing(num, "Radio disconnected before the reply arrived", true); }
     this.pings.clear();
+    for (const [num, r] of this.refreshing) { clearTimeout(r.timer); this.emit({ type: "nodeRefresh", num, state: "fail", error: "Radio disconnected before the reply arrived" }); }
+    this.refreshing.clear();
+    if (this.resync) { clearTimeout(this.resync.timer); this.resync = undefined; this.emit({ type: "nodesRefresh", state: "fail", error: "Radio disconnected during the refresh" }); }
+    if (this.scan) { clearTimeout(this.scan.timer); this.scan = undefined; this.emit({ type: "scan", state: "fail", error: "Radio disconnected during the scan", readyAt: this.scanReadyAt }); }
   }
 
   // ---- actions from the browser ----
@@ -429,5 +497,145 @@ export class MeshState {
     device.sendText(text, to ?? "broadcast", true, channel as any).then(
       (id) => this.emit({ type: "textStatus", id, ok: true }),
       (e) => this.emit({ type: "textStatus", id: e?.id, ok: false, error: routingError(e) }));
+  }
+
+  // ---- refreshing nodes ----
+
+  /**
+   * Ask the radio to send its whole node list again (no airtime: this stays between the app and the radio).
+   * Progress goes out as {type:"nodesRefresh", state:"running" | "done" | "fail"}.
+   * @param clearStale afterwards, clear nodes not heard for `staleDays` (and their saved history)
+   */
+  refreshNodes(clearStale = false) {
+    if (this.resync) return;
+    const device = this.device();
+    const timer = setTimeout(() => {
+      if (this.resync?.timer !== timer) return;
+      this.resync = undefined;
+      this.emit({ type: "nodesRefresh", state: "fail", error: `The radio did not send its node list within ${REFRESH.resyncTimeoutMs / 1000}s` });
+    }, REFRESH.resyncTimeoutMs);
+    this.resync = { timer, before: this.nodes.size, clearStale };
+    this.emit({ type: "nodesRefresh", state: "running" });
+    // Like connecting: configure() settles late (or never), so "configured" is what says it is done
+    device.configure().catch((e) => {
+      if (this.resync?.timer !== timer) return;
+      clearTimeout(timer); this.resync = undefined;
+      this.emit({ type: "nodesRefresh", state: "fail", error: routingError(e) });
+    });
+  }
+
+  private finishResync() {
+    const r = this.resync!;
+    clearTimeout(r.timer); this.resync = undefined;
+    const added = Math.max(0, this.nodes.size - r.before);
+    const removed = r.clearStale ? this.clearStale() : [];
+    this.flush();
+    this.emit({ type: "nodesRefresh", state: "done", nodes: this.nodes.size, added, removed: removed.length });
+  }
+
+  /** Nodes not heard for `staleDays`; this radio and favorites never count. */
+  staleNodes(): number[] {
+    const cutoff = this.now() - this.staleDays * DAY;
+    return [...this.nodes.values()].filter((n) => n.num !== this.myNode && !n.fav && (n.lastHeard || 0) < cutoff).map((n) => n.num);
+  }
+
+  setStaleDays(days: number) {
+    if (!Number.isInteger(days) || days < 1 || days > MAX_STALE_DAYS) throw new Error(`Days must be 1 to ${MAX_STALE_DAYS}`);
+    this.staleDays = days;
+    this.save("stale days", (db) => db.setMeta("staleDays", String(days)));
+    this.emit({ type: "staleDays", days });
+  }
+
+  /** Remove stale nodes from the list and delete their saved history. Returns the nodes removed. */
+  clearStale(): number[] {
+    const nums = this.staleNodes();
+    if (!nums.length) return nums;
+    const gone = new Set(nums);
+    for (const num of nums) {
+      this.nodes.delete(num); this.dirty.delete(num); this.neighbors.delete(num); this.lastRefresh.delete(num);
+      const p = this.pings.get(num); if (p) { clearTimeout(p.timer); this.pings.delete(num); }
+      const r = this.refreshing.get(num); if (r) { clearTimeout(r.timer); this.refreshing.delete(num); }
+    }
+    for (const rep of this.neighbors.values()) rep.neighbors = rep.neighbors.filter((n) => !gone.has(n.num));
+    this.alerts?.forget(nums);
+    this.save("node removal", (db) => db.deleteNodes(nums));
+    console.log(`[nodes] cleared ${nums.length} node(s) not heard in ${this.staleDays} days`);
+    this.emit({ type: "nodesRemoved", nums });
+    return nums;
+  }
+
+  /** This radio's own User, needed for NodeInfo requests (an empty one would wipe our name and key on other nodes). */
+  private ownUser() {
+    if (!this.myUser) throw new Error("This radio hasn't sent its own details yet; try again in a moment");
+    return this.myUser;
+  }
+
+  /**
+   * Ask nodes on the mesh to announce themselves: broadcast our NodeInfo asking for replies. Mostly nodes that hear
+   * this radio directly answer (the firmware limits replies). Costs airtime, so once every 10 minutes.
+   * New nodes appear as they answer; after a short wait {type:"scan", state:"done", added} says how many were new.
+   */
+  scanNodes() {
+    const device = this.device();
+    const wait = this.scanReadyAt - this.now();
+    if (wait > 0) throw new Error(`Wait ${Math.ceil(wait / 60_000)} min: one scan every ${REFRESH.scanCooldownMs / 60_000} minutes`);
+    const payload = encodeUser(this.ownUser());
+    this.scanReadyAt = this.now() + REFRESH.scanCooldownMs;
+    if (this.scan) clearTimeout(this.scan.timer);
+    const scan: { timer: NodeJS.Timeout; added: number } = {
+      added: 0,
+      timer: setTimeout(() => {
+        if (this.scan !== scan) return;
+        this.scan = undefined;
+        this.emit({ type: "scan", state: "done", added: scan.added, readyAt: this.scanReadyAt });
+      }, REFRESH.scanWindowMs),
+    };
+    this.scan = scan;
+    this.emit({ type: "scan", state: "sent", readyAt: this.scanReadyAt });
+    device.sendPacket(payload, Protobuf.Portnums.PortNum.NODEINFO_APP, "broadcast", 0, false, true).catch((e) => {
+      // No acknowledgement for a broadcast is normal; only a failure to send at all ends the scan
+      if (this.scan !== scan || !(e instanceof Error)) return;
+      clearTimeout(scan.timer); this.scan = undefined;
+      this.emit({ type: "scan", state: "fail", error: routingError(e), readyAt: this.scanReadyAt });
+    });
+  }
+
+  /**
+   * Ask one node for its details, position and device telemetry. Any answer from it counts:
+   * {type:"nodeRefresh", num, state:"sending" | "ok" | "fail"}.
+   */
+  refreshNode(num: number) {
+    if (num === this.myNode) throw new Error("That is this node");
+    if (this.refreshing.has(num)) return;
+    const device = this.device();
+    const wait = (this.lastRefresh.get(num) ?? -Infinity) + REFRESH.nodeCooldownMs - this.now();
+    if (wait > 0) throw new Error(`Wait ${Math.ceil(wait / 1000)}s before refreshing this node again`);
+    const user = encodeUser(this.ownUser());
+    const t0 = this.now();
+    this.lastRefresh.set(num, t0);
+    const timer = setTimeout(() => {
+      if (this.refreshing.get(num)?.t0 !== t0) return;
+      this.refreshing.delete(num);
+      this.emit({ type: "nodeRefresh", num, state: "fail", error: `No response within ${REFRESH.nodeTimeoutMs / 1000}s` });
+    }, REFRESH.nodeTimeoutMs);
+    this.refreshing.set(num, { t0, timer });
+    this.emit({ type: "nodeRefresh", num, state: "sending", readyAt: t0 + REFRESH.nodeCooldownMs });
+    const failed = (e: unknown) => {
+      if (this.refreshing.get(num)?.t0 !== t0) return; // already answered, or another failure came first
+      clearTimeout(timer); this.refreshing.delete(num);
+      this.emit({ type: "nodeRefresh", num, state: "fail", error: routingError(e) });
+    };
+    const P = Protobuf.Portnums.PortNum;
+    device.sendPacket(user, P.NODEINFO_APP, num).catch(failed);
+    device.requestPosition(num).catch(failed);
+    device.sendPacket(deviceTelemetryRequest(), P.TELEMETRY_APP, num).catch(failed);
+  }
+
+  /** A packet from `num` arrived: a refresh waiting on it is answered. */
+  private refreshAnswered(num: number) {
+    const r = this.refreshing.get(num);
+    if (!r) return;
+    clearTimeout(r.timer); this.refreshing.delete(num);
+    this.emit({ type: "nodeRefresh", num, state: "ok", time: this.now() });
   }
 }

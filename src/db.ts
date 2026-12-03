@@ -335,6 +335,36 @@ export class MeshDb {
       .all(...kinds) as any[]).map(alertFromRow);
   }
 
+  // ---- clearing nodes ----
+  /**
+   * Delete nodes and everything saved about them: their row, telemetry, sensor readings, pings, heard links,
+   * neighbor reports (theirs, and mentions in others'), alert settings and alerts, packets they sent,
+   * and messages they sent or that were sent to them directly. Returns rows deleted per table.
+   */
+  deleteNodes(nums: number[]): Record<string, number> {
+    const out: Record<string, number> = {};
+    const del = (table: string, where: string, n: number, times = 1) => {
+      out[table] = (out[table] ?? 0) + Number(this.db.prepare(`DELETE FROM ${table} WHERE ${where}`).run(...Array(times).fill(n)).changes);
+    };
+    this.tx(() => {
+      for (const raw of nums) {
+        const n = raw >>> 0;
+        del("nodes", "num = ?", n);
+        del("telemetry", "num = ?", n);
+        del("environment", "num = ?", n);
+        del("pings", "num = ?", n);
+        del("links", "a = ? OR b = ?", n, 2);
+        del("neighbors", "reporter = ? OR num = ?", n, 2);
+        del("neighbor_reports", "reporter = ?", n);
+        del("alert_settings", "num = ?", n);
+        del("alerts", "num = ?", n);
+        del("packets", "from_num = ?", n);
+        del("messages", "from_num = ? OR to_num = ?", n, 2);
+      }
+    });
+    return out;
+  }
+
   // ---- retention ----
   /** Delete packets (and telemetry) older than the retention window. Returns rows deleted. */
   prune(now = Date.now()): number {

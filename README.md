@@ -45,6 +45,21 @@ from your radio. The line above the list counts the nodes known and heard in the
 - **Search** by name, short name or node id. The filter and sort are remembered.
 - Point at a node (or select it) for its **Ping** button; it is always on the node card too.
 
+### Refreshing nodes
+
+- **↻** (Nodes header) asks your radio to send its node list again, without reconnecting. This stays between the
+  app and the radio and uses no mesh airtime. If some nodes haven't been heard for a while, it first offers to
+  **clear stale nodes**: nodes not heard in 7 days (change it under ⚙ in the Alerts header, 1 to 365 days).
+  Clearing deletes the node and everything saved about it: its messages (sent by it or direct to it), packets,
+  telemetry, pings, heard links, neighbor reports and alerts. Favorites and your own radio are never cleared.
+  A cleared node that is heard again comes back as a new node.
+- **Scan** (Nodes header) broadcasts your radio's details and asks nodes to answer with theirs, so nodes your radio
+  hasn't heard yet show up. It uses mesh airtime, so it is allowed once every 10 minutes. Mostly nodes that hear
+  your radio directly answer (the firmware limits replies); new ones appear as they come in, and a summary follows
+  after 2 minutes.
+- **Refresh** (node card) asks one node for its details, position and battery. Any answer within 60 seconds counts;
+  each node can be refreshed once a minute.
+
 On the **map** each node is its badge; zoom in (level 13 and closer) and its long name appears beside it. Your radio
 is outlined green, the selected node white, and favorites have a star. Click a node (on the map or in the list) for
 its card: role and hardware, and its latest **telemetry** as tiles (battery, voltage, channel use, air time, signal,
@@ -241,7 +256,8 @@ Everything the app hears is saved to `data/mesh.db` (SQLite, built into Node; no
 keeps your nodes, favorites, messages, recent traffic, heard links and last ping results. A newly opened page shows
 the last 200 packets (faded, with times), the last 100 messages and links heard in the last 30 minutes.
 
-- Packets and telemetry are kept for 7 days and pruned hourly; nodes, messages, links and pings are kept.
+- Packets and telemetry are kept for 7 days and pruned hourly; nodes, messages, links and pings are kept
+  (until a node is cleared as stale, see [Refreshing nodes](#refreshing-nodes)).
 - `RETENTION_DAYS=30 npm start -- ...` keeps packets longer; `DB_PATH=/path/to/mesh.db` stores the file elsewhere.
 - To start fresh, stop the server and delete the `data/` folder.
 - `GET /api/status` includes row counts.

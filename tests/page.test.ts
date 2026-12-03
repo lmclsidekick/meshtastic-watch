@@ -989,3 +989,90 @@ describe("radio picker", () => {
     expect(page.errors).toEqual([]);
   });
 });
+
+describe("refreshing nodes", () => {
+  it("refreshes from the radio, offering to clear stale nodes first", async () => {
+    page = await bootPage();
+    page.send(snapshot({ staleDays: 10 }));
+    await page.wait(100);
+    let asked = "";
+    page.window.confirm = (q: string) => { asked = q; return true; };
+    page.click(page.$("#nRefresh"));
+    expect(page.sent().at(-1)).toEqual({ type: "staleCount" });
+    page.send({ type: "staleCount", count: 2, days: 10 });
+    expect(asked).toMatch(/clear 2 nodes not heard in 10 days/);
+    expect(page.sent().at(-1)).toEqual({ type: "refreshNodes", clearStale: true });
+
+    page.send({ type: "nodesRefresh", state: "running" });
+    expect(page.$("#nRefresh").disabled).toBe(true);
+    page.evalInPage(`selectNode(${B},false)`);
+    page.send({ type: "nodesRemoved", nums: [B] });
+    page.send({ type: "nodesRefresh", state: "done", nodes: 2, added: 0, removed: 1 });
+    await page.wait(50);
+    expect(page.$("#nRefresh").disabled).toBe(false);
+    expect(page.$$("#nodes .row").length).toBe(2);
+    expect(page.$("#card").classList.contains("show")).toBe(false); // its card closed
+    expect(text(page.$("#status"))).toMatch(/Node list refreshed: 2 nodes, 1 stale cleared/);
+    expect(page.errors).toEqual([]);
+  });
+
+  it("just refreshes when nothing is stale, or when the clear is declined", async () => {
+    page = await bootPage();
+    page.send(snapshot());
+    await page.wait(50);
+    let asked = 0;
+    page.window.confirm = () => { asked++; return false; };
+    page.click(page.$("#nRefresh"));
+    page.send({ type: "staleCount", count: 0, days: 7 });
+    expect(asked).toBe(0);
+    expect(page.sent().at(-1)).toEqual({ type: "refreshNodes", clearStale: false });
+    page.click(page.$("#nRefresh"));
+    page.send({ type: "staleCount", count: 3, days: 7 });
+    expect(asked).toBe(1);
+    expect(page.sent().at(-1)).toEqual({ type: "refreshNodes", clearStale: false });
+  });
+
+  it("scans the mesh, then waits out the cooldown", async () => {
+    page = await bootPage();
+    page.send(snapshot());
+    await page.wait(50);
+    page.click(page.$("#nScan"));
+    expect(page.sent().at(-1)).toEqual({ type: "scanNodes" });
+    page.send({ type: "scan", state: "sent", readyAt: Date.now() + 10 * 60e3 });
+    expect(page.$("#nScan").disabled).toBe(true);
+    expect(text(page.$("#nScan"))).toBe("Scanning…");
+    page.send({ type: "scan", state: "done", added: 2, readyAt: Date.now() + 8 * 60e3 });
+    expect(text(page.$("#nScan"))).toBe("Scan 8 min");
+    expect(text(page.$("#status"))).toMatch(/Scan done: 2 new nodes/);
+    expect(page.errors).toEqual([]);
+  });
+
+  it("refreshes one node from its card", async () => {
+    page = await bootPage();
+    page.send(snapshot());
+    await page.wait(50);
+    page.evalInPage(`selectNode(${B},false)`);
+    page.click(page.$("#card [data-refresh]"));
+    expect(page.sent().at(-1)).toEqual({ type: "refreshNode", num: B });
+    page.send({ type: "nodeRefresh", num: B, state: "sending" });
+    expect(text(page.$("#card"))).toMatch(/Asking for info…/);
+    expect(page.$("#card [data-refresh]")).toBeNull();
+    page.send({ type: "nodeRefresh", num: B, state: "fail", error: "No response within 60s" });
+    expect(text(page.$("#card"))).toMatch(/Refresh: No response within 60s/);
+    expect(page.$("#card [data-refresh]")).toBeNull(); // still cooling down
+    expect(page.errors).toEqual([]);
+  });
+
+  it("saves the stale-node setting from the settings panel", async () => {
+    page = await bootPage();
+    page.send(snapshot({ staleDays: 14 }));
+    await page.wait(50);
+    page.click(page.$("#alertCfgBtn"));
+    const input = page.$("#alertCfg [data-stale]");
+    expect(input.value).toBe("14");
+    input.value = "30";
+    input.dispatchEvent(new page.window.Event("change", { bubbles: true }));
+    expect(page.sent().at(-1)).toEqual({ type: "staleDays", days: 30 });
+    expect(page.sent().some((m: any) => m.type === "radioAlerts")).toBe(false);
+  });
+});

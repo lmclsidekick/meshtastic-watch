@@ -200,6 +200,16 @@ export function createWeb(opts: {
           state.alerts.setRadioAlerts(m.settings);
         } else if (m.type === "alertsSeen" && Number.isInteger(m.upTo)) {
           state.alerts?.markSeen(m.upTo);
+        } else if (m.type === "refreshNodes") {
+          state.refreshNodes(m.clearStale === true);
+        } else if (m.type === "staleCount") {
+          reply({ type: "staleCount", count: state.staleNodes().length, days: state.staleDays });
+        } else if (m.type === "staleDays") {
+          state.setStaleDays(Number(m.days));
+        } else if (m.type === "scanNodes") {
+          state.scanNodes();
+        } else if (m.type === "refreshNode" && Number.isInteger(m.num)) {
+          state.refreshNode(m.num >>> 0);
         } else if (m.type === "connect") {
           if (!opts.radios) throw new Error("Switching radios is not available");
           await opts.radios.connect(validConnection(m));
@@ -210,7 +220,9 @@ export function createWeb(opts: {
         }
       } catch (e) {
         const what = m.type === "favorite" ? "Could not update favorite" : m.type === "send" ? "Message not sent"
-          : m.type === "alertSettings" || m.type === "radioAlerts" ? "Could not save alert settings" : m.type === "connect" ? "Could not switch radio" : "Request failed";
+          : m.type === "alertSettings" || m.type === "radioAlerts" ? "Could not save alert settings" : m.type === "connect" ? "Could not switch radio"
+          : m.type === "refreshNodes" || m.type === "refreshNode" ? "Could not refresh" : m.type === "scanNodes" ? "Could not scan"
+          : m.type === "staleDays" ? "Could not save the setting" : "Request failed";
         reply({ type: "error", text: `${what}: ${routingError(e)}` });
         if (m.type === "favorite") { const n = state.nodes.get(m.num >>> 0); if (n) reply({ type: "node", node: n }); } // undo optimistic star
       }

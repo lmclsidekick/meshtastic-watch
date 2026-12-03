@@ -150,6 +150,14 @@ export class AlertMonitor {
     this.waitingForName.set(num, t);
   }
 
+  /** Nodes were cleared from the list: drop what is remembered about them. */
+  forget(nums: number[]) {
+    for (const n of nums) {
+      this.settings.delete(n >>> 0); this.quiet.delete(n); this.lowBattery.delete(n);
+      const t = this.waitingForName.get(n); if (t) { clearTimeout(t); this.waitingForName.delete(n); }
+    }
+  }
+
   /** A node's name became known: a new-node alert waiting for it goes out now. */
   nodeNamed(num: number) {
     const t = this.waitingForName.get(num);
