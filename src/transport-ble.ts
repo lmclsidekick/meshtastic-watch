@@ -149,6 +149,24 @@ export class TransportNodeBle implements Types.Transport {
   }
 }
 
+/** Scan for nearby Meshtastic radios over Bluetooth for `ms`; returns what was found (strongest signal first). */
+export async function scanBle(ms = 6000): Promise<{ name: string; id: string; rssi: number }[]> {
+  await waitPoweredOn();
+  const found = new Map<string, { name: string; id: string; rssi: number }>();
+  const onDiscover = (p: Peripheral) => {
+    found.set(p.id, { name: p.advertisement?.localName || "(no name)", id: p.id, rssi: p.rssi ?? -127 });
+  };
+  noble.on("discover", onDiscover);
+  try {
+    await noble.startScanningAsync([SERVICE], false);
+    await new Promise((r) => setTimeout(r, ms));
+  } finally {
+    noble.removeListener("discover", onDiscover);
+    await noble.stopScanningAsync().catch(() => {});
+  }
+  return [...found.values()].sort((a, b) => b.rssi - a.rssi);
+}
+
 function waitPoweredOn(timeoutMs = 10000): Promise<void> {
   if ((noble as any)._state === "poweredOn" || (noble as any).state === "poweredOn") return Promise.resolve();
   return new Promise((resolve, reject) => {

@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it } from "vitest";
-import { AlertMonitor, BATTERY_HYSTERESIS, POWERED, validSettings } from "../src/alerts.js";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { AlertMonitor, BATTERY_HYSTERESIS, POWERED, validSettings, validRadioAlerts, keywordHit, DEFAULT_RADIO_ALERTS, CHANNEL_HYSTERESIS, KEYWORD_LIMITS,
+  NEW_NODE_NAME_WAIT_MS } from "../src/alerts.js";
 import { MeshDb, DEFAULT_ALERT_SETTINGS, SCHEMA_VERSION } from "../src/db.js";
 import type { NodeState } from "../src/state.js";
 
@@ -116,6 +117,100 @@ describe("messages", () => {
   });
 });
 
+describe("new nodes", () => {
+  const NEW = 0xabcd, NEWBIE = { num: NEW, name: "Newbie", lastHeard: 0 };
+
+  it("alerts right away for a new node that already has a name", () => {
+    nodes.set(NEW, NEWBIE);
+    mon.newNode(NEW);
+    expect(alerts()).toEqual(["new: New node heard: Newbie (!0000abcd)"]);
+    expect(db.unseenAlerts().map((a) => [a.kind, a.num])).toEqual([["new", NEW]]);
+  });
+
+  it("waits up to a minute for an unnamed node's name, and alerts as soon as it arrives", () => {
+    vi.useFakeTimers();
+    try {
+      nodes.set(0xff, { num: 0xff, lastHeard: 0 });
+      mon.newNode(0xff); mon.newNode(0xff);
+      expect(alerts()).toEqual([]);                               // waiting for the name
+      vi.advanceTimersByTime(20_000);
+      nodes.get(0xff)!.name = "Late Name";
+      mon.nodeNamed(0xff);
+      expect(alerts()).toEqual(["new: New node heard: Late Name (!000000ff)"]);
+      vi.advanceTimersByTime(NEW_NODE_NAME_WAIT_MS);
+      expect(alerts()).toHaveLength(1);                           // only once
+
+      nodes.set(0xee, { num: 0xee, lastHeard: 0 });
+      mon.newNode(0xee);
+      vi.advanceTimersByTime(NEW_NODE_NAME_WAIT_MS - 1);
+      expect(alerts()).toHaveLength(1);
+      vi.advanceTimersByTime(1);
+      expect(alerts()[1]).toBe("new: New node heard: !000000ee");  // no name in time: its id
+      nodes.get(0xee)!.name = "Too Late";
+      mon.nodeNamed(0xee);                                        // a name afterwards changes nothing
+      expect(alerts()).toHaveLength(2);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("sends alerts still waiting for a name when it stops (disconnecting or switching radios)", () => {
+    vi.useFakeTimers();
+    try {
+      nodes.set(0xff, { num: 0xff, lastHeard: 0 });
+      mon.newNode(0xff);
+      mon.stop();
+      expect(alerts()).toEqual(["new: New node heard: !000000ff"]);
+      vi.advanceTimersByTime(NEW_NODE_NAME_WAIT_MS);
+      expect(alerts()).toHaveLength(1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("is not raised for this radio, or while the radio is still loading its own node list", () => {
+    mon.newNode(ME);
+    listening = undefined;                                 // setup: the radio dumps every node it knows
+    nodes.set(NEW, NEWBIE);
+    mon.newNode(NEW);
+    expect(alerts()).toEqual([]);
+  });
+
+  it("can be switched off, tells pages, and remembers the choice after a restart", () => {
+    expect(mon.snapshot().newNodeAlerts).toBe(true);
+    mon.setNewNodes(false);
+    expect(out.at(-1)).toEqual({ type: "newNodeAlerts", on: false });
+    nodes.set(NEW, NEWBIE);
+    mon.newNode(NEW);
+    expect(alerts()).toEqual([]);
+    const restarted = monitor();
+    expect(restarted.newNodes).toBe(false);
+    expect(restarted.snapshot().newNodeAlerts).toBe(false);
+    restarted.setNewNodes(true);
+    expect(monitor().newNodes).toBe(true);
+  });
+
+  it("MeshState raises it only for nodes it had not seen, and only while listening", async () => {
+    const { MeshState } = await import("../src/state.js");
+    db.saveNodes([{ num: OTHER, name: "Valley", lastHeard: 1 }]);
+    const state = new MeshState((m) => out.push(m), () => undefined, () => now, db);   // OTHER is restored from history
+    state.alerts = new AlertMonitor({
+      emit: (m) => out.push(m), now: () => now, db, myNode: () => ME,
+      nodes: () => state.nodes.values(), node: (n) => state.nodes.get(n), listeningSince: () => listening,
+    });
+    listening = undefined;
+    state.touch(0x111, { name: "During setup" });          // part of the radio's own list
+    listening = now;
+    state.touch(OTHER, { name: "Valley" });                // known from history
+    state.touch(0x111, {});                                // already added
+    expect(alerts()).toEqual([]);
+    state.touch(0x333, {});                                // first packet, no name yet: waits...
+    expect(alerts()).toEqual([]);
+    state.touch(0x333, { name: "Named Later" });            // ...and goes out with the name as soon as it arrives
+    expect(alerts()).toEqual(["new: New node heard: Named Later (!00000333)"]);
+    out = [];
+    state.touch(NEW, { name: "Newbie" });
+    state.touch(NEW, { name: "Newbie" });
+    expect(alerts()).toEqual(["new: New node heard: Newbie (!0000abcd)"]);
+  });
+});
+
 describe("settings, storage and snapshot", () => {
   it("validates and clamps settings", () => {
     expect(validSettings({ quietMin: 1, batteryPct: 500 })).toMatchObject({ quietMin: 5, batteryPct: 99 });
@@ -143,8 +238,181 @@ describe("settings, storage and snapshot", () => {
     expect(db.stats().alerts).toBe(2);
   });
 
-  it("is schema version 3", () => {
-    expect(SCHEMA_VERSION).toBe(3);
-    expect(Number((db.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(3);
+  it("is schema version 6", () => {
+    expect(SCHEMA_VERSION).toBe(6);
+    expect(Number((db.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(6);
+  });
+});
+
+// ---- alerts about the radio and the whole mesh ----
+
+const link = (state: string, error?: string) => ({ state, label: "USB COM4", ...(error ? { error } : {}) });
+/** Only the radio alerts (a favorite going quiet during a long test outage is a separate alert). */
+const radioOnly = () => alerts().filter((a) => a.startsWith("radio:"));
+
+describe("radio link", () => {
+  it("alerts once when the radio has been down for the set time, and when it's back", () => {
+    mon.linkChanged(link("connected"));
+    now += 10 * MIN;
+    mon.linkChanged(link("reconnecting", "Connection to the radio was lost"));
+    now += 1 * MIN; mon.check();
+    expect(radioOnly()).toEqual([]);                                  // 1 min: under the default 2
+    mon.linkChanged(link("connecting"));                           // retries flip the state...
+    mon.linkChanged(link("reconnecting", "No permission to open that USB port"));
+    now += 1 * MIN; mon.check(); mon.check();                      // ...but the outage is timed from the first drop
+    expect(radioOnly()).toEqual(["radio: USB COM4 has been disconnected for 2 min: No permission to open that USB port"]);
+    now += 10 * MIN;
+    mon.linkChanged(link("configuring"));
+    mon.linkChanged(link("connected"));
+    expect(radioOnly()).toEqual(["radio: USB COM4 has been disconnected for 2 min: No permission to open that USB port",
+      "radio: USB COM4 is connected again after 12 min"]);
+  });
+
+  it("says nothing about a short blip", () => {
+    mon.linkChanged(link("connected"));
+    mon.linkChanged(link("reconnecting"));
+    now += 30_000; mon.check();
+    mon.linkChanged(link("connected"));
+    now += 10 * MIN; mon.check();
+    expect(radioOnly()).toEqual([]);
+  });
+
+  it("is not an outage when the radio never connected yet, or was disconnected or switched on purpose", () => {
+    mon.linkChanged(link("connecting"));
+    mon.linkChanged(link("reconnecting", "Timed out connecting to the radio"));
+    now += 30 * MIN; mon.check();
+    expect(radioOnly()).toEqual([]);                                  // never connected: nothing was lost
+    mon.linkChanged(link("connected"));
+    mon.linkChanged(link("stopped"));                              // disconnected from the page
+    now += 30 * MIN; mon.check();
+    mon.linkChanged(link("none"));
+    now += 30 * MIN; mon.check();
+    expect(radioOnly()).toEqual([]);
+  });
+
+  it("respects the switch and the time", () => {
+    mon.setRadioAlerts({ radioMin: 10 });
+    mon.linkChanged(link("connected")); mon.linkChanged(link("reconnecting"));
+    now += 9 * MIN; mon.check();
+    expect(radioOnly()).toEqual([]);
+    now += 1 * MIN; mon.check();
+    expect(radioOnly()).toEqual(["radio: USB COM4 has been disconnected for 10 min"]);
+    mon.setRadioAlerts({ radio: false });
+    mon.linkChanged(link("connected"));                            // no "back" either once switched off
+    mon.linkChanged(link("reconnecting")); now += 60 * MIN; mon.check();
+    expect(radioOnly()).toHaveLength(1);
+  });
+
+  it("is checked even while the radio is down (no listening needed)", () => {
+    mon.linkChanged(link("connected")); mon.linkChanged(link("reconnecting"));
+    listening = undefined;
+    now += 5 * MIN; mon.check();
+    expect(radioOnly()).toEqual(["radio: USB COM4 has been disconnected for 5 min"]);
+  });
+});
+
+describe("channel use", () => {
+  it("alerts once when this radio's channel use goes above the line, and again only after it has eased off", () => {
+    mon.channelUse(ME, 24.9);
+    mon.channelUse(OTHER, 60);                                     // another node's telemetry doesn't count
+    expect(alerts()).toEqual([]);
+    mon.channelUse(ME, 31.4); mon.channelUse(ME, 40);
+    expect(alerts()).toEqual(["channel: The mesh is busy: channel use on your radio is 31% (above 25%), so messages may be delayed or lost"]);
+    mon.channelUse(ME, 25 - CHANNEL_HYSTERESIS + 1);               // still busy-ish: stays flagged
+    mon.channelUse(ME, 30);
+    expect(alerts()).toHaveLength(1);
+    mon.channelUse(ME, 25 - CHANNEL_HYSTERESIS - 1);               // eased off: re-armed
+    mon.channelUse(ME, 27);
+    expect(alerts()).toHaveLength(2);
+  });
+
+  it("remembers a busy spell across a restart, and can be switched off or moved", () => {
+    mon.channelUse(ME, 35);
+    out = [];
+    const restarted = monitor();
+    restarted.channelUse(ME, 36);
+    expect(alerts()).toEqual([]);
+    restarted.setRadioAlerts({ channel: false });
+    restarted.channelUse(ME, 10); restarted.channelUse(ME, 50);
+    expect(alerts()).toEqual([]);
+    restarted.setRadioAlerts({ channel: true, channelPct: 60 });
+    restarted.channelUse(ME, 50);
+    expect(alerts()).toEqual([]);
+    restarted.channelUse(ME, 61);
+    expect(alerts()).toEqual(["channel: The mesh is busy: channel use on your radio is 61% (above 60%), so messages may be delayed or lost"]);
+  });
+});
+
+describe("keywords", () => {
+  const bcast = (from: number, text: string, channel = 0) => ({ from, to: 0xffffffff, text, channel });
+  beforeEach(() => { mon.setRadioAlerts({ keywords: ["storm", "help me", "ÉVAC"] }); out = []; });
+
+  it("matches whole words and phrases in any case and language", () => {
+    expect(keywordHit("Big STORM coming", ["storm"])).toBe("storm");
+    expect(keywordHit("brainstorming session", ["storm"])).toBeUndefined();   // not part of another word
+    expect(keywordHit("storm's here!", ["storm"])).toBe("storm");
+    expect(keywordHit("please help me now", ["help me"])).toBe("help me");
+    expect(keywordHit("évac now", ["ÉVAC"])).toBe("ÉVAC");
+    expect(keywordHit("a.b", ["a.b"])).toBe("a.b");                           // punctuation is literal, not a pattern
+    expect(keywordHit("axb", ["a.b"])).toBeUndefined();
+    expect(keywordHit("anything", [])).toBeUndefined();
+  });
+
+  it("alerts on a keyword from anyone, saying where it was sent", () => {
+    mon.message(bcast(OTHER, "Storm warning for the valley", 0));
+    mon.message({ from: OTHER, to: ME, text: "can you help me?", channel: 0 });
+    expect(alerts()).toEqual([
+      "keyword: “storm” on channel 0 from Valley: Storm warning for the valley",
+      "keyword: “help me” in a direct message from Valley: can you help me?"]);
+  });
+
+  it("uses the channel's name when it knows it", () => {
+    const named = new AlertMonitor({ emit: (m) => out.push(m), now: () => now, db, myNode: () => ME, nodes: () => nodes.values(),
+      node: (n) => nodes.get(n), listeningSince: () => listening, channelName: (i) => (i === 1 ? "Family" : undefined) });
+    named.message(bcast(OTHER, "storm", 1));
+    expect(alerts()).toEqual(["keyword: “storm” on Family from Valley: storm"]);
+  });
+
+  it("skips muted channels (not direct messages), your own messages, and messages without a keyword", () => {
+    mon.setRadioAlerts({ mutedChannels: [0] });
+    mon.message(bcast(OTHER, "storm on a muted channel", 0));
+    mon.message(bcast(OTHER, "storm on channel 1", 1));
+    mon.message({ from: OTHER, to: ME, text: "storm in a DM", channel: 0 });
+    mon.message(bcast(ME, "I said storm", 1));
+    mon.message(bcast(OTHER, "nothing to see", 1));
+    expect(alerts()).toEqual(["keyword: “storm” on channel 1 from Valley: storm on channel 1",
+      "keyword: “storm” in a direct message from Valley: storm in a DM"]);
+  });
+
+  it("does not alert twice for a favorite's direct message that also has a keyword", () => {
+    mon.message({ from: FAV, to: ME, text: "storm!", channel: 0 });
+    expect(alerts()).toEqual(["message: Message from Ridge: storm!"]);
+    mon.setSettings(FAV, { message: false });                     // favorite DM alerts off: the keyword still counts
+    mon.message({ from: FAV, to: ME, text: "storm again", channel: 0 });
+    expect(alerts()).toHaveLength(2);
+    expect(alerts()[1]).toMatch(/^keyword: “storm” in a direct message from Ridge/);
+  });
+});
+
+describe("radio alert settings", () => {
+  it("defaults, validation and clamping", () => {
+    expect(mon.snapshot().radioAlerts).toEqual(DEFAULT_RADIO_ALERTS);
+    expect(validRadioAlerts({ radioMin: 0, channelPct: 500 })).toMatchObject({ radioMin: 1, channelPct: 90 });
+    expect(validRadioAlerts({ radioMin: "abc" as any, channelPct: "" as any })).toMatchObject({ radioMin: 2, channelPct: 25 });
+    expect(validRadioAlerts({ radio: "yes" as any })).toMatchObject({ radio: true });          // not a boolean: unchanged
+    const many = Array.from({ length: 30 }, (_, i) => `word${i}`);
+    const v = validRadioAlerts({ keywords: ["  storm  ", "storm", "", "x".repeat(60), "two   spaces", ...many], mutedChannels: [3, 1, 3, 9, -1, 1.5, "2" as any] });
+    expect(v.keywords).toHaveLength(KEYWORD_LIMITS.count);
+    expect(v.keywords.slice(0, 3)).toEqual(["storm", "x".repeat(KEYWORD_LIMITS.length), "two spaces"]);
+    expect(v.mutedChannels).toEqual([1, 2, 3]);
+  });
+
+  it("saves them per radio, tells pages, and loads them after a restart", () => {
+    mon.setRadioAlerts({ keywords: ["storm"], radioMin: 5 });
+    expect(out.at(-1)).toEqual({ type: "radioAlerts", settings: { ...DEFAULT_RADIO_ALERTS, keywords: ["storm"], radioMin: 5 } });
+    mon.setRadioAlerts({ channel: false });                         // a partial change keeps the rest
+    expect(monitor().radioAlerts).toEqual({ ...DEFAULT_RADIO_ALERTS, keywords: ["storm"], radioMin: 5, channel: false });
+    db.setMeta("alertRadio", "{not json");
+    expect(monitor().radioAlerts).toEqual(DEFAULT_RADIO_ALERTS);   // a damaged entry falls back to the defaults
   });
 });

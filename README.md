@@ -1,14 +1,98 @@
 # Meshtastic Watch
     npm install
-    npm start -- tcp 192.168.1.50        # node on WiFi (TCP 4403)
-    npm start -- serial /dev/ttyACM0     # node over USB (COM3 on Windows)
-    npm start -- ble                     # Bluetooth: first Meshtastic node found
-    npm start -- ble Meshtastic_1a2b     # Bluetooth: match by name, id or MAC
+    npm start                            # reconnects to the last radio (or pick one on the page)
+    npm start -- ble Meshtastic_1a2b     # Bluetooth: match by name, id or MAC (blank = first radio found)
+    npm start -- serial /dev/ttyACM0     # USB (COM3 on Windows)
+    npm start -- tcp 192.168.1.50        # WiFi (port 4403; use host:port for another port)
 
 Bluetooth notes: Bluetooth must be on and the node not already connected to your phone app.
 On macOS, allow your terminal (or VS Code) under System Settings > Privacy & Security > Bluetooth.
 When asked to pair, enter the PIN shown on the node's screen (default 123456 on nodes without a screen).
 Open http://localhost:3000
+
+## Windows
+
+- **Start it** by double-clicking `run.cmd`, or from a terminal: `.\run.cmd` (add `serial COM4`, `ble` or
+  `tcp 192.168.1.50` to pick a radio). The first run installs what it needs. It needs Node.js
+  (`winget install OpenJS.NodeJS.LTS`, then open a new window).
+- **Settings** (access token, phone alerts, port...): copy `settings.example.cmd` to `settings.cmd` and remove `rem`
+  from the lines you want. `run.cmd` reads it every time; it is not shared by git, so tokens stay on your PC.
+  In a PowerShell window you can also set one for that window: `$env:ACCESS_TOKEN="..."`.
+- **"running scripts is disabled on this system"** when typing `npm start` in PowerShell: use `run.cmd` or
+  `npm.cmd start`, or allow scripts for your account once with
+  `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+- **Bluetooth** needs its module built once (USB and WiFi work without it). Install the C++ build tools, then
+  rebuild it:
+
+      winget install Microsoft.VisualStudio.2022.BuildTools --override "--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended --passive"
+      npm.cmd rebuild @abandonware/noble
+
+  Rebuild again after reinstalling `node_modules` or upgrading Node (newer npm versions skip install scripts, so it
+  is not rebuilt automatically). `run.cmd` says when it is missing.
+- **Pair the radio in Windows first** (Settings > Bluetooth & devices > Add device, PIN 123456 unless you changed it).
+  Without pairing the radio drops the link about 13 seconds into setup and keeps retrying.
+- **USB**: the radio shows as a COM port (e.g. `COM4`). Close other programs using it (the Meshtastic app, a serial
+  monitor, another copy of this server) or it reports the port as busy.
+
+## Node list
+
+Each node shows a colored badge with its short name (or the last 4 digits of its id), its name and id, its role and
+hardware, and a line of stats: hops (or **Direct**), signal, battery (**Plugged in** on external power), and distance
+from your radio. The line above the list counts the nodes known and heard in the last 2 hours.
+
+- **Chips** filter the list: All, Favorites, Heard < 2 h, Direct, Has position (each with its count).
+- **Sort** by last heard (favorites first), name, hops, signal, distance or battery. Your radio always stays on top.
+- **Search** by name, short name or node id. The filter and sort are remembered.
+- Point at a node (or select it) for its **Ping** button; it is always on the node card too.
+
+On the **map** each node is its badge; zoom in (level 13 and closer) and its long name appears beside it. Your radio
+is outlined green, the selected node white, and favorites have a star. Click a node (on the map or in the list) for
+its card: role and hardware, and its latest **telemetry** as tiles (battery, voltage, channel use, air time, signal,
+altitude, and temperature, humidity and pressure from the last 24 hours for nodes with sensors), showing only what
+the node has reported. Your own radio opens a card too ("This radio").
+
+## Switching radios
+
+Click **Radio ▾** in the status box (top left of the map) to open the radio panel. It shows the radio in use: its
+name and link state, power, firmware, channel use and air time, hardware and role, and **Disconnect**. Below are
+**your radios** (the one in use marked **Active**; click another to switch without restarting) and
+**＋ Connect another device**, which opens **Scan** for Bluetooth radios nearby, the **USB** ports, and a **WiFi**
+address. With no radio selected the panel opens by itself. The server remembers the last radio, so `npm start` with
+no arguments reconnects to it.
+
+Each radio keeps **its own history** in `data/radios/<node id>.db` (nodes, traffic, messages, alerts and settings),
+since each radio hears its own part of the mesh. A radio's history opens as soon as you pick it, even before it has
+reconnected; a radio the app hasn't seen before gets its file once it reports its node id. When the radio changes,
+open pages reload so nothing from the previous radio stays on screen. The recent list is in `data/app.json`.
+
+Upgrading: the old single `data/mesh.db` is moved to its radio's file on first start. Stop the old server first.
+`DB_PATH=/path/to/mesh.db` still forces one shared file for every radio; `DATA_DIR` moves the whole `data/` folder.
+
+## Access from other devices
+
+By default only **this computer** can open the page: the server listens on 127.0.0.1 and only answers requests
+addressed to `localhost` / `127.0.0.1`, and the page's live connection (WebSocket) is refused when it comes from any
+other website open in your browser. So nothing else on your network, and no other site you visit, can read your mesh
+or send messages from your radio.
+
+To use it from a phone or another computer, open it to the network **with an access token** (a password for the page,
+at least 8 characters; a long random one is best):
+
+    # macOS / Linux
+    BIND_ADDRESS=0.0.0.0 ACCESS_TOKEN='a-long-random-secret' npm start
+    # Windows PowerShell
+    $env:BIND_ADDRESS="0.0.0.0"; $env:ACCESS_TOKEN="a-long-random-secret"; npm start
+
+The server prints the address to open from other devices (e.g. `http://192.168.1.20:3000`). Each browser signs in
+once on a small sign-in page and stays signed in for 30 days; `/logout` signs out. Scripts can send the token as an
+`Authorization: Bearer <token>` header instead. After 5 wrong tries from the same address, sign-in waits 15 minutes.
+Windows may ask whether to allow Node.js through the firewall; allow it on private networks only.
+
+- `ACCESS_TOKEN` also works on its own (this computer only, but behind a sign-in).
+- Without a token, `BIND_ADDRESS=0.0.0.0` lets anyone who can reach this computer use the page; the server prints a
+  warning when started that way.
+- The connection is plain `http`, so the token and your mesh traffic are readable on the network: use it on a network
+  you trust (home WiFi, a VPN such as Tailscale), not on public WiFi or the internet.
 
 ## Connection and reconnecting
 
@@ -22,8 +106,27 @@ waiting 2s, 4s, 8s ... up to 60s between attempts. Nodes, links and messages alr
 - Run a second copy on another port with `PORT=3001 npm start -- ...`
 - `GET /api/status` returns the radio link state as JSON.
 
-Code layout: `src/server.ts` (startup), `src/device.ts` (radio connection + reconnect), `src/state.ts` (nodes, pings,
-favorites), `src/db.ts` (history), `src/alerts.ts` (favorite alerts), `src/web.ts` (page + WebSocket), `src/transport-ble.ts` (Bluetooth).
+Code layout: `src/server.ts` (startup), `src/radios.ts` (current radio session, per-radio history), `src/connections.ts`, `src/app-config.ts` (recent radios), `src/device.ts` (radio connection + reconnect), `src/state.ts` (nodes, pings,
+favorites), `src/db.ts` (history), `src/alerts.ts` (favorite alerts), `src/web.ts` (page + WebSocket), `src/access.ts` (who may use the page), `src/transport-ble.ts` (Bluetooth).
+
+## Messages and channels
+
+The Messages box has a tab for each channel configured on your radio, named like the Meshtastic apps do (the
+primary channel shows its preset, e.g. **LongFast**, when it has no name), plus **Direct** for direct messages in
+both directions. Tabs show how many unread messages arrived since you last opened them.
+
+- Typing in a channel tab sends to that channel. Click a node to send it a direct message (the box switches to
+  Direct after sending); click the map to cancel.
+- On the **Direct** tab you can reply right away: it goes to the last person you messaged with. Click any message
+  in Direct to reply to that person instead.
+- Your own messages show with their delivery status: **…** sending, **✓ sent** (heard by the mesh) or
+  **✓ delivered** (a DM was acknowledged), or **✕** with the reason.
+- Channel names are remembered, so the tabs keep their names while the radio is offline.
+- **Search** (box in the Messages header) looks through every saved message on every channel and in direct messages,
+  not just the ones on the page. It matches the text (any case, `%` and `_` are ordinary characters) or the name of
+  the sender, newest first, with the match highlighted and the channel it was on. Click a result to open that
+  conversation; **Esc** or an empty box returns to the live channel. `GET /api/messages/search?q=&limit=` returns the
+  same (limit default 100, up to 500). Messages are kept indefinitely, so this reaches back to the start of the history.
 
 ## Favorite alerts
 
@@ -43,6 +146,44 @@ Per favorite (on its card, Info tab):
 
 Each episode alerts once, also across restarts. Settings and alerts are stored in the history database.
 
+**New nodes:** the **New nodes** switch in the Alerts header (on by default, remembered per radio) raises an alert
+when a node your radio has never heard before shows up. It is not tied to favorites. Nodes the radio lists while it
+is still connecting are not new, and neither is anything already in the saved history, so only genuinely new nodes
+alert. A new node's first packet usually arrives before its name, so the alert waits up to a minute for the name and
+goes out as soon as it arrives (or with just the node id if it doesn't). Click the alert to open the node.
+
+**About the radio and the whole mesh** (⚙ in the Alerts header, remembered per radio):
+
+| Alert | Default | When |
+|---|---|---|
+| Radio disconnected | on, 2 min | The link to your radio has been down that long (unplugged, out of Bluetooth range, rebooting), with the reason, and again when it is back. Disconnecting or switching radios yourself doesn't count. |
+| Channel use | on, 25 % | Your own radio reports channel use above that: the mesh is busy and messages may be delayed or lost. Once per busy spell, re-armed when it drops 5 points below. |
+| Keywords | none | A message from anyone contains one of your words or phrases (whole words, any case, up to 20). Untick a channel to ignore broadcasts there; direct messages always count. A favorite's direct message raises one alert, not two. |
+
+## Phone alerts
+
+Alerts can also be pushed to your phone (or anywhere else), so they reach you with no page open. Set one or more of
+these before `npm start`, then run `npm run notify:test` to send a test alert and see whether it arrived.
+
+| Service | Set | Notes |
+|---|---|---|
+| [ntfy](https://ntfy.sh) (easiest) | `NOTIFY_NTFY_URL=https://ntfy.sh/<topic>` | Install the ntfy app and subscribe to the same topic. Optional `NOTIFY_NTFY_TOKEN` for a protected topic or your own ntfy server. |
+| Telegram | `NOTIFY_TELEGRAM_TOKEN=<bot token>` and `NOTIFY_TELEGRAM_CHAT=<chat id>` | Create a bot with Telegram's `BotFather`, send it a message, then open `https://api.telegram.org/bot<token>/getUpdates` to find your chat id. |
+| Webhook | `NOTIFY_WEBHOOK_URL=https://...` | A JSON POST: `{ title, text, kind, node, num, time }`. Works with Home Assistant, Node-RED, Discord-style relays, your own script. |
+
+    # macOS / Linux
+    NOTIFY_NTFY_URL=https://ntfy.sh/mesh-7f3k9q2x npm start
+    # Windows PowerShell
+    $env:NOTIFY_NTFY_URL="https://ntfy.sh/mesh-7f3k9q2x"; npm start
+
+- `NOTIFY_KINDS=message,battery` pushes only some kinds (`quiet`, `back`, `battery`, `message`, `new`, `radio`,
+  `channel`, `keyword`; default all).
+- At most 20 pushes a minute (`NOTIFY_MAX_PER_MINUTE`, `0` for no limit); the rest are summed up in one "more alerts"
+  message, so a burst of new nodes can't flood your phone. Every alert still appears on the page.
+- Pushes are best effort: a service that is down or slow (10 s) is logged and skipped, and never holds anything up.
+- Privacy: alerts contain node names and the text of direct messages. Anyone who knows an ntfy.sh topic name can read
+  it, so use a long random topic (as above), a protected topic, or your own ntfy server.
+
 ## Timeline and node charts
 
 The bar along the bottom of the map replays the last 24 hours. The grey bars behind the slider show how busy each
@@ -59,8 +200,14 @@ Click a node and open the **History (24 h)** tab on its card for small charts of
 radio (hourly average of packets heard directly), channel use and packets heard per hour. Hover a chart for exact
 values and times.
 
+Nodes with weather or air sensors (the Environment telemetry module) also get **Temperature**, **Humidity**,
+**Pressure** and **Gas** (resistance) charts. They only appear for a node that has reported that reading, so most
+nodes look the same as before. Temperatures are in °F for a US browser and °C elsewhere. Readings are stored in the
+history database and kept as long as the other telemetry (7 days by default); impossible values from a faulty sensor
+are dropped.
+
 API: `GET /api/packets?from=&to=&limit=`, `GET /api/histogram?from=&to=&bucket=`,
-`GET /api/nodes/<num>/history?hours=` (times in ms; default the last 24 h).
+`GET /api/nodes/<num>/history?hours=` (times in ms; default the last 24 h; includes the node's `environment` sensor readings).
 
 ## Link colors
 
@@ -99,6 +246,21 @@ the last 200 packets (faded, with times), the last 100 messages and links heard 
 - To start fresh, stop the server and delete the `data/` folder.
 - `GET /api/status` includes row counts.
 
+**Downloads** (the **download** row at the bottom of the map legend), for the radio in use:
+
+| Link | What | Opens in |
+|---|---|---|
+| nodes | Every node: id, names, position, last heard, battery, voltage, signal, hops, favorite | Excel, Google Sheets, LibreOffice |
+| GPX | Node positions as waypoints | Google Earth, OsmAnd, Gaia GPS, QGIS |
+| messages | Every saved message: time, from, to, channel, direct or not, text | spreadsheets |
+| packets | Every packet in the kept history (`RETENTION_DAYS`) | spreadsheets |
+| backup | A consistent copy of this radio's whole history file, safe to take while it runs | Meshtastic Watch (`DB_PATH`), any SQLite tool |
+
+Files are named after the radio and the day (`meshtastic-watch-7574036c-nodes-2026-11-30.csv`); times are UTC. Text
+that a spreadsheet would run as a formula (a node named `=...`) is kept as plain text. To restore a backup, stop the
+server and copy it over `data/radios/<node id>.db`, or point `DB_PATH` at it. The same files are at
+`GET /api/export/nodes.csv`, `nodes.gpx`, `messages.csv`, `packets.csv` and `history.db`.
+
 ## Development workflow
 
 Branches: `development` → `staging` → `main`
@@ -122,10 +284,17 @@ They run automatically:
   (`tests/helpers/fake-node.ts`): connect, drop and reconnect, unreachable radio, a radio that never finishes setup, stop.
 - `tests/state.test.ts`: protobuf/favorite encoding, packet decoding, pings (route, cooldown, timeout, errors,
   disconnect) and favorites, using a fake device.
+- `tests/radios.test.ts`: switching between two fake radios with separate histories, recent list, connection parsing,
+  legacy migration, damaged history file.
 - `tests/alerts.test.ts`: favorite alert rules with a fake clock (listening-only silence, hysteresis, restarts).
+- `tests/notify.test.ts`: phone alerts against a local stand-in for ntfy, Telegram and a webhook: what each receives,
+  kinds, the per-minute cap, failures and settings.
 - `tests/db.test.ts`: history storage (save/load, retention, links, pings) and what survives a restart.
+- `tests/export.test.ts`: downloads: CSV quoting and formula safety, GPX, file names, and that a backup opens as a full history.
 - `tests/mesh-paths.test.ts`: how the map infers packet paths and uses neighbor reports (`public/mesh-paths.js`, shared with the page).
 - `tests/page.test.ts`: the map page in a simulated browser (jsdom): boots without errors, renders history and
   live messages, node card, link colors by signal, radio down, page reconnect, timeline scrub/replay/Live, node charts.
 - `tests/web.test.ts`: the history HTTP API (ranges, limits, bucketing, validation).
+- `tests/access.test.ts`: localhost-only by default, forged Host names and WebSockets from other sites refused, access token
+  sign-in (cookie and Bearer), wrong tokens and the sign-in wait, opening to the network.
 - `tests/integration.test.ts`: fake node over TCP → Meshtastic library → app state → database, including a real encoded neighbor report.

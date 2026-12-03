@@ -28,7 +28,7 @@ describe("map page", () => {
     page = await bootPage();
     page.send(snapshot());
     await page.wait(400);
-    expect(text(page.$("#status"))).toBe("Radio connected ble test");
+    expect(text(page.$("#status"))).toBe("Radio connected ble testRadio ▾"); // status text + the Radio button
     expect(page.$$("#nodes .row").length).toBe(3);
     expect(page.$$("#feed .row.hist").length).toBe(1);
     expect(page.$("#msgs .row").innerHTML).toContain("hello &lt;b&gt;mesh&lt;/b&gt;"); // escaped, not rendered
@@ -58,6 +58,18 @@ describe("map page", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("offers downloads in the legend", async () => {
+    page = await bootPage();
+    page.send(snapshot());
+    await page.wait(50);
+    const links = page.$$("#legend .dl a").map((a) => [text(a), a.getAttribute("href"), a.hasAttribute("download")]);
+    expect(links).toEqual([
+      ["nodes", "/api/export/nodes.csv", true], ["GPX", "/api/export/nodes.gpx", true], ["messages", "/api/export/messages.csv", true],
+      ["packets", "/api/export/packets.csv", true], ["backup", "/api/export/history.db", true]]);
+    expect(page.$('#legend .dl a[href$="history.db"]').title).toBe("A copy of this radio's whole history file (SQLite)");
+    expect(page.errors).toEqual([]);
+  });
+
   it("colors links by signal quality when switched, and remembers the choice", async () => {
     page = await bootPage();
     page.send(snapshot());
@@ -83,6 +95,29 @@ describe("map page", () => {
     page.close();
     page = await bootPage({ localStorage: { linkMode: "signal" } });
     expect(page.$("#lm").value).toBe("signal");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("goes to the sign-in page when the server refuses it (access token changed or signed out)", async () => {
+    page = await bootPage({ api: (url) => (url.pathname === "/api/status" ? { status: 401, body: { error: "Sign in first" } } : undefined) });
+    page.evalInPage("goLogin=()=>{window.__wentToLogin=true}");
+    page.send(snapshot());
+    await page.wait(50);
+    page.dropSocket();
+    await page.wait(50);
+    expect(page.fetched).toContain("/api/status");
+    expect(page.window.__wentToLogin).toBe(true);
+    expect(page.errors).toEqual([]);
+  });
+
+  it("stays on the page when the server is just restarting", async () => {
+    page = await bootPage();                     // /api/status unavailable (404 here, or a network error)
+    page.evalInPage("goLogin=()=>{window.__wentToLogin=true}");
+    page.send(snapshot());
+    await page.wait(50);
+    page.dropSocket();
+    await page.wait(50);
+    expect(page.window.__wentToLogin).toBeUndefined();
     expect(page.errors).toEqual([]);
   });
 
@@ -244,6 +279,60 @@ describe("node history charts", () => {
     expect(page.errors).toEqual([]);
   });
 
+  describe("sensor charts", () => {
+    const t0 = Date.now();
+    const withSensors = (environment: any[]) => ({ body: { num: A, hours: 24, since: t0 - 24 * H,
+      telemetry: [{ time: t0 - H, num: A, battery: 81, voltage: 3.95, channelUtil: null }], environment,
+      activity: [{ t: t0 - H, count: 2, snr: 6 }] } });
+    const open = async (history: any) => {
+      page = await bootPage({ api: api([], history) });
+      page.send(snapshot());
+      await page.wait(100);
+      page.click(page.$(`#nodes .row[data-n="${A}"]`));
+      page.click(page.$('#card [data-tab="history"]'));
+      await page.wait(150);
+      const rows = page!.$$("#card .ch");
+      return { names: rows.map((r) => text(r.querySelector(".nm2"))), val: (name: string) => text(rows.find((r) => text(r.querySelector(".nm2")).startsWith(name))!.querySelector(".val")) };
+    };
+    const readings = [
+      { time: t0 - 5 * H, num: A, temperature: 18, humidity: 52, pressure: 1009.6, gasResistance: null },
+      { time: t0 - H, num: A, temperature: 20, humidity: 47.4, pressure: 1011.2, gasResistance: 8.26 },
+    ];
+
+    it("adds temperature, humidity, pressure and gas charts for a node with sensors, in °F for a US browser", async () => {
+      const { names, val } = await open(withSensors(readings));
+      expect(names).toEqual(["Battery", "Voltage", "Temperature", "Humidity", "Pressure", "Gas resistance", "Signal to you direct, hourly avg", "Channel use", "Heard packets per hour"]);
+      expect(val("Temperature")).toMatch(/^68\.0 °F/);   // 20 °C
+      expect(val("Humidity")).toMatch(/^47%/);
+      expect(val("Pressure")).toMatch(/^1011 hPa/);
+      expect(val("Gas")).toMatch(/^8\.3 MΩ/);
+      expect(page!.$$("#card .ch svg")[2].getAttribute("aria-label")).toBe("Temperature: 2 readings, latest 68.0 °F");
+      expect(page!.errors).toEqual([]);
+    });
+
+    it("shows °C outside the US, and only the charts that have readings", async () => {
+      page = await bootPage({ api: api([], withSensors([{ time: t0 - H, num: A, temperature: 20, humidity: null, pressure: null, gasResistance: null }])) });
+      page.evalInPage("TEMP_F=false");
+      page.send(snapshot());
+      await page.wait(100);
+      page.click(page.$(`#nodes .row[data-n="${A}"]`));
+      page.click(page.$('#card [data-tab="history"]'));
+      await page.wait(150);
+      const rows = page.$$("#card .ch");
+      expect(rows.map((r) => text(r.querySelector(".nm2")))).toEqual(["Battery", "Voltage", "Temperature", "Signal to you direct, hourly avg", "Channel use", "Heard packets per hour"]);
+      expect(text(rows[2].querySelector(".val"))).toMatch(/^20\.0 °C/);
+      expect(page.errors).toEqual([]);
+    });
+
+    it("adds no sensor charts for a node without sensors, or from an older server that sends none", async () => {
+      expect((await open(withSensors([]))).names).toEqual(["Battery", "Voltage", "Signal to you direct, hourly avg", "Channel use", "Heard packets per hour"]);
+      page!.close();
+      const old = withSensors([]); delete (old.body as any).environment;
+      expect((await open(old)).names).toHaveLength(5);
+      expect(page!.errors).toEqual([]);
+    });
+  });
+
   it("explains when history can't be loaded", async () => {
     page = await bootPage({ api: api([]) }); // node history answers 500
     page.send(snapshot());
@@ -315,6 +404,59 @@ describe("favorite alerts", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("shows new-node alerts and lets the New nodes switch be turned off and on", async () => {
+    page = await bootPage();
+    page.send(snapshot({ newNodeAlerts: false }));
+    await page.wait(50);
+    const box = page.$("#newNodesBox");
+    expect(box.checked).toBe(false);
+    page.click(box);
+    expect(page.sent()).toContainEqual({ type: "newNodeAlerts", on: true });
+
+    page.send({ type: "newNodeAlerts", on: false });       // changed in another tab
+    await page.wait(20);
+    expect(box.checked).toBe(false);
+
+    page.send({ type: "alert", alert: alert(1, "new", "New node heard: Alpha (!0000abcd)") });
+    await page.wait(20);
+    const row = page.$("#alerts .row");
+    expect(text(row.querySelector(".kind"))).toBe("New");
+    expect(text(row.querySelector("span:not(.kind)"))).toBe("New node heard: Alpha (!0000abcd)");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("edits the alerts about the radio and the mesh in the ⚙ panel", async () => {
+    page = await bootPage();
+    page.send(snapshot({ channels: [{ index: 0, role: "primary", named: false, name: "LongFast" }, { index: 1, role: "secondary", named: true, name: "Family" }],
+      radioAlerts: { radio: true, radioMin: 5, channel: false, channelPct: 30, keywords: ["storm", "help me"], mutedChannels: [1] } }));
+    await page.wait(50);
+    const panel = page.$("#alertCfg");
+    expect(panel.hidden).toBe(true);
+    page.click(page.$("#alertCfgBtn"));
+    expect(panel.hidden).toBe(false);
+    expect(page.$("#alertCfgBtn").getAttribute("aria-expanded")).toBe("true");
+    const v = (k: string) => panel.querySelector(`[data-ra="${k}"]`);
+    expect([v("radio").checked, v("radioMin").value, v("channel").checked, v("channelPct").value, v("keywords").value])
+      .toEqual([true, "5", false, "30", "storm, help me"]);
+    const chs = [...panel.querySelectorAll("[data-rch]")].map((c: any) => [text(c.parentElement), c.checked]);
+    expect(chs).toEqual([["LongFast", true], ["Family", false]]);   // Family is muted for keywords
+
+    v("keywords").value = "storm,  evacuate , ";
+    panel.querySelector('[data-rch="1"]').checked = true;
+    v("channel").checked = true;
+    v("keywords").dispatchEvent(new page.window.Event("change", { bubbles: true }));
+    expect(page.sent().filter((m: any) => m.type === "radioAlerts").at(-1)).toEqual({ type: "radioAlerts", settings: {
+      radio: true, radioMin: 5, channel: true, channelPct: 30, keywords: ["storm", "evacuate"], mutedChannels: [] } });
+
+    page.send({ type: "radioAlerts", settings: { radio: false, radioMin: 5, channel: true, channelPct: 30, keywords: ["storm"], mutedChannels: [] } });
+    await page.wait(20);
+    expect(v("radio").checked).toBe(false);                          // another tab's change shows up
+    page.send({ type: "alert", alert: { id: 9, time: Date.now(), num: ME, kind: "keyword", text: "“storm” on LongFast from Alpha: storm", seen: false } });
+    await page.wait(20);
+    expect(text(page.$("#alerts .row .kind"))).toBe("Keyword");
+    expect(page.errors).toEqual([]);
+  });
+
   it("edits a favorite's alert settings on its card; non-favorites get a hint", async () => {
     page = await bootPage();
     page.send(snapshot({ alertDefaults: { quiet: true, quietMin: 60, back: true, battery: true, batteryPct: 20, message: true },
@@ -337,6 +479,513 @@ describe("favorite alerts", () => {
 
     page.click(page.$(`#nodes .row[data-n="${B}"]`)); // Bravo is not a favorite
     expect(text(page.$("#card .alert-cfg"))).toContain("Star this node to get alerts");
+    expect(page.errors).toEqual([]);
+  });
+});
+
+describe("message channel tabs", () => {
+  const CH = [{ index: 0, name: "LongFast", role: "primary", named: false }, { index: 1, name: "Family", role: "secondary", named: true }];
+  const msg = (from: number, to: number, channel: number, txt: string, extra: object = {}) =>
+    ({ type: "text", time: Date.now(), from, to, channel, text: txt, ...extra });
+  const tabs = (p: Page) => p.$$("#msgtabs button").map((b) => text(b));
+  const clickTab = (p: Page, key: string) => p.click(p.$('#msgtabs [data-mt="' + key + '"]'));
+  const rows = (p: Page) => p.$$("#msgs .row").map((r) => text(r));
+
+  it("shows a tab per channel plus Direct, and files messages under the right tab", async () => {
+    page = await bootPage();
+    page.send(snapshot({ channels: CH, messages: [
+      msg(A, BCAST, 0, "on longfast"), msg(B, BCAST, 1, "on family"), msg(A, ME, 0, "a dm for you"),
+    ] }));
+    await page.wait(100);
+    expect(tabs(page)).toEqual(["LongFast", "Family", "Direct"]);
+    expect(page.$("#msgtabs .on").dataset.mt).toBe("ch0");
+    expect(rows(page)).toEqual([expect.stringContaining("on longfast")]);
+    clickTab(page, "ch1");
+    expect(rows(page)).toEqual([expect.stringContaining("on family")]);
+    clickTab(page, "dm");
+    expect(rows(page)).toEqual([expect.stringMatching(/AL → you.*a dm for you/)]); // labels use the short name
+    expect(page.window.localStorage.getItem("msgTab")).toBe("dm");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("counts unread messages on other tabs and clears them when opened", async () => {
+    page = await bootPage();
+    page.send(snapshot({ channels: CH }));
+    await page.wait(100);
+    page.send(msg(B, BCAST, 1, "family news"));
+    page.send(msg(B, BCAST, 1, "more news"));
+    page.send(msg(A, BCAST, 0, "seen right away")); // on the open tab
+    await page.wait(20);
+    expect(tabs(page)).toEqual(["LongFast", "Family2", "Direct"]);
+    clickTab(page, "ch1");
+    expect(tabs(page)).toEqual(["LongFast", "Family", "Direct"]);
+    expect(page.errors).toEqual([]);
+  });
+
+  it("sends to the open channel, shows own messages with delivery status", async () => {
+    page = await bootPage();
+    page.send(snapshot({ channels: CH }));
+    await page.wait(100);
+    clickTab(page, "ch1");
+    expect(page.$("#txt").placeholder).toBe("Message Family…");
+    page.$("#txt").value = "dinner at 6";
+    page.click(page.$("#send"));
+    expect(page.sent()).toContainEqual({ type: "send", text: "dinner at 6", channel: 1 });
+
+    page.send(msg(ME, BCAST, 1, "dinner at 6", { id: 901 })); // the radio echoes it back
+    await page.wait(20);
+    expect(rows(page)[0]).toMatch(/You….*dinner at 6/); // "…" = sending
+    page.send({ type: "textStatus", id: 901, ok: true });
+    await page.wait(20);
+    expect(rows(page)[0]).toContain("✓ sent");
+    expect(page.$("#msgs .row.mine")).not.toBeNull();
+    expect(page.errors).toEqual([]);
+  });
+
+  it("sends a direct message to the selected node, switches to Direct, and shows failures", async () => {
+    page = await bootPage();
+    page.send(snapshot({ channels: CH }));
+    await page.wait(100);
+    clickTab(page, "dm");
+    expect(page.$("#send").disabled).toBe(true); // nobody selected
+    expect(page.$("#txt").placeholder).toBe("Click a node to send it a direct message");
+    clickTab(page, "ch0");
+
+    page.click(page.$('#nodes .row[data-n="' + A + '"]'));
+    expect(page.$("#txt").placeholder).toMatch(/^Direct message to AL/);
+    page.$("#txt").value = "you there?";
+    page.click(page.$("#send"));
+    expect(page.sent()).toContainEqual({ type: "send", text: "you there?", to: A });
+    expect(page.$("#msgtabs .on").dataset.mt).toBe("dm");
+
+    page.send(msg(ME, A, 0, "you there?", { id: 902 }));
+    page.send({ type: "textStatus", id: 902, ok: false, error: "No response after retries" });
+    await page.wait(20);
+    expect(rows(page)[0]).toMatch(/You → AL.*✕ No response after retries.*you there\?/);
+    expect(page.errors).toEqual([]);
+  });
+
+  it("replies on the Direct tab without selecting a node first, and clicking a message picks who to reply to", async () => {
+    page = await bootPage();
+    page.send(snapshot({ channels: CH, messages: [msg(B, ME, 0, "from bravo"), msg(A, ME, 0, "from alpha, latest")] }));
+    await page.wait(100);
+    clickTab(page, "dm");
+    expect(page.$("#send").disabled).toBe(false);
+    expect(page.$("#txt").placeholder).toMatch(/^Reply to AL/); // the last person who messaged
+    page.$("#txt").value = "got it";
+    page.click(page.$("#send"));
+    expect(page.sent()).toContainEqual({ type: "send", text: "got it", to: A });
+
+    page.click(page.$('#msgs .row[data-peer="' + B + '"]'));      // pick Bravo's conversation
+    expect(page.$("#txt").placeholder).toMatch(/^Direct message to Bravo/);
+    expect(page.$('#msgs .row[data-peer="' + B + '"]').classList.contains("to")).toBe(true);
+    page.$("#txt").value = "hi bravo";
+    page.click(page.$("#send"));
+    expect(page.sent()).toContainEqual({ type: "send", text: "hi bravo", to: B });
+    expect(page.errors).toEqual([]);
+  });
+
+  it("names the channel tabs from the live channel list and keeps messages from unknown channels", async () => {
+    page = await bootPage();
+    page.send(snapshot({ channels: [], messages: [msg(A, BCAST, 3, "old channel")] }));
+    await page.wait(100);
+    expect(tabs(page)).toEqual(["Channel 3", "Direct"]);
+    page.send({ type: "channels", channels: CH });
+    await page.wait(20);
+    expect(tabs(page)).toEqual(["LongFast", "Family", "Channel 3", "Direct"]);
+    expect(page.errors).toEqual([]);
+  });
+});
+
+describe("message search", () => {
+  const found = [
+    { time: now - 10e3, from: A, to: BCAST, channel: 0, text: "Storm warning for <Seattle>" },
+    { time: now - 5e3, from: ME, to: B, channel: 0, text: "any storm there?" },
+  ];
+  const searchApi = (body: unknown = { q: "storm", truncated: false, messages: found }, status = 200) =>
+    (url: URL) => (url.pathname === "/api/messages/search" ? { status, body } : api([])(url));
+  const type = async (q: string, wait = 350) => {
+    const box = page!.$("#msgq");
+    box.value = q;
+    box.dispatchEvent(new page!.window.Event("input", { bubbles: true }));
+    await page!.wait(wait);
+  };
+  const searches = () => page!.fetched.filter((f) => f.startsWith("/api/messages/search"));
+
+  it("searches saved messages as you type, highlights matches, and shows where each one is", async () => {
+    page = await bootPage({ api: searchApi() });
+    page.send(snapshot());
+    await page.wait(100);
+    await type("storm");
+    expect(searches()).toEqual(["/api/messages/search?q=storm"]);
+    expect(text(page.$("#msgs .sr-head"))).toBe("2 matches for “storm”");
+    const rows = page.$$("#msgs .row.hit");
+    expect(rows).toHaveLength(2);
+    const part = (row: any, sel: string) => text(row.querySelector(sel));
+    expect([part(rows[0], ".who"), part(rows[0], ".where")]).toEqual(["AL", "Channel 0"]);   // sender (short name) and where it was sent
+    expect(text(rows[0])).toContain("Storm warning for <Seattle>");
+    expect([part(rows[1], ".who"), part(rows[1], ".where")]).toEqual(["You", "Direct"]);
+    expect(text(rows[1])).toContain("any storm there?");
+    expect(page.$$("#msgs mark").map((m) => text(m))).toEqual(["Storm", "storm"]);   // case kept, both found
+    expect(page.$("#msgs Seattle")).toBeNull();                                        // message text is escaped, never HTML
+    expect(page.errors).toEqual([]);
+  });
+
+  it("waits for a pause in typing, and an empty box goes back to the live channel", async () => {
+    page = await bootPage({ api: searchApi() });
+    page.send(snapshot());
+    await page.wait(100);
+    const box = page.$("#msgq");
+    for (const q of ["s", "st", "sto"]) { box.value = q; box.dispatchEvent(new page.window.Event("input", { bubbles: true })); await page.wait(50); }
+    expect(searches()).toEqual([]);                                                    // still typing
+    await page.wait(350);
+    expect(searches()).toEqual(["/api/messages/search?q=sto"]);                        // one search for the finished word
+
+    await type("");
+    expect(page.$$("#msgs .hit")).toHaveLength(0);
+    expect(page.$("#msgs .row").innerHTML).toContain("hello &lt;b&gt;mesh&lt;/b&gt;"); // the channel again
+    expect(searches()).toHaveLength(1);                                                 // clearing does not search
+    expect(page.errors).toEqual([]);
+  });
+
+  it("opens the conversation a result came from, and Escape leaves the search", async () => {
+    page = await bootPage({ api: searchApi() });
+    page.send(snapshot());
+    await page.wait(100);
+    await type("storm");
+    page.click(page.$$("#msgs .row.hit")[1]);                                          // the direct message
+    expect(text(page.$("#msgtabs .on"))).toBe("Direct");
+    expect(page.$("#msgq").value).toBe("");
+    expect(page.$$("#msgs .hit")).toHaveLength(0);
+    expect(page.window.localStorage.getItem("msgTab")).toBe("dm");
+
+    await type("storm");
+    expect(page.$$("#msgs .hit")).toHaveLength(2);
+    page.$("#msgq").dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(page.$$("#msgs .hit")).toHaveLength(0);
+    expect(page.$("#msgq").value).toBe("");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("says so when nothing matches or the search fails, and keeps results while live messages arrive", async () => {
+    page = await bootPage({ api: searchApi({ q: "zzz", truncated: false, messages: [] }) });
+    page.send(snapshot());
+    await page.wait(100);
+    await type("zzz");
+    expect(text(page.$("#msgs .sr-head"))).toBe("No saved messages match “zzz”.");
+    page.close();
+
+    page = await bootPage({ api: searchApi({ error: "History is not available" }, 503) });
+    page.send(snapshot());
+    await page.wait(100);
+    await type("storm");
+    expect(text(page.$("#msgs .sr-head"))).toBe("Search failed: History is not available");
+    page.close();
+
+    page = await bootPage({ api: searchApi() });
+    page.send(snapshot());
+    await page.wait(100);
+    await type("storm");
+    page.send({ type: "text", id: 9, time: Date.now(), from: B, to: BCAST, channel: 0, text: "live message" });
+    await page.wait(30);
+    expect(page.$$("#msgs .row.hit")).toHaveLength(2);                                 // results not replaced
+    expect(text(page.$("#msgs"))).not.toContain("live message");
+    await type("");
+    expect(text(page.$("#msgs"))).toContain("live message");                           // but it was kept
+    expect(page.errors).toEqual([]);
+  });
+});
+
+describe("node list", () => {
+  const listNodes = () => [
+    { num: ME, name: "Me", short: "036c", lat: 47, lon: -122, lastHeard: now, battery: 101 },
+    { num: A, name: "Alpha", short: "AL", lat: 47.1, lon: -122.1, lastHeard: now, fav: true, hopsAway: 0, snr: -8.3, battery: 101, role: "CLIENT", hw: "RAK4631" },
+    { num: B, name: "Bravo", lat: 47.2, lon: -122.2, lastHeard: now - 3600e3, hopsAway: 2, snr: -15.8, battery: 47 },
+    { num: 0x444444dd, name: "Charlie", lastHeard: now - 5 * 3600e3 },          // old, no position, no hops
+  ];
+  const rows = () => page!.$$("#nodes .row").map((r) => Number(r.dataset.n));
+  const chip = (f: string) => page!.$(`#chips [data-f="${f}"]`);
+
+  it("shows each node with its badge, id, role and hardware, and a line of stats", async () => {
+    page = await bootPage();
+    page.send(snapshot({ nodes: listNodes() }));
+    await page.wait(50);
+    expect(rows()).toEqual([ME, A, B, 0x444444dd]);                             // this radio first, then favorites, then last heard
+    const a = page.$(`#nodes .row[data-n="${A}"]`);
+    expect(text(a.querySelector(".badge"))).toBe("AL");
+    expect(a.querySelector(".badge").classList.contains("fav")).toBe(true);
+    expect(text(a.querySelector(".meta"))).toBe("!222222aa · CLIENT · RAK4631");
+    expect([...a.querySelectorAll(".stats span")].map((s: any) => text(s))).toEqual(["Direct", "-8.3 dB", "Plugged in", "13 km"]);
+    const b = page.$(`#nodes .row[data-n="${B}"]`);
+    expect([...b.querySelectorAll(".stats span")].map((s: any) => text(s))).toEqual(["2 hops", "-15.8 dB", "47%", "27 km"]);
+    expect(text(b.querySelector(".ago"))).toBe("1h ago");
+    expect(text(page.$(`#nodes .row[data-n="${0x444444dd}"] .badge`))).toBe("44dd");   // no short name: the id's last 4 digits
+    expect(text(page.$(`#nodes .row[data-n="${ME}"]`))).toContain("YOU");
+    expect(text(page.$(`#nodes .row[data-n="${ME}"] .stats`))).toBe("This radio Plugged in");
+    expect(text(page.$("#nsum"))).toBe("4 known · 2 heard in the last 2 h");
+    expect(page.$$("#chips button").map((c) => text(c))).toEqual(["All", "Favorites 1", "Heard < 2 h 2", "Direct 1", "Has position 3"]);
+    expect(page.errors).toEqual([]);
+  });
+
+  it("filters with the chips, sorts, searches by id, and remembers the choices", async () => {
+    page = await bootPage();
+    page.send(snapshot({ nodes: listNodes() }));
+    await page.wait(50);
+    page.click(chip("direct")); await page.wait(30);                            // (the list redraws on the next frame)
+    expect(rows()).toEqual([A]);
+    expect(chip("direct").classList.contains("on")).toBe(true);
+    page.click(chip("pos")); await page.wait(30);
+    expect(rows()).toEqual([ME, A, B]);
+    page.click(chip("all")); await page.wait(30);
+    const sort = page.$("#nsort");
+    for (const [by, order] of [["name", [ME, A, B, 0x444444dd]], ["dist", [ME, A, B, 0x444444dd]], ["battery", [ME, A, B, 0x444444dd]],
+      ["snr", [ME, A, B, 0x444444dd]], ["hops", [ME, A, B, 0x444444dd]]] as const) {
+      sort.value = by; sort.dispatchEvent(new page.window.Event("change", { bubbles: true }));
+      await page.wait(30);
+      expect(rows()).toEqual(order);
+    }
+    page.send({ type: "node", node: { num: B, battery: 101 } });                 // Bravo now plugged in too: battery sort keeps it near the top
+    sort.value = "battery"; sort.dispatchEvent(new page.window.Event("change", { bubbles: true }));
+    await page.wait(30);
+    expect(rows().slice(0, 3)).toEqual([ME, A, B]);
+    const q = page.$("#nfilter");
+    q.value = "444444"; q.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+    await page.wait(30);
+    expect(rows()).toEqual([0x444444dd]);
+    expect(page.window.localStorage.getItem("nodeSort")).toBe("battery");
+    expect(page.window.localStorage.getItem("nodeFilter")).toBe("all");
+
+    page.close();
+    page = await bootPage({ localStorage: { nodeFilter: "fav", nodeSort: "name" } });   // a fresh page keeps them
+    page.send(snapshot({ nodes: listNodes() }));
+    await page.wait(50);
+    expect(rows()).toEqual([A]);
+    expect(page.$("#nsort").value).toBe("name");
+    expect(page.errors).toEqual([]);
+  });
+
+  const tiles = () => page!.$$("#card .tiles > div").map((d) => text(d));
+
+  it("shows a node's telemetry as tiles on its card, with role and hardware", async () => {
+    const history = (url: URL) => (url.pathname === `/api/nodes/${A}/history` ? { body: { num: A, hours: 24, since: now - 24 * 3600e3, telemetry: [], activity: [],
+      environment: [{ time: now - 7200e3, num: A, temperature: 18, humidity: 60, pressure: 1010, gasResistance: null },
+        { time: now - 600e3, num: A, temperature: 20, humidity: 55.4, pressure: 1012.6, gasResistance: null }] } } : undefined);
+    page = await bootPage({ api: history });
+    const ns = listNodes(); Object.assign(ns[1], { channelUtil: 18.2, airUtilTx: 1.1, voltage: 4.12, alt: 141 });
+    page.send(snapshot({ nodes: ns }));
+    await page.wait(50);
+    page.click(page.$(`#nodes .row[data-n="${A}"]`));
+    await page.wait(50);                                          // the latest sensor reading comes from the node's history
+    expect(text(page.$("#card .hop"))).toBe("CLIENT · RAK4631");
+    expect(text(page.$("#card small"))).toBe("heard now · !222222aa · Direct · 13 km");
+    expect(tiles()).toEqual(["Battery Plugged in", "Voltage 4.12 V", "Channel util. 18.2%", "Air time TX 1.1%", "Signal -8.3 dB",
+      "Altitude 141 m", "Temperature 68.0 °F", "Humidity 55%", "Pressure 1013 hPa"]);   // the newest reading, °F in a US browser
+    expect(text(page.$("#card .hd .badge"))).toBe("AL");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("shows only the tiles a node has reported, and opens a card for this radio too", async () => {
+    page = await bootPage();                                       // (history unavailable: no sensor tiles)
+    page.send(snapshot({ nodes: listNodes() }));
+    await page.wait(50);
+    page.click(page.$(`#nodes .row[data-n="${B}"]`)); await page.wait(30);
+    expect(tiles()).toEqual(["Battery 47%", "Signal -15.8 dB"]);
+    page.click(page.$(`#nodes .row[data-n="${0x444444dd}"]`)); await page.wait(30);
+    expect(page.$("#card .tiles")).toBeNull();                     // nothing reported: no empty tiles
+
+    page.click(page.$(`#nodes .row[data-n="${ME}"]`)); await page.wait(30);
+    expect(page.$("#card").classList.contains("show")).toBe(true);
+    expect(text(page.$("#card small"))).toBe("This radio · !11111111");
+    expect(tiles()).toEqual(["Battery Plugged in"]);
+    expect(page.$("#card [data-ping]")).toBeNull();                 // no ping, favorite or alerts for yourself
+    expect(page.$("#card .star")).toBeNull();
+    expect(page.$("#txt").dataset.to).toBeUndefined();              // and not a direct-message target
+    expect(page.errors).toEqual([]);
+  });
+});
+
+describe("map markers", () => {
+  const marker = (num: number) => page!.evalInPage<string>(`markers.get(${num})?._icon?.querySelector('.mk')?.outerHTML ?? ''`);
+  const markerText = (num: number) => page!.evalInPage<string>(`markers.get(${num})?._icon?.textContent ?? ''`);
+
+  it("shows each node as its badge, adds the long name when zoomed in, and marks this radio and the selected node", async () => {
+    page = await bootPage();
+    page.send(snapshot());
+    await page.wait(50);
+    page.evalInPage("map.setZoom(10,{animate:false})"); await page.wait(30);
+    expect(markerText(A)).toBe("AL");                              // zoomed out: the short name
+    expect(markerText(B)).toBe("33bb");                            // no short name: the id's last 4 digits
+    expect(marker(A)).toContain("fav");                            // favorite star on the badge
+    expect(marker(ME)).toMatch(/class="mk me/);
+    page.evalInPage("map.setZoom(14,{animate:false})"); await page.wait(30);
+    expect(markerText(A)).toBe("ALAlpha");                         // zoomed in: badge + long name
+    expect(marker(A)).toMatch(/class="mk [^"]*long/);
+    page.evalInPage(`markers.get(${A}).fire('click')`); await page.wait(30);
+    expect(marker(A)).toMatch(/class="mk [^"]*sel/);
+    expect(page.$("#card").classList.contains("show")).toBe(true);  // clicking a marker opens its card
+    expect(text(page.$("#card .hd b"))).toBe("Alpha");
+    page.evalInPage("map.setZoom(10,{animate:false})"); await page.wait(30);
+    expect(markerText(A)).toBe("AL");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("updates a marker when the node gets a name or becomes a favorite", async () => {
+    page = await bootPage();
+    page.send(snapshot());
+    await page.wait(50);
+    page.evalInPage("map.setZoom(14,{animate:false})"); await page.wait(30);
+    page.send({ type: "node", node: { num: B, short: "BRV", name: "Bravo Base", fav: true } });
+    await page.wait(30);
+    expect(markerText(B)).toBe("BRVBravo Base");
+    expect(marker(B)).toContain("fav");
+    expect(page.errors).toEqual([]);
+  });
+});
+
+describe("radio picker", () => {
+  const DD24 = { key: "ble:Meshtastic_dd24", connection: { mode: "ble", target: "Meshtastic_dd24" }, label: "Bluetooth Meshtastic_dd24", nodeNum: ME, name: "Motomesh dd24", history: "data/radios/11111111.db" };
+  const NONE = { key: null, connection: null, label: "No radio selected", nodeNum: null, name: null, history: null };
+  const radiosApi = (url: URL) => {
+    if (url.pathname === "/api/radios") return { body: { current: DD24, recent: [
+      { mode: "ble", target: "Meshtastic_dd24", nodeNum: ME, name: "Motomesh dd24", lastUsed: 2 },
+      { mode: "tcp", target: "192.168.1.60", nodeNum: A, name: "Motomesh HomeBase", lastUsed: 1 }] } };
+    if (url.pathname === "/api/radios/serial") return { body: { ports: [{ path: "/dev/tty.usbmodem1101", manufacturer: "RAKwireless" }] } };
+    if (url.pathname === "/api/radios/ble") return { body: { radios: [{ name: "Meshtastic_036c", id: "x", rssi: -58 }] } };
+    return api([])(url);
+  };
+  const noneLink = { state: "none", label: "", attempt: 0, since: Date.now() };
+  const opts = () => page!.$$("#radios .opt").map((o) => text(o));
+
+  it("opens by itself when no radio is selected, and lists recent radios and USB ports", async () => {
+    page = await bootPage({ api: radiosApi });
+    page.send(snapshot({ link: noneLink, radio: NONE }));
+    await page.wait(100);
+    expect(text(page.$("#status"))).toMatch(/^No radio selected/);
+    expect(page.$("#radios").classList.contains("show")).toBe(true);
+    expect(opts()).toEqual([
+      expect.stringMatching(/^1111 Motomesh dd24 Bluetooth Meshtastic_dd24/),   // badge: no short name, so the id's last 4 digits
+      expect.stringMatching(/^AL Motomesh HomeBase WiFi 192\.168\.1\.60/),      // badge: the node's short name
+      expect.stringMatching(/^\/dev\/tty\.usbmodem1101 RAKwireless/),
+    ]);
+    expect(text(page.$("#radios .rp-hd"))).toMatch(/^No radio selected/);
+    expect(page.$("#pNew").hidden).toBe(false);                               // nothing connected: the ways to connect are open
+    expect(page.errors).toEqual([]);
+  });
+
+  it("connects by WiFi address, Bluetooth scan result, recent entry or USB port", async () => {
+    page = await bootPage({ api: radiosApi });
+    page.send(snapshot({ radio: DD24 }));
+    await page.wait(100);
+    expect(text(page.$("#status"))).toContain("Motomesh dd24 · ble test"); // name of the connected radio
+    page.click(page.$("#radioBtn"));
+    await page.wait(50);
+    expect(page.$("#radios .opt.cur")).not.toBeNull();                     // the current radio is marked
+
+    page.$("#pHost").value = "192.168.1.77:4403";
+    page.$("#pWifi").dispatchEvent(new page.window.Event("submit", { bubbles: true, cancelable: true }));
+    expect(page.sent()).toContainEqual({ type: "connect", mode: "tcp", target: "192.168.1.77:4403" });
+    expect(page.$("#radios").classList.contains("show")).toBe(false);
+
+    page.click(page.$("#radioBtn")); await page.wait(50);
+    page.click(page.$("#pScan")); await page.wait(50);
+    expect(page.fetched).toContain("/api/radios/ble?seconds=6");
+    page.click(page.$('#radios .opt[data-target="Meshtastic_036c"]'));
+    expect(page.sent()).toContainEqual({ type: "connect", mode: "ble", target: "Meshtastic_036c" });
+
+    page.click(page.$("#radioBtn")); await page.wait(50);
+    page.click(page.$('#radios .opt[data-target="/dev/tty.usbmodem1101"]'));
+    expect(page.sent()).toContainEqual({ type: "connect", mode: "serial", target: "/dev/tty.usbmodem1101" });
+
+    page.click(page.$("#radioBtn")); await page.wait(50);
+    page.click(page.$("#pDisc"));
+    expect(page.sent()).toContainEqual({ type: "disconnect" });
+    expect(page.errors).toEqual([]);
+  });
+
+  // Regression: Windows scans return no name; the page used the placeholder "(no name)" as the connect target,
+  // which matches nothing, so unnamed radios could never be connected from the picker.
+  it("connects to an unnamed Bluetooth radio by its id, not by the '(no name)' placeholder", async () => {
+    const ble = [{ name: "(no name)", id: "3cdc7574036d", rssi: -58 }, { name: "Meshtastic_036c", id: "a4cb8fcbdd25", rssi: -70 }];
+    page = await bootPage({ api: (url) => (url.pathname === "/api/radios/ble" ? { body: { radios: ble } } : radiosApi(url)) });
+    page.send(snapshot({ radio: DD24 }));
+    await page.wait(50);
+    page.click(page.$("#radioBtn")); await page.wait(50);
+    page.click(page.$("#pScan")); await page.wait(50);
+    const rows = page.$$("#radios .opt").map((o) => text(o));
+    expect(rows).toContainEqual(expect.stringMatching(/^3cdc7574036d signal -58 dBm/));
+    expect(rows.join("|")).not.toContain("(no name)");
+    page.click(page.$('#radios .opt[data-target="3cdc7574036d"]'));
+    expect(page.sent()).toContainEqual({ type: "connect", mode: "ble", target: "3cdc7574036d" });
+    expect(page.errors).toEqual([]);
+  });
+
+  it("shows the radio in use like a device panel: link, power, firmware, channel use, air time", async () => {
+    page = await bootPage({ api: radiosApi });
+    page.send(snapshot({ radio: DD24, firmware: "2.7.26.54e0d8d", nodes: [
+      { num: ME, name: "Me", short: "036c", lat: 47, lon: -122, lastHeard: now, battery: 101, channelUtil: 12.5, airUtilTx: 0.4, hw: "THINKNODE M7", role: "CLIENT" },
+      { num: A, name: "Alpha", short: "AL", lastHeard: now }] }));
+    await page.wait(50);
+    page.click(page.$("#radioBtn")); await page.wait(50);
+    expect(text(page.$("#radios .rp-hd"))).toBe("036c Motomesh dd24 Connected · Bluetooth Meshtastic_dd24 ×");
+    const stats = page.$$("#radios .rp-stats > div").map((d) => text(d));
+    expect(stats).toEqual(["Power Plugged in", "Firmware 2.7.26 54e0d8d", "Channel util. 12.5%", "Air time TX 0.4%"]);
+    expect(text(page.$("#radios .rp-hw"))).toBe("THINKNODE M7 · CLIENT");
+    expect(text(page.$("#radios .opt.cur .active"))).toBe("Active");
+    expect(page.$("#pNew").hidden).toBe(true);                                // connected: the ways to connect are tucked away...
+    page.click(page.$("#pAdd"));
+    expect(page.$("#pNew").hidden).toBe(false);                               // ...until asked for
+    expect(page.$("#pAdd").getAttribute("aria-expanded")).toBe("true");
+
+    page.send({ type: "link", link: { state: "reconnecting", label: "Bluetooth Meshtastic_dd24", attempt: 2, since: now } });
+    page.send({ type: "firmware", firmware: "2.8.0.abc1234" });
+    page.send({ type: "node", node: { num: ME, channelUtil: 31 } });
+    await page.wait(20);
+    expect(text(page.$("#radios .rp-hd small"))).toBe("Reconnecting… · Bluetooth Meshtastic_dd24");
+    expect(page.$$("#radios .rp-stats > div").map((d) => text(d))).toContain("Firmware 2.8.0 abc1234");
+    expect(page.$$("#radios .rp-stats > div").map((d) => text(d))).toContain("Channel util. 31%");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("lists likely radio USB ports first and tucks the computer's own ports away", async () => {
+    const ports = [
+      { path: "/dev/tty.usbmodem2101", manufacturer: "RAKwireless", likely: true },
+      { path: "/dev/tty.debug-console", likely: false },
+      { path: "/dev/tty.Bluetooth-Incoming-Port", likely: false },
+    ];
+    page = await bootPage({ api: (url) => (url.pathname === "/api/radios/serial" ? { body: { ports } } : radiosApi(url)) });
+    page.send(snapshot({ radio: DD24 }));
+    await page.wait(50);
+    page.click(page.$("#radioBtn")); await page.wait(50);
+    const visible = page.$$("#pNew > .opt").map((o) => o.dataset.target);
+    expect(visible).toContain("/dev/tty.usbmodem2101");
+    expect(visible).not.toContain("/dev/tty.debug-console");
+    const other = page.$("#radios details.other");
+    expect(text(other.querySelector("summary"))).toBe("Other ports (2) built into this computer, not a radio");
+    expect(other.open).toBe(false);
+    expect(page.errors).toEqual([]);
+  });
+
+  it("shows a server error in the picker", async () => {
+    page = await bootPage({ api: radiosApi });
+    page.send(snapshot({ radio: DD24 }));
+    await page.wait(50);
+    page.click(page.$("#radioBtn")); await page.wait(50);
+    page.send({ type: "error", text: "Could not switch radio: That WiFi address doesn't look right" });
+    await page.wait(20);
+    expect(text(page.$("#radios .err"))).toBe("Could not switch radio: That WiFi address doesn't look right");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("reloads the page when the server switches to a different radio (not for the same one)", async () => {
+    page = await bootPage({ api: radiosApi });
+    page.evalInPage("reloadPage=()=>{window.__reloads=(window.__reloads||0)+1}");
+    page.send(snapshot({ radio: DD24 }));
+    page.send(snapshot({ radio: DD24 }));                              // same radio again (e.g. Live)
+    await page.wait(50);
+    expect(page.window.__reloads).toBeUndefined();
+    page.send(snapshot({ radio: { ...DD24, key: "tcp:192.168.1.60", label: "WiFi 192.168.1.60" } }));
+    await page.wait(20);
+    expect(page.window.__reloads).toBe(1);
     expect(page.errors).toEqual([]);
   });
 });
