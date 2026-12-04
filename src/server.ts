@@ -25,15 +25,17 @@ if (ACCESS_TOKEN && ACCESS_TOKEN.length < MIN_TOKEN_LENGTH) {
   process.exit(1);
 }
 
-// Command line: optional "<mode> [target]"
-const [modeArg, targetArg] = process.argv.slice(2);
+// Command line: optional "[meshcore] <mode> [target]"
+const args = process.argv.slice(2);
+const kindArg = args[0] === "meshcore" || args[0] === "meshtastic" ? args.shift() : undefined;
+const [modeArg, targetArg] = args;
 let initial: Connection | undefined;
 const config = new AppConfig(`${DATA_DIR}/app.json`);
 if (modeArg) {
   try {
-    initial = validConnection({ mode: modeArg, target: targetArg ?? (modeArg === "tcp" ? "meshtastic.local" : "") });
+    initial = validConnection({ mode: modeArg, kind: kindArg, target: targetArg ?? (modeArg === "tcp" && kindArg !== "meshcore" ? "meshtastic.local" : "") });
   } catch (e) {
-    console.error(`${(e as Error).message}\n  npm start\n  npm start -- ble [name]\n  npm start -- serial /dev/ttyACM0\n  npm start -- tcp 192.168.1.50`);
+    console.error(`${(e as Error).message}\n  npm start\n  npm start -- ble [name]\n  npm start -- serial /dev/ttyACM0\n  npm start -- tcp 192.168.1.50\n  npm start -- meshcore serial COM5\n  npm start -- meshcore tcp 192.168.1.60`);
     process.exit(1);
   }
 } else initial = config.last();

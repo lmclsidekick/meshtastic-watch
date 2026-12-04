@@ -1076,3 +1076,58 @@ describe("refreshing nodes", () => {
     expect(page.sent().some((m: any) => m.type === "radioAlerts")).toBe(false);
   });
 });
+
+describe("MeshCore radios", () => {
+  const MC = { key: "meshcore:serial:COM5", connection: { kind: "meshcore", mode: "serial", target: "COM5" }, label: "MeshCore USB COM5", nodeNum: ME, name: "Demo Base", history: "data/radios/11111111.db" };
+  const MC_CAPS = { traffic: false, neighbors: false, ping: false, favorites: false, refresh: false };
+  const mcApi = (url: URL) => {
+    if (url.pathname === "/api/radios") return { body: { current: MC, recent: [
+      { kind: "meshcore", mode: "serial", target: "COM5", nodeNum: ME, name: "Demo Base", lastUsed: 2 },
+      { mode: "serial", target: "COM4", nodeNum: A, name: "Homebase", lastUsed: 1 }] } };
+    if (url.pathname === "/api/radios/serial") return { body: { ports: [{ path: "COM7", manufacturer: "Silicon Labs" }] } };
+    return api([])(url);
+  };
+
+  it("hides what a MeshCore radio can't do, and names channel senders it only knows by name", async () => {
+    page = await bootPage({ api: mcApi });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, packets: [], links: [], pings: [], neighbors: [],
+      messages: [{ type: "text", time: now - 10e3, from: 0, to: BCAST, channel: 0, text: "anyone on?", fromName: "Stranger" }] }));
+    await page.wait(400);
+    expect(page.$("#feedHd").style.display).toBe("none");
+    expect(page.$("#feed").style.display).toBe("none");
+    expect(page.$("#nScan").style.display).toBe("none");
+    expect(page.$("#nRefresh").style.display).toBe("");                     // re-reading the contacts works
+    expect(page.$$("#legend .k").length).toBe(0);                            // no packet types, links or neighbor reports...
+    expect(page.$("#legend .dl")).not.toBeNull();                            // ...but the downloads stay
+    expect(text(page.$("#msgs .row"))).toContain("Stranger");
+    page.click(page.$(`#nodes .row[data-n="${A}"]`));
+    await page.wait(50);
+    expect(page.$("#card [data-ping]")).toBeNull();
+    expect(page.$("#card [data-refresh]")).toBeNull();
+    expect(page.$("#card [data-fav]")).not.toBeNull();                       // favorites stay (kept in the app)
+    expect(page.errors).toEqual([]);
+  });
+
+  it("connects a MeshCore radio by USB or WiFi, and marks the one in use", async () => {
+    page = await bootPage({ api: mcApi });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS }));
+    await page.wait(100);
+    page.click(page.$("#radioBtn")); await page.wait(50);
+    expect(text(page.$("#radios .opt.cur"))).toMatch(/Demo Base MeshCore USB COM5/);
+    page.click(page.$("#pAdd")); await page.wait(20);
+    page.click(page.$('#radios .rp-kind [data-kind="meshcore"]')); await page.wait(20);
+    expect(page.$("#pScan")).toBeNull();                                     // no Bluetooth for MeshCore yet
+    expect(text(page.$("#pNew"))).toContain("MeshCore over Bluetooth isn't supported yet");
+    page.$("#pHost").value = "192.168.1.60";
+    page.$("#pWifi").dispatchEvent(new page.window.Event("submit", { bubbles: true, cancelable: true }));
+    expect(page.sent()).toContainEqual({ type: "connect", mode: "tcp", target: "192.168.1.60", kind: "meshcore" });
+
+    page.click(page.$("#radioBtn")); await page.wait(50);
+    page.click(page.$('#radios .rp-dev[data-target="COM4"]'));               // a Meshtastic radio from the list
+    expect(page.sent()).toContainEqual({ type: "connect", mode: "serial", target: "COM4" });
+    page.click(page.$("#radioBtn")); await page.wait(50);
+    page.click(page.$('#radios .opt[data-target="COM7"]'));                  // the type chosen above applies to new ports
+    expect(page.sent()).toContainEqual({ type: "connect", mode: "serial", target: "COM7", kind: "meshcore" });
+    expect(page.errors).toEqual([]);
+  });
+});

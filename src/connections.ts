@@ -5,32 +5,39 @@ import type { Types } from "@meshtastic/core";
 
 export const MODES = ["ble", "serial", "tcp"] as const;
 export type Mode = (typeof MODES)[number];
-export interface Connection { mode: Mode; target: string }
+/** The radio's firmware: Meshtastic (the default) or MeshCore (companion radio firmware). */
+export const KINDS = ["meshtastic", "meshcore"] as const;
+export type Kind = (typeof KINDS)[number];
+export interface Connection { mode: Mode; target: string; kind?: Kind }
 
-export const DEFAULT_TCP_PORT = 4403;
+export const DEFAULT_TCP_PORT = 4403, DEFAULT_MESHCORE_TCP_PORT = 5000;
+export const kindOf = (c: Connection): Kind => c.kind ?? "meshtastic";
 
-/** Stable key for a connection, e.g. "ble:Meshtastic_dd24". */
-export const connKey = (c: Connection) => `${c.mode}:${c.target}`;
+/** Stable key for a connection, e.g. "ble:Meshtastic_dd24" or "meshcore:serial:COM5" (Meshtastic keys have no prefix). */
+export const connKey = (c: Connection) => `${kindOf(c) === "meshcore" ? "meshcore:" : ""}${c.mode}:${c.target}`;
 
-/** Human label, e.g. "Bluetooth Meshtastic_dd24". */
+/** Human label, e.g. "Bluetooth Meshtastic_dd24" or "MeshCore USB COM5". */
 export function connLabel(c: Connection) {
   const kind = c.mode === "ble" ? "Bluetooth" : c.mode === "serial" ? "USB" : "WiFi";
-  return `${kind} ${c.target || "(first radio found)"}`;
+  return `${kindOf(c) === "meshcore" ? "MeshCore " : ""}${kind} ${c.target || "(first radio found)"}`;
 }
 
 /** "host" or "host:port" (IPv6 in brackets: "[fe80::1]:4403"). */
-export function parseTcpTarget(t: string): { host: string; port: number } {
+export function parseTcpTarget(t: string, defaultPort = DEFAULT_TCP_PORT): { host: string; port: number } {
   const v6 = t.match(/^\[(.+)\](?::(\d+))?$/);
-  if (v6) return { host: v6[1], port: v6[2] ? Number(v6[2]) : DEFAULT_TCP_PORT };
+  if (v6) return { host: v6[1], port: v6[2] ? Number(v6[2]) : defaultPort };
   const m = t.match(/^([^:]+):(\d+)$/);
-  return m ? { host: m[1], port: Number(m[2]) } : { host: t, port: DEFAULT_TCP_PORT };
+  return m ? { host: m[1], port: Number(m[2]) } : { host: t, port: defaultPort };
 }
 
 /** Validate untrusted input (from the page or the command line). Throws with a readable message. */
 export function validConnection(x: any): Connection {
   const mode = String(x?.mode ?? "");
   const target = String(x?.target ?? "").trim();
+  const kind = String(x?.kind ?? "meshtastic");
   if (!(MODES as readonly string[]).includes(mode)) throw new Error(`Connection type must be one of: ${MODES.join(", ")}`);
+  if (!(KINDS as readonly string[]).includes(kind)) throw new Error(`Radio type must be one of: ${KINDS.join(", ")}`);
+  if (kind === "meshcore" && mode === "ble") throw new Error("MeshCore radios over Bluetooth aren't supported yet: use USB or WiFi");
   if (target.length > 200 || /[\u0000-\u001f]/.test(target)) throw new Error("That address doesn't look right");
   if (mode === "tcp") {
     if (!target) throw new Error("Enter the radio's WiFi address, e.g. 192.168.1.50");
@@ -39,7 +46,7 @@ export function validConnection(x: any): Connection {
     if (!(port >= 1 && port <= 65535)) throw new Error("Port must be 1 to 65535");
   }
   if (mode === "serial" && !target) throw new Error("Choose a USB port, e.g. /dev/tty.usbmodem1101");
-  return { mode: mode as Mode, target };
+  return kind === "meshcore" ? { mode: mode as Mode, target, kind: "meshcore" } : { mode: mode as Mode, target };
 }
 
 /** Open the transport for a connection. */

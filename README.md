@@ -83,6 +83,28 @@ open pages reload so nothing from the previous radio stays on screen. The recent
 Upgrading: the old single `data/mesh.db` is moved to its radio's file on first start. Stop the old server first.
 `DB_PATH=/path/to/mesh.db` still forces one shared file for every radio; `DATA_DIR` moves the whole `data/` folder.
 
+## MeshCore radios
+
+The app also works with radios running **MeshCore companion** firmware, over **USB** or **WiFi** (Bluetooth isn't
+supported for MeshCore yet). MeshCore is a separate mesh that doesn't talk to Meshtastic. In the radio panel, open
+**＋ Connect another device**, choose **MeshCore**, then pick the USB port or enter the WiFi address (port 5000 unless
+you give another). From the command line: `run.cmd meshcore serial COM5` or `run.cmd meshcore tcp 192.168.1.60`.
+
+What you get for a MeshCore radio:
+
+- **Nodes** are the radio's contacts: name, type (Companion, Repeater, Room, Sensor) and position, on the map and in
+  the list. A node that advertises is added or marked as heard. MeshCore has no short names, so the badge uses the
+  first four letters of the name. ↻ re-reads the contacts.
+- **Messages** on its channels and direct messages, in and out. A direct message shows as delivered once the other
+  node confirms it. Channel messages only carry the sender's name, so a sender that isn't in the contacts is shown
+  by that name.
+- **This radio's battery** (read every 5 minutes; this also notices a radio that stopped answering), firmware and model.
+- **Alerts and phone alerts** as for Meshtastic: new nodes, quiet and back, low battery for this radio, messages,
+  keywords, link down. Favorites are kept in the app (MeshCore radios don't store them).
+
+What's not there: a MeshCore radio doesn't report every packet it hears, so the **Traffic** list, packet-type map
+links and neighbor reports are hidden, and so are **Ping**, **Scan** and refreshing one node.
+
 ## Access from other devices
 
 By default only **this computer** can open the page: the server listens on 127.0.0.1 and only answers requests

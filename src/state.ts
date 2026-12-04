@@ -151,7 +151,7 @@ export class MeshState {
   /** What a newly opened page needs: nodes plus recent history. */
   snapshot() {
     const base = { me: this.myNode, firmware: this.firmware, nodes: [...this.nodes.values()], channels: this.channels(),
-      staleDays: this.staleDays, ...this.driver.snapshot?.(), ...this.alerts?.snapshot() };
+      staleDays: this.staleDays, kind: this.driver.kind, caps: this.driver.caps, ...this.driver.snapshot?.(), ...this.alerts?.snapshot() };
     if (!this.db) return base;
     return {
       ...base,
@@ -246,7 +246,7 @@ export class MeshState {
   }
 
   /** A text message, received or sent. @param id the radio's packet id, so the page can match a later delivery status */
-  recordMessage(msg: { from: number; to: number; channel: number; text: string }, id?: number) {
+  recordMessage(msg: { from: number; to: number; channel: number; text: string; fromName?: string }, id?: number) {
     const m = { time: this.now(), ...msg };
     this.save("message", (db) => db.addMessage(m));
     this.emit({ type: "text", ...m, id });
