@@ -4,7 +4,8 @@
 import { EventEmitter } from "node:events";
 import { MeshDevice, Types } from "@meshtastic/core";
 
-export type LinkState = "none" | "connecting" | "configuring" | "connected" | "reconnecting" | "stopped";
+/** failed: gave up, because trying again can't help (e.g. the device isn't a radio this app can use); `error` says why */
+export type LinkState = "none" | "connecting" | "configuring" | "connected" | "reconnecting" | "stopped" | "failed";
 export interface LinkStatus {
   state: LinkState;
   label: string;        // e.g. "ble Meshtastic_dd24"
@@ -28,6 +29,9 @@ export const DEFAULT_LINK_OPTIONS: LinkOptions = {
 export function backoffMs(attempt: number, baseDelayMs = DEFAULT_LINK_OPTIONS.baseDelayMs, maxDelayMs = DEFAULT_LINK_OPTIONS.maxDelayMs) {
   return Math.min(maxDelayMs, baseDelayMs * 2 ** Math.max(0, attempt - 1));
 }
+
+/** A connection error that trying again can't fix: the link stops instead of reconnecting. */
+export class FatalLinkError extends Error {}
 
 export const errText = (e: unknown) => (e instanceof Error ? e.message : typeof e === "string" ? e : JSON.stringify(e));
 export function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
@@ -58,7 +62,7 @@ export abstract class ReconnectingLink extends EventEmitter {
   }
 
   /** One connection from open to loss. Resolves (never rejects) with why it ended. */
-  protected abstract session(failures: number): Promise<{ configured: boolean; reason: string }>;
+  protected abstract session(failures: number): Promise<{ configured: boolean; reason: string; fatal?: boolean }>;
 
   private running?: Promise<void>;
   start() { this.running ??= this.loop(); return this; }
@@ -83,8 +87,13 @@ export abstract class ReconnectingLink extends EventEmitter {
   private async loop() {
     let failures = 0;
     while (!this.stopped) {
-      const { configured, reason } = await this.session(failures);
+      const { configured, reason, fatal } = await this.session(failures);
       if (this.stopped) break;
+      if (fatal) {
+        console.warn(`[radio] ${reason}. Not retrying: pick another radio on the page.`);
+        this.set({ state: "failed", error: reason });
+        break;
+      }
       failures = configured ? 1 : failures + 1; // after a good session, retry fast
       const delay = backoffMs(failures, this.opts.baseDelayMs, this.opts.maxDelayMs);
       console.warn(`[radio] ${reason}. Reconnecting in ${Math.round(delay / 1000)}s (attempt ${failures})`);

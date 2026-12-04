@@ -115,6 +115,8 @@ export class RadioManager {
       if (id !== this.session) return;
       this.o.emit({ type: "link", link: s }); this.alerts.linkChanged(s);
       if (s.state === "connected") this.rememberName(conn);
+      // Never a usable radio (e.g. a repeater's USB console): don't pick it again on the next start
+      if (s.state === "failed" && this.config.nodeFor(conn) == null) this.config.forget(conn);
     });
     this.config.remember(conn);
     this.alerts.start(this.o.alertCheckMs);

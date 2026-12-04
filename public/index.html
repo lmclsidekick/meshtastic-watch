@@ -637,7 +637,7 @@ function radioHeader(){
   if(!radioInfo?.connection)return `<div class="rp-hd"><div class="rp-t"><b>No radio selected</b> <small>Choose one below</small></div> ${close}</div>`;
   const l=linkStatus?.state, m=nodes.get(me);
   const [dot,word]=l==='connected'?['ok','Connected']:l==='configuring'?['warn','Loading node data…']:l==='connecting'?['warn','Connecting…']
-    :l==='reconnecting'?['bad','Reconnecting…']:['bad','Not connected'];
+    :l==='reconnecting'?['bad','Reconnecting…']:l==='failed'?['bad','Not usable']:['bad','Not connected'];
   const fw=(firmware||'').match(/^(\d+\.\d+\.\d+)\.?(.*)$/);
   const stat=(name,val,extra='')=>`<div><small>${name}</small> <b>${val==null?'—':esc(val)}</b> ${extra}</div>`;
   return `<div class="rp-hd">${badge(m?.num??radioInfo.nodeNum??null,m?.short||KIND_BADGE[radioInfo.connection.mode])}
@@ -917,6 +917,7 @@ function renderStatus(){
     else if(l.state==='connecting'){cls='warn';text=`Connecting to radio… <small>${who}${l.attempt?` · attempt ${l.attempt+1}`:''}</small>`}
     else if(l.state==='reconnecting'){const w=Math.max(0,Math.ceil(((l.retryAt||0)-Date.now())/1000));
       text=`Radio disconnected, retrying ${w?`in ${w}s`:'now'} <small>attempt ${l.attempt}</small>${l.error?`<br><small>${esc(l.error)}</small>`:''}`}
+    else if(l.state==='failed')text=`Can't use this radio <small>${who}</small>${l.error?`<br><small>${esc(l.error)}</small>`:''}`;
     else text='Radio stopped';
   }
   s.className='box st-'+cls;

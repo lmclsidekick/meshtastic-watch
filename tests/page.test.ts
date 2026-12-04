@@ -1203,6 +1203,15 @@ describe("MeshCore radios", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("says why a device can't be used, instead of retrying", async () => {
+    page = await bootPage({ api: mcApi });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, packets: [], links: [], pings: [], neighbors: [],
+      link: { state: "failed", label: "MeshCore USB COM5", attempt: 1, since: now, error: "This device sends back what it is sent, like a MeshCore repeater" } }));
+    await page.wait(50);
+    expect(text(page.$("#status"))).toMatch(/^Can't use this radio Demo Base · MeshCore USB COM5\s*This device sends back what it is sent/);
+    expect(page.errors).toEqual([]);
+  });
+
   it("sends an advert for Scan, and shows this radio's noise floor", async () => {
     page = await bootPage({ api: mcApi });
     page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, packets: [], links: [], pings: [], neighbors: [],

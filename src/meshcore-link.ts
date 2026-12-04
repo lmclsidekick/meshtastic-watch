@@ -1,7 +1,7 @@
 // A MeshCore companion radio over USB, WiFi or Bluetooth, with automatic reconnect (the same loop as Meshtastic radios).
 import { Connection as McConnection, SerialConnection, TCPConnection } from "@liamcottle/meshcore.js";
 import { MESHCORE_BLE } from "./ble-uuids.js";
-import { ReconnectingLink, errText, withTimeout, type LinkOptions } from "./device.js";
+import { FatalLinkError, ReconnectingLink, errText, withTimeout, type LinkOptions } from "./device.js";
 import { DEFAULT_MESHCORE_TCP_PORT, parseTcpTarget, serialErrorText, type Connection } from "./connections.js";
 import type { MeshCoreConnection, MeshCoreDriver } from "./drivers/meshcore.js";
 
@@ -41,7 +41,7 @@ function echoed(c: Echoing, frame: ArrayLike<number>) {
 /** Finish connecting (meshcore.js asks the device what it is), failing at once if the device just echoes. */
 function connected(c: Echoing) {
   let off = () => {};
-  const echo = new Promise<never>((_, reject) => { const f = () => reject(new Error(ECHO_ERROR)); c.once("echo", f); off = () => c.off("echo", f); });
+  const echo = new Promise<never>((_, reject) => { const f = () => reject(new FatalLinkError(ECHO_ERROR)); c.once("echo", f); off = () => c.off("echo", f); });
   c.connecting = true;
   return Promise.race([c.onConnected(), echo]).finally(() => { c.connecting = false; off(); });
 }
@@ -150,7 +150,7 @@ export class MeshCoreLink extends ReconnectingLink {
     super(label, opts);
   }
 
-  protected async session(failures: number): Promise<{ configured: boolean; reason: string }> {
+  protected async session(failures: number): Promise<{ configured: boolean; reason: string; fatal?: boolean }> {
     let configured = false, mc: MeshCoreConnection | undefined, driver: MeshCoreDriver | undefined;
     try {
       this.set({ state: "connecting", attempt: failures });
@@ -175,7 +175,7 @@ export class MeshCoreLink extends ReconnectingLink {
       const reason = await Promise.race([lost, dead, setUp]);
       return { configured, reason };
     } catch (e) {
-      return { configured, reason: errText(e) };
+      return { configured, reason: errText(e), fatal: e instanceof FatalLinkError };
     } finally {
       this.endSession = undefined;
       if (mc) {

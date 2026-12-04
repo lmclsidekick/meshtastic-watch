@@ -523,8 +523,12 @@ describe("a device that isn't a companion radio", () => {
     try {
       const t0 = Date.now();
       await mgr.connect({ kind: "meshcore", mode: "tcp", target: `127.0.0.1:${port}` });
-      await until(() => /sends back what it is sent/.test(JSON.stringify(mgr.status)));
+      await until(() => mgr.status.state === "failed");
+      expect(mgr.status.error).toMatch(/^This device sends back what it is sent, like a MeshCore repeater/);
       expect(Date.now() - t0).toBeLessThan(3000);                       // not after the connect time limit
+      await new Promise((r) => setTimeout(r, 200));
+      expect(mgr.status.state).toBe("failed");                           // and no retrying: it won't start answering
+      expect(mgr.config.recent()).toEqual([]);                           // nor picked again on the next start
       expect(log.mock.calls.flat().join(" ")).not.toMatch(/unhandled frame/);
     } finally {
       log.mockRestore();
