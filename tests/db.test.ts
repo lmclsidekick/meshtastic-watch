@@ -121,6 +121,32 @@ describe("MeshDb", () => {
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
+  it("keeps a MeshCore packet's sender name and counts its copies; upgrades a version 7 file", () => {
+    db.addPacket({ time: 100, from: 0, to: 0xffffffff, relay: null, hops: 1, port: "GRP_TXT", mqtt: false, fromName: "Stranger", pid: "abc" });
+    db.addPacket({ time: 110, from: 7, to: 0xffffffff, relay: null, hops: 0, port: "POSITION_APP", mqtt: false });
+    db.countCopy("abc", 50); db.countCopy("abc", 50);
+    db.countCopy("abc", 200);                                   // too long ago: not this packet
+    expect(db.recentPackets()).toEqual([
+      expect.objectContaining({ from: 0, port: "GRP_TXT", fromName: "Stranger", pid: "abc", heard: 3 }),
+      { id: expect.any(Number), time: 110, from: 7, to: 0xffffffff, relay: null, hops: 0, port: "POSITION_APP", snr: null, rssi: null, mqtt: false },
+    ]);
+    const dir = mkdtempSync(join(tmpdir(), "nodes-v7-"));
+    const file = join(dir, "v7.db");
+    try {
+      const old = new MeshDb(file);
+      old.addPacket({ time: 5, from: 7, to: 8, relay: null, hops: 0, port: "ADVERT", mqtt: false });
+      old.db.exec("ALTER TABLE packets DROP COLUMN from_name; ALTER TABLE packets DROP COLUMN pid; ALTER TABLE packets DROP COLUMN heard; PRAGMA user_version = 7");
+      old.close();
+      const upgraded = new MeshDb(file);
+      expect(Number((upgraded.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(SCHEMA_VERSION);
+      expect(upgraded.recentPackets()).toEqual([expect.objectContaining({ from: 7, port: "ADVERT" })]);
+      expect(upgraded.recentPackets()[0]).not.toHaveProperty("heard");
+      upgraded.addPacket({ time: 6, from: 0, to: 8, relay: null, hops: 0, port: "ADVERT", mqtt: false, fromName: "Car", pid: "p" });
+      expect(upgraded.recentPackets()[1]).toMatchObject({ fromName: "Car", heard: 1 });
+      upgraded.close();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it("remembers this radio's node number", () => {
     expect(db.myNode).toBeUndefined();
     db.myNode = BIG;

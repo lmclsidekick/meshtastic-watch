@@ -1,6 +1,7 @@
 // A fake MeshCore companion radio over TCP, speaking the companion protocol's frames:
 // app -> radio "<" + u16 length + data, radio -> app ">" + u16 length + data.
 import { createServer, type Server, type Socket } from "node:net";
+import { createCipheriv, createHash, createHmac } from "node:crypto";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 
@@ -13,6 +14,36 @@ export function fakeKey(num: number, fill = 0x11) {
   const k = new Uint8Array(32).fill(fill);
   new DataView(k.buffer).setUint32(0, num >>> 0);
   return k;
+}
+
+/**
+ * A MeshCore packet as it goes over the air: header (route + payload type), transport codes for routes 0 and 3, the
+ * path (repeater key prefixes of `hashSize` bytes) and the payload.
+ */
+export function rawPacket(o: { type: number; route?: number; path?: number[][]; hashSize?: number; payload?: ArrayLike<number> }) {
+  const route = o.route ?? 1, path = o.path ?? [], size = o.hashSize ?? 1;
+  const out = [(o.type << 2) | route];
+  if (route === 0 || route === 3) out.push(0x12, 0x34, 0x56, 0x78);
+  out.push(((size - 1) << 6) | path.length);
+  for (const h of path) out.push(...h.slice(0, size));
+  out.push(...Array.from(o.payload ?? []));
+  return Uint8Array.from(out);
+}
+
+/** A channel message's payload as a radio sends it on the channel with this 16-byte secret: "Name: text", encrypted. */
+export function sealChannelText(secret: Uint8Array, nameAndText: string) {
+  const plain = Buffer.concat([Buffer.from([0x10, 0x20, 0x30, 0x40, 0]), Buffer.from(nameAndText, "utf8")]);
+  const padded = Buffer.alloc(Math.ceil(plain.length / 16) * 16); plain.copy(padded);
+  const c = createCipheriv("aes-128-ecb", Buffer.from(secret), null); c.setAutoPadding(false);
+  const ct = Buffer.concat([c.update(padded), c.final()]);
+  const macKey = Buffer.alloc(32); Buffer.from(secret).copy(macKey);
+  const mac = createHmac("sha256", macKey).update(ct).digest();
+  return Uint8Array.from([createHash("sha256").update(Buffer.from(secret)).digest()[0], mac[0], mac[1], ...ct]);
+}
+
+/** An advert's payload: key, timestamp, signature (not checked), then flags with a position and a name. */
+export function advertPayload(key: Uint8Array, name: string) {
+  return Uint8Array.from([...key, 1, 2, 3, 4, ...new Uint8Array(64), 0x80 | 0x10 | 1, ...new Uint8Array(8), ...Buffer.from(name, "utf8")]);
 }
 
 class W {
@@ -117,6 +148,8 @@ export class FakeMeshCore {
   deliver(m: Queued) { this.queue.push(m); this.push(Uint8Array.of(0x83)); }
   /** A node advertised: the app learns its full contact (manual-add mode). */
   advertNew(c: FakeContact) { this.opts.contacts = [...(this.opts.contacts ?? []), c]; this.push(this.contact(0x8a, c)); }
+  /** The radio heard a packet over the air (it logs each one to the app with its signal). */
+  hear(raw: Uint8Array, snr = 0, rssi = -80) { this.push(new W().u8(0x88).i8(Math.round(snr * 4)).i8(rssi).bytes(raw).done()); }
   /** A known node advertised again (auto-add mode: only its key). */
   advert(key: Uint8Array) { this.push(new W().u8(0x80).bytes(key).done()); }
 

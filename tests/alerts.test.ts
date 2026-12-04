@@ -238,9 +238,9 @@ describe("settings, storage and snapshot", () => {
     expect(db.stats().alerts).toBe(2);
   });
 
-  it("is schema version 7", () => {
-    expect(SCHEMA_VERSION).toBe(7);
-    expect(Number((db.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(7);
+  it("is schema version 8", () => {
+    expect(SCHEMA_VERSION).toBe(8);
+    expect(Number((db.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(8);
   });
 });
 

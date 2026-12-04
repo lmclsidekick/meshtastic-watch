@@ -1077,9 +1077,25 @@ describe("refreshing nodes", () => {
   });
 });
 
+describe("traffic animation", () => {
+  it("keeps running when a frame's time is a little before an animation started (as Chrome can report it)", async () => {
+    page = await bootPage();
+    const w = page.window;
+    w.requestAnimationFrame = (cb: (t: number) => void) => w.setTimeout(() => cb(w.performance.now() - 40), 16);
+    page.send(snapshot({ packets: [] }));
+    await page.wait(200);
+    page.send({ type: "packet", time: now, from: A, to: BCAST, relay: null, hops: 0, port: "TEXT_MESSAGE_APP", snr: 5, mqtt: false });
+    await page.wait(100);
+    expect(w.eval("anims.length")).toBe(1);
+    await page.wait(900 + 1600 + 400);                           // one hop, then the fade
+    expect(page.errors).toEqual([]);
+    expect(w.eval("anims.length + pulses.length")).toBe(0);      // finished, not frozen part way
+  });
+});
+
 describe("MeshCore radios", () => {
   const MC = { key: "meshcore:serial:COM5", connection: { kind: "meshcore", mode: "serial", target: "COM5" }, label: "MeshCore USB COM5", nodeNum: ME, name: "Demo Base", history: "data/radios/11111111.db" };
-  const MC_CAPS = { traffic: false, neighbors: false, ping: false, favorites: false, refresh: false };
+  const MC_CAPS = { traffic: true, neighbors: false, ping: false, favorites: false, refresh: false };
   const mcApi = (url: URL) => {
     if (url.pathname === "/api/radios") return { body: { current: MC, recent: [
       { kind: "meshcore", mode: "serial", target: "COM5", nodeNum: ME, name: "Demo Base", lastUsed: 2 },
@@ -1094,18 +1110,55 @@ describe("MeshCore radios", () => {
     page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, packets: [], links: [], pings: [], neighbors: [],
       messages: [{ type: "text", time: now - 10e3, from: 0, to: BCAST, channel: 0, text: "anyone on?", fromName: "Stranger" }] }));
     await page.wait(400);
-    expect(page.$("#feedHd").style.display).toBe("none");
-    expect(page.$("#feed").style.display).toBe("none");
     expect(page.$("#nScan").style.display).toBe("none");
     expect(page.$("#nRefresh").style.display).toBe("");                     // re-reading the contacts works
-    expect(page.$$("#legend .k").length).toBe(0);                            // no packet types, links or neighbor reports...
-    expect(page.$("#legend .dl")).not.toBeNull();                            // ...but the downloads stay
+    expect(page.$("[data-nb]")).toBeNull();                                  // no neighbor reports
+    expect(page.$("#legend .dl")).not.toBeNull();
     expect(text(page.$("#msgs .row"))).toContain("Stranger");
     page.click(page.$(`#nodes .row[data-n="${A}"]`));
     await page.wait(50);
     expect(page.$("#card [data-ping]")).toBeNull();
     expect(page.$("#card [data-refresh]")).toBeNull();
     expect(page.$("#card [data-fav]")).not.toBeNull();                       // favorites stay (kept in the app)
+    expect(page.errors).toEqual([]);
+  });
+
+  it("shows MeshCore traffic: its packet types, unknown senders, relays named exactly", async () => {
+    page = await bootPage({ api: mcApi });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, links: [], pings: [], neighbors: [], messages: [], packets: [
+      { type: "packet", time: now - 60e3, from: A, to: BCAST, relay: null, hops: 0, port: "ADVERT", snr: 6.5, mqtt: false }] }));
+    await page.wait(300);
+    expect(page.$("#feedHd").style.display).toBe("");
+    expect(page.$$("#legend .k[data-k]").map((e: any) => e.firstChild.nextSibling.textContent))
+      .toEqual(["Messages", "Adverts", "Requests / acks / paths", "Trace", "Other"]);  // no Position or Telemetry
+    expect(text(page.$("#feed .row"))).toMatch(/AL → all advert · 0 hops · 6.5 dB/);
+    page.send({ type: "packet", time: now, from: 0, to: BCAST, relay: B, hops: 2, port: "GRP_TXT", snr: -4, mqtt: false });
+    page.send({ type: "packet", time: now, from: 0, to: 0, relay: null, hops: null, port: "ACK", mqtt: false });
+    await page.wait(400);                                                     // legend counts update after 250 ms
+    const rows = page.$$("#feed .row").map(text);
+    expect(rows[0]).toMatch(/^unknown → unknown ack · set route/);
+    expect(rows[1]).toMatch(/^unknown → all channel text · 2 hops · via Bravo · -4 dB/); // relay is a whole node number
+    expect(text(page.$('#legend .k[data-k="text"] b'))).toBe("1");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("lists each MeshCore packet once, counting the copies repeaters pass on, with names the packet gave", async () => {
+    page = await bootPage({ api: mcApi });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, links: [], pings: [], neighbors: [], messages: [], packets: [
+      { type: "packet", time: now - 60e3, from: 0, to: BCAST, relay: null, hops: 0, port: "ADVERT", mqtt: false, fromName: "Car Kit", pid: "a1", heard: 4 }] }));
+    await page.wait(300);
+    expect(text(page.$("#feed .row"))).toMatch(/^.*Car Kit → all advert · 0 hops · heard 4×$/);
+    page.send({ type: "packet", time: now, from: 0, to: BCAST, relay: null, hops: 0, port: "GRP_TXT", mqtt: false, fromName: "Passing Through", pid: "b2" });
+    page.send({ type: "packet", time: now, from: 0, to: BCAST, relay: B, hops: 1, port: "GRP_TXT", mqtt: false, pid: "b2", repeat: true });
+    page.send({ type: "packet", time: now, from: 0, to: BCAST, relay: A, hops: 2, port: "GRP_TXT", mqtt: false, pid: "b2", repeat: true });
+    page.send({ type: "packet", time: now, from: 0, to: BCAST, relay: A, hops: 1, port: "ADVERT", mqtt: false, pid: "a1", repeat: true });
+    await page.wait(400);
+    const rows = page.$$("#feed .row").map(text);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatch(/^Passing Through → all channel text · 0 hops · heard 3×$/);
+    expect(rows[1]).toMatch(/Car Kit → all advert · 0 hops · heard 5×$/);
+    expect(text(page.$("#fcount"))).toBe("2");
+    expect(text(page.$('#legend .k[data-k="text"] b'))).toBe("1");          // copies aren't counted again
     expect(page.errors).toEqual([]);
   });
 
