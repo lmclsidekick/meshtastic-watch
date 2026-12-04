@@ -1,5 +1,6 @@
 // A MeshCore companion radio over USB, WiFi or Bluetooth, with automatic reconnect (the same loop as Meshtastic radios).
 import { Connection as McConnection, SerialConnection, TCPConnection } from "@liamcottle/meshcore.js";
+import { MESHCORE_BLE } from "./ble-uuids.js";
 import { ReconnectingLink, errText, withTimeout, type LinkOptions } from "./device.js";
 import { DEFAULT_MESHCORE_TCP_PORT, parseTcpTarget, serialErrorText, type Connection } from "./connections.js";
 import type { MeshCoreConnection, MeshCoreDriver } from "./drivers/meshcore.js";
@@ -55,8 +56,9 @@ export class BleConnection extends McConnection {
   /** @param find for tests: a stand-in for scanning (by default noble finds the radio advertising MeshCore's service) */
   constructor(private target: string, private find?: (target: string) => Promise<any>) { super(); }
   async connect() {
-    const { findPeripheral, MESHCORE_BLE } = await import("./transport-ble.js");
-    const p = await (this.find ?? ((t: string) => findPeripheral(MESHCORE_BLE.service, t, 20_000, "MeshCore")))(this.target);
+    // noble is loaded only to scan for real, so the tests (which pass `find`) don't need a Bluetooth adapter
+    const find = this.find ?? (async (t: string) => (await import("./transport-ble.js")).findPeripheral(MESHCORE_BLE.service, t, 20_000, "MeshCore"));
+    const p = await find(this.target);
     this.peripheral = p;
     console.log(`Connecting to ${p.advertisement?.localName ?? p.id}...`);
     await p.connectAsync();

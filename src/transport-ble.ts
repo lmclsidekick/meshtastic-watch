@@ -4,8 +4,10 @@
 //   and re-read whenever fromNum notifies.
 import noble from "@abandonware/noble";
 import { Types } from "@meshtastic/core";
+import { MESHCORE_BLE, bleUuid as norm } from "./ble-uuids.js";
 
-const norm = (u: string) => u.replace(/-/g, "").toLowerCase();
+export { MESHCORE_BLE };
+
 const SERVICE = norm("6ba1b218-15a8-461f-9fa8-5dcae273eafd");
 const TO_RADIO = norm("f75c76d2-129e-4dad-a1dd-7866124401e7");
 const FROM_RADIO = norm("2c55e69e-4993-11ed-b878-0242ac120002");
@@ -14,12 +16,6 @@ const FROM_NUM = norm("ed9da18c-a800-4f66-a670-aa7547e34453");
 type Peripheral = any;
 type Characteristic = any;
 
-/** MeshCore companion radios: the Nordic UART service (write frames to RX, frames arrive as TX notifications). */
-export const MESHCORE_BLE = {
-  service: norm("6E400001-B5A3-F393-E0A9-E50E24DCCA9E"),
-  rx: norm("6E400002-B5A3-F393-E0A9-E50E24DCCA9E"),
-  tx: norm("6E400003-B5A3-F393-E0A9-E50E24DCCA9E"),
-};
 const serviceFor = (kind?: string) => (kind === "meshcore" ? MESHCORE_BLE.service : SERVICE);
 
 /**
