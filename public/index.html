@@ -921,10 +921,14 @@ function pulse(at,color){
 }
 function kill(a){a.dot.remove();a.lines.forEach(l=>l.remove())}
 function kick(){if(!raf)raf=requestAnimationFrame(frame)}
+// A frame's time can be a little before an animation started (Chrome stamps a frame when it begins, which may be before
+// a packet that arrived just then was launched), so elapsed times are never below 0. One animation that fails is dropped
+// rather than stopping the loop, which would freeze every other one where it is.
 function frame(now){
   raf=0;
   for(let i=anims.length-1;i>=0;i--){
-    const a=anims[i], el=now-a.t0, total=a.segs.length*SEG_MS;
+    const a=anims[i], el=Math.max(0,now-a.t0), total=a.segs.length*SEG_MS;
+    try{
     if(el<total){
       const s=Math.floor(el/SEG_MS), f=ease((el%SEG_MS)/SEG_MS);
       while(a.lines.length<=s){const g=a.segs[a.lines.length];
@@ -938,11 +942,12 @@ function frame(now){
       if(k>=1){kill(a);anims.splice(i,1);continue}
       a.lines.forEach(l=>l.setStyle({opacity:.9*(1-k)}));a.dot.setStyle({fillOpacity:1-k,opacity:1-k});
     }
+    }catch(e){console.warn('traffic animation dropped',e);kill(a);anims.splice(i,1)}
   }
   for(let i=pulses.length-1;i>=0;i--){
-    const p=pulses[i], k=(now-p.t0)/1000;
+    const p=pulses[i], k=Math.max(0,(now-p.t0)/1000);
     if(k>=1){p.c.remove();pulses.splice(i,1);continue}
-    p.c.setRadius(6+k*22).setStyle({opacity:1-k});
+    try{p.c.setRadius(6+k*22).setStyle({opacity:1-k})}catch(e){p.c.remove();pulses.splice(i,1)}
   }
   if(anims.length||pulses.length)kick();
 }

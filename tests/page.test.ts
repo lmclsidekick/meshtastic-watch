@@ -1077,6 +1077,22 @@ describe("refreshing nodes", () => {
   });
 });
 
+describe("traffic animation", () => {
+  it("keeps running when a frame's time is a little before an animation started (as Chrome can report it)", async () => {
+    page = await bootPage();
+    const w = page.window;
+    w.requestAnimationFrame = (cb: (t: number) => void) => w.setTimeout(() => cb(w.performance.now() - 40), 16);
+    page.send(snapshot({ packets: [] }));
+    await page.wait(200);
+    page.send({ type: "packet", time: now, from: A, to: BCAST, relay: null, hops: 0, port: "TEXT_MESSAGE_APP", snr: 5, mqtt: false });
+    await page.wait(100);
+    expect(w.eval("anims.length")).toBe(1);
+    await page.wait(900 + 1600 + 400);                           // one hop, then the fade
+    expect(page.errors).toEqual([]);
+    expect(w.eval("anims.length + pulses.length")).toBe(0);      // finished, not frozen part way
+  });
+});
+
 describe("MeshCore radios", () => {
   const MC = { key: "meshcore:serial:COM5", connection: { kind: "meshcore", mode: "serial", target: "COM5" }, label: "MeshCore USB COM5", nodeNum: ME, name: "Demo Base", history: "data/radios/11111111.db" };
   const MC_CAPS = { traffic: true, neighbors: false, ping: false, favorites: false, refresh: false };
