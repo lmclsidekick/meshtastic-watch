@@ -2,8 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Protobuf } from "@meshtastic/core";
 import {
   MeshState, NotConnectedError, adminU32, presetName, decodeSnr, packetHops, packetMessage, portName, routingError, varint,
-  FAVORITE_SET, FAVORITE_REMOVE, PING_COOLDOWN_MS, PING_TIMEOUT_MS,
+  FAVORITE_SET, FAVORITE_REMOVE, PING_COOLDOWN_MS, PING_TIMEOUT_MS, REFRESH, encodeUser, deviceTelemetryRequest,
 } from "../src/state.js";
+import { Types } from "@meshtastic/core";
+import { fromBinary } from "@bufbuild/protobuf";
+import { MeshDb } from "../src/db.js";
 
 const hex = (u: Uint8Array) => Buffer.from(u).toString("hex");
 
@@ -73,6 +76,8 @@ function fakeDevice() {
     traceRoute: vi.fn(() => new Promise<number>(() => {})),
     sendPacket: vi.fn(async () => 1),
     sendText: vi.fn(async () => 1),
+    configure: vi.fn(() => new Promise<number>(() => {})),
+    requestPosition: vi.fn(async () => 1),
   };
 }
 
@@ -238,6 +243,205 @@ describe("MeshState", () => {
       current = undefined;
       await expect(state.setFavorite(7, true)).rejects.toBeInstanceOf(NotConnectedError);
       await expect(state.sendText("hi")).rejects.toBeInstanceOf(NotConnectedError);
+    });
+  });
+});
+
+describe("refreshing nodes", () => {
+  const DAY = 86_400_000, ME = 42;
+  let now: number, out: any[], dev: ReturnType<typeof fakeDevice>, current: any, state: MeshState, db: MeshDb;
+  const of = (type: string) => out.filter((m) => m.type === type);
+  const configured = () => dev.emit("onDeviceStatus", Types.DeviceStatusEnum.DeviceConfigured);
+  const me = { id: "!0000002a", longName: "Base", shortName: "BS", publicKey: new Uint8Array([9, 9, 9]) };
+  beforeEach(() => {
+    vi.useFakeTimers();
+    now = 100 * DAY; out = [];
+    db = new MeshDb(":memory:");
+    dev = fakeDevice(); current = dev;
+    state = new MeshState((m) => out.push(m), () => current, () => now, db);
+    state.attach(dev as any);
+    dev.emit("onMyNodeInfo", { myNodeNum: ME });
+    dev.emit("onNodeInfoPacket", { num: ME, user: me, lastHeard: now / 1000 });
+  });
+  afterEach(() => { vi.useRealTimers(); db.close(); });
+
+  describe("from the radio", () => {
+    it("asks the radio for its node list again and reports when it is done", () => {
+      state.refreshNodes();
+      expect(dev.configure).toHaveBeenCalledTimes(1);
+      expect(of("nodesRefresh")).toEqual([{ type: "nodesRefresh", state: "running" }]);
+      state.refreshNodes(); // already running
+      expect(dev.configure).toHaveBeenCalledTimes(1);
+      dev.emit("onNodeInfoPacket", { num: 7, user: { longName: "Hill" }, lastHeard: now / 1000 });
+      configured();
+      expect(of("nodesRefresh").at(-1)).toEqual({ type: "nodesRefresh", state: "done", nodes: 2, added: 1, removed: 0 });
+      configured(); // later "configured" events don't repeat it
+      expect(of("nodesRefresh")).toHaveLength(2);
+    });
+
+    it("fails when the radio doesn't answer in time, or isn't connected", () => {
+      state.refreshNodes();
+      vi.advanceTimersByTime(REFRESH.resyncTimeoutMs);
+      expect(of("nodesRefresh").at(-1)).toMatchObject({ state: "fail", error: expect.stringMatching(/within 120s/) });
+      current = undefined;
+      expect(() => state.refreshNodes()).toThrow(/not connected/);
+    });
+
+    it("fails when the radio refuses the request", async () => {
+      dev.configure.mockReturnValueOnce(Promise.reject(new Error("write failed")));
+      state.refreshNodes();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(of("nodesRefresh").at(-1)).toEqual({ type: "nodesRefresh", state: "fail", error: "write failed" });
+    });
+
+    it("keeps the radio's last-heard time for stored positions instead of treating them as heard now", () => {
+      dev.emit("onNodeInfoPacket", { num: 7, user: { longName: "Hill" }, lastHeard: (now - 9 * DAY) / 1000 });
+      dev.emit("onPositionPacket", { from: 7, to: 7, data: { latitudeI: 470000000, longitudeI: -1220000000 } }); // stored, sent along
+      expect(state.nodes.get(7)).toMatchObject({ lastHeard: now - 9 * DAY, lat: 47 });
+      dev.emit("onPositionPacket", { from: 7, to: 0xffffffff, data: { latitudeI: 480000000, longitudeI: -1220000000 } }); // heard
+      expect(state.nodes.get(7)!.lastHeard).toBe(now);
+    });
+
+    it("keeps this app's last-heard time when it is newer than the radio's", () => {
+      dev.emit("onMeshPacket", { from: 7, to: 1, payloadVariant: { case: "encrypted" } });
+      dev.emit("onNodeInfoPacket", { num: 7, user: { longName: "Hill" }, lastHeard: (now - DAY) / 1000 });
+      expect(state.nodes.get(7)!.lastHeard).toBe(now);
+    });
+  });
+
+  describe("clearing stale nodes", () => {
+    beforeEach(() => {
+      const heard = (num: number, daysAgo: number, extra: any = {}) =>
+        dev.emit("onNodeInfoPacket", { num, user: { longName: "N" + num }, lastHeard: (now - daysAgo * DAY) / 1000, ...extra });
+      heard(1, 1); heard(2, 8); heard(3, 30, { isFavorite: true }); heard(4, 8);
+      state.flush();
+      db.addTelemetry({ time: now - 8 * DAY, num: 2, battery: 50 });
+      db.addMessage({ time: now - 8 * DAY, from: 2, to: 0xffffffff, channel: 0, text: "hi" });
+      db.addMessage({ time: now - DAY, from: 1, to: 0xffffffff, channel: 0, text: "stays" });
+      db.noteLink(2, ME, now - 8 * DAY);
+      state.neighbors.set(1, { time: now, interval: null, neighbors: [{ num: 2, snr: 3 }, { num: ME, snr: 1 }] });
+    });
+
+    it("lists nodes not heard for the set number of days, never favorites or this radio", () => {
+      expect(state.staleNodes().sort()).toEqual([2, 4]);
+      state.setStaleDays(31);
+      expect(state.staleNodes()).toEqual([]);
+      expect(db.getMeta("staleDays")).toBe("31");
+      expect(() => state.setStaleDays(0)).toThrow(/1 to 365/);
+      expect(() => state.setStaleDays(2.5)).toThrow();
+    });
+
+    it("clears them after a refresh, with their history, when asked", () => {
+      state.refreshNodes(true);
+      dev.emit("onNodeInfoPacket", { num: 4, user: { longName: "N4" }, lastHeard: now / 1000 }); // the radio heard 4 recently
+      configured();
+      expect([...state.nodes.keys()].sort()).toEqual([1, 3, 4, ME].sort());
+      expect(of("nodesRemoved")).toEqual([{ type: "nodesRemoved", nums: [2] }]);
+      expect(of("nodesRefresh").at(-1)).toMatchObject({ state: "done", removed: 1 });
+      expect(state.neighbors.get(1)!.neighbors).toEqual([{ num: ME, snr: 1 }]);
+      expect(db.loadNodes().map((n) => n.num)).not.toContain(2);
+      expect(db.telemetryFor(2)).toEqual([]);
+      expect(db.allMessages().map((m) => m.text)).toEqual(["stays"]);
+      expect(db.recentLinks(0)).toEqual([]);
+    });
+
+    it("leaves them when not asked", () => {
+      state.refreshNodes();
+      configured();
+      expect(state.nodes.has(2)).toBe(true);
+      expect(of("nodesRemoved")).toEqual([]);
+    });
+
+    it("uses the saved number of days after a restart", () => {
+      state.setStaleDays(3);
+      const again = new MeshState(() => {}, () => undefined, () => now, db);
+      expect(again.staleDays).toBe(3);
+    });
+  });
+
+  describe("scanning the mesh", () => {
+    it("broadcasts this radio's own details asking for replies, and counts new nodes", () => {
+      state.scanNodes();
+      const [payload, port, to, channel, wantAck, wantResponse] = dev.sendPacket.mock.calls[0] as any[];
+      expect([port, to, channel, wantAck, wantResponse]).toEqual([Protobuf.Portnums.PortNum.NODEINFO_APP, "broadcast", 0, false, true]);
+      const sent = fromBinary(Protobuf.Mesh.UserSchema, payload);
+      expect(sent).toMatchObject({ id: "!0000002a", longName: "Base", shortName: "BS" });
+      expect([...sent.publicKey]).toEqual([9, 9, 9]); // keeps our key on other nodes
+      expect(of("scan")).toEqual([{ type: "scan", state: "sent", readyAt: now + REFRESH.scanCooldownMs }]);
+
+      dev.emit("onUserPacket", { from: 77, to: ME, data: { longName: "Newcomer", shortName: "NC", hwModel: 43 } });
+      expect(state.nodes.get(77)).toMatchObject({ name: "Newcomer", short: "NC", lastHeard: now });
+      vi.advanceTimersByTime(REFRESH.scanWindowMs);
+      expect(of("scan").at(-1)).toEqual({ type: "scan", state: "done", added: 1, readyAt: now + REFRESH.scanCooldownMs });
+    });
+
+    it("allows one scan every 10 minutes", () => {
+      state.scanNodes();
+      now += REFRESH.scanCooldownMs - 60_000;
+      expect(() => state.scanNodes()).toThrow(/Wait 1 min/);
+      now += 60_000;
+      expect(() => state.scanNodes()).not.toThrow();
+      expect(dev.sendPacket).toHaveBeenCalledTimes(2);
+    });
+
+    it("needs this radio's own details first", () => {
+      const fresh = new MeshState(() => {}, () => current, () => now);
+      fresh.attach(dev as any);
+      expect(() => fresh.scanNodes()).toThrow(/own details/);
+    });
+
+    it("reports a failure to send, but not a missing acknowledgement", async () => {
+      dev.sendPacket.mockReturnValueOnce(Promise.reject({ id: 1, error: Protobuf.Mesh.Routing_Error.TIMEOUT }) as any);
+      state.scanNodes();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(of("scan").map((m) => m.state)).toEqual(["sent"]);
+      now += REFRESH.scanCooldownMs;
+      vi.advanceTimersByTime(REFRESH.scanWindowMs);
+      dev.sendPacket.mockReturnValueOnce(Promise.reject(new Error("Device connection lost")) as any);
+      state.scanNodes();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(of("scan").at(-1)).toMatchObject({ state: "fail", error: "Device connection lost" });
+    });
+  });
+
+  describe("one node", () => {
+    it("asks the node for its details, position and telemetry, and reports the answer", () => {
+      state.refreshNode(7);
+      const P = Protobuf.Portnums.PortNum;
+      expect(dev.sendPacket).toHaveBeenCalledWith(encodeUser(me), P.NODEINFO_APP, 7);
+      expect(dev.sendPacket).toHaveBeenCalledWith(deviceTelemetryRequest(), P.TELEMETRY_APP, 7);
+      expect(dev.requestPosition).toHaveBeenCalledWith(7);
+      expect(of("nodeRefresh")).toEqual([{ type: "nodeRefresh", num: 7, state: "sending", readyAt: now + REFRESH.nodeCooldownMs }]);
+      dev.emit("onTelemetryPacket", { from: 7, data: { variant: { case: "deviceMetrics", value: { batteryLevel: 64 } } } });
+      expect(of("nodeRefresh").at(-1)).toEqual({ type: "nodeRefresh", num: 7, state: "ok", time: now });
+      expect(state.nodes.get(7)!.battery).toBe(64);
+    });
+
+    it("reports no answer after 60s, and a routing error right away", async () => {
+      state.refreshNode(7);
+      vi.advanceTimersByTime(REFRESH.nodeTimeoutMs);
+      expect(of("nodeRefresh").at(-1)).toMatchObject({ num: 7, state: "fail", error: "No response within 60s" });
+      dev.requestPosition.mockReturnValueOnce(Promise.reject({ id: 1, error: Protobuf.Mesh.Routing_Error.NO_ROUTE }) as any);
+      state.refreshNode(8);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(of("nodeRefresh").at(-1)).toMatchObject({ num: 8, state: "fail", error: "No route to node" });
+    });
+
+    it("refuses this radio, and the same node again within 60s", () => {
+      expect(() => state.refreshNode(ME)).toThrow(/this node/);
+      state.refreshNode(7);
+      dev.emit("onUserPacket", { from: 7, to: ME, data: { longName: "Hill" } });
+      expect(() => state.refreshNode(7)).toThrow(/Wait 60s/);
+      now += REFRESH.nodeCooldownMs;
+      expect(() => state.refreshNode(7)).not.toThrow();
+    });
+
+    it("fails what is waiting when the radio goes away", () => {
+      state.refreshNode(7);
+      state.refreshNodes();
+      state.detach();
+      expect(of("nodeRefresh").at(-1)).toMatchObject({ num: 7, state: "fail", error: expect.stringMatching(/disconnected/) });
+      expect(of("nodesRefresh").at(-1)).toMatchObject({ state: "fail" });
     });
   });
 });

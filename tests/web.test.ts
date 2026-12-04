@@ -239,6 +239,35 @@ describe("switching radios", () => {
     await w3.close();
   });
 
+  it("passes node refresh requests over the WebSocket to the state, and reports refusals", async () => {
+    const state = new MeshState(() => {}, () => undefined);
+    const seen: any[] = [];
+    state.refreshNodes = (c) => { seen.push(["refreshNodes", c]); };
+    state.scanNodes = () => { throw new Error("Wait 3 min: one scan every 10 minutes"); };
+    state.refreshNode = (n) => { seen.push(["refreshNode", n]); };
+    state.nodes.set(5, { num: 5, lastHeard: 0 });
+    const w4 = createWeb({ port: 0, state: () => state, link: () => ({ state: "none", label: "", attempt: 0, since: 0 }) });
+    await w4.listen();
+    const ws = new WebSocket(`ws://127.0.0.1:${w4.port()}`);
+    const got: any[] = [];
+    ws.on("message", (d) => got.push(JSON.parse(String(d))));
+    await new Promise((r) => ws.once("open", r));
+    ws.send(JSON.stringify({ type: "refreshNodes", clearStale: true }));
+    ws.send(JSON.stringify({ type: "refreshNodes", clearStale: "yes" }));
+    ws.send(JSON.stringify({ type: "refreshNode", num: 7 }));
+    ws.send(JSON.stringify({ type: "refreshNode", num: "7" }));
+    ws.send(JSON.stringify({ type: "staleCount" }));
+    ws.send(JSON.stringify({ type: "staleDays", days: 500 }));
+    ws.send(JSON.stringify({ type: "scanNodes" }));
+    await new Promise((r) => setTimeout(r, 60));
+    expect(seen).toEqual([["refreshNodes", true], ["refreshNodes", false], ["refreshNode", 7]]);
+    expect(got.find((m) => m.type === "staleCount")).toEqual({ type: "staleCount", count: 1, days: 7 });
+    expect(got.filter((m) => m.type === "error").map((m) => m.text)).toEqual([
+      "Could not save the setting: Days must be 1 to 365", "Could not scan: Wait 3 min: one scan every 10 minutes"]);
+    ws.close();
+    await w4.close();
+  });
+
   it("answers 503 when switching isn't available", async () => {
     const state = new MeshState(() => {}, () => undefined);
     const w2 = createWeb({ port: 0, state: () => state, link: () => ({ state: "none", label: "", attempt: 0, since: 0 }) });

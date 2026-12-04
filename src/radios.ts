@@ -3,12 +3,14 @@
 import { existsSync, mkdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import type { Types } from "@meshtastic/core";
-import { RadioLink, type LinkOptions, type LinkStatus } from "./device.js";
+import { RadioLink, type LinkOptions, type LinkStatus, type ReconnectingLink } from "./device.js";
+import { MeshCoreLink } from "./meshcore-link.js";
+import { MeshCoreDriver, type MeshCoreConnection } from "./drivers/meshcore.js";
 import { MeshState, type Emit } from "./state.js";
 import { MeshDb } from "./db.js";
 import { AlertMonitor } from "./alerts.js";
 import { AppConfig } from "./app-config.js";
-import { connKey, connLabel, openTransport, type Connection } from "./connections.js";
+import { connKey, connLabel, kindOf, openTransport, type Connection } from "./connections.js";
 
 export const hexId = (n: number) => (n >>> 0).toString(16).padStart(8, "0");
 
@@ -30,6 +32,8 @@ export interface ManagerOptions {
   /** One fixed database for every radio (DB_PATH); disables per-radio history. */
   fixedDbPath?: string;
   open?: (c: Connection) => Promise<Types.Transport>;
+  /** For tests: how to open a MeshCore radio (by default USB or WiFi through meshcore.js). */
+  openMeshCore?: (c: Connection) => MeshCoreConnection;
   linkOptions?: Partial<LinkOptions>;
   alertCheckMs?: number;
   now?: () => number;
@@ -39,7 +43,7 @@ const NO_LINK = (): LinkStatus => ({ state: "none", label: "", attempt: 0, since
 
 export class RadioManager {
   conn?: Connection;
-  link?: RadioLink;
+  link?: ReconnectingLink;
   state: MeshState;
   alerts: AlertMonitor;
   db?: MeshDb;
@@ -100,11 +104,18 @@ export class RadioManager {
     this.alerts = this.newAlerts();
     this.state.onMyNode = (num) => { if (id === this.session) this.identified(num); };
 
-    const link = new RadioLink(() => (this.o.open ?? openTransport)(conn), connLabel(conn), this.o.linkOptions);
+    const link = kindOf(conn) === "meshcore"
+      ? new MeshCoreLink(conn, (mc) => { const d = new MeshCoreDriver(this.state, mc); this.state.useDriver(d); return d; },
+        connLabel(conn), this.o.linkOptions, this.o.openMeshCore)
+      : new RadioLink(() => (this.o.open ?? openTransport)(conn), connLabel(conn), this.o.linkOptions);
     this.link = link;
     link.on("device", (d) => { if (id === this.session) this.state.attach(d); });
     link.on("lost", () => { if (id === this.session) this.state.detach(); });
-    link.on("status", (s) => { if (id === this.session) { this.o.emit({ type: "link", link: s }); this.alerts.linkChanged(s); } });
+    link.on("status", (s) => {
+      if (id !== this.session) return;
+      this.o.emit({ type: "link", link: s }); this.alerts.linkChanged(s);
+      if (s.state === "connected") this.rememberName(conn);
+    });
     this.config.remember(conn);
     this.alerts.start(this.o.alertCheckMs);
     link.start();
@@ -151,6 +162,15 @@ export class RadioManager {
       const n = this.state.nodes.get(num);
       this.config.remember(this.conn, { nodeNum: num, name: n?.name || n?.short });
     }
+    this.announce();
+  }
+
+  /** Once set up, the radio's own name is known (on a first connect it comes after its node id): keep it for the list. */
+  private rememberName(conn: Connection) {
+    const me = this.state.myNode, n = me == null ? undefined : this.state.nodes.get(me);
+    if (me == null || !(n?.name || n?.short)) return;
+    if (this.config.find(conn)?.name === (n.name || n.short)) return;
+    this.config.remember(conn, { nodeNum: me, name: n.name || n.short });
     this.announce();
   }
 

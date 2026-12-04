@@ -1,0 +1,157 @@
+// A MeshCore companion radio over USB, WiFi or Bluetooth, with automatic reconnect (the same loop as Meshtastic radios).
+import { Connection as McConnection, SerialConnection, TCPConnection } from "@liamcottle/meshcore.js";
+import { MESHCORE_BLE } from "./ble-uuids.js";
+import { ReconnectingLink, errText, withTimeout, type LinkOptions } from "./device.js";
+import { DEFAULT_MESHCORE_TCP_PORT, parseTcpTarget, serialErrorText, type Connection } from "./connections.js";
+import type { MeshCoreConnection, MeshCoreDriver } from "./drivers/meshcore.js";
+
+/**
+ * Pushes newer firmware sends that meshcore.js (1.15) doesn't know, so it would log "unhandled frame" for each:
+ * 0x8F a contact was deleted to make room (its 32-byte key follows), 0x90 the contact list is full.
+ */
+export const NEWER_PUSHES = { ContactDeleted: 0x8f, ContactsFull: 0x90 };
+const newer = new Set(Object.values(NEWER_PUSHES));
+/** Emit a newer push as an event named by its code (like meshcore.js does); false if the frame is something else. */
+function newerPush(c: any, frame: ArrayLike<number>) {
+  if (!newer.has(frame[0])) return false;
+  c.emit("rx", frame);
+  c.emit(frame[0], { publicKey: Uint8Array.from(frame).subarray(1, 33) }); // USB and WiFi frames come as plain arrays
+  return true;
+}
+
+/**
+ * meshcore.js's own USB connection only logs a port that fails to open (so connecting would just time out),
+ * and logs every port error. This one reports a failed open as a readable error.
+ */
+class UsbConnection extends SerialConnection {
+  private port: any;
+  constructor(private path: string) { super(); }
+  async connect() {
+    const { SerialPort } = await import("serialport");
+    const port = new SerialPort({ path: this.path, baudRate: 115200, autoOpen: false });
+    this.port = port;
+    port.on("error", () => {}); // a port error is followed by "close", which ends the session
+    await new Promise<void>((resolve, reject) => port.open((err) => (err ? reject(new Error(serialErrorText(err.message))) : resolve())));
+    port.on("close", () => this.onDisconnected());
+    port.on("data", (data: Buffer) => this.onDataReceived(data));
+    await this.onConnected();
+  }
+  onFrameReceived(frame: Uint8Array) { if (!newerPush(this, frame)) super.onFrameReceived(frame); }
+  async write(bytes: Uint8Array) { this.port.write(bytes); }
+  async close() { await new Promise<void>((r) => { try { this.port?.close(() => r()); } catch { r(); } }); }
+}
+
+/** meshcore.js's WiFi connection, but a failed connect is an error (not a log line and a hang). */
+class WifiConnection extends TCPConnection {
+  constructor(host: string, port: number) { super(host, port); }
+  onFrameReceived(frame: Uint8Array) { if (!newerPush(this, frame)) super.onFrameReceived(frame); }
+  async connect() {
+    const { Socket } = await import("node:net");
+    const socket = new Socket();
+    this.socket = socket;
+    await new Promise<void>((resolve, reject) => {
+      socket.once("error", reject);
+      socket.connect(this.port, this.host, () => { socket.off("error", reject); resolve(); });
+    });
+    socket.on("error", () => {}); // followed by "close"
+    socket.on("close", () => this.onDisconnected());
+    socket.on("data", (data: Buffer) => this.onSocketDataReceived(data));
+    await this.onConnected();
+  }
+}
+
+/**
+ * A MeshCore radio over Bluetooth LE (noble), like meshcore.js's browser connection: each frame is one write to the
+ * RX characteristic, and each notification from TX is one frame. No length header, unlike USB and WiFi.
+ */
+export class BleConnection extends McConnection {
+  private peripheral: any;
+  private rx: any;
+  private writing: Promise<unknown> = Promise.resolve();
+  private closing = false;
+  /** @param find for tests: a stand-in for scanning (by default noble finds the radio advertising MeshCore's service) */
+  constructor(private target: string, private find?: (target: string) => Promise<any>) { super(); }
+  onFrameReceived(frame: Uint8Array) { if (!newerPush(this, frame)) super.onFrameReceived(frame); }
+  async connect() {
+    // noble is loaded only to scan for real, so the tests (which pass `find`) don't need a Bluetooth adapter
+    const find = this.find ?? (async (t: string) => (await import("./transport-ble.js")).findPeripheral(MESHCORE_BLE.service, t, 20_000, "MeshCore"));
+    const p = await find(this.target);
+    this.peripheral = p;
+    console.log(`Connecting to ${p.advertisement?.localName ?? p.id}...`);
+    await p.connectAsync();
+    const { characteristics } = await p.discoverSomeServicesAndCharacteristicsAsync([MESHCORE_BLE.service], [MESHCORE_BLE.rx, MESHCORE_BLE.tx]);
+    const rx = characteristics.find((c: any) => c.uuid === MESHCORE_BLE.rx), tx = characteristics.find((c: any) => c.uuid === MESHCORE_BLE.tx);
+    if (!rx || !tx) {
+      await p.disconnectAsync().catch(() => {});
+      throw new Error("This device is missing the MeshCore Bluetooth characteristics (is it running companion radio firmware for Bluetooth?)");
+    }
+    this.rx = rx;
+    p.once("disconnect", () => this.onDisconnected());
+    tx.on("data", (data: Buffer) => this.onFrameReceived(new Uint8Array(data)));
+    await tx.subscribeAsync();
+    await this.onConnected();
+  }
+  /** One write at a time (a second write while one is in progress fails on Bluetooth). */
+  async sendToRadioFrame(frame: Uint8Array) {
+    this.emit("tx", frame);
+    const write = this.writing.then(() => this.rx.writeAsync(Buffer.from(frame), !(this.rx.properties ?? []).includes("write")));
+    this.writing = write.catch(() => {});
+    await write;
+  }
+  async close() {
+    if (this.closing) return;
+    this.closing = true;
+    try { await this.peripheral?.disconnectAsync(); } catch { /* already gone */ }
+  }
+}
+
+/** A meshcore.js connection for a USB port, a WiFi address or a Bluetooth radio (not connected yet). */
+export function openMeshCore(c: Connection): MeshCoreConnection {
+  if (c.mode === "serial") return new UsbConnection(c.target);
+  if (c.mode === "tcp") { const { host, port } = parseTcpTarget(c.target, DEFAULT_MESHCORE_TCP_PORT); return new WifiConnection(host, port); }
+  return new BleConnection(c.target);
+}
+
+/** Events "status" and "lost" as for Meshtastic; the driver for each session comes from `makeDriver`. */
+export class MeshCoreLink extends ReconnectingLink {
+  constructor(private conn: Connection, private makeDriver: (c: MeshCoreConnection) => MeshCoreDriver, label: string,
+    opts: Partial<LinkOptions> = {}, private open: (c: Connection) => MeshCoreConnection = openMeshCore) {
+    super(label, opts);
+  }
+
+  protected async session(failures: number): Promise<{ configured: boolean; reason: string }> {
+    let configured = false, mc: MeshCoreConnection | undefined, driver: MeshCoreDriver | undefined;
+    try {
+      this.set({ state: "connecting", attempt: failures });
+      mc = this.open(this.conn);
+      const lost = new Promise<string>((resolve) => {
+        this.endSession = resolve;
+        mc.on("disconnected", () => resolve("Connection to the radio was lost"));
+      });
+      await withTimeout(mc.connect(), this.opts.connectTimeoutMs, "Timed out connecting to the radio");
+      if (this.stopped) return { configured, reason: "stopped" };
+
+      this.set({ state: "configuring" });
+      driver = this.makeDriver(mc);
+      const dead = new Promise<string>((resolve) => { driver!.onDead = resolve; });
+      const setUp = withTimeout(driver.start(), this.opts.configTimeoutMs, `Radio did not finish setup within ${this.opts.configTimeoutMs / 1000}s`)
+        .then(() => {
+          configured = true;
+          this.set({ state: "connected", attempt: 0, error: undefined });
+          console.log(`[radio] connected (${this.status.label})`);
+          return new Promise<string>(() => {});
+        }, (e) => `Radio setup failed: ${errText(e)}`);
+      const reason = await Promise.race([lost, dead, setUp]);
+      return { configured, reason };
+    } catch (e) {
+      return { configured, reason: errText(e) };
+    } finally {
+      this.endSession = undefined;
+      if (mc) {
+        this.emit("lost", "radio disconnected");
+        const closing = Promise.resolve().then(() => mc.close()).catch(() => {});
+        if (this.stopped) await withTimeout(closing, 5_000, "close timed out").catch(() => {});
+      }
+    }
+  }
+}

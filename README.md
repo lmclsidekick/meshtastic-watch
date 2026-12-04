@@ -45,6 +45,21 @@ from your radio. The line above the list counts the nodes known and heard in the
 - **Search** by name, short name or node id. The filter and sort are remembered.
 - Point at a node (or select it) for its **Ping** button; it is always on the node card too.
 
+### Refreshing nodes
+
+- **↻** (Nodes header) asks your radio to send its node list again, without reconnecting. This stays between the
+  app and the radio and uses no mesh airtime. If some nodes haven't been heard for a while, it first offers to
+  **clear stale nodes**: nodes not heard in 7 days (change it under ⚙ in the Alerts header, 1 to 365 days).
+  Clearing deletes the node and everything saved about it: its messages (sent by it or direct to it), packets,
+  telemetry, pings, heard links, neighbor reports and alerts. Favorites and your own radio are never cleared.
+  A cleared node that is heard again comes back as a new node.
+- **Scan** (Nodes header) broadcasts your radio's details and asks nodes to answer with theirs, so nodes your radio
+  hasn't heard yet show up. It uses mesh airtime, so it is allowed once every 10 minutes. Mostly nodes that hear
+  your radio directly answer (the firmware limits replies); new ones appear as they come in, and a summary follows
+  after 2 minutes.
+- **Refresh** (node card) asks one node for its details, position and battery. Any answer within 60 seconds counts;
+  each node can be refreshed once a minute.
+
 On the **map** each node is its badge; zoom in (level 13 and closer) and its long name appears beside it. Your radio
 is outlined green, the selected node white, and favorites have a star. Click a node (on the map or in the list) for
 its card: role and hardware, and its latest **telemetry** as tiles (battery, voltage, channel use, air time, signal,
@@ -67,6 +82,43 @@ open pages reload so nothing from the previous radio stays on screen. The recent
 
 Upgrading: the old single `data/mesh.db` is moved to its radio's file on first start. Stop the old server first.
 `DB_PATH=/path/to/mesh.db` still forces one shared file for every radio; `DATA_DIR` moves the whole `data/` folder.
+
+## MeshCore radios
+
+The app also works with radios running **MeshCore companion** firmware, over **Bluetooth**, **USB** or **WiFi**
+(whichever your firmware build supports). MeshCore is a separate mesh that doesn't talk to Meshtastic. In the radio
+panel, open **＋ Connect another device** and choose **MeshCore**, then **Scan** for Bluetooth radios, pick the USB port,
+or enter the WiFi address (port 5000 unless you give another). From the command line: `run.cmd meshcore ble`,
+`run.cmd meshcore ble MeshCore-1234` (a name or id), `run.cmd meshcore serial COM5` or `run.cmd meshcore tcp 192.168.1.60`.
+
+Bluetooth: a radio takes one Bluetooth connection at a time, so close the MeshCore app on your phone first. If the
+radio asks for a PIN (shown on its screen, or 123456 by default), pair it once in Windows Bluetooth settings.
+
+What you get for a MeshCore radio:
+
+- **Nodes** are the radio's contacts: name, type (Companion, Repeater, Room, Sensor) and position, on the map and in
+  the list. A node that advertises is added or marked as heard. MeshCore has no short names, so the badge uses the
+  first four letters of the name. ↻ re-reads the contacts.
+- **Messages** on its channels and direct messages, in and out. A direct message shows as delivered once the other
+  node confirms it. Channel messages only carry the sender's name, so a sender that isn't in the contacts is shown
+  by that name.
+- **This radio's battery** (read every 5 minutes; this also notices a radio that stopped answering), firmware and model.
+- **Alerts and phone alerts** as for Meshtastic: new nodes, quiet and back, low battery for this radio, messages,
+  keywords, link down. Favorites are kept in the app (MeshCore radios don't store them).
+- **Traffic**: every packet the radio hears, with its type (direct or channel text, advert, ack, path, request,
+  trace...), signal and hops, in the Traffic list, the legend counts and the heard links on the map. Repeaters pass
+  each packet on, so the radio often hears it many times: it is listed once, with **heard N×**, and every repeater it
+  came through still shows as a heard link. Who sent it: adverts carry the sender's key (and name); channel messages
+  on your radio's channels are opened to read the sender's name; direct messages, requests and paths name nodes only
+  by the first byte of their key, used when exactly one known node matches. Otherwise the sender is "unknown" (acks
+  never say). A packet sent along a set route (not flooded) shows "set route" instead of hops.
+
+A MeshCore radio keeps a limited number of contacts. When its list is full, nodes it hears for the first time aren't
+added (the server says so once); they still show in Traffic by the name they advertise. Remove contacts in the
+MeshCore app to make room, or let the radio overwrite the oldest.
+
+What's not there: MeshCore has no neighbor reports, so those are hidden, and so are **Ping**, **Scan** and refreshing
+one node.
 
 ## Access from other devices
 
@@ -241,7 +293,8 @@ Everything the app hears is saved to `data/mesh.db` (SQLite, built into Node; no
 keeps your nodes, favorites, messages, recent traffic, heard links and last ping results. A newly opened page shows
 the last 200 packets (faded, with times), the last 100 messages and links heard in the last 30 minutes.
 
-- Packets and telemetry are kept for 7 days and pruned hourly; nodes, messages, links and pings are kept.
+- Packets and telemetry are kept for 7 days and pruned hourly; nodes, messages, links and pings are kept
+  (until a node is cleared as stale, see [Refreshing nodes](#refreshing-nodes)).
 - `RETENTION_DAYS=30 npm start -- ...` keeps packets longer; `DB_PATH=/path/to/mesh.db` stores the file elsewhere.
 - To start fresh, stop the server and delete the `data/` folder.
 - `GET /api/status` includes row counts.

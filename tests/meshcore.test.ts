@@ -1,0 +1,297 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { RadioManager } from "../src/radios.js";
+import { AppConfig } from "../src/app-config.js";
+import { MeshDb } from "../src/db.js";
+import { connKey, connLabel, validConnection } from "../src/connections.js";
+import { advertName, batteryPercent, channelKey, numOfKey, openChannelText, parseRxPacket, shortName, splitSender } from "../src/drivers/meshcore.js";
+import { FakeMeshCore, advertPayload, fakeKey, rawPacket, sealChannelText } from "./helpers/fake-meshcore.js";
+import { BleConnection } from "../src/meshcore-link.js";
+
+const ME = 0x1a2b3c01, ALICE = 0x2c4e6a81, RELAY = 0x7f00ae55;
+const until = async (ok: () => boolean, ms = 5000) => {
+  const end = Date.now() + ms;
+  while (!ok()) { if (Date.now() > end) throw new Error("timed out waiting"); await new Promise((r) => setTimeout(r, 10)); }
+};
+
+describe("MeshCore helpers", () => {
+  it("numbers a node by the first 4 bytes of its key", () => {
+    expect(numOfKey(fakeKey(ME))).toBe(ME);
+    expect(numOfKey(fakeKey(0xfedcba98).slice(0, 6))).toBe(0xfedcba98);
+  });
+  it("makes a short name and splits the sender off a channel message", () => {
+    expect(shortName("Ridge Relay")).toBe("Ridg");
+    expect(shortName("")).toBeUndefined();
+    expect(splitSender("Alice: hello: there")).toEqual({ name: "Alice", text: "hello: there" });
+    expect(splitSender("no sender here")).toEqual({ text: "no sender here" });
+  });
+  it("estimates battery charge from voltage", () => {
+    expect(batteryPercent(4200)).toBe(100);
+    expect(batteryPercent(3750)).toBe(50);
+    expect(batteryPercent(3000)).toBe(0);
+  });
+  it("reads the header of a packet heard over the air", () => {
+    expect(parseRxPacket(rawPacket({ type: 4, path: [[0x7f], [0x2c]], payload: [9, 9] }))).toEqual(
+      { type: "ADVERT", flood: true, path: [Uint8Array.of(0x7f), Uint8Array.of(0x2c)], payload: Uint8Array.of(9, 9) });
+    // transport codes (route 0) and 2-byte path hashes
+    expect(parseRxPacket(rawPacket({ type: 5, route: 0, hashSize: 2, path: [[0x7f, 0x00]], payload: [1] }))).toMatchObject(
+      { type: "GRP_TXT", flood: true, path: [Uint8Array.of(0x7f, 0x00)], payload: Uint8Array.of(1) });
+    expect(parseRxPacket(rawPacket({ type: 2, route: 2, path: [[0x2c]] }))).toMatchObject({ type: "TXT_MSG", flood: false });
+    expect(parseRxPacket(rawPacket({ type: 15 }))!.type).toBe("RAW_CUSTOM");
+    expect(parseRxPacket(Uint8Array.of(0x05))).toBeNull();                       // too short
+    expect(parseRxPacket(Uint8Array.of(0x05, 0x03, 0x7f))).toBeNull();           // path runs past the end
+    expect(parseRxPacket(Uint8Array.of(0x05, 0xc1, 1, 2, 3, 4))).toBeNull();     // reserved hash size
+  });
+  it("reads a channel packet with the right channel key, and the name in an advert", () => {
+    const pub = new Uint8Array(16).fill(7), other = new Uint8Array(16).fill(9);
+    const keys = [channelKey(0, other), channelKey(1, pub)];
+    expect(openChannelText(sealChannelText(pub, "Alice: hi there, this is longer than one block"), keys))
+      .toEqual({ channel: 1, text: "Alice: hi there, this is longer than one block" });
+    expect(openChannelText(sealChannelText(new Uint8Array(16).fill(5), "Eve: hi"), keys)).toBeNull();   // not our channel
+    const bad = sealChannelText(pub, "Alice: hi"); bad[2] ^= 1;
+    expect(openChannelText(bad, keys)).toBeNull();                                                    // MAC doesn't match
+    expect(advertName(advertPayload(fakeKey(1), "Car Kit"))).toBe("Car Kit");
+    expect(advertName(advertPayload(fakeKey(1), "").subarray(0, 101))).toBeUndefined();
+  });
+  it("keeps MeshCore connections apart from Meshtastic ones", () => {
+    const c = validConnection({ kind: "meshcore", mode: "serial", target: "COM5" });
+    expect(c).toEqual({ kind: "meshcore", mode: "serial", target: "COM5" });
+    expect(connKey(c)).toBe("meshcore:serial:COM5");
+    expect(connLabel(c)).toBe("MeshCore USB COM5");
+    expect(connKey(validConnection({ mode: "serial", target: "COM5" }))).toBe("serial:COM5");
+    expect(validConnection({ kind: "meshcore", mode: "ble", target: "MeshCore-Base" })).toEqual({ kind: "meshcore", mode: "ble", target: "MeshCore-Base" });
+    expect(() => validConnection({ kind: "reticulum", mode: "tcp", target: "x" })).toThrow(/Radio type/);
+  });
+});
+
+describe("a MeshCore radio", () => {
+  let dir: string, radio: FakeMeshCore, mgr: RadioManager, out: any[], port: number;
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), "meshcore-"));
+    radio = new FakeMeshCore({
+      key: fakeKey(ME), name: "Demo Base", lat: 40.015, lon: -105.27, model: "Heltec V3",
+      contacts: [
+        { key: fakeKey(ALICE, 0x22), name: "Alice", type: 1, lat: 40.03, lon: -105.3, lastAdvert: Math.floor(Date.now() / 1000) - 600 },
+        { key: fakeKey(RELAY, 0x33), name: "Ridge Relay", type: 2, lastAdvert: 0 },
+      ],
+      channels: [{ name: "Public" }, { name: "Hikers" }, { name: "", secret: new Uint8Array(16) }],
+    });
+    port = await radio.listen();
+    out = [];
+    mgr = new RadioManager({ dataDir: dir, emit: (m) => out.push(m), linkOptions: { baseDelayMs: 50, maxDelayMs: 100 } },
+      new AppConfig(join(dir, "app.json")));
+    await mgr.connect({ kind: "meshcore", mode: "tcp", target: `127.0.0.1:${port}` });
+    await until(() => mgr.status.state === "connected");
+  });
+  afterEach(async () => { await mgr.disconnect(false); await radio.close(); rmSync(dir, { recursive: true, force: true }); });
+
+  it("loads this radio, its contacts, channels and battery into its own history", async () => {
+    const s = mgr.state;
+    expect(s.myNode).toBe(ME);
+    expect(s.driver.kind).toBe("meshcore");
+    expect(s.nodes.get(ME)).toMatchObject({ name: "Demo Base", short: "Demo", role: "COMPANION", hw: "Heltec V3", lat: 40.015, lon: -105.27, battery: 72, voltage: 3.95 });
+    expect(s.nodes.get(ALICE)).toMatchObject({ name: "Alice", short: "Alic", role: "COMPANION", lat: 40.03, lon: -105.3 });
+    expect(s.nodes.get(RELAY)).toMatchObject({ name: "Ridge Relay", role: "REPEATER" });
+    expect(Date.now() - s.nodes.get(ALICE)!.lastHeard).toBeGreaterThan(590_000);
+    expect(s.channels().map((c) => c.name)).toEqual(["Public", "Hikers"]);
+    expect(s.firmware).toBe("v8 1 Dec 2026");
+    expect(s.snapshot()).toMatchObject({ kind: "meshcore", caps: { traffic: true, neighbors: false, ping: false, favorites: false } });
+    expect(mgr.info().history).toBe(join(dir, "radios", "1a2b3c01.db"));
+    expect(mgr.config.recent()[0]).toMatchObject({ kind: "meshcore", mode: "tcp", nodeNum: ME, name: "Demo Base" });
+  });
+
+  it("receives direct and channel messages, naming channel senders it doesn't know", async () => {
+    radio.deliver({ kind: "dm", from: fakeKey(ALICE, 0x22), text: "hi there", snr: 6.5 });
+    radio.deliver({ kind: "channel", channel: 1, text: "Alice: trail is clear" });
+    radio.deliver({ kind: "channel", channel: 0, text: "Stranger: anyone on?" });
+    await until(() => out.filter((m) => m.type === "text").length === 3);
+    const texts = out.filter((m) => m.type === "text").map(({ id, time, ...m }) => m);
+    expect(texts).toEqual([
+      { type: "text", from: ALICE, to: ME, channel: 0, text: "hi there" },
+      { type: "text", from: ALICE, to: 0xffffffff, channel: 1, text: "trail is clear" },
+      { type: "text", from: 0, to: 0xffffffff, channel: 0, text: "anyone on?", fromName: "Stranger" },
+    ]);
+    expect(mgr.state.nodes.get(ALICE)!.snr).toBe(6.5);
+    await mgr.disconnect(false);
+    const db = new MeshDb(join(dir, "radios", "1a2b3c01.db"));
+    expect(db.recentMessages().map((m) => m.fromName ?? m.from)).toEqual([ALICE, ALICE, "Stranger"]);
+    expect(db.searchMessages("strang").map((m) => m.text)).toEqual(["anyone on?"]);
+    expect(db.nodeKeys().get(ALICE)).toBe(Buffer.from(fakeKey(ALICE, 0x22)).toString("hex"));
+    db.close();
+  });
+
+  it("sends on a channel and directly, and reports delivery", async () => {
+    await mgr.state.sendText("hello all", undefined, 1);
+    await mgr.state.sendText("hi Alice", ALICE, 0);
+    await until(() => out.filter((m) => m.type === "textStatus").length === 2);
+    expect(radio.sent).toEqual([
+      { channel: 1, text: "hello all" },
+      { to: Buffer.from(fakeKey(ALICE, 0x22).slice(0, 6)).toString("hex"), text: "hi Alice" },
+    ]);
+    const mine = out.filter((m) => m.type === "text");
+    expect(mine.map((m) => [m.from, m.to, m.channel, m.text])).toEqual([[ME, 0xffffffff, 1, "hello all"], [ME, ALICE, 0, "hi Alice"]]);
+    const status = out.filter((m) => m.type === "textStatus");
+    expect(status).toEqual([{ type: "textStatus", id: mine[0].id, ok: true }, { type: "textStatus", id: mine[1].id, ok: true }]);
+  });
+
+  it("refuses a direct message to a node whose key it doesn't have, and what the radio can't do", async () => {
+    await expect(mgr.state.sendText("hello?", 0x0badf00d, 0)).rejects.toThrow(/key isn't known yet/);
+    expect(() => mgr.state.scanNodes()).toThrow(/isn't available on this kind of radio/);
+    expect(() => mgr.state.refreshNode(ALICE)).toThrow(/isn't available/);
+    mgr.state.ping(ALICE);
+    expect(out).toContainEqual({ type: "ping", num: ALICE, state: "fail", error: "Ping isn't available on this kind of radio" });
+  });
+
+  it("keeps favorites in the app, and re-reads the contacts on refresh", async () => {
+    await mgr.state.setFavorite(ALICE, true);
+    expect(mgr.state.nodes.get(ALICE)!.fav).toBe(true);
+    radio.opts.contacts!.push({ key: fakeKey(0x66778899, 0x55), name: "Mesa Lookout", type: 2 });
+    mgr.state.refreshNodes();
+    await until(() => out.some((m) => m.type === "nodesRefresh" && m.state === "done"));
+    expect(out.find((m) => m.type === "nodesRefresh" && m.state === "done")).toMatchObject({ added: 1, removed: 0 });
+    expect(mgr.state.nodes.get(0x66778899)?.name).toBe("Mesa Lookout");
+  });
+
+  it("adds a node that advertises, and marks a known one as heard", async () => {
+    radio.advertNew({ key: fakeKey(0x55aa55aa, 0x44), name: "Car Kit", type: 1, lat: 40.1, lon: -105.1 });
+    await until(() => mgr.state.nodes.has(0x55aa55aa));
+    expect(mgr.state.nodes.get(0x55aa55aa)).toMatchObject({ name: "Car Kit", lat: 40.1 });
+    expect(out).toContainEqual(expect.objectContaining({ type: "alert" }));
+    const before = mgr.state.nodes.get(RELAY)!.lastHeard;
+    radio.advert(fakeKey(RELAY, 0x33));
+    await until(() => mgr.state.nodes.get(RELAY)!.lastHeard > before);
+  });
+
+  it("shows the packets it hears as traffic, naming senders and relays when the packet says", async () => {
+    const s = mgr.state, packets = () => out.filter((m) => m.type === "packet");
+    const nodesBefore = s.nodes.size;
+    // Alice's advert, heard straight from her (no repeaters): a heard hop Alice -> us
+    radio.hear(rawPacket({ type: 4, payload: fakeKey(ALICE, 0x22) }), 6.5, -71);
+    // A direct message from Alice to us, flooded through the relay
+    radio.hear(rawPacket({ type: 2, path: [[0x7f]], payload: [0x1a, 0x2c, 0xaa, 0xbb] }), -3.25, -102);
+    // A channel message (sender not in the packet), then a packet along a set route
+    radio.hear(rawPacket({ type: 5, path: [[0x7f], [0x99]], payload: [0x11, 0x22] }));
+    radio.hear(rawPacket({ type: 3, route: 2, path: [[0x2c]], payload: [1, 2, 3, 4] }));
+    radio.hear(Uint8Array.of(0x05)); // unreadable: ignored
+    await until(() => packets().length === 4);
+    expect(packets()).toEqual([
+      expect.objectContaining({ from: ALICE, to: 0xffffffff, port: "ADVERT", hops: 0, relay: null, snr: 6.5, rssi: -71, mqtt: false }),
+      expect.objectContaining({ from: ALICE, to: ME, port: "TXT_MSG", hops: 1, relay: RELAY, snr: -3.25, rssi: -102 }),
+      expect.objectContaining({ from: 0, to: 0xffffffff, port: "GRP_TXT", hops: 2, relay: null }),   // last repeater 0x99: not known
+      expect.objectContaining({ from: 0, to: 0, port: "ACK", hops: null, relay: null }),
+    ]);
+    expect(s.nodes.size).toBe(nodesBefore);                     // an unknown sender doesn't become a node
+    expect(s.nodes.get(ALICE)!.snr).toBe(6.5);
+    expect(s.database!.recentPackets()).toHaveLength(4);              // kept in this radio's history
+    await until(() => s.database!.recentLinks(0).length === 2);
+    expect(s.database!.recentLinks(0)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ a: Math.min(ALICE, ME), b: Math.max(ALICE, ME) }),
+      expect.objectContaining({ a: Math.min(RELAY, ME), b: Math.max(RELAY, ME) }),
+    ]));
+  });
+
+  it("counts copies of a packet passed on by repeaters as one, with a heard link for each", async () => {
+    const s = mgr.state, packets = () => out.filter((m) => m.type === "packet");
+    const payload = [0x1a, 0x2c, 0xaa, 0xbb];
+    radio.hear(rawPacket({ type: 2, payload }), 7);                       // straight from Alice
+    radio.hear(rawPacket({ type: 2, path: [[0x7f]], payload }), -2);      // and again through the relay
+    radio.hear(rawPacket({ type: 2, path: [[0x7f]], payload: [0x1a, 0x2c, 0xcc, 0xdd] })); // a different message
+    await until(() => packets().length === 3);
+    const [a, b, c] = packets();
+    expect(a).toMatchObject({ from: ALICE, hops: 0 });
+    expect(a.repeat).toBeUndefined();
+    expect(b).toMatchObject({ pid: a.pid, repeat: true, hops: 1, relay: RELAY });
+    expect(c.pid).not.toBe(a.pid);
+    expect(c.repeat).toBeUndefined();
+    await until(() => s.database!.recentPackets().length === 2 && s.database!.recentPackets()[0].heard === 2);
+    expect(s.database!.recentLinks(0)).toHaveLength(2);                   // Alice -> us and relay -> us
+  });
+
+  it("names the sender of a channel packet on one of its channels, and of an advert from a node not in the contacts", async () => {
+    const s = mgr.state, packets = () => out.filter((m) => m.type === "packet");
+    const pub = new Uint8Array(16).fill(7);                               // the fake radio's default channel secret
+    radio.hear(rawPacket({ type: 5, path: [[0x7f]], payload: sealChannelText(pub, "Alice: on the trail") }));
+    radio.hear(rawPacket({ type: 5, payload: sealChannelText(pub, "Passing Through: hello") }));
+    radio.hear(rawPacket({ type: 5, payload: sealChannelText(new Uint8Array(16).fill(3), "Hidden: secret") }));
+    radio.hear(rawPacket({ type: 4, payload: advertPayload(fakeKey(0x66778899, 0x55), "Car Kit") }));
+    await until(() => packets().length === 4);
+    expect(packets()).toEqual([
+      expect.objectContaining({ port: "GRP_TXT", from: ALICE, relay: RELAY }),
+      expect.objectContaining({ port: "GRP_TXT", from: 0, fromName: "Passing Through" }),
+      expect.objectContaining({ port: "GRP_TXT", from: 0 }),
+      expect.objectContaining({ port: "ADVERT", from: 0, fromName: "Car Kit" }),
+    ]);
+    expect(packets()[2].fromName).toBeUndefined();                        // a channel this radio doesn't have
+    expect(s.nodes.has(0x66778899)).toBe(false);
+    await until(() => s.database!.recentPackets().length === 4);
+    expect(s.database!.recentPackets()[1]).toMatchObject({ fromName: "Passing Through" });
+  });
+
+  it("explains a full contact list once, and quietly takes notice of contacts the radio drops (newer firmware)", async () => {
+    const log = vi.spyOn(console, "log");
+    try {
+      radio.push(Uint8Array.of(0x90)); radio.push(Uint8Array.of(0x90));
+      radio.push(Uint8Array.of(0x8f, ...fakeKey(ALICE, 0x22)));
+      radio.push(Uint8Array.of(0x90));
+      radio.deliver({ kind: "dm", from: fakeKey(ALICE, 0x22), text: "still here" }); // the radio keeps working
+      await until(() => out.some((m) => m.type === "text" && m.text === "still here"));
+      const lines = log.mock.calls.map((c) => c.join(" "));
+      expect(lines.filter((l) => /unhandled frame/.test(l))).toEqual([]);
+      expect(lines.filter((l) => /contact list is full/.test(l))).toHaveLength(1);
+      expect(mgr.state.nodes.has(ALICE)).toBe(true);                    // dropped from the radio, kept in the app
+    } finally { log.mockRestore(); }
+  });
+
+  it("leaves the sender unknown when several nodes share its key prefix", async () => {
+    radio.advertNew({ key: fakeKey(0x2c000001, 0x44), name: "Alicia", type: 1 }); // also starts with 0x2c, like Alice
+    await until(() => mgr.state.nodes.has(0x2c000001));
+    radio.hear(rawPacket({ type: 2, payload: [0x1a, 0x2c, 0, 0] }));
+    await until(() => out.some((m) => m.type === "packet"));
+    expect(out.find((m) => m.type === "packet")).toMatchObject({ from: 0, to: ME, hops: 0 });
+  });
+
+  it("reconnects after the radio drops, and keeps its history", async () => {
+    radio.drop();
+    await until(() => mgr.status.state === "reconnecting");
+    await until(() => mgr.status.state === "connected");
+    expect(mgr.state.nodes.get(ALICE)?.name).toBe("Alice");
+    expect(existsSync(join(dir, "radios", "1a2b3c01.db"))).toBe(true);
+  });
+});
+
+describe("a MeshCore radio over Bluetooth", () => {
+  let dir: string, radio: FakeMeshCore, mgr: RadioManager, out: any[], peripheral: any, found: string[];
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), "meshcore-ble-"));
+    radio = new FakeMeshCore({ key: fakeKey(ME), name: "Pocket", contacts: [{ key: fakeKey(ALICE, 0x22), name: "Alice", type: 1 }], channels: [{ name: "Public" }] });
+    out = []; found = [];
+    peripheral = radio.blePeripheral();
+    mgr = new RadioManager({ dataDir: dir, emit: (m) => out.push(m), linkOptions: { baseDelayMs: 50, maxDelayMs: 100 },
+      openMeshCore: (c) => new BleConnection(c.target, async (t) => { found.push(t); return peripheral; }) }, new AppConfig(join(dir, "app.json")));
+    await mgr.connect({ kind: "meshcore", mode: "ble", target: "MeshCore-Fake" });
+    await until(() => mgr.status.state === "connected");
+  });
+  afterEach(async () => { await mgr.disconnect(false); await radio.close(); rmSync(dir, { recursive: true, force: true }); });
+
+  it("connects, loads the radio and its contacts, and exchanges messages one write at a time", async () => {
+    expect(found).toEqual(["MeshCore-Fake"]);
+    expect(mgr.info()).toMatchObject({ key: "meshcore:ble:MeshCore-Fake", label: "MeshCore Bluetooth MeshCore-Fake", nodeNum: ME });
+    expect(mgr.state.nodes.get(ALICE)?.name).toBe("Alice");
+    radio.deliver({ kind: "dm", from: fakeKey(ALICE, 0x22), text: "over bluetooth" });
+    await until(() => out.some((m) => m.type === "text" && m.text === "over bluetooth"));
+    await mgr.state.sendText("hi back", ALICE, 0);
+    await until(() => out.some((m) => m.type === "textStatus"));
+    expect(out.find((m) => m.type === "textStatus")).toMatchObject({ ok: true });
+    expect(radio.sent).toEqual([{ to: Buffer.from(fakeKey(ALICE, 0x22).slice(0, 6)).toString("hex"), text: "hi back" }]);
+    expect(peripheral.rx.writes[0][0]).toBe(22); // frames go as written, without a length header (22 = device query)
+  });
+
+  it("reconnects when the radio goes out of range", async () => {
+    await peripheral.disconnectAsync();
+    await until(() => mgr.status.state === "reconnecting");
+    await until(() => mgr.status.state === "connected");
+    expect(found.length).toBe(2);
+  });
+});

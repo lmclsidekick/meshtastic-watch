@@ -26,7 +26,7 @@ export class AppConfig {
 
   /** Most recently used first. */
   recent(): RecentRadio[] { return [...this.recentList].sort((a, b) => b.lastUsed - a.lastUsed); }
-  last(): Connection | undefined { const r = this.recent()[0]; return r && { mode: r.mode, target: r.target }; }
+  last(): Connection | undefined { const r = this.recent()[0]; return r && validConnection(r); }
   find(c: Connection) { return this.recentList.find((r) => connKey(r) === connKey(c)); }
   /** The node number last seen on this connection (to open its history before it reconnects). */
   nodeFor(c: Connection) { return this.find(c)?.nodeNum; }
@@ -34,7 +34,7 @@ export class AppConfig {
   /** Record that this connection was used (and, once known, which radio answered). */
   remember(c: Connection, info: { nodeNum?: number; name?: string } = {}) {
     let r = this.find(c);
-    if (!r) { r = { mode: c.mode, target: c.target, lastUsed: 0 }; this.recentList.push(r); }
+    if (!r) { r = { ...validConnection(c), lastUsed: 0 }; this.recentList.push(r); }
     r.lastUsed = this.now();
     if (info.nodeNum != null) r.nodeNum = info.nodeNum >>> 0;
     if (info.name) r.name = info.name;

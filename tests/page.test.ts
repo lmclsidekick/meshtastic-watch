@@ -989,3 +989,202 @@ describe("radio picker", () => {
     expect(page.errors).toEqual([]);
   });
 });
+
+describe("refreshing nodes", () => {
+  it("refreshes from the radio, offering to clear stale nodes first", async () => {
+    page = await bootPage();
+    page.send(snapshot({ staleDays: 10 }));
+    await page.wait(100);
+    let asked = "";
+    page.window.confirm = (q: string) => { asked = q; return true; };
+    page.click(page.$("#nRefresh"));
+    expect(page.sent().at(-1)).toEqual({ type: "staleCount" });
+    page.send({ type: "staleCount", count: 2, days: 10 });
+    expect(asked).toMatch(/clear 2 nodes not heard in 10 days/);
+    expect(page.sent().at(-1)).toEqual({ type: "refreshNodes", clearStale: true });
+
+    page.send({ type: "nodesRefresh", state: "running" });
+    expect(page.$("#nRefresh").disabled).toBe(true);
+    page.evalInPage(`selectNode(${B},false)`);
+    page.send({ type: "nodesRemoved", nums: [B] });
+    page.send({ type: "nodesRefresh", state: "done", nodes: 2, added: 0, removed: 1 });
+    await page.wait(50);
+    expect(page.$("#nRefresh").disabled).toBe(false);
+    expect(page.$$("#nodes .row").length).toBe(2);
+    expect(page.$("#card").classList.contains("show")).toBe(false); // its card closed
+    expect(text(page.$("#status"))).toMatch(/Node list refreshed: 2 nodes, 1 stale cleared/);
+    expect(page.errors).toEqual([]);
+  });
+
+  it("just refreshes when nothing is stale, or when the clear is declined", async () => {
+    page = await bootPage();
+    page.send(snapshot());
+    await page.wait(50);
+    let asked = 0;
+    page.window.confirm = () => { asked++; return false; };
+    page.click(page.$("#nRefresh"));
+    page.send({ type: "staleCount", count: 0, days: 7 });
+    expect(asked).toBe(0);
+    expect(page.sent().at(-1)).toEqual({ type: "refreshNodes", clearStale: false });
+    page.click(page.$("#nRefresh"));
+    page.send({ type: "staleCount", count: 3, days: 7 });
+    expect(asked).toBe(1);
+    expect(page.sent().at(-1)).toEqual({ type: "refreshNodes", clearStale: false });
+  });
+
+  it("scans the mesh, then waits out the cooldown", async () => {
+    page = await bootPage();
+    page.send(snapshot());
+    await page.wait(50);
+    page.click(page.$("#nScan"));
+    expect(page.sent().at(-1)).toEqual({ type: "scanNodes" });
+    page.send({ type: "scan", state: "sent", readyAt: Date.now() + 10 * 60e3 });
+    expect(page.$("#nScan").disabled).toBe(true);
+    expect(text(page.$("#nScan"))).toBe("Scanning…");
+    page.send({ type: "scan", state: "done", added: 2, readyAt: Date.now() + 8 * 60e3 });
+    expect(text(page.$("#nScan"))).toBe("Scan 8 min");
+    expect(text(page.$("#status"))).toMatch(/Scan done: 2 new nodes/);
+    expect(page.errors).toEqual([]);
+  });
+
+  it("refreshes one node from its card", async () => {
+    page = await bootPage();
+    page.send(snapshot());
+    await page.wait(50);
+    page.evalInPage(`selectNode(${B},false)`);
+    page.click(page.$("#card [data-refresh]"));
+    expect(page.sent().at(-1)).toEqual({ type: "refreshNode", num: B });
+    page.send({ type: "nodeRefresh", num: B, state: "sending" });
+    expect(text(page.$("#card"))).toMatch(/Asking for info…/);
+    expect(page.$("#card [data-refresh]")).toBeNull();
+    page.send({ type: "nodeRefresh", num: B, state: "fail", error: "No response within 60s" });
+    expect(text(page.$("#card"))).toMatch(/Refresh: No response within 60s/);
+    expect(page.$("#card [data-refresh]")).toBeNull(); // still cooling down
+    expect(page.errors).toEqual([]);
+  });
+
+  it("saves the stale-node setting from the settings panel", async () => {
+    page = await bootPage();
+    page.send(snapshot({ staleDays: 14 }));
+    await page.wait(50);
+    page.click(page.$("#alertCfgBtn"));
+    const input = page.$("#alertCfg [data-stale]");
+    expect(input.value).toBe("14");
+    input.value = "30";
+    input.dispatchEvent(new page.window.Event("change", { bubbles: true }));
+    expect(page.sent().at(-1)).toEqual({ type: "staleDays", days: 30 });
+    expect(page.sent().some((m: any) => m.type === "radioAlerts")).toBe(false);
+  });
+});
+
+describe("traffic animation", () => {
+  it("keeps running when a frame's time is a little before an animation started (as Chrome can report it)", async () => {
+    page = await bootPage();
+    const w = page.window;
+    w.requestAnimationFrame = (cb: (t: number) => void) => w.setTimeout(() => cb(w.performance.now() - 40), 16);
+    page.send(snapshot({ packets: [] }));
+    await page.wait(200);
+    page.send({ type: "packet", time: now, from: A, to: BCAST, relay: null, hops: 0, port: "TEXT_MESSAGE_APP", snr: 5, mqtt: false });
+    await page.wait(100);
+    expect(w.eval("anims.length")).toBe(1);
+    await page.wait(900 + 1600 + 400);                           // one hop, then the fade
+    expect(page.errors).toEqual([]);
+    expect(w.eval("anims.length + pulses.length")).toBe(0);      // finished, not frozen part way
+  });
+});
+
+describe("MeshCore radios", () => {
+  const MC = { key: "meshcore:serial:COM5", connection: { kind: "meshcore", mode: "serial", target: "COM5" }, label: "MeshCore USB COM5", nodeNum: ME, name: "Demo Base", history: "data/radios/11111111.db" };
+  const MC_CAPS = { traffic: true, neighbors: false, ping: false, favorites: false, refresh: false };
+  const mcApi = (url: URL) => {
+    if (url.pathname === "/api/radios") return { body: { current: MC, recent: [
+      { kind: "meshcore", mode: "serial", target: "COM5", nodeNum: ME, name: "Demo Base", lastUsed: 2 },
+      { mode: "serial", target: "COM4", nodeNum: A, name: "Homebase", lastUsed: 1 }] } };
+    if (url.pathname === "/api/radios/serial") return { body: { ports: [{ path: "COM7", manufacturer: "Silicon Labs" }] } };
+    if (url.pathname === "/api/radios/ble") return { body: { radios: [{ name: "MeshCore-Base", id: "y", rssi: -61 }] } };
+    return api([])(url);
+  };
+
+  it("hides what a MeshCore radio can't do, and names channel senders it only knows by name", async () => {
+    page = await bootPage({ api: mcApi });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, packets: [], links: [], pings: [], neighbors: [],
+      messages: [{ type: "text", time: now - 10e3, from: 0, to: BCAST, channel: 0, text: "anyone on?", fromName: "Stranger" }] }));
+    await page.wait(400);
+    expect(page.$("#nScan").style.display).toBe("none");
+    expect(page.$("#nRefresh").style.display).toBe("");                     // re-reading the contacts works
+    expect(page.$("[data-nb]")).toBeNull();                                  // no neighbor reports
+    expect(page.$("#legend .dl")).not.toBeNull();
+    expect(text(page.$("#msgs .row"))).toContain("Stranger");
+    page.click(page.$(`#nodes .row[data-n="${A}"]`));
+    await page.wait(50);
+    expect(page.$("#card [data-ping]")).toBeNull();
+    expect(page.$("#card [data-refresh]")).toBeNull();
+    expect(page.$("#card [data-fav]")).not.toBeNull();                       // favorites stay (kept in the app)
+    expect(page.errors).toEqual([]);
+  });
+
+  it("shows MeshCore traffic: its packet types, unknown senders, relays named exactly", async () => {
+    page = await bootPage({ api: mcApi });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, links: [], pings: [], neighbors: [], messages: [], packets: [
+      { type: "packet", time: now - 60e3, from: A, to: BCAST, relay: null, hops: 0, port: "ADVERT", snr: 6.5, mqtt: false }] }));
+    await page.wait(300);
+    expect(page.$("#feedHd").style.display).toBe("");
+    expect(page.$$("#legend .k[data-k]").map((e: any) => e.firstChild.nextSibling.textContent))
+      .toEqual(["Messages", "Adverts", "Requests / acks / paths", "Trace", "Other"]);  // no Position or Telemetry
+    expect(text(page.$("#feed .row"))).toMatch(/AL → all advert · 0 hops · 6.5 dB/);
+    page.send({ type: "packet", time: now, from: 0, to: BCAST, relay: B, hops: 2, port: "GRP_TXT", snr: -4, mqtt: false });
+    page.send({ type: "packet", time: now, from: 0, to: 0, relay: null, hops: null, port: "ACK", mqtt: false });
+    await page.wait(400);                                                     // legend counts update after 250 ms
+    const rows = page.$$("#feed .row").map(text);
+    expect(rows[0]).toMatch(/^unknown → unknown ack · set route/);
+    expect(rows[1]).toMatch(/^unknown → all channel text · 2 hops · via Bravo · -4 dB/); // relay is a whole node number
+    expect(text(page.$('#legend .k[data-k="text"] b'))).toBe("1");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("lists each MeshCore packet once, counting the copies repeaters pass on, with names the packet gave", async () => {
+    page = await bootPage({ api: mcApi });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, links: [], pings: [], neighbors: [], messages: [], packets: [
+      { type: "packet", time: now - 60e3, from: 0, to: BCAST, relay: null, hops: 0, port: "ADVERT", mqtt: false, fromName: "Car Kit", pid: "a1", heard: 4 }] }));
+    await page.wait(300);
+    expect(text(page.$("#feed .row"))).toMatch(/^.*Car Kit → all advert · 0 hops · heard 4×$/);
+    page.send({ type: "packet", time: now, from: 0, to: BCAST, relay: null, hops: 0, port: "GRP_TXT", mqtt: false, fromName: "Passing Through", pid: "b2" });
+    page.send({ type: "packet", time: now, from: 0, to: BCAST, relay: B, hops: 1, port: "GRP_TXT", mqtt: false, pid: "b2", repeat: true });
+    page.send({ type: "packet", time: now, from: 0, to: BCAST, relay: A, hops: 2, port: "GRP_TXT", mqtt: false, pid: "b2", repeat: true });
+    page.send({ type: "packet", time: now, from: 0, to: BCAST, relay: A, hops: 1, port: "ADVERT", mqtt: false, pid: "a1", repeat: true });
+    await page.wait(400);
+    const rows = page.$$("#feed .row").map(text);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatch(/^Passing Through → all channel text · 0 hops · heard 3×$/);
+    expect(rows[1]).toMatch(/Car Kit → all advert · 0 hops · heard 5×$/);
+    expect(text(page.$("#fcount"))).toBe("2");
+    expect(text(page.$('#legend .k[data-k="text"] b'))).toBe("1");          // copies aren't counted again
+    expect(page.errors).toEqual([]);
+  });
+
+  it("connects a MeshCore radio by Bluetooth, USB or WiFi, and marks the one in use", async () => {
+    page = await bootPage({ api: mcApi });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS }));
+    await page.wait(100);
+    page.click(page.$("#radioBtn")); await page.wait(50);
+    expect(text(page.$("#radios .opt.cur"))).toMatch(/Demo Base MeshCore USB COM5/);
+    page.click(page.$("#pAdd")); await page.wait(20);
+    page.click(page.$('#radios .rp-kind [data-kind="meshcore"]')); await page.wait(20);
+    page.click(page.$("#pScan")); await page.wait(50);                        // Bluetooth: scans for MeshCore radios
+    expect(page.fetched).toContain("/api/radios/ble?seconds=6&kind=meshcore");
+    page.click(page.$('#radios .opt[data-target="MeshCore-Base"]'));
+    expect(page.sent()).toContainEqual({ type: "connect", mode: "ble", target: "MeshCore-Base", kind: "meshcore" });
+    page.click(page.$("#radioBtn")); await page.wait(50);
+    page.$("#pHost").value = "192.168.1.60";
+    page.$("#pWifi").dispatchEvent(new page.window.Event("submit", { bubbles: true, cancelable: true }));
+    expect(page.sent()).toContainEqual({ type: "connect", mode: "tcp", target: "192.168.1.60", kind: "meshcore" });
+
+    page.click(page.$("#radioBtn")); await page.wait(50);
+    page.click(page.$('#radios .rp-dev[data-target="COM4"]'));               // a Meshtastic radio from the list
+    expect(page.sent()).toContainEqual({ type: "connect", mode: "serial", target: "COM4" });
+    page.click(page.$("#radioBtn")); await page.wait(50);
+    page.click(page.$('#radios .opt[data-target="COM7"]'));                  // the type chosen above applies to new ports
+    expect(page.sent()).toContainEqual({ type: "connect", mode: "serial", target: "COM7", kind: "meshcore" });
+    expect(page.errors).toEqual([]);
+  });
+});

@@ -17,6 +17,34 @@ describe("MeshDb", () => {
     expect(db.stats()).toMatchObject({ nodes: 0, packets: 0, messages: 0, retentionDays: 7 });
   });
 
+  it("deletes nodes with everything saved about them, leaving other nodes alone", () => {
+    db.saveNodes([{ num: BIG, lastHeard: 1 }, { num: 7, lastHeard: 1 }]);
+    for (const n of [BIG, 7]) {
+      db.addTelemetry({ time: 1, num: n, battery: 50 });
+      db.addEnvironment({ time: 1, num: n, temperature: 20 });
+      db.addPing({ time: 1, num: n, ok: true, rtt: 5 });
+      db.addPacket({ time: 1, from: n, to: 0xffffffff, relay: null, hops: 0, port: "TEXT_MESSAGE_APP", mqtt: false });
+      db.addMessage({ time: 1, from: n, to: 0xffffffff, channel: 0, text: "from " + n });
+      db.saveAlertSettings(n, { quiet: true, quietMin: 60, back: true, battery: true, batteryPct: 20, message: true });
+      db.addAlert({ time: 1, num: n, kind: "quiet", text: "q", seen: false });
+    }
+    db.addMessage({ time: 2, from: 7, to: BIG, channel: 0, text: "dm to big" });
+    db.noteLink(BIG, 7, 1); db.noteLink(7, 9, 1);
+    db.saveNeighborReport({ reporter: BIG, time: 1, interval: null, neighbors: [{ num: 7, snr: 1 }] });
+    db.saveNeighborReport({ reporter: 7, time: 1, interval: null, neighbors: [{ num: BIG, snr: 1 }, { num: 9, snr: 2 }] });
+
+    const counts = db.deleteNodes([BIG]);
+    expect(counts).toMatchObject({ nodes: 1, telemetry: 1, environment: 1, pings: 1, packets: 1, messages: 2, alert_settings: 1, alerts: 1, links: 1, neighbor_reports: 1 });
+    expect(db.loadNodes().map((n) => n.num)).toEqual([7]);
+    expect(db.telemetryFor(BIG)).toEqual([]);
+    expect(db.telemetryFor(7)).toHaveLength(1);
+    expect(db.allMessages().map((m) => m.text)).toEqual(["from 7"]);
+    expect(db.recentLinks(0).map((l) => [l.a, l.b])).toEqual([[7, 9]]);
+    expect(db.neighborReports()).toEqual([{ reporter: 7, time: 1, interval: null, neighbors: [{ num: 9, snr: 2 }] }]);
+    expect([...db.alertSettings().keys()]).toEqual([7]);
+    expect(db.latestPings().map((p) => p.num)).toEqual([7]);
+  });
+
   it("saves and loads nodes, including unsigned node numbers and favorites", () => {
     db.saveNodes([
       { num: BIG, name: "Ridge", short: "RG", lat: 47.5, lon: -122.1, snr: 4.25, lastHeard: 1000, battery: 88, voltage: 4.01, fav: true, hopsAway: 1 },
@@ -66,6 +94,55 @@ describe("MeshDb", () => {
       expect(upgraded.loadNodes()).toEqual([{ num: 9, name: "Hill", lastHeard: 1, hw: "RAK4631" }]);
       upgraded.saveNodes([{ num: 9, name: "Hill", lastHeard: 2, alt: -12 }]);
       expect(upgraded.loadNodes()[0]).toMatchObject({ alt: -12 });
+      upgraded.close();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it("keeps node keys and message sender names, and upgrades a schema-6 history file", () => {
+    db.setNodeKey(BIG, "ab".repeat(32));
+    db.addMessage({ time: 1, from: 0, to: 0xffffffff, channel: 0, text: "hi", fromName: "Stranger" });
+    expect(db.nodeKeys()).toEqual(new Map([[BIG, "ab".repeat(32)]]));
+    expect(db.recentMessages()).toEqual([{ time: 1, from: 0, to: 0xffffffff, channel: 0, text: "hi", fromName: "Stranger" }]);
+    db.deleteNodes([BIG]);
+    expect(db.nodeKeys().size).toBe(0);
+    const dir = mkdtempSync(join(tmpdir(), "nodes-v6-"));
+    const file = join(dir, "v6.db");
+    try {
+      const old = new MeshDb(file);
+      old.addMessage({ time: 5, from: 7, to: 8, channel: 1, text: "old" });
+      old.db.exec("DROP TABLE node_keys; ALTER TABLE messages DROP COLUMN from_name; PRAGMA user_version = 6");
+      old.close();
+      const upgraded = new MeshDb(file);
+      expect(Number((upgraded.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(SCHEMA_VERSION);
+      expect(upgraded.recentMessages()).toEqual([{ time: 5, from: 7, to: 8, channel: 1, text: "old" }]);
+      upgraded.setNodeKey(7, "cd".repeat(32));
+      expect(upgraded.nodeKeys().get(7)).toBe("cd".repeat(32));
+      upgraded.close();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it("keeps a MeshCore packet's sender name and counts its copies; upgrades a version 7 file", () => {
+    db.addPacket({ time: 100, from: 0, to: 0xffffffff, relay: null, hops: 1, port: "GRP_TXT", mqtt: false, fromName: "Stranger", pid: "abc" });
+    db.addPacket({ time: 110, from: 7, to: 0xffffffff, relay: null, hops: 0, port: "POSITION_APP", mqtt: false });
+    db.countCopy("abc", 50); db.countCopy("abc", 50);
+    db.countCopy("abc", 200);                                   // too long ago: not this packet
+    expect(db.recentPackets()).toEqual([
+      expect.objectContaining({ from: 0, port: "GRP_TXT", fromName: "Stranger", pid: "abc", heard: 3 }),
+      { id: expect.any(Number), time: 110, from: 7, to: 0xffffffff, relay: null, hops: 0, port: "POSITION_APP", snr: null, rssi: null, mqtt: false },
+    ]);
+    const dir = mkdtempSync(join(tmpdir(), "nodes-v7-"));
+    const file = join(dir, "v7.db");
+    try {
+      const old = new MeshDb(file);
+      old.addPacket({ time: 5, from: 7, to: 8, relay: null, hops: 0, port: "ADVERT", mqtt: false });
+      old.db.exec("ALTER TABLE packets DROP COLUMN from_name; ALTER TABLE packets DROP COLUMN pid; ALTER TABLE packets DROP COLUMN heard; PRAGMA user_version = 7");
+      old.close();
+      const upgraded = new MeshDb(file);
+      expect(Number((upgraded.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(SCHEMA_VERSION);
+      expect(upgraded.recentPackets()).toEqual([expect.objectContaining({ from: 7, port: "ADVERT" })]);
+      expect(upgraded.recentPackets()[0]).not.toHaveProperty("heard");
+      upgraded.addPacket({ time: 6, from: 0, to: 8, relay: null, hops: 0, port: "ADVERT", mqtt: false, fromName: "Car", pid: "p" });
+      expect(upgraded.recentPackets()[1]).toMatchObject({ fromName: "Car", heard: 1 });
       upgraded.close();
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
