@@ -23,6 +23,11 @@ export type NodeState = {
   alt?: number;
   /** The noise floor this radio hears (dBm; MeshCore radios report it). Not saved: it is read again on connect. */
   noise?: number;
+  /**
+   * MeshCore: whether the node is in the radio's own contact list (false: heard, or a contact once). Not saved: the
+   * contacts are read again on connect. Missing for Meshtastic radios.
+   */
+  contact?: boolean;
 };
 export type Emit = (msg: unknown) => void;
 
@@ -339,6 +344,22 @@ export class MeshState {
   refreshNode(num: number) {
     if (!this.driver.refreshNode) throw new NotSupportedError("Refreshing a node");
     this.driver.refreshNode(num);
+  }
+  /**
+   * Add a node to the radio's own contacts, or remove it from there. Progress and the result go to every page:
+   * {type:"contact", num, action:"add"|"remove", state:"sending"|"ok"|"fail", error?}.
+   */
+  async setInRadio(num: number, on: boolean) {
+    const d = this.driver;
+    if (!d.setInRadio) throw new NotSupportedError("Changing the radio's contacts");
+    const action = on ? "add" : "remove";
+    this.emit({ type: "contact", num, action, state: "sending" });
+    try {
+      await d.setInRadio(num, on);
+      this.emit({ type: "contact", num, action, state: "ok" });
+    } catch (e) {
+      this.emit({ type: "contact", num, action, state: "fail", error: (e as Error)?.message ?? String(e) });
+    }
   }
 
   // ---- stale nodes ----

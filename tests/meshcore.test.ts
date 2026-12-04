@@ -150,6 +150,51 @@ describe("a MeshCore radio", () => {
     expect(() => mgr.state.refreshNode(ALICE)).toThrow(/isn't available/);
   });
 
+  it("shows nodes heard advertising that aren't in the radio's contacts, and adds and removes contacts", async () => {
+    const s = mgr.state, CAR = 0x66778899, results = () => out.filter((m) => m.type === "contact");
+    expect(s.nodes.get(ALICE)!.contact).toBe(true);
+    expect(s.nodes.get(ME)!.contact).toBeUndefined();
+    expect(s.snapshot()).toMatchObject({ contactsMax: 100 });
+    radio.hear(rawPacket({ type: 4, payload: advertPayload(fakeKey(CAR, 0x55), "Car Kit", { type: 2, lat: 40.2, lon: -105.2 }) }));
+    await until(() => s.nodes.has(CAR));
+    expect(s.nodes.get(CAR)).toMatchObject({ name: "Car Kit", short: "CarK", role: "REPEATER", lat: 40.2, lon: -105.2, contact: false });
+    radio.hear(rawPacket({ type: 4, payload: advertPayload(fakeKey(0x0a0b0c0d, 0x56), "Odd", { type: 9 }) }));
+    await until(() => out.filter((m) => m.type === "packet").length === 2);
+    expect(s.nodes.has(0x0a0b0c0d)).toBe(false);                     // not a node type MeshCore has: likely damaged
+
+    radio.maxContacts = 2;                                            // the radio's list is full
+    await s.setInRadio(CAR, true);
+    expect(results().slice(-2)).toEqual([
+      { type: "contact", num: CAR, action: "add", state: "sending" },
+      { type: "contact", num: CAR, action: "add", state: "fail", error: "The radio's contact list is full: remove some first" }]);
+    await s.setInRadio(RELAY, false);
+    expect(radio.opts.contacts!.map((c) => c.name)).toEqual(["Alice"]);
+    expect(s.nodes.get(RELAY)).toMatchObject({ name: "Ridge Relay", contact: false });   // still in the app
+    await s.setInRadio(CAR, true);
+    expect(results().at(-1)).toEqual({ type: "contact", num: CAR, action: "add", state: "ok" });
+    expect(radio.opts.contacts!.find((c) => numOfKey(c.key) === CAR)).toMatchObject({ name: "Car Kit", type: 2, lat: 40.2, lon: -105.2 });
+    expect(s.nodes.get(CAR)!.contact).toBe(true);
+    expect(out.filter((m) => m.type === "node" && m.node.num === CAR).at(-1).node.contact).toBe(true);
+
+    await s.setInRadio(0x0badf00d, true);
+    expect(results().at(-1)).toMatchObject({ state: "fail", error: expect.stringMatching(/key isn't known yet/) });
+    // the radio dropped one to make room for another (newer firmware)
+    radio.push(Uint8Array.of(0x8f, ...fakeKey(ALICE, 0x22)));
+    await until(() => s.nodes.get(ALICE)!.contact === false);
+  });
+
+  it("takes stale nodes off the radio's contacts when clearing them", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      mgr.state.refreshNodes(true);                                   // Ridge Relay last advertised long ago
+      await until(() => out.some((m) => m.type === "nodesRefresh" && m.state === "done"));
+      expect(out.find((m) => m.type === "nodesRefresh" && m.state === "done")).toMatchObject({ removed: 1 });
+      await until(() => radio.opts.contacts!.length === 1);
+      expect(radio.opts.contacts![0].name).toBe("Alice");
+      await until(() => log.mock.calls.some((c) => c[0] === "[meshcore] removed 1 stale contact(s) from the radio"));
+    } finally { log.mockRestore(); }
+  });
+
   it("knows how many hops away a contact is from the radio's route to it", async () => {
     radio.opts.contacts = radio.opts.contacts!.map((c) => (numOfKey(c.key) === RELAY ? { ...c, outPath: [] } : { ...c, outPath: [0x7f, 0x2c] }));
     mgr.state.refreshNodes(false);
@@ -219,7 +264,7 @@ describe("a MeshCore radio", () => {
   it("adds a node that advertises, and marks a known one as heard", async () => {
     radio.advertNew({ key: fakeKey(0x55aa55aa, 0x44), name: "Car Kit", type: 1, lat: 40.1, lon: -105.1 });
     await until(() => mgr.state.nodes.has(0x55aa55aa));
-    expect(mgr.state.nodes.get(0x55aa55aa)).toMatchObject({ name: "Car Kit", lat: 40.1 });
+    expect(mgr.state.nodes.get(0x55aa55aa)).toMatchObject({ name: "Car Kit", lat: 40.1, contact: false }); // heard, not added
     expect(out).toContainEqual(expect.objectContaining({ type: "alert" }));
     const before = mgr.state.nodes.get(RELAY)!.lastHeard;
     radio.advert(fakeKey(RELAY, 0x33));
@@ -274,6 +319,7 @@ describe("a MeshCore radio", () => {
   });
 
   it("names the sender of a channel packet on one of its channels, and of an advert from a node not in the contacts", async () => {
+    const CAR = 0x66778899;
     const s = mgr.state, packets = () => out.filter((m) => m.type === "packet");
     const pub = new Uint8Array(16).fill(7);                               // the fake radio's default channel secret
     radio.hear(rawPacket({ type: 5, path: [[0x7f]], payload: sealChannelText(pub, "Alice: on the trail") }));
@@ -285,10 +331,10 @@ describe("a MeshCore radio", () => {
       expect.objectContaining({ port: "GRP_TXT", from: ALICE, relay: RELAY }),
       expect.objectContaining({ port: "GRP_TXT", from: 0, fromName: "Passing Through" }),
       expect.objectContaining({ port: "GRP_TXT", from: 0 }),
-      expect.objectContaining({ port: "ADVERT", from: 0, fromName: "Car Kit" }),
+      expect.objectContaining({ port: "ADVERT", from: CAR }),             // now a node, though not in the contacts
     ]);
     expect(packets()[2].fromName).toBeUndefined();                        // a channel this radio doesn't have
-    expect(s.nodes.has(0x66778899)).toBe(false);
+    expect(s.nodes.get(CAR)).toMatchObject({ name: "Car Kit", role: "COMPANION", contact: false });
     await until(() => s.database!.recentPackets().length === 4);
     expect(s.database!.recentPackets()[1]).toMatchObject({ fromName: "Passing Through" });
   });

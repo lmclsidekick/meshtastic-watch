@@ -1135,6 +1135,39 @@ describe("MeshCore radios", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("marks nodes that aren't in the radio's contacts, and adds and removes them", async () => {
+    page = await bootPage({ api: mcApi });
+    const bravo = { num: B, name: "Bravo", short: "BR", lat: 47.2, lon: -122.2, lastHeard: now, contact: false };
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, contactsMax: 100, packets: [], links: [], pings: [], neighbors: [],
+      nodes: [{ num: ME, name: "Me", lat: 47, lon: -122, lastHeard: now }, { num: A, name: "Alpha", short: "AL", lat: 47.1, lon: -122.1, lastHeard: now, contact: true }, bravo] }));
+    await page.wait(400);
+    expect(page.$(`#nodes .row[data-n="${B}"]`).classList.contains("out")).toBe(true);
+    expect(page.$(`#nodes .row[data-n="${A}"]`).classList.contains("out")).toBe(false);
+    expect(page.$(".mk.out")).not.toBeNull();                                // dimmed on the map too
+    expect(text(page.$("#nsum"))).toContain("1 of 100 contacts on the radio");
+    page.click(page.$('#chips [data-f="radio"]')); await page.wait(30);
+    expect(page.$$("#nodes .row").map((r: any) => +r.dataset.n)).toEqual([A]);
+    page.click(page.$('#chips [data-f="all"]')); await page.wait(30);
+    page.click(page.$(`#nodes .row[data-n="${B}"]`)); await page.wait(30);
+    expect(text(page.$("#card"))).toContain("Not in your radio's contacts");
+    page.click(page.$("#card [data-contact]"));
+    expect(page.sent().at(-1)).toEqual({ type: "addContact", num: B });
+    page.send({ type: "contact", num: B, action: "add", state: "sending" }); await page.wait(30);
+    expect(text(page.$("#card .btns"))).toContain("Adding…");
+    page.send({ type: "node", node: { ...bravo, contact: true } });
+    page.send({ type: "contact", num: B, action: "add", state: "ok" }); await page.wait(30);
+    expect(text(page.$("#status"))).toMatch(/Bravo added to your radio's contacts/);
+    expect(text(page.$("#card"))).not.toContain("Not in your radio's contacts");
+    let asked = "";
+    page.window.confirm = (q: string) => { asked = q; return true; };
+    page.click(page.$("#card [data-contact]"));
+    expect(asked).toMatch(/^Remove Bravo from your radio's contacts\?/);
+    expect(page.sent().at(-1)).toEqual({ type: "removeContact", num: B });
+    page.send({ type: "contact", num: B, action: "remove", state: "fail", error: "The radio didn't answer (removing a contact)" });
+    expect(text(page.$("#status"))).toMatch(/Could not remove Bravo: The radio didn't answer/);
+    expect(page.errors).toEqual([]);
+  });
+
   it("sends an advert for Scan, and shows this radio's noise floor", async () => {
     page = await bootPage({ api: mcApi });
     page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, packets: [], links: [], pings: [], neighbors: [],

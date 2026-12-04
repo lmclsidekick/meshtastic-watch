@@ -43,8 +43,11 @@ export function sealChannelText(secret: Uint8Array, nameAndText: string) {
 }
 
 /** An advert's payload: key, timestamp, signature (not checked), then flags with a position and a name. */
-export function advertPayload(key: Uint8Array, name: string) {
-  return Uint8Array.from([...key, 1, 2, 3, 4, ...new Uint8Array(64), 0x80 | 0x10 | 1, ...new Uint8Array(8), ...Buffer.from(name, "utf8")]);
+/** An advert's payload: key, timestamp, signature (zeros), flags (type 1 = companion by default), position, name. */
+export function advertPayload(key: Uint8Array, name: string, o: { type?: number; lat?: number; lon?: number } = {}) {
+  const pos = Buffer.alloc(8);
+  pos.writeInt32LE(Math.round((o.lat ?? 0) * 1e6), 0); pos.writeInt32LE(Math.round((o.lon ?? 0) * 1e6), 4);
+  return Uint8Array.from([...key, 1, 2, 3, 4, ...new Uint8Array(64), 0x80 | 0x10 | (o.type ?? 1), ...pos, ...Buffer.from(name, "utf8")]);
 }
 
 class W {
@@ -87,6 +90,8 @@ export class FakeMeshCore {
   radioStats: { noise: number; tx: number; rx: number } | null = { noise: -112, tx: 0, rx: 0 };
   /** Adverts the app asked it to send. */
   adverts = 0;
+  /** How many contacts it can keep. */
+  maxContacts = 100;
   private ack = 0x1000;
 
   constructor(public opts: { key: Uint8Array; name: string; lat?: number; lon?: number; contacts?: FakeContact[]; channels?: FakeChannel[];
@@ -161,8 +166,8 @@ export class FakeMeshCore {
 
   /** Queue a message and tell the app there are messages waiting. */
   deliver(m: Queued) { this.queue.push(m); this.push(Uint8Array.of(0x83)); }
-  /** A node advertised: the app learns its full contact (manual-add mode). */
-  advertNew(c: FakeContact) { this.opts.contacts = [...(this.opts.contacts ?? []), c]; this.push(this.contact(0x8a, c)); }
+  /** A node advertised and the radio didn't add it (it adds contacts by hand): the app learns its details. */
+  advertNew(c: FakeContact) { this.push(this.contact(0x8a, c)); }
   /** The radio heard a packet over the air (it logs each one to the app with its signal). */
   hear(raw: Uint8Array, snr = 0, rssi = -80) { this.push(new W().u8(0x88).i8(Math.round(snr * 4)).i8(rssi).bytes(raw).done()); }
   /** A known node advertised again (auto-add mode: only its key). */
@@ -178,7 +183,7 @@ export class FakeMeshCore {
     const o = this.opts;
     switch (f[0]) {
       case 22: // DeviceQuery -> DeviceInfo
-        return reply(new W().u8(13).i8(8).bytes(new Uint8Array(6)).cstr("1 Dec 2026", 12).str(o.model ?? "Heltec V3").done());
+        return reply(new W().u8(13).i8(8).u8(this.maxContacts / 2).u8(8).bytes(new Uint8Array(4)).cstr("1 Dec 2026", 12).str(o.model ?? "Heltec V3").done());
       case 1: // AppStart -> SelfInfo
         return reply(new W().u8(5).u8(1).u8(22).u8(22).bytes(o.key).i32(Math.round((o.lat ?? 0) * 1e6)).i32(Math.round((o.lon ?? 0) * 1e6))
           .bytes([0, 0, 0]).u8(0).u32(869525).u32(250000).u8(11).u8(5).str(o.name).done());
@@ -238,6 +243,24 @@ export class FakeMeshCore {
         this.clockOffsetSecs = Buffer.from(f.slice(1, 5)).readUInt32LE(0) - Math.floor(Date.now() / 1000);
         return reply(Uint8Array.of(0));
       case 7: this.adverts++; return reply(Uint8Array.of(0)); // SendSelfAdvert
+      case 9: { // AddUpdateContact: key(32), type, flags, path len, path(64), name(32), last advert(4), lat(4), lon(4)
+        const b = Buffer.from(f), key = Uint8Array.from(b.subarray(1, 33)), list = (o.contacts ??= []);
+        const raw = b.subarray(100, 132), end = raw.indexOf(0);
+        const c: FakeContact = { key, type: b[33], name: raw.subarray(0, end < 0 ? 32 : end).toString("utf8"),
+          lastAdvert: b.readUInt32LE(132), lat: b.readInt32LE(136) / 1e6, lon: b.readInt32LE(140) / 1e6 };
+        const i = list.findIndex((x) => Buffer.from(x.key).equals(Buffer.from(key)));
+        if (i >= 0) list[i] = c;
+        else if (list.length >= this.maxContacts) return reply(Uint8Array.of(1, 3)); // Err TableFull
+        else list.push(c);
+        return reply(Uint8Array.of(0));
+      }
+      case 15: { // RemoveContact: key(32)
+        const key = Buffer.from(f.slice(1, 33)), list = o.contacts ?? [];
+        const i = list.findIndex((x) => Buffer.from(x.key).equals(key));
+        if (i < 0) return reply(Uint8Array.of(1, 2)); // Err NotFound
+        list.splice(i, 1);
+        return reply(Uint8Array.of(0));
+      }
       case 56: { // GetStats: type (1 = radio)
         const st = this.radioStats;
         if (f[1] !== 1 || !st) return reply(Uint8Array.of(1, 1));
