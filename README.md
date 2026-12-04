@@ -85,10 +85,14 @@ Upgrading: the old single `data/mesh.db` is moved to its radio's file on first s
 
 ## MeshCore radios
 
-The app also works with radios running **MeshCore companion** firmware, over **USB** or **WiFi** (Bluetooth isn't
-supported for MeshCore yet). MeshCore is a separate mesh that doesn't talk to Meshtastic. In the radio panel, open
-**＋ Connect another device**, choose **MeshCore**, then pick the USB port or enter the WiFi address (port 5000 unless
-you give another). From the command line: `run.cmd meshcore serial COM5` or `run.cmd meshcore tcp 192.168.1.60`.
+The app also works with radios running **MeshCore companion** firmware, over **Bluetooth**, **USB** or **WiFi**
+(whichever your firmware build supports). MeshCore is a separate mesh that doesn't talk to Meshtastic. In the radio
+panel, open **＋ Connect another device** and choose **MeshCore**, then **Scan** for Bluetooth radios, pick the USB port,
+or enter the WiFi address (port 5000 unless you give another). From the command line: `run.cmd meshcore ble`,
+`run.cmd meshcore ble MeshCore-1234` (a name or id), `run.cmd meshcore serial COM5` or `run.cmd meshcore tcp 192.168.1.60`.
+
+Bluetooth: a radio takes one Bluetooth connection at a time, so close the MeshCore app on your phone first. If the
+radio asks for a PIN (shown on its screen, or 123456 by default), pair it once in Windows Bluetooth settings.
 
 What you get for a MeshCore radio:
 

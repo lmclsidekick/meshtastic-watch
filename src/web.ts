@@ -21,7 +21,7 @@ export interface RadioControl {
   connect: (c: Connection) => Promise<void>;
   disconnect: () => Promise<void>;
   listSerial: () => Promise<{ path: string; manufacturer?: string; vendorId?: string; likely?: boolean }[]>;
-  scanBle: (ms: number) => Promise<{ name: string; id: string; rssi: number }[]>;
+  scanBle: (ms: number, kind?: "meshtastic" | "meshcore") => Promise<{ name: string; id: string; rssi: number }[]>;
 }
 
 export interface Web {
@@ -74,7 +74,8 @@ export function createWeb(opts: {
     const seconds = qint(req.query.seconds) ?? 6;
     if (Number.isNaN(seconds) || seconds < 1 || seconds > 30) return bad(res, "seconds must be 1 to 30");
     if (scanning) return res.status(409).json({ error: "A Bluetooth scan is already running" });
-    try { scanning = r.scanBle(seconds * 1000); res.json({ radios: await scanning }); }
+    const kind = req.query.kind === "meshcore" ? "meshcore" : undefined;
+    try { scanning = r.scanBle(seconds * 1000, kind); res.json({ radios: await scanning }); }
     catch (e) { res.status(500).json({ error: "Bluetooth scan failed: " + (e as Error).message }); }
     finally { scanning = undefined; }
   });

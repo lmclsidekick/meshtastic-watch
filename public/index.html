@@ -531,7 +531,7 @@ function closePicker(){$p().classList.remove('show')}
 function loadSerial(){picker.serial='loading';renderPicker();
   fetch('/api/radios/serial').then(r=>r.json().then(j=>r.ok?j:Promise.reject(new Error(j.error)))).then(j=>{picker.serial=j.ports},e=>{picker.serial=[];picker.err=e.message}).finally(renderPicker)}
 function scanBle(){if(picker.scanning)return;picker.scanning=true;picker.ble=null;renderPicker();
-  fetch('/api/radios/ble?seconds=6').then(r=>r.json().then(j=>r.ok?j:Promise.reject(new Error(j.error)))).then(j=>{picker.ble=j.radios},e=>{picker.ble=[];picker.err=e.message}).finally(()=>{picker.scanning=false;renderPicker()})}
+  fetch(`/api/radios/ble?seconds=6${picker.kind==='meshcore'?'&kind=meshcore':''}`).then(r=>r.json().then(j=>r.ok?j:Promise.reject(new Error(j.error)))).then(j=>{picker.ble=j.radios},e=>{picker.ble=[];picker.err=e.message}).finally(()=>{picker.scanning=false;renderPicker()})}
 function connectTo(mode,target,kind='meshtastic'){
   picker.err=''; send(kind==='meshcore'?{type:'connect',mode,target,kind}:{type:'connect',mode,target}); closePicker();
   status(`Switching to ${kind==='meshcore'?'MeshCore ':''}${mode==='ble'?'Bluetooth':mode==='serial'?'USB':'WiFi'} ${target||'(first radio found)'}…`);
@@ -569,7 +569,7 @@ function renderPicker(){
   if(picker.addOpen==null)picker.addOpen=!radioInfo?.connection;
   const recent=picker.recent.length?picker.recent.map(r=>deviceRow(r,connKeyOf(r.kind,r.mode,r.target)===ck)).join(''):'<div class="note">None yet.</div>';
   const ble=picker.scanning?'<div class="note">Scanning for 6 seconds…</div>':picker.ble==null?'<div class="note">Scan to find radios nearby. Turn off Bluetooth on your phone first: a radio takes one Bluetooth connection at a time.</div>'
-    :picker.ble.length?picker.ble.map(r=>{const t=bleTarget(r);return optRow('ble',t,t,`signal ${r.rssi} dBm`,key('ble',t)===ck)}).join(''):'<div class="note">No Meshtastic radios found.</div>';
+    :picker.ble.length?picker.ble.map(r=>{const t=bleTarget(r);return optRow('ble',t,t,`signal ${r.rssi} dBm`,key('ble',t)===ck)}).join(''):`<div class="note">No ${mc?'MeshCore':'Meshtastic'} radios found.</div>`;
   const usbRow=p=>optRow('serial',p.path,p.path,p.manufacturer||'',key('serial',p.path)===ck);
   const likely=(picker.serial||[]).filter?.(p=>p.likely!==false)||[], other=(picker.serial||[]).filter?.(p=>p.likely===false)||[];
   const usb=picker.serial==='loading'?'<div class="note">Looking for USB ports…</div>'
@@ -581,8 +581,7 @@ function renderPicker(){
     <div class="rp-new" id="pNew"${picker.addOpen?'':' hidden'}>
       <div class="rp-kind" role="radiogroup" aria-label="Radio firmware">${[['meshtastic','Meshtastic'],['meshcore','MeshCore']].map(([k,t])=>
         `<button role="radio" data-kind="${k}" aria-checked="${picker.kind===k}" class="${picker.kind===k?'on':''}">${t}</button>`).join('')}</div>
-      ${mc?'<h4>Bluetooth</h4><div class="note">MeshCore over Bluetooth isn\'t supported yet: connect it by USB or WiFi.</div>'
-        :`<h4>Bluetooth <button class="act" id="pScan"${picker.scanning?' disabled':''}>Scan</button></h4>${ble}`}
+      <h4>Bluetooth <button class="act" id="pScan"${picker.scanning?' disabled':''}>Scan</button></h4>${ble}
       <h4>USB <button class="act" id="pUsb">Refresh</button></h4>${usb}
       <h4>WiFi</h4><form class="wifi" id="pWifi"><input id="pHost" placeholder="${mc?'192.168.1.60[:5000]':'192.168.1.50 or name.local[:port]'}" autocomplete="off"><button class="act">Connect</button></form>
     </div>
@@ -597,7 +596,7 @@ $p().addEventListener('click',e=>{
   if(t.id==='pUsb')return loadSerial();
   if(t.id==='pDisc'){send({type:'disconnect'});closePicker();return}
   if(t.closest('#pAdd')){picker.addOpen=!picker.addOpen;renderPicker();return}
-  const k=t.closest('.rp-kind [data-kind]'); if(k){picker.kind=k.dataset.kind;renderPicker();return}
+  const k=t.closest('.rp-kind [data-kind]'); if(k){if(picker.kind!==k.dataset.kind){picker.kind=k.dataset.kind;if(!picker.scanning)picker.ble=null}renderPicker();return}
   const o=t.closest('.opt[data-mode]'); if(o)connectTo(o.dataset.mode,o.dataset.target,o.dataset.kind);
 });
 $p().addEventListener('keydown',e=>{const o=e.target.closest('.opt[data-mode]');if(o&&(e.key==='Enter'||e.key===' ')){e.preventDefault();connectTo(o.dataset.mode,o.dataset.target,o.dataset.kind)}});

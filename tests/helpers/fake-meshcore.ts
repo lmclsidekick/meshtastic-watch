@@ -1,6 +1,8 @@
 // A fake MeshCore companion radio over TCP, speaking the companion protocol's frames:
 // app -> radio "<" + u16 length + data, radio -> app ">" + u16 length + data.
 import { createServer, type Server, type Socket } from "node:net";
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
 
 export interface FakeContact { key: Uint8Array; name: string; type?: number; lat?: number; lon?: number; lastAdvert?: number }
 export interface FakeChannel { name: string; secret?: Uint8Array }
@@ -55,7 +57,7 @@ export class FakeMeshCore {
           const frame = new Uint8Array(buf.subarray(3, 3 + len));
           buf = buf.subarray(3 + len);
           this.received.push(frame);
-          if (this.answering) this.handle(s, frame);
+          if (this.answering) this.handle((d) => this.send(s, d), frame);
         }
       });
     });
@@ -75,8 +77,41 @@ export class FakeMeshCore {
     const h = Buffer.alloc(3); h[0] = 0x3e; h.writeUInt16LE(data.length, 1);
     s.write(Buffer.concat([h, Buffer.from(data)]));
   }
+  /** Apps connected over (fake) Bluetooth: each gets whole frames, without the length header. */
+  bleClients = new Set<(frame: Uint8Array) => void>();
   /** Send a frame to every connected app. */
-  push(data: Uint8Array) { for (const s of this.sockets) this.send(s, data); }
+  push(data: Uint8Array) { for (const s of this.sockets) this.send(s, data); for (const c of this.bleClients) c(data); }
+
+  /**
+   * A stand-in for a Bluetooth radio found by scanning: a noble-like peripheral with MeshCore's RX (write) and
+   * TX (notify) characteristics, wired to this fake radio.
+   */
+  blePeripheral() {
+    const { EventEmitter } = require("node:events") as typeof import("node:events");
+    const p: any = new EventEmitter(), tx: any = new EventEmitter();
+    const RX = "6e400002b5a3f393e0a9e50e24dcca9e", TX = "6e400003b5a3f393e0a9e50e24dcca9e";
+    const deliver = (d: Uint8Array) => setTimeout(() => tx.emit("data", Buffer.from(d)), 1);
+    const writes: Buffer[] = [];
+    let busy = false;
+    const rx = {
+      uuid: RX, properties: ["write"], writes,
+      writeAsync: async (buf: Buffer) => {
+        if (busy) throw new Error("GATT operation already in progress");
+        busy = true; await new Promise((r) => setTimeout(r, 2)); busy = false;
+        writes.push(buf);
+        this.received.push(new Uint8Array(buf));
+        if (this.answering) this.handle(deliver, new Uint8Array(buf));
+      },
+    };
+    Object.assign(tx, { uuid: TX, subscribeAsync: async () => {} });
+    Object.assign(p, {
+      id: "fakeble", advertisement: { localName: "MeshCore-Fake" }, rx,
+      connectAsync: async () => { this.bleClients.add(deliver); },
+      discoverSomeServicesAndCharacteristicsAsync: async () => ({ characteristics: [rx, tx] }),
+      disconnectAsync: async () => { this.bleClients.delete(deliver); p.emit("disconnect"); },
+    });
+    return p;
+  }
 
   /** Queue a message and tell the app there are messages waiting. */
   deliver(m: Queued) { this.queue.push(m); this.push(Uint8Array.of(0x83)); }
@@ -90,9 +125,8 @@ export class FakeMeshCore {
       .u32(c.lastAdvert ?? 0).i32(Math.round((c.lat ?? 0) * 1e6)).i32(Math.round((c.lon ?? 0) * 1e6)).u32(0).done();
   }
 
-  private handle(s: Socket, f: Uint8Array) {
+  private handle(reply: (d: Uint8Array) => void, f: Uint8Array) {
     const o = this.opts;
-    const reply = (d: Uint8Array) => this.send(s, d);
     switch (f[0]) {
       case 22: // DeviceQuery -> DeviceInfo
         return reply(new W().u8(13).i8(8).bytes(new Uint8Array(6)).cstr("1 Dec 2026", 12).str(o.model ?? "Heltec V3").done());
