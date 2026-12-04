@@ -133,6 +133,7 @@ export class MeshCoreDriver implements RadioDriver {
   private pollTimer?: NodeJS.Timeout;
   private missedPolls = 0;
   private stopped = false;
+  private contactsFullSaid = false;
   /** Called when the radio stops answering (the link then reconnects). */
   onDead?: (reason: string) => void;
 
@@ -179,6 +180,13 @@ export class MeshCoreDriver implements RadioDriver {
     c.on(P.Advert, (a: any) => { if (!this.stopped) this.heard(a.publicKey); });
     c.on(P.PathUpdated, (a: any) => { if (!this.stopped) this.heard(a.publicKey); });
     c.on(P.LogRxData, (d: any) => { if (!this.stopped) this.rxPacket(d); });
+    // Newer firmware (see NEWER_PUSHES in meshcore-link.ts). A contact the radio dropped to make room stays in the app.
+    c.on(0x90, () => {
+      if (this.contactsFullSaid || this.stopped) return;
+      this.contactsFullSaid = true;
+      console.log("[meshcore] The radio's contact list is full, so nodes it hears for the first time aren't added to it. " +
+        "They still show in Traffic by name. To make room, remove contacts in the MeshCore app, or let it overwrite the oldest.");
+    });
     c.on(P.SendConfirmed, (a: any) => {
       if (this.stopped) return;
       const p = this.pendingAcks.get(a.ackCode >>> 0);

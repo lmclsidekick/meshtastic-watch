@@ -6,6 +6,20 @@ import { DEFAULT_MESHCORE_TCP_PORT, parseTcpTarget, serialErrorText, type Connec
 import type { MeshCoreConnection, MeshCoreDriver } from "./drivers/meshcore.js";
 
 /**
+ * Pushes newer firmware sends that meshcore.js (1.15) doesn't know, so it would log "unhandled frame" for each:
+ * 0x8F a contact was deleted to make room (its 32-byte key follows), 0x90 the contact list is full.
+ */
+export const NEWER_PUSHES = { ContactDeleted: 0x8f, ContactsFull: 0x90 };
+const newer = new Set(Object.values(NEWER_PUSHES));
+/** Emit a newer push as an event named by its code (like meshcore.js does); false if the frame is something else. */
+function newerPush(c: any, frame: ArrayLike<number>) {
+  if (!newer.has(frame[0])) return false;
+  c.emit("rx", frame);
+  c.emit(frame[0], { publicKey: Uint8Array.from(frame).subarray(1, 33) }); // USB and WiFi frames come as plain arrays
+  return true;
+}
+
+/**
  * meshcore.js's own USB connection only logs a port that fails to open (so connecting would just time out),
  * and logs every port error. This one reports a failed open as a readable error.
  */
@@ -22,6 +36,7 @@ class UsbConnection extends SerialConnection {
     port.on("data", (data: Buffer) => this.onDataReceived(data));
     await this.onConnected();
   }
+  onFrameReceived(frame: Uint8Array) { if (!newerPush(this, frame)) super.onFrameReceived(frame); }
   async write(bytes: Uint8Array) { this.port.write(bytes); }
   async close() { await new Promise<void>((r) => { try { this.port?.close(() => r()); } catch { r(); } }); }
 }
@@ -29,6 +44,7 @@ class UsbConnection extends SerialConnection {
 /** meshcore.js's WiFi connection, but a failed connect is an error (not a log line and a hang). */
 class WifiConnection extends TCPConnection {
   constructor(host: string, port: number) { super(host, port); }
+  onFrameReceived(frame: Uint8Array) { if (!newerPush(this, frame)) super.onFrameReceived(frame); }
   async connect() {
     const { Socket } = await import("node:net");
     const socket = new Socket();
@@ -55,6 +71,7 @@ export class BleConnection extends McConnection {
   private closing = false;
   /** @param find for tests: a stand-in for scanning (by default noble finds the radio advertising MeshCore's service) */
   constructor(private target: string, private find?: (target: string) => Promise<any>) { super(); }
+  onFrameReceived(frame: Uint8Array) { if (!newerPush(this, frame)) super.onFrameReceived(frame); }
   async connect() {
     // noble is loaded only to scan for real, so the tests (which pass `find`) don't need a Bluetooth adapter
     const find = this.find ?? (async (t: string) => (await import("./transport-ble.js")).findPeripheral(MESHCORE_BLE.service, t, 20_000, "MeshCore"));

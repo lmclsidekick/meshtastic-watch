@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -227,6 +227,21 @@ describe("a MeshCore radio", () => {
     expect(s.nodes.has(0x66778899)).toBe(false);
     await until(() => s.database!.recentPackets().length === 4);
     expect(s.database!.recentPackets()[1]).toMatchObject({ fromName: "Passing Through" });
+  });
+
+  it("explains a full contact list once, and quietly takes notice of contacts the radio drops (newer firmware)", async () => {
+    const log = vi.spyOn(console, "log");
+    try {
+      radio.push(Uint8Array.of(0x90)); radio.push(Uint8Array.of(0x90));
+      radio.push(Uint8Array.of(0x8f, ...fakeKey(ALICE, 0x22)));
+      radio.push(Uint8Array.of(0x90));
+      radio.deliver({ kind: "dm", from: fakeKey(ALICE, 0x22), text: "still here" }); // the radio keeps working
+      await until(() => out.some((m) => m.type === "text" && m.text === "still here"));
+      const lines = log.mock.calls.map((c) => c.join(" "));
+      expect(lines.filter((l) => /unhandled frame/.test(l))).toEqual([]);
+      expect(lines.filter((l) => /contact list is full/.test(l))).toHaveLength(1);
+      expect(mgr.state.nodes.has(ALICE)).toBe(true);                    // dropped from the radio, kept in the app
+    } finally { log.mockRestore(); }
   });
 
   it("leaves the sender unknown when several nodes share its key prefix", async () => {

@@ -113,6 +113,10 @@ What you get for a MeshCore radio:
   by the first byte of their key, used when exactly one known node matches. Otherwise the sender is "unknown" (acks
   never say). A packet sent along a set route (not flooded) shows "set route" instead of hops.
 
+A MeshCore radio keeps a limited number of contacts. When its list is full, nodes it hears for the first time aren't
+added (the server says so once); they still show in Traffic by the name they advertise. Remove contacts in the
+MeshCore app to make room, or let the radio overwrite the oldest.
+
 What's not there: MeshCore has no neighbor reports, so those are hidden, and so are **Ping**, **Scan** and refreshing
 one node.
 
