@@ -209,7 +209,7 @@ const hex=n=>'!'+(n>>>0).toString(16).padStart(8,'0');
 const label=n=>{const x=nodes.get(n);return x?.short||x?.name||hex(n)};
 /** Who sent a message: its node, or the name it came with (MeshCore channel messages from nodes not in the list). */
 const sender=m=>m.fromName||label(m.from);
-// What the connected kind of radio can do (MeshCore radios don't report every packet, pings or remote refreshes)
+// What the connected kind of radio can do (MeshCore radios have no pings, neighbor reports or remote refreshes)
 const ALL_CAPS={traffic:true,neighbors:true,ping:true,favorites:true,refresh:true};
 let caps=ALL_CAPS, radioKind='meshtastic';
 function applyCaps(m){
@@ -222,16 +222,23 @@ const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',
 const pos=n=>{const x=nodes.get(n);return x?.lat!=null?[x.lat,x.lon]:null};
 
 // ---- packet types ----
+// ports: Meshtastic port names; mc: MeshCore payload types (a type without them isn't listed for a MeshCore radio)
 const TYPES={
-  text:{name:'Messages',color:'#ff6bcb',ports:['TEXT_MESSAGE_APP','TEXT_MESSAGE_COMPRESSED_APP','REPLY_APP']},
+  text:{name:'Messages',color:'#ff6bcb',ports:['TEXT_MESSAGE_APP','TEXT_MESSAGE_COMPRESSED_APP','REPLY_APP'],mc:['TXT_MSG','GRP_TXT']},
   position:{name:'Position',color:'#6ab7ff',ports:['POSITION_APP','WAYPOINT_APP','MAP_REPORT_APP']},
-  nodeinfo:{name:'Node info',color:'#b48cff',ports:['NODEINFO_APP']},
+  nodeinfo:{name:'Node info',mcName:'Adverts',color:'#b48cff',ports:['NODEINFO_APP'],mc:['ADVERT']},
   telemetry:{name:'Telemetry',color:'#ffd166',ports:['TELEMETRY_APP']},
-  routing:{name:'Routing / acks',color:'#9aa5b1',ports:['ROUTING_APP','ADMIN_APP']},
-  trace:{name:'Traceroute / neighbors',color:'#ff8c42',ports:['TRACEROUTE_APP','NEIGHBORINFO_APP']},
-  encrypted:{name:'Encrypted / other',color:'#ff5c5c',ports:['ENCRYPTED']},
+  routing:{name:'Routing / acks',mcName:'Requests / acks / paths',color:'#9aa5b1',ports:['ROUTING_APP','ADMIN_APP'],mc:['ACK','PATH','REQ','RESPONSE','ANON_REQ','CONTROL']},
+  trace:{name:'Traceroute / neighbors',mcName:'Trace',color:'#ff8c42',ports:['TRACEROUTE_APP','NEIGHBORINFO_APP'],mc:['TRACE']},
+  encrypted:{name:'Encrypted / other',mcName:'Other',color:'#ff5c5c',ports:['ENCRYPTED'],mc:[]},
 };
-const typeOf=port=>Object.keys(TYPES).find(k=>TYPES[k].ports.includes(port))||'encrypted';
+const typeOf=port=>Object.keys(TYPES).find(k=>TYPES[k].ports.includes(port)||TYPES[k].mc?.includes(port))||'encrypted';
+/** A packet type as the Traffic list shows it ("position", "channel text"...). */
+const MC_PORTS={TXT_MSG:'direct text',GRP_TXT:'channel text',GRP_DATA:'channel data',ADVERT:'advert',ACK:'ack',PATH:'path',REQ:'request',
+  RESPONSE:'response',ANON_REQ:'login request',TRACE:'trace',MULTIPART:'multipart',CONTROL:'control',RAW_CUSTOM:'custom'};
+const portLabel=port=>MC_PORTS[port]||port.replace(/_APP$/,'').toLowerCase();
+/** A packet's sender or receiver: 0 means the packet didn't say (or no known node matched). */
+const who=n=>n?label(n):'unknown';
 const shown=Object.fromEntries(Object.keys(TYPES).map(k=>[k,true])), counts=Object.fromEntries(Object.keys(TYPES).map(k=>[k,0]));
 let showLinks=true, animOn=true, showNb=true;
 // "type": link color follows the last packet type; "signal": link color follows SNR quality
@@ -244,10 +251,11 @@ const TL={mode:'live',t:0,from:0,to:0,packets:[],idx:0,playing:false,speed:60,la
 const viewNow=()=>TL.mode==='live'?Date.now():TL.t;
 
 function renderLegend(){
-  document.getElementById('legend').innerHTML=Object.entries(TYPES).map(([k,t])=>
-    `<div class="k${shown[k]?'':' off'}" data-k="${k}"><i style="background:${t.color}"></i>${t.name}<b>${counts[k]}</b></div>`).join('')+
+  const mc=radioKind==='meshcore';
+  document.getElementById('legend').innerHTML=Object.entries(TYPES).filter(([,t])=>!mc||t.mc).map(([k,t])=>
+    `<div class="k${shown[k]?'':' off'}" data-k="${k}"><i style="background:${t.color}"></i>${mc&&t.mcName||t.name}<b>${counts[k]}</b></div>`).join('')+
     `<div class="k" style="cursor:default"><i class="dash"></i><small style="color:var(--mut)">guessed leg</small></div>`+
-    `<div class="k${showNb?'':' off'}" data-nb title="Links from neighbor reports: who each node hears directly. Click to hide."><i style="background:var(--nb)"></i>Neighbor reports<b id="nbcount">${nbReporting()}</b></div>`+
+    (!caps.neighbors?'':`<div class="k${showNb?'':' off'}" data-nb title="Links from neighbor reports: who each node hears directly. Click to hide."><i style="background:var(--nb)"></i>Neighbor reports<b id="nbcount">${nbReporting()}</b></div>`)+
     (linkMode==='signal'?`<div class="sig">`+[['good',`good ≥ ${MeshPaths.SNR_GOOD} dB`],['fair',`fair ≥ ${MeshPaths.SNR_FAIR} dB`],['poor',`poor < ${MeshPaths.SNR_FAIR} dB`],['unknown','no reading']]
       .map(([q,t])=>`<div class="k"><i style="background:${sigColor(q)}"></i>${t}</div>`).join('')+`</div>`:'')+
     `<div class="ctl"><label><input type="checkbox" id="cl" ${showLinks?'checked':''}> links</label><label><input type="checkbox" id="ca" ${animOn?'checked':''}> animate</label></div>`+
@@ -956,8 +964,8 @@ function traffic(p,mode='live'){
     if(segs.length)launch(segs,color);
   }
   const r=relayNode(p), f=document.getElementById('feed'), d=document.createElement('div'); d.className=hist?'row hist':'row';
-  d.innerHTML=`${hist||replay?`<time>${hhmm(p.time)}</time>`:''}<span class="dot" style="background:${color}"></span>${esc(label(p.from))} → ${p.to===BROADCAST?'all':esc(label(p.to))}`+
-    ` <small>${esc(p.port.replace(/_APP$/,'').toLowerCase())} · ${p.hops==null?'?':p.hops} hop${p.hops===1?'':'s'}${r!=null&&r!==p.from?` · via ${esc(label(r))}`:''}${p.mqtt?' · MQTT':''}${p.snr?` · ${p.snr} dB`:''}</small>`;
+  d.innerHTML=`${hist||replay?`<time>${hhmm(p.time)}</time>`:''}<span class="dot" style="background:${color}"></span>${esc(who(p.from))} → ${p.to===BROADCAST?'all':esc(who(p.to))}`+
+    ` <small>${esc(portLabel(p.port))} · ${p.hops!=null?`${p.hops} hop${p.hops===1?'':'s'}`:radioKind==='meshcore'?'set route':'? hops'}${r!=null&&r!==p.from?` · via ${esc(label(r))}`:''}${p.mqtt?' · MQTT':''}${p.snr?` · ${p.snr} dB`:''}</small>`;
   d.onclick=()=>{const o=pos(p.from);if(o)map.panTo(o)};
   f.querySelector('.empty')?.remove();
   f.prepend(d); while(f.children.length>200)f.lastChild.remove();

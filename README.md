@@ -106,8 +106,14 @@ What you get for a MeshCore radio:
 - **Alerts and phone alerts** as for Meshtastic: new nodes, quiet and back, low battery for this radio, messages,
   keywords, link down. Favorites are kept in the app (MeshCore radios don't store them).
 
-What's not there: a MeshCore radio doesn't report every packet it hears, so the **Traffic** list, packet-type map
-links and neighbor reports are hidden, and so are **Ping**, **Scan** and refreshing one node.
+- **Traffic**: every packet the radio hears, repeats included, with its type (direct or channel text, advert, ack,
+  path, request, trace...), signal and hops, in the Traffic list, the legend counts and the heard links on the map.
+  MeshCore packets name nodes only by the first byte or so of their key, so the sender and the repeater it came
+  through are shown when exactly one known node matches; otherwise the sender is "unknown". Channel messages and
+  acks never say who sent them. A packet sent along a set route (not flooded) shows "set route" instead of hops.
+
+What's not there: MeshCore has no neighbor reports, so those are hidden, and so are **Ping**, **Scan** and refreshing
+one node.
 
 ## Access from other devices
 

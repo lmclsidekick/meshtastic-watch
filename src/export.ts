@@ -48,9 +48,9 @@ export function messagesCsv(messages: MessageRow[], name: Names) {
 
 export function packetsCsv(packets: PacketRow[], name: Names) {
   return toCsv(
-    ["time (UTC)", "from id", "from", "to id", "to", "type", "hops", "relay (last byte)", "SNR dB", "RSSI dBm", "via MQTT"],
+    ["time (UTC)", "from id", "from", "to id", "to", "type", "hops", "relay", "SNR dB", "RSSI dBm", "via MQTT"],
     packets.map((p) => [iso(p.time), nodeId(p.from), name(p.from), p.to >>> 0 === BROADCAST ? "" : nodeId(p.to), name(p.to),
-      p.port.replace(/_APP$/, "").toLowerCase(), p.hops, p.relay == null ? null : "0x" + p.relay.toString(16).padStart(2, "0"),
+      p.port.replace(/_APP$/, "").toLowerCase(), p.hops, p.relay == null ? null : p.relay > 0xff ? nodeId(p.relay) : "0x" + p.relay.toString(16).padStart(2, "0"),
       p.snr ?? null, p.rssi ?? null, p.mqtt]));
 }
 

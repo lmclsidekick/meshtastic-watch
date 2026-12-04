@@ -40,6 +40,25 @@ export function splitSender(text: string): { name?: string; text: string } {
   const m = text.match(/^([^:\n]{1,40}): ([\s\S]*)$/);
   return m ? { name: m[1], text: m[2] } : { text };
 }
+/** MeshCore packet payload types (header bits 2-5), named as the firmware names them. */
+const PAYLOAD_TYPES = ["REQ", "RESPONSE", "TXT_MSG", "ACK", "ADVERT", "GRP_TXT", "GRP_DATA", "ANON_REQ", "PATH", "TRACE", "MULTIPART", "CONTROL"];
+
+/**
+ * The header of a packet the radio heard over the air (as the radio logs it): its type, whether it was flooded (then
+ * `path` lists the repeaters it passed, oldest first) or sent along a set route (then `path` is the rest of the route),
+ * and the payload. Each path entry is the first 1-3 bytes of that repeater's public key. Null when it can't be read.
+ */
+export function parseRxPacket(raw: Uint8Array): { type: string; flood: boolean; path: Uint8Array[]; payload: Uint8Array } | null {
+  if (raw.length < 2) return null;
+  const header = raw[0], route = header & 3, t = (header >> 2) & 0x0f;
+  let i = route === 0 || route === 3 ? 5 : 1; // routes 0 and 3 carry two 2-byte transport codes first
+  if (i >= raw.length) return null;
+  const pathLen = raw[i++], size = (pathLen >> 6) + 1, count = pathLen & 63;
+  if (size > 3 || i + count * size > raw.length) return null;
+  const path = Array.from({ length: count }, (_, k) => raw.subarray(i + k * size, i + (k + 1) * size));
+  return { type: t === 15 ? "RAW_CUSTOM" : PAYLOAD_TYPES[t] ?? `TYPE_${t}`, flood: route <= 1, path, payload: raw.subarray(i + count * size) };
+}
+
 /** Rough charge of a single-cell lithium battery from its voltage (3.3 V empty, 4.2 V full), as Meshtastic estimates it. */
 export const batteryPercent = (mv: number) => Math.max(0, Math.min(100, Math.round(((mv / 1000 - 3.3) / 0.9) * 100)));
 /** MeshCore positions are degrees x 1e6; 0,0 means "not set". */
@@ -53,7 +72,7 @@ function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
 
 export class MeshCoreDriver implements RadioDriver {
   readonly kind = "meshcore" as const;
-  readonly caps: Caps = { traffic: false, neighbors: false, ping: false, favorites: false, refresh: false };
+  readonly caps: Caps = { traffic: true, neighbors: false, ping: false, favorites: false, refresh: false };
   /** Public keys by node number. */
   private keys = new Map<number, Uint8Array>();
   private pendingAcks = new Map<number, { id: number; timer: NodeJS.Timeout }>();
@@ -113,6 +132,7 @@ export class MeshCoreDriver implements RadioDriver {
     c.on(P.NewAdvert, (contact: any) => { if (!this.stopped) this.addContact(contact, true); });
     c.on(P.Advert, (a: any) => { if (!this.stopped) this.heard(a.publicKey); });
     c.on(P.PathUpdated, (a: any) => { if (!this.stopped) this.heard(a.publicKey); });
+    c.on(P.LogRxData, (d: any) => { if (!this.stopped) this.rxPacket(d); });
     c.on(P.SendConfirmed, (a: any) => {
       if (this.stopped) return;
       const p = this.pendingAcks.get(a.ackCode >>> 0);
@@ -190,6 +210,49 @@ export class MeshCoreDriver implements RadioDriver {
     } catch (e) {
       if (++this.missedPolls >= 2 && !this.stopped) this.onDead?.("The radio stopped answering");
     }
+  }
+
+  // ---- traffic ----
+
+  /**
+   * The node whose number starts with these key bytes (a MeshCore packet names nodes by the first 1-3 bytes of their
+   * key), or 0 when no known node or several match.
+   */
+  private byPrefix(prefix: ArrayLike<number>): number {
+    const n = Math.min(prefix.length, 4);
+    if (!n) return 0;
+    const shift = 32 - 8 * n, want = numOfKey([...Array.from(prefix).slice(0, n), 0, 0, 0, 0]) >>> shift;
+    let found = 0;
+    for (const num of this.state.nodes.keys()) {
+      if (num >>> shift !== want) continue;
+      if (found) return 0; // ambiguous
+      found = num;
+    }
+    return found;
+  }
+
+  /**
+   * A packet the radio heard (it logs every one, repeats included). Who sent it is known for adverts (they carry the
+   * whole key) and, by key prefix, for direct messages, requests, responses and paths; channel messages and acks don't
+   * say. For a flooded packet the last repeater in its path is the node our radio heard it from.
+   */
+  private rxPacket(d: { lastSnr: number; lastRssi: number; raw: Uint8Array }) {
+    const p = parseRxPacket(new Uint8Array(d.raw));
+    if (!p) return;
+    const s = this.state, pl = p.payload, known = (num: number) => (s.nodes.has(num) ? num : 0);
+    let from = 0, to = 0;
+    switch (p.type) {
+      case "ADVERT": to = BROADCAST; if (pl.length >= 32) from = known(numOfKey(pl)); break;
+      case "GRP_TXT": case "GRP_DATA": to = BROADCAST; break;
+      case "ANON_REQ": to = this.byPrefix(pl.subarray(0, 1)); if (pl.length >= 33) from = known(numOfKey(pl.subarray(1))); break;
+      case "REQ": case "RESPONSE": case "TXT_MSG": case "PATH":
+        if (pl.length >= 2) { to = this.byPrefix(pl.subarray(0, 1)); from = this.byPrefix(pl.subarray(1, 2)); }
+        break;
+    }
+    const last = p.flood ? p.path.at(-1) : undefined;
+    const snr = Number.isFinite(d.lastSnr) ? d.lastSnr : undefined;
+    s.recordPacket({ type: "packet", from, to, hops: p.flood ? p.path.length : null, relay: last ? this.byPrefix(last) || null : null,
+      mqtt: false, port: p.type, snr, rssi: Number.isFinite(d.lastRssi) ? d.lastRssi : undefined, time: s.now() }, snr);
   }
 
   // ---- messages ----

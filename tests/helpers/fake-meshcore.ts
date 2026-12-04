@@ -15,6 +15,20 @@ export function fakeKey(num: number, fill = 0x11) {
   return k;
 }
 
+/**
+ * A MeshCore packet as it goes over the air: header (route + payload type), transport codes for routes 0 and 3, the
+ * path (repeater key prefixes of `hashSize` bytes) and the payload.
+ */
+export function rawPacket(o: { type: number; route?: number; path?: number[][]; hashSize?: number; payload?: ArrayLike<number> }) {
+  const route = o.route ?? 1, path = o.path ?? [], size = o.hashSize ?? 1;
+  const out = [(o.type << 2) | route];
+  if (route === 0 || route === 3) out.push(0x12, 0x34, 0x56, 0x78);
+  out.push(((size - 1) << 6) | path.length);
+  for (const h of path) out.push(...h.slice(0, size));
+  out.push(...Array.from(o.payload ?? []));
+  return Uint8Array.from(out);
+}
+
 class W {
   private b: number[] = [];
   u8(v: number) { this.b.push(v & 0xff); return this; }
@@ -117,6 +131,8 @@ export class FakeMeshCore {
   deliver(m: Queued) { this.queue.push(m); this.push(Uint8Array.of(0x83)); }
   /** A node advertised: the app learns its full contact (manual-add mode). */
   advertNew(c: FakeContact) { this.opts.contacts = [...(this.opts.contacts ?? []), c]; this.push(this.contact(0x8a, c)); }
+  /** The radio heard a packet over the air (it logs each one to the app with its signal). */
+  hear(raw: Uint8Array, snr = 0, rssi = -80) { this.push(new W().u8(0x88).i8(Math.round(snr * 4)).i8(rssi).bytes(raw).done()); }
   /** A known node advertised again (auto-add mode: only its key). */
   advert(key: Uint8Array) { this.push(new W().u8(0x80).bytes(key).done()); }
 
