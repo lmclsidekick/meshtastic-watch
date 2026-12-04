@@ -1,6 +1,7 @@
 // HTTP history API against a real server on a random port with an in-memory database.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createWeb, API_LIMITS, type Web } from "../src/web.js";
+import WebSocket from "ws";
+import { createWeb, API_LIMITS, type Web, type RadioControl } from "../src/web.js";
 import { MeshDb } from "../src/db.js";
 import { MeshState } from "../src/state.js";
 
@@ -22,6 +23,54 @@ beforeEach(async () => {
   db.addTelemetry({ time: NOW - 30 * 60_000, num: BIG, battery: 81, voltage: 3.95, channelUtil: 7.5, airUtilTx: 0.4, uptime: 1000 });
 });
 afterEach(async () => { await web.close(); db.close(); });
+
+describe("GET /api/messages/search", () => {
+  beforeEach(() => {
+    db.saveNodes([{ num: BIG, name: "Ridge", lastHeard: 1 }]);
+    db.addMessage({ time: NOW - 3 * HOUR, from: 5, to: 0xffffffff, channel: 0, text: "Storm warning" });
+    db.addMessage({ time: NOW - 2 * HOUR, from: BIG, to: 0xffffffff, channel: 1, text: "it is calm" });
+    db.addMessage({ time: NOW - 1 * HOUR, from: 5, to: BIG, channel: 0, text: "storm is over" });
+  });
+
+  it("returns saved messages containing the text, newest first, and echoes the query", async () => {
+    const { status, body } = await get("/api/messages/search?q=%20STORM%20");
+    expect(status).toBe(200);
+    expect(body.q).toBe("STORM");
+    expect(body.truncated).toBe(false);
+    expect(body.messages.map((m: any) => m.text)).toEqual(["storm is over", "Storm warning"]);
+    expect(body.messages[0]).toEqual({ time: NOW - HOUR, from: 5, to: BIG, channel: 0, text: "storm is over" });
+  });
+
+  it("also matches the name of the sender", async () => {
+    expect((await get("/api/messages/search?q=ridge")).body.messages.map((m: any) => m.text)).toEqual(["it is calm"]);
+  });
+
+  it("reports when there are more results than the limit", async () => {
+    const { body } = await get("/api/messages/search?q=storm&limit=1");
+    expect(body.messages).toHaveLength(1);
+    expect(body.truncated).toBe(true);
+    expect(body.messages[0].text).toBe("storm is over");        // the newest is kept
+  });
+
+  it("validates the query and the limit", async () => {
+    expect((await get("/api/messages/search")).status).toBe(400);
+    expect((await get("/api/messages/search?q=")).status).toBe(400);
+    expect((await get("/api/messages/search?q=%20%20")).status).toBe(400);
+    expect((await get(`/api/messages/search?q=${"x".repeat(API_LIMITS.maxSearchChars + 1)}`)).status).toBe(400);
+    expect((await get("/api/messages/search?q=a&limit=abc")).status).toBe(400);
+    expect((await get("/api/messages/search?q=a&limit=0")).status).toBe(400);
+    expect((await get(`/api/messages/search?q=${"x".repeat(API_LIMITS.maxSearchChars)}`)).status).toBe(200);
+    expect((await get("/api/messages/search?q=a&limit=999999")).status).toBe(200); // capped, not rejected
+  });
+
+  it("answers 503 without a database", async () => {
+    const state = new MeshState(() => {}, () => undefined);
+    const w = createWeb({ port: 0, state: () => state, link: () => ({ state: "none", label: "", attempt: 0, since: 0 }) });
+    await w.listen();
+    expect((await fetch(`http://127.0.0.1:${w.port()}/api/messages/search?q=a`)).status).toBe(503);
+    await w.close();
+  });
+});
 
 describe("GET /api/packets", () => {
   it("defaults to the last 24 hours, oldest first", async () => {
@@ -69,6 +118,15 @@ describe("GET /api/nodes/:num/history", () => {
     // the -10 min packet was relayed, so its bucket has no direct SNR
     expect(body.activity).toEqual([{ t: NOW - 2 * HOUR, count: 2, snr: 1 }, { t: NOW - HOUR, count: 1, snr: null }]);
   });
+  it("includes the node's sensor readings for the window, and an empty list for nodes without sensors", async () => {
+    db.addEnvironment({ time: NOW - 2 * HOUR, num: BIG, temperature: 19.5, humidity: 48, pressure: 1011.8 });
+    db.addEnvironment({ time: NOW - 30 * HOUR, num: BIG, temperature: 5 });          // older than 24 h
+    db.addEnvironment({ time: NOW - HOUR, num: 5, humidity: 70 });                   // another node
+    expect((await get(`/api/nodes/${BIG}/history`)).body.environment)
+      .toEqual([{ time: NOW - 2 * HOUR, num: BIG, temperature: 19.5, humidity: 48, pressure: 1011.8, gasResistance: null }]);
+    expect((await get(`/api/nodes/${BIG}/history?hours=48`)).body.environment).toHaveLength(2);
+    expect((await get(`/api/nodes/99/history`)).body.environment).toEqual([]);
+  });
   it("respects hours and validates input", async () => {
     expect((await get(`/api/nodes/5/history?hours=48`)).body.activity).toHaveLength(1);
     expect((await get(`/api/nodes/5/history`)).body.activity).toHaveLength(0);
@@ -85,5 +143,136 @@ describe("without a database", () => {
     const r = await fetch(`http://127.0.0.1:${w.port()}/api/packets`);
     expect(r.status).toBe(503);
     await w.close();
+  });
+});
+
+describe("switching radios", () => {
+  let w: Web, url: string;
+  const calls: any[] = [];
+  const control: RadioControl = {
+    info: () => ({ key: "ble:Meshtastic_dd24", label: "Bluetooth Meshtastic_dd24" }),
+    recent: () => [{ mode: "ble", target: "Meshtastic_dd24", nodeNum: 0x8fcbdd24, name: "Motomesh dd24", lastUsed: 2 }],
+    connect: async (c) => { calls.push(["connect", c]); },
+    disconnect: async () => { calls.push(["disconnect"]); },
+    listSerial: async () => [{ path: "/dev/tty.usbmodem1101", manufacturer: "RAKwireless" }],
+    scanBle: async (ms) => { calls.push(["scan", ms]); await new Promise((r) => setTimeout(r, 50)); return [{ name: "Meshtastic_036c", id: "abc", rssi: -60 }]; },
+  };
+  beforeEach(async () => {
+    calls.length = 0;
+    const state = new MeshState(() => {}, () => undefined);
+    w = createWeb({ port: 0, state: () => state, link: () => ({ state: "none", label: "", attempt: 0, since: 0 }), radios: control });
+    await w.listen();
+    url = `127.0.0.1:${w.port()}`;
+  });
+  afterEach(() => w.close());
+  const j = async (path: string) => { const r = await fetch(`http://${url}${path}`); return { status: r.status, body: await r.json() as any }; };
+
+  it("lists the current and recent radios, USB ports, and Bluetooth radios", async () => {
+    expect((await j("/api/radios")).body).toEqual({ current: control.info(), recent: control.recent() });
+    expect((await j("/api/radios/serial")).body.ports[0].path).toBe("/dev/tty.usbmodem1101");
+    expect((await j("/api/radios/ble?seconds=3")).body.radios).toEqual([{ name: "Meshtastic_036c", id: "abc", rssi: -60 }]);
+    expect(calls).toContainEqual(["scan", 3000]);
+  });
+
+  it("validates the scan and refuses a second scan while one runs", async () => {
+    expect((await j("/api/radios/ble?seconds=99")).status).toBe(400);
+    const first = fetch(`http://${url}/api/radios/ble?seconds=1`);
+    await new Promise((r) => setTimeout(r, 10));
+    expect((await j("/api/radios/ble?seconds=1")).status).toBe(409);
+    expect((await first).status).toBe(200);
+  });
+
+  it("connects and disconnects on request over the WebSocket, with validation", async () => {
+    const ws = new WebSocket(`ws://${url}`);
+    const got: any[] = [];
+    ws.on("message", (d) => got.push(JSON.parse(String(d))));
+    await new Promise((r) => ws.once("open", r));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(got[0]).toMatchObject({ type: "snapshot", radio: { key: "ble:Meshtastic_dd24" } });
+
+    ws.send(JSON.stringify({ type: "connect", mode: "tcp", target: "10.0.0.5:4403" }));
+    ws.send(JSON.stringify({ type: "connect", mode: "tcp", target: "bad host;" }));
+    ws.send(JSON.stringify({ type: "disconnect" }));
+    await new Promise((r) => setTimeout(r, 80));
+    expect(calls).toEqual([["connect", { mode: "tcp", target: "10.0.0.5:4403" }], ["disconnect"]]);
+    expect(got.find((m) => m.type === "error")?.text).toMatch(/^Could not switch radio: That WiFi address doesn't look right/);
+    ws.close();
+  });
+
+  it("saves radio alert settings sent over the WebSocket", async () => {
+    const { AlertMonitor } = await import("../src/alerts.js");
+    const state = new MeshState(() => {}, () => undefined);
+    const out: any[] = [];
+    state.alerts = new AlertMonitor({ emit: (m) => out.push(m), now: () => NOW, nodes: () => state.nodes.values(), node: (n) => state.nodes.get(n),
+      myNode: () => undefined, listeningSince: () => NOW });
+    const w = createWeb({ port: 0, state: () => state, link: () => ({ state: "none", label: "", attempt: 0, since: 0 }) });
+    await w.listen();
+    const ws = new WebSocket(`ws://127.0.0.1:${w.port()}`);
+    await new Promise((r) => ws.once("open", r));
+    ws.send(JSON.stringify({ type: "radioAlerts", settings: "not an object" }));
+    ws.send(JSON.stringify({ type: "radioAlerts", settings: { keywords: ["storm", " help "], radioMin: 9999, mutedChannels: [1] } }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(state.alerts.radioAlerts).toMatchObject({ keywords: ["storm", "help"], radioMin: 120, mutedChannels: [1], radio: true });
+    expect(out.filter((m) => m.type === "radioAlerts")).toHaveLength(1);
+    ws.close();
+    await w.close();
+  });
+
+  it("switches new-node alerts on and off over the WebSocket, ignoring anything that isn't a boolean", async () => {
+    const { AlertMonitor } = await import("../src/alerts.js");
+    const state = new MeshState(() => {}, () => undefined);
+    const out: any[] = [];
+    state.alerts = new AlertMonitor({ emit: (m) => out.push(m), now: () => NOW, nodes: () => state.nodes.values(), node: (n) => state.nodes.get(n),
+      myNode: () => undefined, listeningSince: () => NOW });
+    const w3 = createWeb({ port: 0, state: () => state, link: () => ({ state: "none", label: "", attempt: 0, since: 0 }) });
+    await w3.listen();
+    const ws = new WebSocket(`ws://127.0.0.1:${w3.port()}`);
+    await new Promise((r) => ws.once("open", r));
+    ws.send(JSON.stringify({ type: "newNodeAlerts", on: "yes" }));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(state.alerts.newNodes).toBe(true);
+    ws.send(JSON.stringify({ type: "newNodeAlerts", on: false }));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(state.alerts.newNodes).toBe(false);
+    expect(out).toContainEqual({ type: "newNodeAlerts", on: false });
+    ws.close();
+    await w3.close();
+  });
+
+  it("passes node refresh requests over the WebSocket to the state, and reports refusals", async () => {
+    const state = new MeshState(() => {}, () => undefined);
+    const seen: any[] = [];
+    state.refreshNodes = (c) => { seen.push(["refreshNodes", c]); };
+    state.scanNodes = () => { throw new Error("Wait 3 min: one scan every 10 minutes"); };
+    state.refreshNode = (n) => { seen.push(["refreshNode", n]); };
+    state.nodes.set(5, { num: 5, lastHeard: 0 });
+    const w4 = createWeb({ port: 0, state: () => state, link: () => ({ state: "none", label: "", attempt: 0, since: 0 }) });
+    await w4.listen();
+    const ws = new WebSocket(`ws://127.0.0.1:${w4.port()}`);
+    const got: any[] = [];
+    ws.on("message", (d) => got.push(JSON.parse(String(d))));
+    await new Promise((r) => ws.once("open", r));
+    ws.send(JSON.stringify({ type: "refreshNodes", clearStale: true }));
+    ws.send(JSON.stringify({ type: "refreshNodes", clearStale: "yes" }));
+    ws.send(JSON.stringify({ type: "refreshNode", num: 7 }));
+    ws.send(JSON.stringify({ type: "refreshNode", num: "7" }));
+    ws.send(JSON.stringify({ type: "staleCount" }));
+    ws.send(JSON.stringify({ type: "staleDays", days: 500 }));
+    ws.send(JSON.stringify({ type: "scanNodes" }));
+    await new Promise((r) => setTimeout(r, 60));
+    expect(seen).toEqual([["refreshNodes", true], ["refreshNodes", false], ["refreshNode", 7]]);
+    expect(got.find((m) => m.type === "staleCount")).toEqual({ type: "staleCount", count: 1, days: 7 });
+    expect(got.filter((m) => m.type === "error").map((m) => m.text)).toEqual([
+      "Could not save the setting: Days must be 1 to 365", "Could not scan: Wait 3 min: one scan every 10 minutes"]);
+    ws.close();
+    await w4.close();
+  });
+
+  it("answers 503 when switching isn't available", async () => {
+    const state = new MeshState(() => {}, () => undefined);
+    const w2 = createWeb({ port: 0, state: () => state, link: () => ({ state: "none", label: "", attempt: 0, since: 0 }) });
+    await w2.listen();
+    expect((await fetch(`http://127.0.0.1:${w2.port()}/api/radios`)).status).toBe(503);
+    await w2.close();
   });
 });

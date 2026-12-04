@@ -4,8 +4,10 @@
 //   and re-read whenever fromNum notifies.
 import noble from "@abandonware/noble";
 import { Types } from "@meshtastic/core";
+import { MESHCORE_BLE, bleUuid as norm } from "./ble-uuids.js";
 
-const norm = (u: string) => u.replace(/-/g, "").toLowerCase();
+export { MESHCORE_BLE };
+
 const SERVICE = norm("6ba1b218-15a8-461f-9fa8-5dcae273eafd");
 const TO_RADIO = norm("f75c76d2-129e-4dad-a1dd-7866124401e7");
 const FROM_RADIO = norm("2c55e69e-4993-11ed-b878-0242ac120002");
@@ -13,6 +15,37 @@ const FROM_NUM = norm("ed9da18c-a800-4f66-a670-aa7547e34453");
 
 type Peripheral = any;
 type Characteristic = any;
+
+const serviceFor = (kind?: string) => (kind === "meshcore" ? MESHCORE_BLE.service : SERVICE);
+
+/**
+ * Scan for a radio advertising `service` and stop at the first that matches `target`.
+ * @param target optional name, id or MAC address (partial, case-insensitive). Empty = first radio found.
+ */
+export async function findPeripheral(service: string, target: string, scanTimeoutMs: number, what: string): Promise<Peripheral> {
+  await waitPoweredOn();
+  const want = target.toLowerCase();
+  console.log(`Scanning for ${what} over Bluetooth${want ? ` matching "${target}"` : ""}...`);
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      noble.removeListener("discover", onDiscover);
+      noble.stopScanning();
+      reject(new Error(`No ${what} Bluetooth device found${want ? ` matching "${target}"` : ""} within ${scanTimeoutMs / 1000}s`));
+    }, scanTimeoutMs);
+    const onDiscover = (p: Peripheral) => {
+      const name: string = p.advertisement?.localName ?? "";
+      const hay = [name, p.id, p.address].filter(Boolean).join(" ").toLowerCase();
+      console.log(`  found ${name || "(no name)"}  id=${p.id}`);
+      if (want && !hay.includes(want)) return;
+      clearTimeout(timer);
+      noble.removeListener("discover", onDiscover);
+      noble.stopScanning();
+      resolve(p);
+    };
+    noble.on("discover", onDiscover);
+    noble.startScanning([service], false);
+  });
+}
 
 export class TransportNodeBle implements Types.Transport {
   private readonly _toDevice: WritableStream<Uint8Array>;
@@ -29,29 +62,7 @@ export class TransportNodeBle implements Types.Transport {
    * @param scanTimeoutMs how long to scan before giving up.
    */
   static async create(target = "", scanTimeoutMs = 20000): Promise<TransportNodeBle> {
-    await waitPoweredOn();
-    const want = target.toLowerCase();
-    console.log(`Scanning for Meshtastic over Bluetooth${want ? ` matching "${target}"` : ""}...`);
-
-    const peripheral: Peripheral = await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        noble.removeListener("discover", onDiscover);
-        noble.stopScanning();
-        reject(new Error(`No Meshtastic Bluetooth device found${want ? ` matching "${target}"` : ""} within ${scanTimeoutMs / 1000}s`));
-      }, scanTimeoutMs);
-      const onDiscover = (p: Peripheral) => {
-        const name: string = p.advertisement?.localName ?? "";
-        const hay = [name, p.id, p.address].filter(Boolean).join(" ").toLowerCase();
-        console.log(`  found ${name || "(no name)"}  id=${p.id}`);
-        if (want && !hay.includes(want)) return;
-        clearTimeout(timer);
-        noble.removeListener("discover", onDiscover);
-        noble.stopScanning();
-        resolve(p);
-      };
-      noble.on("discover", onDiscover);
-      noble.startScanning([SERVICE], false);
-    });
+    const peripheral = await findPeripheral(SERVICE, target, scanTimeoutMs, "Meshtastic");
 
     console.log(`Connecting to ${peripheral.advertisement?.localName ?? peripheral.id}...`);
     await peripheral.connectAsync();
@@ -147,6 +158,24 @@ export class TransportNodeBle implements Types.Transport {
     this.lastStatus = next;
     try { this.ctrl?.enqueue({ type: "status", data: { status: next, reason } }); } catch {}
   }
+}
+
+/** Scan for nearby Meshtastic (or MeshCore) radios over Bluetooth for `ms`; returns what was found (strongest signal first). */
+export async function scanBle(ms = 6000, kind?: string): Promise<{ name: string; id: string; rssi: number }[]> {
+  await waitPoweredOn();
+  const found = new Map<string, { name: string; id: string; rssi: number }>();
+  const onDiscover = (p: Peripheral) => {
+    found.set(p.id, { name: p.advertisement?.localName || "(no name)", id: p.id, rssi: p.rssi ?? -127 });
+  };
+  noble.on("discover", onDiscover);
+  try {
+    await noble.startScanningAsync([serviceFor(kind)], false);
+    await new Promise((r) => setTimeout(r, ms));
+  } finally {
+    noble.removeListener("discover", onDiscover);
+    await noble.stopScanningAsync().catch(() => {});
+  }
+  return [...found.values()].sort((a, b) => b.rssi - a.rssi);
 }
 
 function waitPoweredOn(timeoutMs = 10000): Promise<void> {

@@ -1,93 +1,134 @@
-// Mesh state that survives reconnects: nodes, this node's id, pings, favorites.
-// Device events are translated into small JSON messages for the browser via `emit`.
-import { MeshDevice, Protobuf } from "@meshtastic/core";
+// Mesh state that survives reconnects: nodes, this node's id, channels, history, alerts.
+// It doesn't know the radio's protocol: a driver (src/drivers/) turns radio events into the record*/set* calls below,
+// and app actions (send, ping, favorite, refresh) go to that driver. Changes go to the browser via `emit`.
+import type { MeshDevice } from "@meshtastic/core";
 import type { MeshDb } from "./db.js";
 import type { AlertMonitor } from "./alerts.js";
+import { MeshtasticDriver } from "./drivers/meshtastic.js";
+import { NotSupportedError, MAX_CHANNEL, type RadioDriver } from "./drivers/types.js";
 import "../public/mesh-paths.js"; // defines globalThis.MeshPaths (same path logic as the map)
+
+// Kept here so existing imports keep working
+export * from "./drivers/meshtastic-proto.js";
+export { PING_COOLDOWN_MS, PING_TIMEOUT_MS, REFRESH } from "./drivers/meshtastic.js";
+export { NotConnectedError, NotSupportedError, MAX_CHANNEL } from "./drivers/types.js";
+export type { Caps, RadioDriver } from "./drivers/types.js";
 
 export type NodeState = {
   num: number; name?: string; short?: string; lat?: number; lon?: number; snr?: number;
   lastHeard: number; battery?: number; voltage?: number; fav?: boolean; hopsAway?: number;
+  /** "CLIENT", "ROUTER"...; hardware model as shown, e.g. "HELTEC V3"; channel use and air time (%) from device telemetry. */
+  role?: string; hw?: string; channelUtil?: number; airUtilTx?: number;
+  /** Altitude in metres, from the node's position. */
+  alt?: number;
 };
 export type Emit = (msg: unknown) => void;
 
-// ---------- pure helpers (no device, no state) ----------
+const pct1 = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 100 ? Math.round(v * 10) / 10 : undefined);
 
-/** Protobuf base-128 varint. */
-export const varint = (v: number) => { const b: number[] = []; v >>>= 0; while (v > 0x7f) { b.push((v & 0x7f) | 0x80); v >>>= 7; } b.push(v); return b; };
-/** A one-field AdminMessage carrying a uint32 (e.g. set_favorite_node = 39, remove_favorite_node = 40). */
-export const adminU32 = (field: number, v: number) => new Uint8Array([...varint(field << 3), ...varint(v)]);
-export const FAVORITE_SET = 39, FAVORITE_REMOVE = 40;
-
-/** Traceroute SNRs arrive as dB x4; -128 means unknown. */
-export const decodeSnr = (a: number[] = []) => a.map((v) => (v === -128 ? null : v / 4));
-
-/** Hops a packet travelled, or null when the sender's firmware doesn't report hop_start. */
-export const packetHops = (p: { hopStart?: number; hopLimit?: number }) => (p.hopStart ? p.hopStart - (p.hopLimit ?? 0) : null);
-
-export const portName = (portnum: number | undefined) =>
-  portnum === undefined ? "ENCRYPTED" : (Protobuf.Portnums.PortNum[portnum] ?? String(portnum));
-
-const ROUTING_TEXT: Record<string, string> = {
-  TIMEOUT: "No response", MAX_RETRANSMIT: "No response after retries", NO_ROUTE: "No route to node",
-  NO_RESPONSE: "Node did not answer", NO_CHANNEL: "Node is on a different channel", RATE_LIMIT_EXCEEDED: "Rate limited by the mesh",
-};
-/** Human text for a send failure: either { error: Routing_Error } from the packet queue, or an Error. */
-export function routingError(e: any): string {
-  const name = typeof e?.error === "number" ? Protobuf.Mesh.Routing_Error[e.error] : undefined;
-  if (name) return ROUTING_TEXT[name] ?? name;
-  return String(e?.message ?? e);
+export interface ChannelInfo { index: number; name: string; role: "primary" | "secondary"; named: boolean }
+/** Display name: the channel's own name, else the preset for the primary channel, else "Channel N". */
+export function channelName(index: number, role: "primary" | "secondary", name: string | undefined, preset: string | undefined) {
+  return name || (role === "primary" ? preset ?? "Primary" : `Channel ${index}`);
 }
 
-/** Browser message for one heard MeshPacket. relayNode = last byte of the node that handed it to us (firmware 2.5+). */
-export function packetMessage(p: any, now = Date.now()) {
-  const portnum = p.payloadVariant?.case === "decoded" ? p.payloadVariant.value.portnum : undefined;
-  return {
-    type: "packet", id: p.id, from: p.from, to: p.to, snr: p.rxSnr, rssi: p.rxRssi, hops: packetHops(p),
-    relay: p.relayNode || null, mqtt: !!p.viaMqtt, port: portName(portnum), time: now,
-  };
-}
+/** Nodes not heard for this many days are cleared when the node list is refreshed (favorites and this radio never). */
+export const DEFAULT_STALE_DAYS = 7, MAX_STALE_DAYS = 365;
+const DAY = 86_400_000;
 
-// ---------- stateful ----------
-
-export const PING_COOLDOWN_MS = 30_000, PING_TIMEOUT_MS = 60_000;
 /** How much history a newly opened page gets. */
 export const HISTORY = { packets: 200, messages: 100, linkWindowMs: 30 * 60_000 };
 const NODE_FLUSH_MS = 5_000;
-export class NotConnectedError extends Error { constructor() { super("Radio is not connected right now"); } }
+
+/** Device telemetry as a driver reports it (raw: zeros and missing values are filtered here). */
+export type TelemetryReading = { battery?: number; voltage?: number; channelUtil?: number; airUtilTx?: number; uptime?: number };
+export type NeighborReport = { time: number; interval: number | null; neighbors: { num: number; snr: number | null }[] };
 
 export class MeshState {
   nodes = new Map<number, NodeState>();
   myNode?: number;
-  private pings = new Map<number, { t0: number; timer: NodeJS.Timeout }>();
-  private lastPing = 0;
+  /** This radio's firmware version, from its metadata (kept in history so it shows while the radio is away). */
+  firmware?: string;
   private dirty = new Set<number>();
+  /** Channels configured on the radio (raw), and the preset name used for an unnamed primary channel. */
+  private rawChannels = new Map<number, { role: "primary" | "secondary"; name?: string }>();
+  private preset?: string;
   /** Favorite alerts; set after construction (it reads this state's nodes). */
   alerts?: AlertMonitor;
   /** Latest neighbor report per reporting node: who it hears directly. */
-  neighbors = new Map<number, { time: number; interval: number | null; neighbors: { num: number; snr: number | null }[] }>();
+  neighbors = new Map<number, NeighborReport>();
   private flushTimer?: NodeJS.Timeout;
+  /** Days without being heard before a node counts as stale. */
+  staleDays = DEFAULT_STALE_DAYS;
+  /** The radio protocol in use. */
+  driver: RadioDriver;
 
-  constructor(private emit: Emit, private getDevice: () => MeshDevice | undefined, private now = () => Date.now(), private db?: MeshDb) {
-    if (db) {
-      for (const n of db.loadNodes()) this.nodes.set(n.num, n);
-      this.myNode = db.myNode;
-      for (const r of db.neighborReports(now() - globalThis.MeshPaths.NEIGHBOR_MAX_AGE_MS)) {
-        this.neighbors.set(r.reporter, { time: r.time, interval: r.interval, neighbors: r.neighbors });
-      }
+  /** Called when the radio reports its node number (used to pick that radio's history). */
+  onMyNode?: (num: number) => void;
+
+  constructor(readonly emit: Emit, private getDevice: () => MeshDevice | undefined, readonly now = () => Date.now(), private db?: MeshDb) {
+    this.driver = new MeshtasticDriver(this, getDevice);
+    if (db) this.loadFrom(db);
+  }
+
+  /** The database in use (if any). */
+  get database() { return this.db; }
+
+  /** Switch to another kind of radio's driver (the old one is detached). */
+  useDriver(driver: RadioDriver) {
+    if (driver === this.driver) return;
+    this.driver.detach();
+    this.driver = driver;
+  }
+
+  /**
+   * Switch to (or start using) a database while running, e.g. once a new radio reports its node number.
+   * Saved data fills in what is not known yet; what was already learned this session wins and is written to it.
+   */
+  useDb(db: MeshDb) {
+    if (db === this.db) return;
+    this.flush();
+    this.db = db;
+    const learned = new Map(this.nodes), learnedChannels = new Map(this.rawChannels), learnedPreset = this.preset, me = this.myNode;
+    this.nodes.clear(); this.rawChannels.clear(); this.neighbors.clear(); // reload from this radio's history...
+    this.loadFrom(db);
+    for (const [num, n] of learned) this.nodes.set(num, { ...this.nodes.get(num), ...n }); // ...then overlay this session
+    if (learnedChannels.size) { this.rawChannels = learnedChannels; this.preset = learnedPreset ?? this.preset; }
+    if (me != null) { this.myNode = me; db.myNode = me; }
+    for (const num of learned.keys()) this.changed(num);
+    this.flush();
+  }
+
+  private loadFrom(db: MeshDb) {
+    for (const n of db.loadNodes()) this.nodes.set(n.num, n);
+    this.myNode = db.myNode;
+    this.firmware = db.getMeta("firmware") ?? this.firmware;
+    const days = Number(db.getMeta("staleDays"));
+    if (Number.isInteger(days) && days >= 1 && days <= MAX_STALE_DAYS) this.staleDays = days;
+    try {
+      const saved = JSON.parse(db.getMeta("channels") ?? "null");
+      if (saved) { this.preset = saved.preset; for (const c of saved.channels) this.rawChannels.set(c.index, { role: c.role, name: c.name }); }
+    } catch { /* ignore a damaged entry */ }
+    for (const r of db.neighborReports(this.now() - globalThis.MeshPaths.NEIGHBOR_MAX_AGE_MS)) {
+      this.neighbors.set(r.reporter, { time: r.time, interval: r.interval, neighbors: r.neighbors });
     }
   }
 
-  touch(num: number, patch: Partial<NodeState> = {}) {
+  /** Update a node (adding it if new). @param heard it was heard just now (false for data the radio had stored) */
+  touch(num: number, patch: Partial<NodeState> = {}, heard = true) {
+    const known = this.nodes.has(num);
     const n = this.nodes.get(num) ?? { num, lastHeard: 0 };
-    Object.assign(n, { lastHeard: this.now() }, patch);
+    Object.assign(n, heard ? { lastHeard: this.now() } : {}, patch);
     this.nodes.set(num, n);
-    this.markDirty(num);
+    this.changed(num);
+    if (!known) this.driver.nodeAdded?.();
+    if (!known) this.alerts?.newNode(num); // after the patch, so the alert can use the node's name when it has one
+    else if (patch.name || patch.short) this.alerts?.nodeNamed(num);
     return n;
   }
 
-  /** Node rows are written in batches (every few seconds), not on every packet. */
-  private markDirty(num: number) {
+  /** A node changed: its row is written with the next batch (every few seconds), not on every packet. */
+  changed(num: number) {
     if (!this.db) return;
     this.dirty.add(num);
     this.flushTimer ??= setTimeout(() => this.flush(), NODE_FLUSH_MS);
@@ -101,14 +142,16 @@ export class MeshState {
     this.dirty.clear();
     try { this.db.saveNodes(list); } catch (e) { console.error("[db] saving nodes failed", e); }
   }
-  private save(what: string, fn: (db: MeshDb) => void) {
+  /** Write to history, if there is one; a failure is logged, not thrown. */
+  save(what: string, fn: (db: MeshDb) => void) {
     if (!this.db) return;
     try { fn(this.db); } catch (e) { console.error(`[db] saving ${what} failed`, e); }
   }
 
   /** What a newly opened page needs: nodes plus recent history. */
   snapshot() {
-    const base = { me: this.myNode, nodes: [...this.nodes.values()], ...this.alerts?.snapshot() };
+    const base = { me: this.myNode, firmware: this.firmware, nodes: [...this.nodes.values()], channels: this.channels(),
+      staleDays: this.staleDays, kind: this.driver.kind, caps: this.driver.caps, ...this.driver.snapshot?.(), ...this.alerts?.snapshot() };
     if (!this.db) return base;
     return {
       ...base,
@@ -118,6 +161,17 @@ export class MeshState {
       pings: this.db.latestPings(),
       neighbors: this.neighborList(),
     };
+  }
+
+  /** Channels for the page's message tabs, by index. */
+  channels(): ChannelInfo[] {
+    return [...this.rawChannels].sort((a, b) => a[0] - b[0])
+      .map(([index, c]) => ({ index, role: c.role, named: !!c.name, name: channelName(index, c.role, c.name, this.preset) }));
+  }
+  private channelsChanged() {
+    this.save("channels", (db) => db.setMeta("channels", JSON.stringify({ preset: this.preset,
+      channels: [...this.rawChannels].map(([index, c]) => ({ index, ...c })) })));
+    this.emit({ type: "channels", channels: this.channels() });
   }
 
   /** Neighbor reports as a list for the page (also sent without a database). */
@@ -135,147 +189,179 @@ export class MeshState {
     return globalThis.MeshPaths.relayNode(p, this.nodes, this.myNode, globalThis.MeshPaths.neighborCheck(this.neighbors, this.now()));
   }
 
-  private device() { const d = this.getDevice(); if (!d) throw new NotConnectedError(); return d; }
+  // ---- what drivers report ----
 
-  /** Subscribe to a freshly created device. Events from a device that has since been replaced are ignored. */
+  /** Subscribe to a freshly created Meshtastic device (switching to the Meshtastic driver if another was in use). */
   attach(device: MeshDevice) {
-    const live = () => this.getDevice() === device;
-    const ev = device.events;
-
-    ev.onMyNodeInfo.subscribe((i: any) => {
-      if (!live()) return;
-      this.myNode = i.myNodeNum;
-      this.save("this node", (db) => { db.myNode = i.myNodeNum; });
-      this.emit({ type: "me", num: this.myNode });
-    });
-
-    ev.onNodeInfoPacket.subscribe((p: any) => {
-      if (!live()) return;
-      const n = this.touch(p.num, {
-        name: p.user?.longName, short: p.user?.shortName, snr: p.snr, fav: !!p.isFavorite, hopsAway: p.hopsAway,
-        ...(p.lastHeard ? { lastHeard: p.lastHeard * 1000 } : {}), // radio's own "last heard", not app start time
-      });
-      if (p.position?.latitudeI) { n.lat = p.position.latitudeI / 1e7; n.lon = p.position.longitudeI / 1e7; }
-      this.emit({ type: "node", node: n });
-    });
-
-    ev.onPositionPacket.subscribe((p: any) => {
-      if (!live()) return;
-      const d = p.data;
-      if (!d?.latitudeI) return;
-      this.emit({ type: "node", node: this.touch(p.from, { lat: d.latitudeI / 1e7, lon: d.longitudeI / 1e7 }) });
-    });
-
-    ev.onTelemetryPacket.subscribe((p: any) => {
-      if (!live()) return;
-      if (p.data?.variant?.case !== "deviceMetrics") return;
-      const m = p.data.variant.value ?? {};
-      const time = this.now();
-      this.save("telemetry", (db) => db.addTelemetry({ time, num: p.from, battery: m.batteryLevel, voltage: m.voltage,
-        channelUtil: m.channelUtilization, airUtilTx: m.airUtilTx, uptime: m.uptimeSeconds }));
-      const patch: Partial<NodeState> = {};
-      if (m.batteryLevel) patch.battery = m.batteryLevel;
-      if (m.voltage) patch.voltage = Math.round(m.voltage * 100) / 100;
-      if (Object.keys(patch).length) this.emit({ type: "node", node: this.touch(p.from, patch) });
-      if (typeof m.batteryLevel === "number" && m.batteryLevel > 0) this.alerts?.battery(p.from, m.batteryLevel);
-    });
-
-    ev.onMessagePacket.subscribe((p: any) => {
-      if (!live()) return;
-      const m = { time: this.now(), from: p.from, to: p.to, channel: p.channel ?? 0, text: String(p.data) };
-      this.save("message", (db) => db.addMessage(m));
-      this.emit({ type: "text", ...m });
-      this.alerts?.message(m);
-    });
-
-    ev.onMeshPacket.subscribe((p: any) => {
-      if (!live()) return;
-      const msg = packetMessage(p, this.now());
-      this.touch(p.from, msg.hops === 0 ? { snr: p.rxSnr } : {});
-      this.alerts?.heard(p.from);
-      this.save("packet", (db) => {
-        db.addPacket(msg);
-        // A hop our radio actually heard: last hop -> us (RF only, not our own packets)
-        const hop = msg.mqtt || this.myNode == null || p.from === this.myNode ? null : this.lastHop(msg);
-        if (hop != null) db.noteLink(hop, this.myNode!, msg.time, typeof p.rxSnr === "number" && p.rxSnr !== 0 ? p.rxSnr : null);
-      });
-      this.emit(msg);
-    });
-
-    ev.onNeighborInfoPacket.subscribe((p: any) => {
-      if (!live()) return;
-      const d = p.data ?? {};
-      const reporter = (d.nodeId || p.from) >>> 0;
-      const report = {
-        time: this.now(),
-        interval: d.nodeBroadcastIntervalSecs || null,
-        neighbors: (d.neighbors ?? [])
-          .filter((n: any) => n.nodeId && n.nodeId >>> 0 !== reporter)
-          .map((n: any) => ({ num: n.nodeId >>> 0, snr: typeof n.snr === "number" ? Math.round(n.snr * 100) / 100 : null })),
-      };
-      this.neighbors.set(reporter, report);
-      this.save("neighbor report", (db) => db.saveNeighborReport({ reporter, ...report }));
-      this.emit({ type: "neighbors", reporter, ...report });
-    });
-
-    ev.onTraceRoutePacket.subscribe((p: any) => {
-      if (!live()) return;
-      const pend = this.pings.get(p.from);
-      if (!pend) return;
-      clearTimeout(pend.timer); this.pings.delete(p.from);
-      const d = p.data;
-      const result = { num: p.from, rtt: this.now() - pend.t0, route: d.route ?? [], routeBack: d.routeBack ?? [],
-        snrTowards: decodeSnr(d.snrTowards), snrBack: decodeSnr(d.snrBack) };
-      this.save("ping", (db) => db.addPing({ time: this.now(), ok: true, ...result }));
-      this.emit({ type: "ping", state: "ok", ...result });
-    });
+    if (!(this.driver instanceof MeshtasticDriver)) this.useDriver(new MeshtasticDriver(this, this.getDevice));
+    (this.driver as MeshtasticDriver).attach(device);
   }
 
-  /** The device went away: anything waiting on it fails now instead of timing out later. */
-  detach() {
-    for (const [num, p] of this.pings) { clearTimeout(p.timer); this.failPing(num, "Radio disconnected before the reply arrived", true); }
-    this.pings.clear();
+  /** The radio went away: anything waiting on it fails now instead of timing out later. */
+  detach() { this.driver.detach(); }
+
+  /** The radio told us its own node number. */
+  setMyNode(num: number) {
+    this.myNode = num;
+    this.save("this node", (db) => { db.myNode = num; });
+    this.emit({ type: "me", num });
+    this.onMyNode?.(num >>> 0);
   }
 
-  // ---- actions from the browser ----
-
-  /** @param record store it in history (only for pings that were actually sent) */
-  private failPing(num: number, error: string, record = false) {
-    if (record) this.save("ping", (db) => db.addPing({ time: this.now(), num, ok: false, error }));
-    this.emit({ type: "ping", num, state: "fail", error });
+  setFirmware(firmware: string) {
+    if (firmware === this.firmware) return;
+    this.firmware = firmware;
+    this.save("firmware", (db) => db.setMeta("firmware", firmware));
+    this.emit({ type: "firmware", firmware });
   }
 
-  /** Ping = traceroute: round-trip time plus the actual route there and back. */
-  ping(num: number) {
-    if (num === this.myNode) return this.failPing(num, "That is this node");
-    if (this.pings.has(num)) return;
-    const device = this.getDevice();
-    if (!device) return this.failPing(num, "Radio is not connected right now");
-    const wait = PING_COOLDOWN_MS - (this.now() - this.lastPing);
-    if (wait > 0) return this.failPing(num, `Wait ${Math.ceil(wait / 1000)}s: Meshtastic allows one ping every 30s`);
-    const t0 = this.lastPing = this.now();
-    const timer = setTimeout(() => {
-      if (this.pings.get(num)?.t0 === t0) { this.pings.delete(num); this.failPing(num, "No response within 60s", true); }
-    }, PING_TIMEOUT_MS);
-    this.pings.set(num, { t0, timer });
-    this.emit({ type: "ping", num, state: "sending", t0 });
-    device.traceRoute(num).catch((e) => {
-      const p = this.pings.get(num);
-      if (p?.t0 !== t0) return; // already answered or cleared
-      clearTimeout(p.timer); this.pings.delete(num); this.failPing(num, routingError(e), true);
-    });
-  }
-
-  /** Favorites live on the radio, so they sync with the phone app. */
-  async setFavorite(num: number, fav: boolean) {
-    await this.device().sendPacket(adminU32(fav ? FAVORITE_SET : FAVORITE_REMOVE, num), Protobuf.Portnums.PortNum.ADMIN_APP, "self");
-    const n = this.nodes.get(num) ?? { num, lastHeard: 0 };
-    n.fav = fav; this.nodes.set(num, n);
-    this.markDirty(num);
+  /** The radio's own model and role, for its node entry (only once that entry exists). */
+  updateOwn(patch: { hw?: string; role?: string }) {
+    if (this.myNode == null) return;
+    const n = this.nodes.get(this.myNode);
+    if (!n || !((patch.hw && patch.hw !== n.hw) || (patch.role && patch.role !== n.role))) return;
+    if (patch.hw) n.hw = patch.hw;
+    if (patch.role) n.role = patch.role;
+    this.changed(this.myNode);
     this.emit({ type: "node", node: n });
   }
 
+  /** One channel slot: its role and own name, or null when it is disabled. */
+  setChannel(index: number, c: { role: "primary" | "secondary"; name?: string } | null) {
+    if (c) this.rawChannels.set(index, c); else this.rawChannels.delete(index);
+    this.channelsChanged();
+  }
+  /** The name an unnamed primary channel goes by (e.g. "LongFast"). */
+  setPreset(preset: string | undefined) {
+    if (preset === this.preset) return;
+    this.preset = preset;
+    this.channelsChanged();
+  }
+
+  setFav(num: number, fav: boolean) {
+    const n = this.nodes.get(num) ?? { num, lastHeard: 0 };
+    n.fav = fav; this.nodes.set(num, n);
+    this.changed(num);
+    this.emit({ type: "node", node: n });
+  }
+
+  /** A text message, received or sent. @param id the radio's packet id, so the page can match a later delivery status */
+  recordMessage(msg: { from: number; to: number; channel: number; text: string; fromName?: string }, id?: number) {
+    const m = { time: this.now(), ...msg };
+    this.save("message", (db) => db.addMessage(m));
+    this.emit({ type: "text", ...m, id });
+    this.alerts?.message(m);
+  }
+
+  /** Device telemetry from a node: history, its node entry, and battery and channel-use alerts. */
+  recordTelemetry(num: number, m: TelemetryReading) {
+    this.save("telemetry", (db) => db.addTelemetry({ time: this.now(), num, ...m }));
+    const patch: Partial<NodeState> = {};
+    if (m.battery) patch.battery = m.battery;
+    if (m.voltage) patch.voltage = Math.round(m.voltage * 100) / 100;
+    const cu = pct1(m.channelUtil), at = pct1(m.airUtilTx);
+    if (cu !== undefined) patch.channelUtil = cu;
+    if (at !== undefined) patch.airUtilTx = at;
+    if (Object.keys(patch).length) this.emit({ type: "node", node: this.touch(num, patch) });
+    if (typeof m.battery === "number" && m.battery > 0) this.alerts?.battery(num, m.battery);
+    if (typeof m.channelUtil === "number") this.alerts?.channelUse(num, m.channelUtil);
+  }
+
+  /** Sensor readings (°C, %, hPa, MΩ) from a node. */
+  recordEnvironment(num: number, reading: { temperature: number | null; humidity: number | null; pressure: number | null; gasResistance: number | null }) {
+    this.save("environment telemetry", (db) => db.addEnvironment({ time: this.now(), num, ...reading }));
+  }
+
+  /** One packet the radio heard (the Traffic feed), and the radio link it shows. @param rxSnr the raw SNR, 0 when unknown */
+  /**
+   * A packet the radio heard. `repeat`: another copy of a packet already recorded (same `pid`; MeshCore radios hear each
+   * repeater pass it on): it counts as a copy of that one, and its hop still shows as a heard link.
+   */
+  recordPacket(msg: { type: "packet"; from: number; hops: number | null; relay: number | null; mqtt: boolean; time: number; pid?: string; repeat?: boolean }
+    & Record<string, unknown>, rxSnr?: number) {
+    if (msg.from) { // 0: the sender isn't known (some MeshCore packets don't say who sent them)
+      this.touch(msg.from, msg.hops === 0 ? { snr: rxSnr } : {});
+      this.alerts?.heard(msg.from);
+    }
+    this.save("packet", (db) => {
+      if (msg.repeat && msg.pid) db.countCopy(msg.pid, msg.time - 10 * 60_000);
+      else db.addPacket(msg as any);
+      // A hop our radio actually heard: last hop -> us (RF only, not our own packets)
+      const hop = msg.mqtt || this.myNode == null || msg.from === this.myNode ? null : this.lastHop(msg);
+      if (hop) db.noteLink(hop, this.myNode!, msg.time, typeof rxSnr === "number" && rxSnr !== 0 ? rxSnr : null);
+    });
+    this.emit(msg);
+  }
+
+  /** Who a node hears directly. */
+  recordNeighborReport(reporter: number, report: NeighborReport) {
+    this.neighbors.set(reporter, report);
+    this.save("neighbor report", (db) => db.saveNeighborReport({ reporter, ...report }));
+    this.emit({ type: "neighbors", reporter, ...report });
+  }
+
+  // ---- actions from the browser (handed to the driver) ----
+
+  ping(num: number) {
+    if (!this.driver.ping) return this.emit({ type: "ping", num, state: "fail", error: new NotSupportedError("Ping").message });
+    this.driver.ping(num);
+  }
+
+  async setFavorite(num: number, fav: boolean) {
+    if (!this.driver.setFavorite) throw new NotSupportedError("Favorites on the radio");
+    await this.driver.setFavorite(num, fav);
+  }
+
+  /** Send a text. Returns once it is queued; the delivery result follows as {type:"textStatus", id, ok, error?}. */
   async sendText(text: string, to?: number, channel = 0) {
-    await this.device().sendText(text, to ?? "broadcast", true, channel as any);
+    if (!Number.isInteger(channel) || channel < 0 || channel > MAX_CHANNEL) throw new Error(`Channel must be 0 to ${MAX_CHANNEL}`);
+    await this.driver.sendText(text, to, channel);
+  }
+
+  /** Ask the radio to send its node list again; optionally clear stale nodes afterwards. */
+  refreshNodes(clearStale = false) {
+    if (!this.driver.refreshNodes) throw new NotSupportedError("Refreshing the node list");
+    this.driver.refreshNodes(clearStale);
+  }
+  /** Ask nodes on the mesh to announce themselves. */
+  scanNodes() {
+    if (!this.driver.scanNodes) throw new NotSupportedError("Scanning the mesh");
+    this.driver.scanNodes();
+  }
+  /** Ask one node for its details. */
+  refreshNode(num: number) {
+    if (!this.driver.refreshNode) throw new NotSupportedError("Refreshing a node");
+    this.driver.refreshNode(num);
+  }
+
+  // ---- stale nodes ----
+
+  /** Nodes not heard for `staleDays`; this radio and favorites never count. */
+  staleNodes(): number[] {
+    const cutoff = this.now() - this.staleDays * DAY;
+    return [...this.nodes.values()].filter((n) => n.num !== this.myNode && !n.fav && (n.lastHeard || 0) < cutoff).map((n) => n.num);
+  }
+
+  setStaleDays(days: number) {
+    if (!Number.isInteger(days) || days < 1 || days > MAX_STALE_DAYS) throw new Error(`Days must be 1 to ${MAX_STALE_DAYS}`);
+    this.staleDays = days;
+    this.save("stale days", (db) => db.setMeta("staleDays", String(days)));
+    this.emit({ type: "staleDays", days });
+  }
+
+  /** Remove stale nodes from the list and delete their saved history. Returns the nodes removed. */
+  clearStale(): number[] {
+    const nums = this.staleNodes();
+    if (!nums.length) return nums;
+    const gone = new Set(nums);
+    for (const num of nums) { this.nodes.delete(num); this.dirty.delete(num); this.neighbors.delete(num); }
+    this.driver.forget?.(nums);
+    for (const rep of this.neighbors.values()) rep.neighbors = rep.neighbors.filter((n) => !gone.has(n.num));
+    this.alerts?.forget(nums);
+    this.save("node removal", (db) => db.deleteNodes(nums));
+    console.log(`[nodes] cleared ${nums.length} node(s) not heard in ${this.staleDays} days`);
+    this.emit({ type: "nodesRemoved", nums });
+    return nums;
   }
 }
+

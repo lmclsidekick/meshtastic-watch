@@ -4,8 +4,25 @@ import { createServer } from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import type { MeshState } from "./state.js";
 import { routingError } from "./state.js";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { rm } from "node:fs/promises";
+import { nodesCsv, nodesGpx, messagesCsv, packetsCsv, namesFrom, exportName } from "./export.js";
 import type { LinkStatus } from "./device.js";
 import type { MeshDb } from "./db.js";
+import { validConnection, type Connection } from "./connections.js";
+import type { RecentRadio } from "./app-config.js";
+import { createAccess } from "./access.js";
+
+/** Switching radios from the page. */
+export interface RadioControl {
+  info: () => unknown;
+  recent: () => RecentRadio[];
+  connect: (c: Connection) => Promise<void>;
+  disconnect: () => Promise<void>;
+  listSerial: () => Promise<{ path: string; manufacturer?: string; vendorId?: string; likely?: boolean }[]>;
+  scanBle: (ms: number, kind?: "meshtastic" | "meshcore") => Promise<{ name: string; id: string; rssi: number }[]>;
+}
 
 export interface Web {
   /** Bound port (useful with port 0 in tests). */
@@ -15,7 +32,10 @@ export interface Web {
   close: () => Promise<void>;
 }
 
-export const API_LIMITS = { maxPackets: 20_000, maxRangeMs: 31 * 86_400_000, minBucketMs: 60_000, maxBuckets: 2_000 };
+export const API_LIMITS = {
+  maxPackets: 20_000, maxRangeMs: 31 * 86_400_000, minBucketMs: 60_000, maxBuckets: 2_000,
+  maxSearchChars: 100, defaultSearchResults: 100, maxSearchResults: 500,
+};
 const HOUR = 3_600_000;
 
 /** Parse an integer query value; undefined when missing, NaN when present but invalid. */
@@ -23,12 +43,42 @@ const qint = (v: unknown) => (v === undefined || v === "" ? undefined : /^-?\d+$
 
 export function createWeb(opts: {
   port: number; state: () => MeshState; link: () => LinkStatus; history?: () => unknown; db?: () => MeshDb | undefined;
-  now?: () => number;
+  now?: () => number; radios?: RadioControl;
+  /** Address to listen on; default 127.0.0.1 (this computer only). */
+  bind?: string;
+  /** When set, the page, API and WebSocket need it (see access.ts). */
+  accessToken?: string;
 }): Web {
   const now = opts.now ?? (() => Date.now());
+  const bind = opts.bind ?? "127.0.0.1";
+  const access = createAccess({ bind, token: opts.accessToken, now });
   const app = express();
+  app.disable("x-powered-by");
+  access.install(app); // before the page and the API
   app.use(express.static("public"));
   app.get("/api/status", (_req, res) => res.json({ link: opts.link(), nodes: opts.state().nodes.size, history: opts.history?.() }));
+
+  // ---- radios: recent list, USB ports, Bluetooth scan ----
+  const needRadios = (res: express.Response) => { if (!opts.radios) res.status(503).json({ error: "Switching radios is not available" }); return opts.radios; };
+  app.get("/api/radios", (_req, res) => {
+    const r = needRadios(res); if (!r) return;
+    res.json({ current: r.info(), recent: r.recent() });
+  });
+  app.get("/api/radios/serial", async (_req, res) => {
+    const r = needRadios(res); if (!r) return;
+    try { res.json({ ports: await r.listSerial() }); } catch (e) { res.status(500).json({ error: "Could not list USB ports: " + (e as Error).message }); }
+  });
+  let scanning: Promise<unknown> | undefined;
+  app.get("/api/radios/ble", async (req, res) => {
+    const r = needRadios(res); if (!r) return;
+    const seconds = qint(req.query.seconds) ?? 6;
+    if (Number.isNaN(seconds) || seconds < 1 || seconds > 30) return bad(res, "seconds must be 1 to 30");
+    if (scanning) return res.status(409).json({ error: "A Bluetooth scan is already running" });
+    const kind = req.query.kind === "meshcore" ? "meshcore" : undefined;
+    try { scanning = r.scanBle(seconds * 1000, kind); res.json({ radios: await scanning }); }
+    catch (e) { res.status(500).json({ error: "Bluetooth scan failed: " + (e as Error).message }); }
+    finally { scanning = undefined; }
+  });
 
   // ---- history API (timeline + node charts) ----
   const needDb = (res: express.Response) => { const db = opts.db?.(); if (!db) res.status(503).json({ error: "History is not available" }); return db; };
@@ -63,17 +113,63 @@ export function createWeb(opts: {
     res.json({ ...r, bucket, buckets: db.packetHistogram(r.from, r.to, bucket) });
   });
 
-  /** GET /api/nodes/:num/history?hours= : telemetry and per-hour activity for one node (default 24 h). */
+  /** GET /api/messages/search?q=&limit= : saved messages containing the text (or sent by a node with that name), newest first. */
+  app.get("/api/messages/search", (req, res) => {
+    const db = needDb(res); if (!db) return;
+    const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
+    if (!q || q.length > API_LIMITS.maxSearchChars) return bad(res, `q must be 1 to ${API_LIMITS.maxSearchChars} characters`);
+    const limit = qint(req.query.limit) ?? API_LIMITS.defaultSearchResults;
+    if (Number.isNaN(limit) || limit < 1) return bad(res, "limit must be a positive number");
+    const capped = Math.min(limit, API_LIMITS.maxSearchResults);
+    const found = db.searchMessages(q, capped + 1);
+    res.json({ q, truncated: found.length > capped, messages: found.slice(0, capped) });
+  });
+
+  /** GET /api/nodes/:num/history?hours= : telemetry, sensor readings and per-hour activity for one node (default 24 h). */
   app.get("/api/nodes/:num/history", (req, res) => {
     const db = needDb(res); if (!db) return;
     const num = qint(req.params.num), hours = qint(req.query.hours) ?? 24;
     if (num === undefined || Number.isNaN(num) || num < 0 || num > 0xffffffff) return bad(res, "node number must be 0 to 4294967295");
     if (Number.isNaN(hours) || hours < 1 || hours > 31 * 24) return bad(res, "hours must be 1 to 744");
     const since = now() - hours * HOUR;
-    res.json({ num, hours, since, telemetry: db.telemetryFor(num, since), activity: db.nodeActivity(num, since, HOUR) });
+    res.json({ num, hours, since, telemetry: db.telemetryFor(num, since), environment: db.environmentFor(num, since),
+      activity: db.nodeActivity(num, since, HOUR) });
   });
+  // ---- downloads: nodes (CSV, GPX), messages and packets (CSV), and a backup of the whole history ----
+  const download = (res: express.Response, type: string, name: string, body: string) => {
+    res.setHeader("Content-Type", type);
+    res.setHeader("Content-Disposition", `attachment; filename="${name}"`);
+    res.setHeader("Cache-Control", "no-store");
+    res.send(body);
+  };
+  const fileName = (what: string, ext: string) => exportName(what, ext, opts.state().myNode, now());
+  app.get("/api/export/nodes.csv", (_req, res) => download(res, "text/csv; charset=utf-8", fileName("nodes", "csv"), nodesCsv(opts.state().nodes.values())));
+  app.get("/api/export/nodes.gpx", (_req, res) => download(res, "application/gpx+xml; charset=utf-8", fileName("nodes", "gpx"), nodesGpx(opts.state().nodes.values())));
+  app.get("/api/export/messages.csv", (_req, res) => {
+    const db = needDb(res); if (!db) return;
+    download(res, "text/csv; charset=utf-8", fileName("messages", "csv"), messagesCsv(db.allMessages(), namesFrom(opts.state().nodes)));
+  });
+  app.get("/api/export/packets.csv", (_req, res) => {
+    const db = needDb(res); if (!db) return;
+    download(res, "text/csv; charset=utf-8", fileName("packets", "csv"), packetsCsv(db.allPackets(), namesFrom(opts.state().nodes)));
+  });
+  let backupCount = 0;
+  app.get("/api/export/history.db", (_req, res) => {
+    const db = needDb(res); if (!db) return;
+    const tmp = join(tmpdir(), `meshtastic-watch-backup-${process.pid}-${++backupCount}-${Date.now()}.db`);
+    try { db.backupTo(tmp); } catch (e) {
+      void rm(tmp, { force: true });
+      return res.status(500).json({ error: "Could not make the backup: " + (e as Error).message });
+    }
+    res.setHeader("Cache-Control", "no-store");
+    res.download(tmp, fileName("history", "db"), () => void rm(tmp, { force: true }));
+  });
+
   const server = createServer(app);
-  const wss = new WebSocketServer({ server });
+  const wss = new WebSocketServer({
+    server,
+    verifyClient: (info, done) => { const r = access.allowUpgrade(info.req); if (r.ok) done(true); else done(false, r.code, r.reason); },
+  });
 
   const broadcast = (msg: unknown) => {
     const s = JSON.stringify(msg);
@@ -82,14 +178,14 @@ export function createWeb(opts: {
 
   wss.on("connection", (ws) => {
     const reply = (msg: unknown) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(msg));
-    reply({ type: "snapshot", ...opts.state().snapshot(), link: opts.link() });
+    reply({ type: "snapshot", ...opts.state().snapshot(), link: opts.link(), radio: opts.radios?.info() });
     ws.on("message", async (raw) => {
       let m: any;
       try { m = JSON.parse(raw.toString()); } catch { return; }
       const state = opts.state();
       try {
         if (m.type === "send" && typeof m.text === "string" && m.text) {
-          await state.sendText(m.text, Number.isInteger(m.to) ? m.to >>> 0 : undefined, m.channel ?? 0);
+          await state.sendText(m.text, Number.isInteger(m.to) ? m.to >>> 0 : undefined, m.channel === undefined ? 0 : m.channel);
         } else if (m.type === "ping" && Number.isInteger(m.num)) {
           state.ping(m.num >>> 0);
         } else if (m.type === "favorite" && Number.isInteger(m.num)) {
@@ -97,14 +193,37 @@ export function createWeb(opts: {
         } else if (m.type === "alertSettings" && Number.isInteger(m.num) && m.settings && typeof m.settings === "object") {
           if (!state.alerts) throw new Error("Alerts are not available");
           state.alerts.setSettings(m.num >>> 0, m.settings);
+        } else if (m.type === "newNodeAlerts" && typeof m.on === "boolean") {
+          if (!state.alerts) throw new Error("Alerts are not available");
+          state.alerts.setNewNodes(m.on);
+        } else if (m.type === "radioAlerts" && m.settings && typeof m.settings === "object") {
+          if (!state.alerts) throw new Error("Alerts are not available");
+          state.alerts.setRadioAlerts(m.settings);
         } else if (m.type === "alertsSeen" && Number.isInteger(m.upTo)) {
           state.alerts?.markSeen(m.upTo);
+        } else if (m.type === "refreshNodes") {
+          state.refreshNodes(m.clearStale === true);
+        } else if (m.type === "staleCount") {
+          reply({ type: "staleCount", count: state.staleNodes().length, days: state.staleDays });
+        } else if (m.type === "staleDays") {
+          state.setStaleDays(Number(m.days));
+        } else if (m.type === "scanNodes") {
+          state.scanNodes();
+        } else if (m.type === "refreshNode" && Number.isInteger(m.num)) {
+          state.refreshNode(m.num >>> 0);
+        } else if (m.type === "connect") {
+          if (!opts.radios) throw new Error("Switching radios is not available");
+          await opts.radios.connect(validConnection(m));
+        } else if (m.type === "disconnect") {
+          await opts.radios?.disconnect();
         } else if (m.type === "snapshot") {
-          reply({ type: "snapshot", ...state.snapshot(), link: opts.link() }); // the page returning to Live
+          reply({ type: "snapshot", ...state.snapshot(), link: opts.link(), radio: opts.radios?.info() }); // the page returning to Live
         }
       } catch (e) {
         const what = m.type === "favorite" ? "Could not update favorite" : m.type === "send" ? "Message not sent"
-          : m.type === "alertSettings" ? "Could not save alert settings" : "Request failed";
+          : m.type === "alertSettings" || m.type === "radioAlerts" ? "Could not save alert settings" : m.type === "connect" ? "Could not switch radio"
+          : m.type === "refreshNodes" || m.type === "refreshNode" ? "Could not refresh" : m.type === "scanNodes" ? "Could not scan"
+          : m.type === "staleDays" ? "Could not save the setting" : "Request failed";
         reply({ type: "error", text: `${what}: ${routingError(e)}` });
         if (m.type === "favorite") { const n = state.nodes.get(m.num >>> 0); if (n) reply({ type: "node", node: n }); } // undo optimistic star
       }
@@ -123,7 +242,7 @@ export function createWeb(opts: {
             `  • Or run this copy on another port: PORT=${opts.port + 1} npm start -- ...`));
         } else reject(e);
       });
-      server.listen(opts.port, () => resolve());
+      server.listen(opts.port, bind, () => resolve());
     }),
     close: () => new Promise((resolve) => { wss.clients.forEach((c) => c.terminate()); server.close(() => resolve()); }),
   };

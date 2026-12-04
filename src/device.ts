@@ -4,7 +4,7 @@
 import { EventEmitter } from "node:events";
 import { MeshDevice, Types } from "@meshtastic/core";
 
-export type LinkState = "connecting" | "configuring" | "connected" | "reconnecting" | "stopped";
+export type LinkState = "none" | "connecting" | "configuring" | "connected" | "reconnecting" | "stopped";
 export interface LinkStatus {
   state: LinkState;
   label: string;        // e.g. "ble Meshtastic_dd24"
@@ -29,35 +29,36 @@ export function backoffMs(attempt: number, baseDelayMs = DEFAULT_LINK_OPTIONS.ba
   return Math.min(maxDelayMs, baseDelayMs * 2 ** Math.max(0, attempt - 1));
 }
 
-const errText = (e: unknown) => (e instanceof Error ? e.message : typeof e === "string" ? e : JSON.stringify(e));
-function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
+export const errText = (e: unknown) => (e instanceof Error ? e.message : typeof e === "string" ? e : JSON.stringify(e));
+export function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
   let t: NodeJS.Timeout;
   return Promise.race([p, new Promise<never>((_, rej) => { t = setTimeout(() => rej(new Error(message)), ms); })])
     .finally(() => clearTimeout(t));
 }
 
 /**
+ * A radio connection that reconnects with backoff: each subclass runs one session (open, set up, wait for loss).
  * Events:
  *  - "status" (LinkStatus): every state change
- *  - "device" (MeshDevice): a new device object, before configuration starts; subscribe to its events here
- *  - "lost" (reason: string): the current device is gone; drop anything tied to it
+ *  - "lost" (reason: string): the current radio is gone; drop anything tied to it
  */
-export class RadioLink extends EventEmitter {
+export abstract class ReconnectingLink extends EventEmitter {
+  /** The Meshtastic device, for Meshtastic links. */
   device?: MeshDevice;
   status: LinkStatus;
-  private opts: LinkOptions;
-  private stopped = false;
+  protected opts: LinkOptions;
+  protected stopped = false;
   private wake?: () => void;
-  private endSession?: (reason: string) => void;
+  protected endSession?: (reason: string) => void;
 
-  constructor(private open: () => Promise<Types.Transport>, label: string, opts: Partial<LinkOptions> = {}) {
+  constructor(label: string, opts: Partial<LinkOptions> = {}) {
     super();
     this.opts = { ...DEFAULT_LINK_OPTIONS, ...opts };
     this.status = { state: "connecting", label, attempt: 0, since: Date.now() };
   }
 
-  /** True when the node is fully configured and usable. */
-  get ready() { return this.status.state === "connected" && !!this.device; }
+  /** One connection from open to loss. Resolves (never rejects) with why it ended. */
+  protected abstract session(failures: number): Promise<{ configured: boolean; reason: string }>;
 
   private running?: Promise<void>;
   start() { this.running ??= this.loop(); return this; }
@@ -71,7 +72,7 @@ export class RadioLink extends EventEmitter {
     this.set({ state: "stopped" });
   }
 
-  private set(patch: Partial<LinkStatus>) {
+  protected set(patch: Partial<LinkStatus>) {
     const next = { ...this.status, ...patch };
     if (patch.state && patch.state !== this.status.state) next.since = Date.now();
     if (next.state !== "reconnecting") delete next.retryAt;
@@ -93,13 +94,27 @@ export class RadioLink extends EventEmitter {
     }
   }
 
-  /** One connection from open to loss. Resolves (never rejects) with why it ended. */
-  private async session(failures: number): Promise<{ configured: boolean; reason: string }> {
+}
+
+/**
+ * A Meshtastic radio. Extra event:
+ *  - "device" (MeshDevice): a new device object, before configuration starts; subscribe to its events here
+ */
+export class RadioLink extends ReconnectingLink {
+  constructor(private open: () => Promise<Types.Transport>, label: string, opts: Partial<LinkOptions> = {}) {
+    super(label, opts);
+  }
+
+  /** True when the node is fully configured and usable. */
+  get ready() { return this.status.state === "connected" && !!this.device; }
+
+  protected async session(failures: number): Promise<{ configured: boolean; reason: string }> {
     let configured = false;
     let device: MeshDevice | undefined;
+    let transport: Types.Transport | undefined;
     try {
       this.set({ state: "connecting", attempt: failures });
-      const transport = await withTimeout(this.open(), this.opts.connectTimeoutMs, "Timed out connecting to the radio");
+      transport = await withTimeout(this.open(), this.opts.connectTimeoutMs, "Timed out connecting to the radio");
       if (this.stopped) { await transport.disconnect().catch(() => {}); return { configured, reason: "stopped" }; }
 
       device = new MeshDevice(transport);
@@ -142,8 +157,12 @@ export class RadioLink extends EventEmitter {
         this.emit("lost", "radio disconnected");
         // On a link that already dropped, disconnect() hangs until its timeout, so only wait for it when
         // stopping on purpose (to release the radio); otherwise clean up in the background and retry now.
-        const closing = withTimeout(device.disconnect(), 5_000, "disconnect timed out").catch(() => {});
-        if (this.stopped) await closing;
+        withTimeout(device.disconnect(), 5_000, "disconnect timed out").catch(() => {});
+        // MeshDevice.disconnect() can hang in toDevice.close() on a real USB radio and then never closes the
+        // transport, leaving the serial port open (switching back to that radio is refused). Close it directly;
+        // transport.disconnect() is safe to call twice.
+        const closingTransport = transport?.disconnect().catch(() => {});
+        if (this.stopped) await closingTransport;
       }
     }
   }

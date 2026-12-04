@@ -33,7 +33,18 @@ export interface FakeNodeOptions {
   nodeNum?: number;
   /** Don't answer wantConfigId (simulates a radio that never finishes setup). */
   neverConfigure?: boolean;
+  /** Channels to report during setup (role 1 = primary, 2 = secondary, 0 = disabled). */
+  channels?: { index: number; name?: string; role: number }[];
+  /** LoRa modem preset to report during setup (0 = LONG_FAST, 4 = MEDIUM_FAST ...). */
+  preset?: number;
+  /** The radio's stored node list, sent during setup (lastHeard in seconds). Change it between setups to simulate the mesh moving on. */
+  nodes?: { num: number; longName: string; shortName: string; lastHeard: number }[];
 }
+
+/** User{ id = 1, long_name = 2, short_name = 3 } */
+const userBytes = (num: number, longName: string, shortName: string) => [
+  ...lenField(1, [...Buffer.from("!" + (num >>> 0).toString(16).padStart(8, "0"))]),
+  ...lenField(2, [...Buffer.from(longName, "utf8")]), ...lenField(3, [...Buffer.from(shortName, "utf8")])];
 
 export class FakeNode {
   readonly nodeNum: number;
@@ -42,7 +53,9 @@ export class FakeNode {
   heartbeats = 0;
   private server = net.createServer((s) => this.onConnection(s));
   private sockets = new Set<net.Socket>();
-  constructor(private opts: FakeNodeOptions = {}) { this.nodeNum = opts.nodeNum ?? 0x1234abcd; }
+  /** ToRadio packets the app sent: destination and port. */
+  packets: { to: number; portnum: number }[] = [];
+  constructor(readonly opts: FakeNodeOptions = {}) { this.nodeNum = opts.nodeNum ?? 0x1234abcd; }
 
   /** Listen on a random free port; resolves with it. */
   listen(): Promise<number> {
@@ -59,6 +72,12 @@ export class FakeNode {
   /** Send a TEXT_MESSAGE_APP packet (port 1), as if heard over the air; `to` = this radio's number for a DM. */
   sendText(from: number, to: number, text: string) {
     const f = meshPacketFrame(from, to, 1, [...Buffer.from(text, "utf8")]);
+    for (const s of this.sockets) s.write(f);
+  }
+
+  /** Send a NODEINFO_APP packet (port 4) carrying `from`'s User, as if heard over the air. */
+  sendUser(from: number, to: number, longName: string, shortName: string) {
+    const f = meshPacketFrame(from, to, 4, userBytes(from, longName, shortName));
     for (const s of this.sockets) s.write(f);
   }
 
@@ -85,8 +104,36 @@ export class FakeNode {
           if (this.opts.neverConfigure) continue;
           const [id] = readVarint(p, 1);
           sock.write(myInfoFrame(this.nodeNum));
+          // FromRadio.channel = 10: Channel{ index = 1, settings = 2 { name = 3 }, role = 3 }
+          for (const c of this.opts.channels ?? []) {
+            const settings = c.name ? lenField(3, [...Buffer.from(c.name, "utf8")]) : [];
+            sock.write(frame(lenField(10, [...uint(1, c.index), ...lenField(2, settings), ...uint(3, c.role)])));
+          }
+          // FromRadio.config = 5: Config{ lora = 6 { use_preset = 1, modem_preset = 2 } }
+          if (this.opts.preset !== undefined) sock.write(frame(lenField(5, lenField(6, [...uint(1, 1), ...uint(2, this.opts.preset)]))));
+          // FromRadio.node_info = 4: NodeInfo{ num = 1, user = 2, last_heard = 5 (fixed32) }
+          for (const n of this.opts.nodes ?? []) {
+            sock.write(frame(lenField(4, [...uint(1, n.num), ...lenField(2, userBytes(n.num, n.longName, n.shortName)), ...fixed32(5, n.lastHeard)])));
+          }
           sock.write(configDoneFrame(id));
         } else if (p[0] === 7 << 3) this.heartbeats++;
+        else if (p[0] === ((1 << 3) | 2)) { // ToRadio.packet = 1: MeshPacket{ to = 2 (fixed32), decoded = 4: Data{ portnum = 1 } }
+          const [, start] = readVarint(p, 1);
+          let i = start, to = 0, portnum = 0;
+          while (i < p.length) {
+            const [key, j] = readVarint(p, i); i = j;
+            const field = Math.floor(key / 8), wire = key & 7;
+            if (wire === 5) { if (field === 2) to = Buffer.from(p.subarray(i, i + 4)).readUInt32LE(); i += 4; }
+            else if (wire === 0) { [, i] = readVarint(p, i); }
+            else if (wire === 2) {
+              const [len, k] = readVarint(p, i);
+              if (field === 4 && p[k] === 1 << 3) [portnum] = readVarint(p, k + 1);
+              i = k + len;
+            } else if (wire === 1) i += 8;
+            else break;
+          }
+          this.packets.push({ to, portnum });
+        }
       }
     });
   }

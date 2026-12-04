@@ -1,0 +1,203 @@
+// A fake MeshCore companion radio over TCP, speaking the companion protocol's frames:
+// app -> radio "<" + u16 length + data, radio -> app ">" + u16 length + data.
+import { createServer, type Server, type Socket } from "node:net";
+import { createCipheriv, createHash, createHmac } from "node:crypto";
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
+
+export interface FakeContact { key: Uint8Array; name: string; type?: number; lat?: number; lon?: number; lastAdvert?: number }
+export interface FakeChannel { name: string; secret?: Uint8Array }
+type Queued = { kind: "dm"; from: Uint8Array; text: string; snr?: number; txtType?: number } | { kind: "channel"; channel: number; text: string; snr?: number };
+
+/** A 32-byte key whose first 4 bytes are `num` (so its node number is `num`). */
+export function fakeKey(num: number, fill = 0x11) {
+  const k = new Uint8Array(32).fill(fill);
+  new DataView(k.buffer).setUint32(0, num >>> 0);
+  return k;
+}
+
+/**
+ * A MeshCore packet as it goes over the air: header (route + payload type), transport codes for routes 0 and 3, the
+ * path (repeater key prefixes of `hashSize` bytes) and the payload.
+ */
+export function rawPacket(o: { type: number; route?: number; path?: number[][]; hashSize?: number; payload?: ArrayLike<number> }) {
+  const route = o.route ?? 1, path = o.path ?? [], size = o.hashSize ?? 1;
+  const out = [(o.type << 2) | route];
+  if (route === 0 || route === 3) out.push(0x12, 0x34, 0x56, 0x78);
+  out.push(((size - 1) << 6) | path.length);
+  for (const h of path) out.push(...h.slice(0, size));
+  out.push(...Array.from(o.payload ?? []));
+  return Uint8Array.from(out);
+}
+
+/** A channel message's payload as a radio sends it on the channel with this 16-byte secret: "Name: text", encrypted. */
+export function sealChannelText(secret: Uint8Array, nameAndText: string) {
+  const plain = Buffer.concat([Buffer.from([0x10, 0x20, 0x30, 0x40, 0]), Buffer.from(nameAndText, "utf8")]);
+  const padded = Buffer.alloc(Math.ceil(plain.length / 16) * 16); plain.copy(padded);
+  const c = createCipheriv("aes-128-ecb", Buffer.from(secret), null); c.setAutoPadding(false);
+  const ct = Buffer.concat([c.update(padded), c.final()]);
+  const macKey = Buffer.alloc(32); Buffer.from(secret).copy(macKey);
+  const mac = createHmac("sha256", macKey).update(ct).digest();
+  return Uint8Array.from([createHash("sha256").update(Buffer.from(secret)).digest()[0], mac[0], mac[1], ...ct]);
+}
+
+/** An advert's payload: key, timestamp, signature (not checked), then flags with a position and a name. */
+export function advertPayload(key: Uint8Array, name: string) {
+  return Uint8Array.from([...key, 1, 2, 3, 4, ...new Uint8Array(64), 0x80 | 0x10 | 1, ...new Uint8Array(8), ...Buffer.from(name, "utf8")]);
+}
+
+class W {
+  private b: number[] = [];
+  u8(v: number) { this.b.push(v & 0xff); return this; }
+  i8(v: number) { return this.u8(v < 0 ? v + 256 : v); }
+  u16(v: number) { return this.u8(v).u8(v >> 8); }
+  u32(v: number) { return this.u16(v & 0xffff).u16((v >>> 16) & 0xffff); }
+  i32(v: number) { return this.u32(v >>> 0); }
+  bytes(a: ArrayLike<number>) { for (let i = 0; i < a.length; i++) this.u8(a[i]); return this; }
+  cstr(s: string, n: number) { const e = new TextEncoder().encode(s); const out = new Uint8Array(n); out.set(e.slice(0, n)); return this.bytes(out); }
+  str(s: string) { return this.bytes(new TextEncoder().encode(s)); }
+  done() { return Uint8Array.from(this.b); }
+}
+
+export class FakeMeshCore {
+  server: Server;
+  sockets = new Set<Socket>();
+  /** Commands received (first byte = command code), in order. */
+  received: Uint8Array[] = [];
+  /** Texts the app asked to send: { to (6-byte key prefix hex) | channel, text }. */
+  sent: { to?: string; channel?: number; text: string }[] = [];
+  queue: Queued[] = [];
+  /** When false, direct messages are never confirmed. */
+  confirm = true;
+  /** When false, the radio stops answering commands (but stays connected). */
+  answering = true;
+  millivolts = 3950;
+  private ack = 0x1000;
+
+  constructor(public opts: { key: Uint8Array; name: string; lat?: number; lon?: number; contacts?: FakeContact[]; channels?: FakeChannel[];
+    model?: string } ) {
+    this.server = createServer((s) => {
+      this.sockets.add(s);
+      s.on("close", () => this.sockets.delete(s));
+      let buf = Buffer.alloc(0);
+      s.on("data", (d) => {
+        buf = Buffer.concat([buf, d]);
+        while (buf.length >= 3) {
+          const len = buf.readUInt16LE(1);
+          if (buf.length < 3 + len) break;
+          const frame = new Uint8Array(buf.subarray(3, 3 + len));
+          buf = buf.subarray(3 + len);
+          this.received.push(frame);
+          if (this.answering) this.handle((d) => this.send(s, d), frame);
+        }
+      });
+    });
+  }
+
+  listen(): Promise<number> {
+    return new Promise((r) => this.server.listen(0, "127.0.0.1", () => r((this.server.address() as any).port)));
+  }
+  close() {
+    for (const s of this.sockets) s.destroy();
+    return new Promise<void>((r) => this.server.close(() => r()));
+  }
+  /** Drop the connection (like the radio resetting). */
+  drop() { for (const s of this.sockets) s.destroy(); }
+
+  private send(s: Socket, data: Uint8Array) {
+    const h = Buffer.alloc(3); h[0] = 0x3e; h.writeUInt16LE(data.length, 1);
+    s.write(Buffer.concat([h, Buffer.from(data)]));
+  }
+  /** Apps connected over (fake) Bluetooth: each gets whole frames, without the length header. */
+  bleClients = new Set<(frame: Uint8Array) => void>();
+  /** Send a frame to every connected app. */
+  push(data: Uint8Array) { for (const s of this.sockets) this.send(s, data); for (const c of this.bleClients) c(data); }
+
+  /**
+   * A stand-in for a Bluetooth radio found by scanning: a noble-like peripheral with MeshCore's RX (write) and
+   * TX (notify) characteristics, wired to this fake radio.
+   */
+  blePeripheral() {
+    const { EventEmitter } = require("node:events") as typeof import("node:events");
+    const p: any = new EventEmitter(), tx: any = new EventEmitter();
+    const RX = "6e400002b5a3f393e0a9e50e24dcca9e", TX = "6e400003b5a3f393e0a9e50e24dcca9e";
+    const deliver = (d: Uint8Array) => setTimeout(() => tx.emit("data", Buffer.from(d)), 1);
+    const writes: Buffer[] = [];
+    let busy = false;
+    const rx = {
+      uuid: RX, properties: ["write"], writes,
+      writeAsync: async (buf: Buffer) => {
+        if (busy) throw new Error("GATT operation already in progress");
+        busy = true; await new Promise((r) => setTimeout(r, 2)); busy = false;
+        writes.push(buf);
+        this.received.push(new Uint8Array(buf));
+        if (this.answering) this.handle(deliver, new Uint8Array(buf));
+      },
+    };
+    Object.assign(tx, { uuid: TX, subscribeAsync: async () => {} });
+    Object.assign(p, {
+      id: "fakeble", advertisement: { localName: "MeshCore-Fake" }, rx,
+      connectAsync: async () => { this.bleClients.add(deliver); },
+      discoverSomeServicesAndCharacteristicsAsync: async () => ({ characteristics: [rx, tx] }),
+      disconnectAsync: async () => { this.bleClients.delete(deliver); p.emit("disconnect"); },
+    });
+    return p;
+  }
+
+  /** Queue a message and tell the app there are messages waiting. */
+  deliver(m: Queued) { this.queue.push(m); this.push(Uint8Array.of(0x83)); }
+  /** A node advertised: the app learns its full contact (manual-add mode). */
+  advertNew(c: FakeContact) { this.opts.contacts = [...(this.opts.contacts ?? []), c]; this.push(this.contact(0x8a, c)); }
+  /** The radio heard a packet over the air (it logs each one to the app with its signal). */
+  hear(raw: Uint8Array, snr = 0, rssi = -80) { this.push(new W().u8(0x88).i8(Math.round(snr * 4)).i8(rssi).bytes(raw).done()); }
+  /** A known node advertised again (auto-add mode: only its key). */
+  advert(key: Uint8Array) { this.push(new W().u8(0x80).bytes(key).done()); }
+
+  private contact(code: number, c: FakeContact) {
+    return new W().u8(code).bytes(c.key).u8(c.type ?? 1).u8(0).i8(-1).bytes(new Uint8Array(64)).cstr(c.name, 32)
+      .u32(c.lastAdvert ?? 0).i32(Math.round((c.lat ?? 0) * 1e6)).i32(Math.round((c.lon ?? 0) * 1e6)).u32(0).done();
+  }
+
+  private handle(reply: (d: Uint8Array) => void, f: Uint8Array) {
+    const o = this.opts;
+    switch (f[0]) {
+      case 22: // DeviceQuery -> DeviceInfo
+        return reply(new W().u8(13).i8(8).bytes(new Uint8Array(6)).cstr("1 Dec 2026", 12).str(o.model ?? "Heltec V3").done());
+      case 1: // AppStart -> SelfInfo
+        return reply(new W().u8(5).u8(1).u8(22).u8(22).bytes(o.key).i32(Math.round((o.lat ?? 0) * 1e6)).i32(Math.round((o.lon ?? 0) * 1e6))
+          .bytes([0, 0, 0]).u8(0).u32(869525).u32(250000).u8(11).u8(5).str(o.name).done());
+      case 4: { // GetContacts
+        const list = o.contacts ?? [];
+        reply(new W().u8(2).u32(list.length).done());
+        for (const c of list) reply(this.contact(3, c));
+        return reply(new W().u8(4).u32(0).done());
+      }
+      case 31: { // GetChannel
+        const ch = (o.channels ?? [])[f[1]];
+        if (!ch) return reply(Uint8Array.of(1, 2)); // Err NotFound
+        return reply(new W().u8(18).u8(f[1]).cstr(ch.name, 32).bytes(ch.secret ?? new Uint8Array(16).fill(7)).done());
+      }
+      case 20: return reply(new W().u8(12).u16(this.millivolts).done());
+      case 10: { // SyncNextMessage
+        const m = this.queue.shift();
+        if (!m) return reply(Uint8Array.of(10));
+        const snr = Math.round((m.snr ?? 0) * 4);
+        if (m.kind === "dm") return reply(new W().u8(16).i8(snr).u8(0).u8(0).bytes(m.from.slice(0, 6)).u8(0).u8(m.txtType ?? 0).u32(1).str(m.text).done());
+        return reply(new W().u8(17).i8(snr).u8(0).u8(0).i8(m.channel).u8(0).u8(0).u32(1).str(m.text).done());
+      }
+      case 2: { // SendTxtMsg: type, attempt, ts(4), prefix(6), text
+        const to = Buffer.from(f.slice(7, 13)).toString("hex"), text = new TextDecoder().decode(f.slice(13));
+        this.sent.push({ to, text });
+        const ack = this.ack++;
+        reply(new W().u8(6).i8(0).u32(ack).u32(1000).done());
+        if (this.confirm) setTimeout(() => this.push(new W().u8(0x82).u32(ack).u32(800).done()), 20);
+        return;
+      }
+      case 3: { // SendChannelTxtMsg: type, channel, ts(4), text
+        this.sent.push({ channel: f[2], text: new TextDecoder().decode(f.slice(7)) });
+        return reply(Uint8Array.of(0));
+      }
+      default: return reply(Uint8Array.of(1, 1)); // Err UnsupportedCmd
+    }
+  }
+}

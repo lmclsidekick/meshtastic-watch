@@ -12,6 +12,8 @@
  #left{border-right:1px solid #26313f} #right{border-left:1px solid #26313f}
  h3{margin:0;padding:12px 14px 8px;font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);display:flex;align-items:center;gap:8px}
  h3 .n{margin-left:auto;font-weight:500;letter-spacing:0;font-variant-numeric:tabular-nums}
+ h3 .hb{background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 7px;font:11px system-ui,sans-serif;cursor:pointer;text-transform:none;letter-spacing:0;white-space:nowrap}
+ h3 .hb:hover:not(:disabled){background:#33415a} h3 .hb:disabled{opacity:.5;cursor:default}
  .pane{overflow:auto;flex:1;min-height:0} #right .pane+h3{border-top:1px solid #26313f}
  .row{padding:7px 14px;border-top:1px solid #1f2935;cursor:pointer} .row:hover{background:#1e2835}
  .row small{color:var(--mut)} .row .sub{display:block;color:var(--mut);font-size:12px;margin-top:1px}
@@ -23,8 +25,35 @@
  .fresh{width:7px;height:7px;border-radius:50%;flex:none;background:#3a4656} .fresh.on{background:var(--acc)} .fresh.warm{background:#ffd166}
  .search{margin:0 14px 10px;background:var(--bg);color:var(--fg);border:1px solid #2b3848;padding:7px 9px;border-radius:6px;font:inherit}
  .empty{padding:14px;color:var(--mut)}
- .chips{display:flex;gap:6px;margin:0 14px 10px} .chips button{flex:1;background:transparent;color:var(--mut);border:1px solid #2b3848;border-radius:6px;padding:4px 0;font:inherit;cursor:pointer}
- .chips button.on{background:#26313f;color:var(--fg);border-color:#3a4656}
+ .chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 14px 8px}
+ .chips button{background:#1e2835;color:var(--fg);border:1px solid #2b3848;border-radius:999px;padding:2px 10px;font:12px system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+ .chips button b{font-weight:500;color:var(--mut);margin-left:1px;font-variant-numeric:tabular-nums}
+ .chips button:hover{border-color:#3a4656} .chips button.on{background:var(--acc);border-color:var(--acc);color:#0b1016} .chips button.on b{color:#0b1016;opacity:.7}
+ /* node badges: the short name on a color that stays the same for a node everywhere */
+ /* map markers: the badge, plus the long name when zoomed in; outlined for this radio (green) and the selected node (white) */
+ #card .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px 0 4px}
+ #card .tiles div{background:#1e2835;border-radius:6px;padding:5px 7px;min-width:0} #card .tiles small{display:block;color:var(--mut);font-size:10px}
+ #card .tiles b{display:block;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+ .mk-wrap{background:none;border:0} .mk{display:inline-flex;align-items:center;padding:2px;border-radius:8px;background:rgba(16,21,28,.9);box-shadow:0 1px 4px rgba(0,0,0,.6);cursor:pointer;white-space:nowrap}
+ .mk .badge{height:22px;min-width:38px;font-size:11px} .mk.long{padding-right:9px}
+ .mk-name{margin-left:7px;font:600 12px system-ui,sans-serif;color:var(--fg);max-width:170px;overflow:hidden;text-overflow:ellipsis}
+ .mk.me{box-shadow:0 0 0 2px var(--acc),0 1px 4px rgba(0,0,0,.6)} .mk.sel{box-shadow:0 0 0 2px #fff,0 2px 8px rgba(0,0,0,.7)}
+ .badge{flex:none;display:inline-grid;place-items:center;min-width:44px;height:26px;padding:0 5px;border-radius:6px;position:relative;
+  font:600 12px ui-monospace,SFMono-Regular,Consolas,monospace;background:hsl(var(--bh) 62% 60%);color:#0b1016;letter-spacing:0}
+ .badge.lt{background:hsl(var(--bh) 52% 46%);color:#fff} .badge.none{background:#2b3848;color:var(--mut)}
+ .badge.fav::after{content:"★";position:absolute;top:-7px;right:-6px;font-size:11px;color:var(--gold);text-shadow:0 0 2px #000}
+ .nsum{margin:0 14px 8px;color:var(--mut);font-size:12px}
+ .ntools{display:flex;gap:6px;align-items:center;margin:0 14px 10px} .ntools label{color:var(--mut);font-size:12px}
+ .ntools select{flex:1;min-width:0;background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:6px;padding:4px 6px;font:12px system-ui,sans-serif}
+ #nodes .row{display:flex;gap:10px;align-items:flex-start;padding:8px 12px 8px 14px} #nodes .row>.badge{margin-top:2px}
+ #nodes .nb{flex:1;min-width:0} #nodes .nm{gap:5px} #nodes .nm>span:first-child{font-weight:600}
+ #nodes .meta{color:var(--mut);font-size:11px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ #nodes .stats{display:flex;align-items:center;gap:4px 10px;flex-wrap:wrap;margin-top:3px;font-size:12px;font-variant-numeric:tabular-nums}
+ #nodes .stats span{color:var(--fg)} #nodes .ago{display:flex;align-items:center;gap:5px}
+ /* Ping shows on the row you point at or picked (it is always on the node card), so rows keep one height */
+ #nodes .row{position:relative} #nodes .stats .act{position:absolute;right:12px;bottom:7px;display:none;padding:2px 10px;box-shadow:0 0 0 6px #1e2835}
+ #nodes .row:hover .stats .act,#nodes .row.sel .stats .act,#nodes .row:focus-within .stats .act{display:block} #nodes .row.sel .stats .act{box-shadow:0 0 0 6px #223044}
+ .me-tag{font-size:10px;font-weight:600;padding:0 5px;border-radius:4px;background:rgba(61,220,151,.18);color:var(--acc);flex:none}
  .star{background:none;border:0;padding:0 2px;font-size:15px;line-height:1;cursor:pointer;color:#4a5668;flex:none} .star.on{color:var(--gold)} .star:hover{color:var(--gold)}
  .act{background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 8px;font:12px system-ui,sans-serif;cursor:pointer;flex:none}
  .act:hover:not(:disabled){background:#33415a} .act:disabled{opacity:.5;cursor:default}
@@ -39,6 +68,13 @@
  #alertsBox h3 .n{background:#ff6b6b;color:#10151c;border-radius:9px;padding:0 6px;font-weight:700;margin-left:4px}
  #alertsBox h3 .n:empty{display:none} #alertsBox h3 button{margin-left:auto;background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 7px;font:11px system-ui,sans-serif;cursor:pointer;text-transform:none;letter-spacing:0}
  #alertsBox h3 button+button{margin-left:4px} #alertsBox h3 button[hidden]{display:none}
+ #alertsBox h3 label{margin-left:auto;font:11px system-ui,sans-serif;text-transform:none;letter-spacing:0;color:var(--mut);cursor:pointer;white-space:nowrap} #alertsBox h3 label input{vertical-align:-2px;margin:0 3px 0 0}
+ #alertsBox h3 label+button{margin-left:6px}
+ #alertCfg{padding:4px 14px 8px;border-bottom:1px solid #26313f;display:grid;gap:6px;font-size:12px;color:var(--mut)} #alertCfg[hidden]{display:none}
+ #alertCfg label{display:flex;align-items:center;gap:5px;flex-wrap:wrap} #alertCfg b{color:var(--fg);font-weight:600}
+ #alertCfg input[type=number]{width:46px} #alertCfg input[type=text]{flex:1;min-width:120px}
+ #alertCfg input[type=number],#alertCfg input[type=text]{background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:4px;padding:2px 5px;font:12px system-ui,sans-serif}
+ #alertCfg .chs{display:flex;gap:4px 10px;flex-wrap:wrap} #alertCfg .hint{font-size:11px}
  #alerts{overflow:auto;min-height:0} #alerts .row{display:flex;gap:6px;align-items:baseline} #alerts .row span{flex:1;min-width:0}
  #alerts time{color:var(--mut);font-size:12px;flex:none} #alerts .kind{font-size:10px;font-weight:600;padding:0 5px;border-radius:4px;background:#26313f;flex:none;text-transform:uppercase;letter-spacing:.04em}
  #alerts .empty{font-size:12px}
@@ -47,6 +83,16 @@
  .alert-cfg label{display:block;cursor:pointer} .alert-cfg input[type=number]{width:54px;background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:4px;padding:0 4px;font:12px system-ui,sans-serif}
  .alert-cfg .hint{color:var(--mut)}
  #feed{flex:1.4} #msgs .row{cursor:default} #msgs time,#feed time{float:right;color:var(--mut);font-size:12px}
+ #msgtabs{display:flex;gap:2px;padding:0 10px;overflow-x:auto;scrollbar-width:none;flex:none}
+ #msgtabs button{background:none;border:0;border-bottom:2px solid transparent;color:var(--mut);padding:4px 8px 5px;font:12px system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+ #msgtabs button:hover{color:var(--fg)} #msgtabs button.on{color:var(--fg);border-bottom-color:var(--acc)}
+ #msgtabs .badge{display:inline-block;min-width:16px;margin-left:5px;padding:0 4px;border-radius:8px;background:var(--acc);color:#0b1016;font-size:10px;font-weight:700;line-height:16px;text-align:center}
+ #msgs .row.mine{background:rgba(106,183,255,.06)} #msgs .st{margin-left:6px;font-size:11px;color:var(--mut)} #msgs .st.fail{color:#ff8080}
+ #msgs .who small{color:var(--mut);font-weight:400}
+ #msgq{margin-left:auto;width:42%;min-width:90px;background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:6px;padding:2px 8px;font:12px system-ui,sans-serif;text-transform:none;letter-spacing:0}
+ #msgs .sr-head{padding:6px 14px;color:var(--mut);font-size:12px;border-bottom:1px solid #26313f} #msgs .row.hit{cursor:pointer} #msgs .row.hit:hover{background:#1e2835}
+ #msgs .where{margin-left:6px;font-size:10px;font-weight:600;padding:0 5px;border-radius:4px;background:#26313f;color:var(--fg);text-transform:uppercase;letter-spacing:.04em} #msgs mark{background:rgba(255,200,74,.3);color:inherit;border-radius:2px}
+ #msgs .row[data-peer]{cursor:pointer} #msgs .row[data-peer]:hover{background:#1e2835} #msgs .row.to{box-shadow:inset 3px 0 var(--chart)}
  #feed .row.hist{opacity:.6}
  #chat{display:flex;gap:6px;padding:10px;border-top:1px solid #26313f} #chat input{flex:1;min-width:0;background:var(--bg);color:var(--fg);border:1px solid #2b3848;padding:8px;border-radius:6px;font:inherit}
  #chat button{background:var(--acc);color:#0b1016;border:0;border-radius:6px;padding:0 14px;font-weight:600;cursor:pointer}
@@ -57,6 +103,36 @@
  .st-ok .led{background:var(--acc)} .st-warn .led{background:#ffd166;animation:blink 1s infinite} .st-bad .led{animation:blink 1s infinite}
  @keyframes blink{50%{opacity:.3}}
  #chat button:disabled{opacity:.45;cursor:default}
+ #radioBtn{margin-left:8px;background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 8px;font:12px system-ui,sans-serif;cursor:pointer;vertical-align:1px}
+ #radioBtn:hover{background:#33415a}
+ #radios{left:50px;top:46px;width:360px;max-width:calc(100% - 66px);max-height:calc(100% - 140px);overflow:auto;z-index:1001;display:none;background:var(--panel);padding:12px;border:1px solid #2b3848;box-shadow:0 10px 30px rgba(0,0,0,.45)}
+ #radios .rp-hd{display:flex;align-items:center;gap:10px;padding-bottom:10px;border-bottom:1px solid #26313f}
+ #radios .rp-hd .badge{height:34px;min-width:52px;font-size:13px} #radios .rp-t{flex:1;min-width:0}
+ #radios .rp-t b{display:block;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #radios .rp-t small{color:var(--mut);font-size:12px}
+ #radios .rp-t small i{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:0;background:#ff5c5c}
+ #radios .rp-t small i.ok{background:var(--acc)} #radios .rp-t small i.warn{background:#ffd166}
+ #radios .x{background:none;border:0;color:var(--mut);font-size:18px;cursor:pointer;padding:0 4px} #radios .x:hover{color:var(--fg)}
+ #radios .rp-stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0 8px}
+ #radios .rp-stats div{background:#1e2835;border-radius:8px;padding:8px 10px;min-width:0} #radios .rp-stats small{display:block;color:var(--mut);font-size:11px}
+ #radios .rp-stats b{display:block;font-size:15px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #radios .rp-stats em{display:block;font-style:normal;color:var(--mut);font-size:11px;font-family:ui-monospace,Consolas,monospace}
+ #radios .rp-hw{color:var(--mut);font-size:12px;margin-bottom:8px} #radios .rp-acts{display:flex;gap:6px;margin-bottom:4px}
+ #radios .opt span.badge{flex:none} #radios .rp-dev{padding:7px 8px} #radios .rp-dev span b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis} #radios .rp-dev span small{display:block}
+ #radios .active{font-style:normal;color:var(--acc);font-size:12px;font-weight:600;flex:none}
+ #radios .rp-add{display:block;width:100%;margin:10px 0 4px;padding:10px;border:1px dashed #3a4656;border-radius:8px;background:transparent;color:var(--fg);font:600 13px system-ui,sans-serif;cursor:pointer}
+ #radios .rp-add:hover{border-color:var(--acc);color:var(--acc)} #radios .rp-add[aria-expanded=true]{border-style:solid;color:var(--mut)}
+ #radios .rp-new{border-left:2px solid #26313f;padding-left:10px;margin:6px 0 4px} #radios .rp-new[hidden]{display:none}
+ #radios .rp-foot{color:var(--mut);font-size:12px;margin:8px 0 0}
+ #radios.show{display:block} #radios .hd{display:flex;align-items:center;gap:6px} #radios .hd b{flex:1}
+ #radios h4{margin:10px 0 4px;font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);display:flex;align-items:center;gap:6px}
+ #radios h4 button{margin-left:auto}
+ #radios .opt{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:6px;cursor:pointer} #radios .opt:hover{background:#1e2835}
+ #radios .opt span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #radios .opt small{color:var(--mut)}
+ #radios .opt.cur{box-shadow:inset 3px 0 var(--acc)} #radios .cur-line{font-size:12px;color:var(--mut);margin-top:4px}
+ #radios .wifi{display:flex;gap:6px} #radios .wifi input{flex:1;min-width:0;background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:6px;padding:5px 7px;font:inherit}
+ #radios .note{font-size:12px;color:var(--mut);padding:2px 6px}
+ #radios .rp-kind{display:flex;gap:6px;margin:6px 0 2px} #radios .rp-kind button{flex:1;padding:7px;border:1px solid #3a4656;border-radius:8px;background:transparent;color:var(--mut);font:600 12px system-ui,sans-serif;cursor:pointer}
+ #radios .rp-kind button.on{border-color:var(--acc);color:var(--acc);background:rgba(103,234,148,.08)}
+ #radios details.other summary{cursor:pointer;font-size:12px;color:var(--mut);padding:4px 6px} #radios details.other summary small{opacity:.8} #radios .err{color:#ff8080;font-size:12px;margin-top:6px}
  #legend{right:10px;bottom:76px;line-height:1.7;min-width:170px;max-height:calc(100% - 140px);overflow:auto}
  /* timeline */
  #timeline{left:10px;right:10px;bottom:22px;display:flex;align-items:center;gap:8px;padding:6px 10px}
@@ -84,6 +160,7 @@
  #legend label{cursor:pointer} #legend select{background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:4px;font:12px system-ui,sans-serif;padding:1px 2px}
  /* the neighbor SVG sits above the links canvas: let the mouse through except on its own lines */
  .leaflet-neighbors-pane>svg{pointer-events:none}
+ #legend .dl{flex-wrap:wrap;gap:2px 8px} #legend .dl a{color:var(--chart);text-decoration:none} #legend .dl a:hover{text-decoration:underline}
  #legend .sig{border-top:1px solid #2b3848;margin-top:5px;padding-top:4px} #legend .sig .k{cursor:default} .dash{background:repeating-linear-gradient(90deg,var(--mut) 0 4px,transparent 4px 7px)!important}
  .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:1px}
  .leaflet-tile-pane{filter:brightness(.6) saturate(.6) contrast(1.1)}
@@ -93,12 +170,15 @@
   #timeline{bottom:8px;gap:5px;padding:5px 6px} #tlSpeed{display:none} #tlTime{min-width:0}}
 </style></head><body>
 <aside id="left">
- <h3>Nodes <span class="n" id="ncount"></span></h3>
- <input id="nfilter" class="search" placeholder="Search nodes…" autocomplete="off">
- <div class="chips" id="chips"><button data-f="all" class="on">All</button><button data-f="fav">★ Favorites</button></div>
+ <h3>Nodes <span class="n" id="ncount"></span><button class="hb" id="nRefresh" title="Refresh the node list from the radio">↻</button><button class="hb" id="nScan">Scan</button></h3>
+ <div class="nsum" id="nsum"></div>
+ <input id="nfilter" class="search" placeholder="Search by name, short name or node ID" aria-label="Search nodes" autocomplete="off">
+ <div class="chips" id="chips" role="group" aria-label="Show"></div>
+ <div class="ntools"><label for="nsort">Sort</label><select id="nsort"><option value="heard">Last heard</option><option value="name">Name</option>
+  <option value="hops">Hops</option><option value="snr">Signal</option><option value="dist">Distance</option><option value="battery">Battery</option></select></div>
  <div class="pane" id="nodes"></div>
 </aside>
-<div id="wrap"><div id="map"></div><div id="status" class="box">connecting…</div><div id="card" class="box"></div><div id="legend" class="box"></div>
+<div id="wrap"><div id="map"></div><div id="status" class="box">connecting…</div><div id="card" class="box"></div><div id="radios" class="box" role="dialog" aria-label="Choose a radio"></div><div id="legend" class="box"></div>
  <div id="timeline" class="box" aria-label="Timeline">
   <button id="tlLive" class="on" title="Back to live">Live</button>
   <button id="tlPlay" title="Replay the last 24 hours">▶</button>
@@ -107,11 +187,12 @@
   <span id="tlTime">Live</span>
  </div></div>
 <aside id="right">
- <div id="alertsBox"><h3>Alerts <span class="n" id="acount"></span><button id="notifyBtn" hidden>Turn on notifications</button><button id="seenBtn" hidden>Mark read</button></h3>
+ <div id="alertsBox"><h3>Alerts <span class="n" id="acount"></span><label title="Alert when a node this radio has never heard before shows up"><input type="checkbox" id="newNodesBox" checked>New nodes</label><button id="alertCfgBtn" title="Alerts about the radio and the whole mesh" aria-expanded="false" aria-controls="alertCfg">⚙</button><button id="notifyBtn" hidden>Turn on notifications</button><button id="seenBtn" hidden>Mark read</button></h3>
+  <div id="alertCfg" hidden></div>
   <div class="pane" id="alerts"><div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you.</div></div></div>
- <h3>Traffic <span class="n" id="fcount"></span></h3><div class="pane" id="feed"><div class="empty">Waiting for packets…</div></div>
- <h3>Messages</h3><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
- <form id="chat" onsubmit="return false"><input id="txt" placeholder="Broadcast message…"><button id="send">Send</button></form>
+ <h3 id="feedHd">Traffic <span class="n" id="fcount"></span></h3><div class="pane" id="feed"><div class="empty">Waiting for packets…</div></div>
+ <h3>Messages <input id="msgq" type="search" placeholder="Search messages…" aria-label="Search saved messages" autocomplete="off" maxlength="100"></h3><div id="msgtabs" role="tablist" aria-label="Channels"></div><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
+ <form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><button id="send">Send</button></form>
 </aside>
 <script>
 const BROADCAST=0xffffffff, SEG_MS=900, FADE_MS=1600, MAX_ANIMS=80, LINK_TTL=30*60e3;
@@ -126,20 +207,38 @@ const linkR=L.canvas({pane:'links'}), animR=L.canvas({pane:'anims'}), nbR=L.svg(
 const nodes=new Map(), markers=new Map(); let me=null, fitted=false;
 const hex=n=>'!'+(n>>>0).toString(16).padStart(8,'0');
 const label=n=>{const x=nodes.get(n);return x?.short||x?.name||hex(n)};
+/** Who sent a message: its node, or the name it came with (MeshCore channel messages from nodes not in the list). */
+const sender=m=>m.fromName||label(m.from);
+// What the connected kind of radio can do (MeshCore radios have no pings, neighbor reports or remote refreshes)
+const ALL_CAPS={traffic:true,neighbors:true,ping:true,favorites:true,refresh:true};
+let caps=ALL_CAPS, radioKind='meshtastic';
+function applyCaps(m){
+  caps={...ALL_CAPS,...(m.caps||{})}; radioKind=m.kind||'meshtastic';
+  for(const id of ['feedHd','feed'])document.getElementById(id).style.display=caps.traffic?'':'none';
+  document.getElementById('nScan').style.display=caps.refresh?'':'none';
+  renderLegend();
+}
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const pos=n=>{const x=nodes.get(n);return x?.lat!=null?[x.lat,x.lon]:null};
 
 // ---- packet types ----
+// ports: Meshtastic port names; mc: MeshCore payload types (a type without them isn't listed for a MeshCore radio)
 const TYPES={
-  text:{name:'Messages',color:'#ff6bcb',ports:['TEXT_MESSAGE_APP','TEXT_MESSAGE_COMPRESSED_APP','REPLY_APP']},
+  text:{name:'Messages',color:'#ff6bcb',ports:['TEXT_MESSAGE_APP','TEXT_MESSAGE_COMPRESSED_APP','REPLY_APP'],mc:['TXT_MSG','GRP_TXT']},
   position:{name:'Position',color:'#6ab7ff',ports:['POSITION_APP','WAYPOINT_APP','MAP_REPORT_APP']},
-  nodeinfo:{name:'Node info',color:'#b48cff',ports:['NODEINFO_APP']},
+  nodeinfo:{name:'Node info',mcName:'Adverts',color:'#b48cff',ports:['NODEINFO_APP'],mc:['ADVERT']},
   telemetry:{name:'Telemetry',color:'#ffd166',ports:['TELEMETRY_APP']},
-  routing:{name:'Routing / acks',color:'#9aa5b1',ports:['ROUTING_APP','ADMIN_APP']},
-  trace:{name:'Traceroute / neighbors',color:'#ff8c42',ports:['TRACEROUTE_APP','NEIGHBORINFO_APP']},
-  encrypted:{name:'Encrypted / other',color:'#ff5c5c',ports:['ENCRYPTED']},
+  routing:{name:'Routing / acks',mcName:'Requests / acks / paths',color:'#9aa5b1',ports:['ROUTING_APP','ADMIN_APP'],mc:['ACK','PATH','REQ','RESPONSE','ANON_REQ','CONTROL']},
+  trace:{name:'Traceroute / neighbors',mcName:'Trace',color:'#ff8c42',ports:['TRACEROUTE_APP','NEIGHBORINFO_APP'],mc:['TRACE']},
+  encrypted:{name:'Encrypted / other',mcName:'Other',color:'#ff5c5c',ports:['ENCRYPTED'],mc:[]},
 };
-const typeOf=port=>Object.keys(TYPES).find(k=>TYPES[k].ports.includes(port))||'encrypted';
+const typeOf=port=>Object.keys(TYPES).find(k=>TYPES[k].ports.includes(port)||TYPES[k].mc?.includes(port))||'encrypted';
+/** A packet type as the Traffic list shows it ("position", "channel text"...). */
+const MC_PORTS={TXT_MSG:'direct text',GRP_TXT:'channel text',GRP_DATA:'channel data',ADVERT:'advert',ACK:'ack',PATH:'path',REQ:'request',
+  RESPONSE:'response',ANON_REQ:'login request',TRACE:'trace',MULTIPART:'multipart',CONTROL:'control',RAW_CUSTOM:'custom'};
+const portLabel=port=>MC_PORTS[port]||port.replace(/_APP$/,'').toLowerCase();
+/** A packet's sender or receiver: 0 means the packet didn't say (or no known node matched); name: what it called itself. */
+const who=(n,name)=>n?label(n):name||'unknown';
 const shown=Object.fromEntries(Object.keys(TYPES).map(k=>[k,true])), counts=Object.fromEntries(Object.keys(TYPES).map(k=>[k,0]));
 let showLinks=true, animOn=true, showNb=true;
 // "type": link color follows the last packet type; "signal": link color follows SNR quality
@@ -152,14 +251,20 @@ const TL={mode:'live',t:0,from:0,to:0,packets:[],idx:0,playing:false,speed:60,la
 const viewNow=()=>TL.mode==='live'?Date.now():TL.t;
 
 function renderLegend(){
-  document.getElementById('legend').innerHTML=Object.entries(TYPES).map(([k,t])=>
-    `<div class="k${shown[k]?'':' off'}" data-k="${k}"><i style="background:${t.color}"></i>${t.name}<b>${counts[k]}</b></div>`).join('')+
+  const mc=radioKind==='meshcore';
+  document.getElementById('legend').innerHTML=Object.entries(TYPES).filter(([,t])=>!mc||t.mc).map(([k,t])=>
+    `<div class="k${shown[k]?'':' off'}" data-k="${k}"><i style="background:${t.color}"></i>${mc&&t.mcName||t.name}<b>${counts[k]}</b></div>`).join('')+
     `<div class="k" style="cursor:default"><i class="dash"></i><small style="color:var(--mut)">guessed leg</small></div>`+
-    `<div class="k${showNb?'':' off'}" data-nb title="Links from neighbor reports: who each node hears directly. Click to hide."><i style="background:var(--nb)"></i>Neighbor reports<b id="nbcount">${nbReporting()}</b></div>`+
+    (!caps.neighbors?'':`<div class="k${showNb?'':' off'}" data-nb title="Links from neighbor reports: who each node hears directly. Click to hide."><i style="background:var(--nb)"></i>Neighbor reports<b id="nbcount">${nbReporting()}</b></div>`)+
     (linkMode==='signal'?`<div class="sig">`+[['good',`good ≥ ${MeshPaths.SNR_GOOD} dB`],['fair',`fair ≥ ${MeshPaths.SNR_FAIR} dB`],['poor',`poor < ${MeshPaths.SNR_FAIR} dB`],['unknown','no reading']]
       .map(([q,t])=>`<div class="k"><i style="background:${sigColor(q)}"></i>${t}</div>`).join('')+`</div>`:'')+
     `<div class="ctl"><label><input type="checkbox" id="cl" ${showLinks?'checked':''}> links</label><label><input type="checkbox" id="ca" ${animOn?'checked':''}> animate</label></div>`+
-    `<div class="ctl"><label for="lm">color links by</label><select id="lm"><option value="type"${linkMode==='type'?' selected':''}>packet type</option><option value="signal"${linkMode==='signal'?' selected':''}>signal</option></select></div>`;
+    `<div class="ctl"><label for="lm">color links by</label><select id="lm"><option value="type"${linkMode==='type'?' selected':''}>packet type</option><option value="signal"${linkMode==='signal'?' selected':''}>signal</option></select></div>`+
+    `<div class="ctl dl"><span>download</span>`+[['nodes.csv','nodes','Every node: names, positions, battery, last heard (spreadsheet)'],
+      ['nodes.gpx','GPX','Node positions for map apps (Google Earth, OsmAnd, Gaia GPS...)'],['messages.csv','messages','Every saved message (spreadsheet)'],
+      ['packets.csv','packets','Every packet heard in the kept history (spreadsheet)'],['history.db','backup',"A copy of this radio's whole history file (SQLite)"]]
+      .map(([f,t,title])=>`<a href="/api/export/${f}" download title="${title}">${t}</a>`).join('')+`</div>`;
+  if(!caps.traffic)document.querySelectorAll('#legend > :not(.dl)').forEach(e=>e.remove()); // nothing to show but the downloads
 }
 document.getElementById('legend').onclick=e=>{
   if(e.target.closest('[data-nb]')){showNb=!showNb;renderLegend();drawNeighbors();return}
@@ -179,50 +284,85 @@ function upsert(n){
   nodes.set(n.num,{...nodes.get(n.num),...n}); n=nodes.get(n.num);
   if(n.lat!=null){
     let m=markers.get(n.num);
-    if(!m){m=L.circleMarker([n.lat,n.lon]).addTo(map);markers.set(n.num,m);
+    if(!m){const num=n.num;m=L.marker([n.lat,n.lon],{keyboard:false,riseOnHover:true}).addTo(map);markers.set(num,m);
+      m.on('click',e=>{L.DomEvent.stopPropagation(e);selectNode(num,false)});
       if(!fitted){map.setView([n.lat,n.lon],12);fitted=true}}
+    m.setLatLng([n.lat,n.lon]);
     styleMarker(n.num);
-    m.setLatLng([n.lat,n.lon]).bindTooltip(`<b>${esc(n.name||label(n.num))}</b>${n.num===me?' (this node)':''}<br>${hex(n.num)}${n.snr!=null?` · ${n.snr} dB`:''}${n.battery?` · ${n.battery}%`:''}`);
+    m.bindTooltip(`<b>${esc(n.name||label(n.num))}</b>${n.num===me?' (this node)':''}<br>${hex(n.num)}${n.snr!=null?` · ${n.snr} dB`:''}${fmtBattery(n.battery)?` · ${fmtBattery(n.battery)}`:''}`,{direction:'top',offset:[0,-14]});
   }
   renderNodes();
 }
+// ---- map markers: the node's badge; zoomed in, its long name beside it (like the Meshtastic apps) ----
+const LABEL_ZOOM=13;
 function styleMarker(num){
-  const m=markers.get(num); if(!m)return;
-  const fav=nodes.get(num)?.fav;
-  m.setStyle(num===me?{radius:9,color:'#fff',weight:3,fillColor:'#3ddc97',fillOpacity:1}
-    :fav?{radius:7,color:'#ffc84a',weight:3,fillColor:'#3ddc97',fillOpacity:.9}
-    :{radius:6,color:'#3ddc97',weight:2,fillColor:'#3ddc97',fillOpacity:.75});
-  if(num===me||fav)m.bringToFront();
-  if(!m._sel){m._sel=true;m.on('click',e=>{L.DomEvent.stopPropagation(e);selectNode(num,false)})}
+  const m=markers.get(num), n=nodes.get(num); if(!m||!n)return;
+  const long=map.getZoom()>=LABEL_ZOOM&&!!n.name, cls=[num===me&&'me',num===selected&&'sel',long&&'long'].filter(Boolean).join(' ');
+  const html=`<div class="mk ${cls}">${badge(num,n.short,{fav:n.fav})}${long?`<span class="mk-name">${esc(n.name)}</span>`:''}</div>`;
+  if(m._html!==html){m._html=html;m.setIcon(L.divIcon({className:'mk-wrap',html,iconSize:null,iconAnchor:[21,13]}))}
+  m.setZIndexOffset(num===selected?3000:num===me?2000:n.fav?1000:0);
 }
+map.on('zoomend',()=>markers.forEach((_,num)=>styleMarker(num)));
 function setMe(num){const old=me;me=num;styleMarker(old);styleMarker(num);renderNodes()}
 const ago=(t,ref=Date.now())=>{const s=(ref-t)/1000;return !t?'—':s<60?'now':s<3600?Math.floor(s/60)+'m':s<86400?Math.floor(s/3600)+'h':Math.floor(s/86400)+'d'};
 let selected=null, rn=0;
 function renderNodes(){ if(rn)return; rn=requestAnimationFrame(()=>{rn=0;drawNodes()}) }
+// ---- node badges: the short name (or the last 4 hex digits of the id, the Meshtastic default) on a steady color ----
+const badgeText=(num,short)=>short||(num>>>0).toString(16).padStart(8,'0').slice(-4);
+function badge(num,short,{fav=false,title=''}={}){
+  if(num==null)return `<span class="badge none"${title?` title="${esc(title)}"`:''}>${esc(short||'?')}</span>`;
+  const hue=(Math.imul(num>>>0,0x9E3779B1)>>>0)%360, light=hue>=200&&hue<=320; // blue/purple read better with white text
+  return `<span class="badge${light?' lt':''}${fav?' fav':''}" style="--bh:${hue}"${title?` title="${esc(title)}"`:''}>${esc(badgeText(num,short))}</span>`;
+}
+const fmtBattery=b=>b==null||!(b>0)?null:b>100?'Plugged in':Math.round(b)+'%';
+const fmtHops=n=>n.num===me?'This radio':n.hopsAway==null?null:n.hopsAway===0?'Direct':`${n.hopsAway} hop${n.hopsAway===1?'':'s'}`;
+/** Distance in km from this radio, when both have a position. */
+function distKm(n){const m=nodes.get(me); if(!m||n.num===me||m.lat==null||n.lat==null)return null;
+  const r=Math.PI/180, a=Math.sin((n.lat-m.lat)*r/2)**2+Math.cos(m.lat*r)*Math.cos(n.lat*r)*Math.sin((n.lon-m.lon)*r/2)**2;
+  return 12742*Math.asin(Math.sqrt(a))}
+const fmtKm=d=>d==null?null:d<10?d.toFixed(1)+' km':Math.round(d)+' km';
+const RECENT_MS=2*3600e3;
+const FILTERS=[['all','All',()=>true],['fav','Favorites',n=>n.fav],['recent','Heard < 2 h',n=>n.num!==me&&Date.now()-n.lastHeard<RECENT_MS],
+  ['direct','Direct',n=>n.num!==me&&n.hopsAway===0],['pos','Has position',n=>n.lat!=null]];
+const SORTS={heard:(a,b)=>(!!b.fav-!!a.fav)||b.lastHeard-a.lastHeard,
+  name:(a,b)=>(a.name||a.short||hex(a.num)).localeCompare(b.name||b.short||hex(b.num),undefined,{sensitivity:'base'}),
+  hops:(a,b)=>(a.hopsAway??99)-(b.hopsAway??99)||b.lastHeard-a.lastHeard, snr:(a,b)=>(b.snr??-999)-(a.snr??-999),
+  dist:(a,b)=>(distKm(a)??1e9)-(distKm(b)??1e9), battery:(a,b)=>(fmtBattery(b.battery)?b.battery:-1)-(fmtBattery(a.battery)?a.battery:-1)};
+let nodeFilter='all', nodeSort='heard';
+try{nodeFilter=localStorage.getItem('nodeFilter')||'all';nodeSort=localStorage.getItem('nodeSort')||'heard'}catch{}
+if(!FILTERS.some(f=>f[0]===nodeFilter))nodeFilter='all'; if(!SORTS[nodeSort])nodeSort='heard';
+document.getElementById('nsort').value=nodeSort;
 function drawNodes(){
   const el=document.getElementById('nodes'), q=document.getElementById('nfilter').value.trim().toLowerCase();
-  const all=[...nodes.values()].sort((a,b)=>(b.num===me)-(a.num===me)||(!!b.fav-!!a.fav)||b.lastHeard-a.lastHeard);
-  let list=favOnly?all.filter(n=>n.fav):all;
-  if(q)list=list.filter(n=>[n.name,n.short,hex(n.num)].some(v=>v&&v.toLowerCase().includes(q)));
-  const favs=all.filter(n=>n.fav).length;
+  const all=[...nodes.values()], pass=FILTERS.find(f=>f[0]===nodeFilter)[2];
+  let list=all.filter(pass);
+  if(q)list=list.filter(n=>[n.name,n.short,hex(n.num),hex(n.num).slice(1)].some(v=>v&&v.toLowerCase().includes(q)));
+  list.sort((a,b)=>(b.num===me)-(a.num===me)||SORTS[nodeSort](a,b));
+  const heard=all.filter(n=>n.num!==me&&Date.now()-n.lastHeard<RECENT_MS).length;
   document.getElementById('ncount').textContent=list.length===all.length?all.length:`${list.length} / ${all.length}`;
-  document.querySelector('#chips [data-f=fav]').textContent=`★ Favorites${favs?` (${favs})`:''}`;
-  if(!list.length){el.innerHTML=`<div class="empty">${!all.length?'Waiting for nodes…':favOnly&&!favs?'No favorites yet. Click ☆ on a node to add it.':'No matching nodes'}</div>`;return}
+  document.getElementById('nsum').textContent=all.length?`${all.length} known · ${heard} heard in the last 2 h`:'';
+  document.getElementById('chips').innerHTML=FILTERS.map(([k,name,f])=>`<button data-f="${k}" class="${k===nodeFilter?'on':''}" aria-pressed="${k===nodeFilter}">${name}${k==='all'?'':` <b>${all.filter(f).length}</b>`}</button>`).join('');
+  if(!list.length){el.innerHTML=`<div class="empty">${!all.length?'Waiting for nodes…':nodeFilter==='fav'&&!q&&!all.some(n=>n.fav)?'No favorites yet. Click ☆ on a node to add it.':'No matching nodes'}</div>`;return}
   el.innerHTML=list.map(n=>{const age=Date.now()-n.lastHeard, isMe=n.num===me;
-    const sub=[hex(n.num),n.hopsAway!=null&&!isMe&&`${n.hopsAway} hop${n.hopsAway===1?'':'s'}`,n.snr!=null&&`${n.snr} dB`,n.battery&&`${n.battery}%`,n.lat==null&&'no GPS'].filter(Boolean).join(' · ');
-    return `<div class="row${isMe?' me':''}${n.num===selected?' sel':''}" data-n="${n.num}">
-      <div class="nm">${isMe?'<i class="fresh on"></i>':`<button class="star${n.fav?' on':''}" data-fav="${n.num}" title="${n.fav?'Remove from':'Add to'} favorites">${n.fav?'★':'☆'}</button>`}<span>${esc(n.name||hex(n.num))}</span>${n.short?`<b class="tag">${esc(n.short)}</b>`:''}<span class="ago">${isMe?'you':ago(n.lastHeard)}</span></div>
-      <div class="sub2"><span class="sub">${!isMe?`<i class="fresh${age<15*60e3?' on':age<2*3600e3?' warm':''}" style="display:inline-block;vertical-align:0;margin-right:5px"></i>`:''}${sub}</span>${isMe?'':pingBtn(n.num)}</div>
-      ${isMe?'':pingLine(n.num)}</div>`}).join('');
+    const meta=[hex(n.num),n.role,n.hw].filter(Boolean).map(esc).join(' · ');
+    const stats=[fmtHops(n),n.snr!=null&&!isMe?`${n.snr} dB`:null,fmtBattery(n.battery),fmtKm(distKm(n)),n.lat==null&&!isMe?'no GPS':null].filter(Boolean);
+    return `<div class="row${isMe?' me':''}${n.num===selected?' sel':''}" data-n="${n.num}">${badge(n.num,n.short,{fav:n.fav})}
+      <div class="nb"><div class="nm"><span>${esc(n.name||hex(n.num))}</span>${isMe?'<b class="me-tag">YOU</b>':`<button class="star${n.fav?' on':''}" data-fav="${n.num}" title="${n.fav?'Remove from':'Add to'} favorites">${n.fav?'★':'☆'}</button>`}
+        <span class="ago">${isMe?'':`<i class="fresh${age<15*60e3?' on':age<RECENT_MS?' warm':''}"></i>${ago(n.lastHeard)}${ago(n.lastHeard)==='now'||!n.lastHeard?'':' ago'}`}</span></div>
+      <div class="meta">${meta}</div>
+      <div class="stats">${stats.map(s=>`<span>${esc(s)}</span>`).join(' ')}${isMe?'':pingBtn(n.num)}</div>
+      ${isMe?'':pingLine(n.num)}</div></div>`}).join('');
 }
 document.getElementById('nfilter').oninput=renderNodes;
-let favOnly=false;
-document.getElementById('chips').onclick=e=>{const b=e.target.closest('button');if(!b)return;favOnly=b.dataset.f==='fav';
-  document.querySelectorAll('#chips button').forEach(x=>x.classList.toggle('on',x===b));renderNodes()};
+document.getElementById('chips').onclick=e=>{const b=e.target.closest('button[data-f]');if(!b)return;nodeFilter=b.dataset.f;
+  try{localStorage.setItem('nodeFilter',nodeFilter)}catch{} renderNodes()};
+document.getElementById('nsort').onchange=e=>{nodeSort=e.target.value;try{localStorage.setItem('nodeSort',nodeSort)}catch{} renderNodes()};
+setInterval(renderNodes,60e3); // "heard in the last 2 h" and the ages move on even when nothing new arrives
 // star / ping buttons anywhere (node list or map card)
 document.addEventListener('click',e=>{
-  const f=e.target.closest('[data-fav]'), p=e.target.closest('[data-ping]');
+  const f=e.target.closest('[data-fav]'), p=e.target.closest('[data-ping]'), r=e.target.closest('[data-refresh]');
   if(f){e.stopPropagation();toggleFav(+f.dataset.fav)} else if(p){e.stopPropagation();doPing(+p.dataset.ping)}
+  else if(r){e.stopPropagation();send({type:'refreshNode',num:+r.dataset.refresh})}
 },true);
 document.getElementById('nodes').onclick=e=>{
   if(e.target.closest('[data-fav],[data-ping]'))return;
@@ -230,12 +370,14 @@ document.getElementById('nodes').onclick=e=>{
 };
 function selectNode(num,zoom){
   const n=nodes.get(num); if(zoom&&n?.lat!=null)map.setView([n.lat,n.lon],Math.max(map.getZoom(),14));
-  const t=document.getElementById('txt');
-  if(num===me){delete t.dataset.to;t.placeholder='Broadcast message…';selected=null}
-  else{selected=num;t.dataset.to=num;t.placeholder='DM to '+label(num)+'  (click map for broadcast)'}
+  const t=document.getElementById('txt'), prev=selected;
+  selected=num;                                   // your own radio opens its card too ("This radio")...
+  if(num===me)delete t.dataset.to; else t.dataset.to=num; // ...but is not a direct-message target
+  styleMarker(prev);styleMarker(num);
+  renderComposer();
   renderNodes();renderCard();
 }
-function clearDm(){const t=document.getElementById('txt');delete t.dataset.to;t.placeholder='Broadcast message…';selected=null;renderNodes();renderCard()}
+function clearDm(){const t=document.getElementById('txt'), prev=selected;delete t.dataset.to;selected=null;styleMarker(prev);renderComposer();renderNodes();renderCard()}
 map.on('click',clearDm);
 
 // ---- favorites (stored on the radio, so they sync with the phone app) ----
@@ -247,7 +389,7 @@ function toggleFav(num){const n=nodes.get(num);if(!n||num===me)return;
 const pings=new Map(); let pingReadyAt=0;
 const COOLDOWN=30e3;
 function doPing(num){ if(Date.now()<pingReadyAt||pings.get(num)?.state==='sending')return; send({type:'ping',num}) }
-function pingBtn(num){const p=pings.get(num), wait=Math.ceil((pingReadyAt-Date.now())/1000);
+function pingBtn(num){if(!caps.ping)return ''; const p=pings.get(num), wait=Math.ceil((pingReadyAt-Date.now())/1000);
   if(p?.state==='sending')return `<button class="act" disabled>Pinging…</button>`;
   return wait>0?`<button class="act" disabled title="Meshtastic allows one ping every 30s">${wait}s</button>`:`<button class="act" data-ping="${num}">Ping</button>`}
 function pingLine(num){const p=pings.get(num); if(!p)return '';
@@ -276,6 +418,63 @@ function onPing(m){
 }
 setInterval(()=>{if(pingReadyAt>Date.now()-1500||[...pings.values()].some(p=>p.state==='sending')){renderNodes();renderCard()}},1000);
 
+// ---- refreshing nodes: from the radio (↻), asking the mesh (Scan), one node (Refresh on the card) ----
+let resyncing=false, scanReadyAt=0, scanOpen=false, staleDays=7, askedStale=false;
+const nodeRefresh=new Map(); // num -> {state:'sending'|'ok'|'fail', t0, readyAt, error, at}
+const plural=(n,w)=>`${n} ${w}${n===1?'':'s'}`;
+function renderRefreshBtns(){
+  const r=document.getElementById('nRefresh'), s=document.getElementById('nScan'), w=Math.ceil((scanReadyAt-Date.now())/60e3);
+  r.disabled=resyncing; r.textContent=resyncing?'↻ …':'↻';
+  s.disabled=scanOpen||w>0; s.textContent=scanOpen?'Scanning…':w>0?`Scan ${w} min`:'Scan';
+  s.title=w>0&&!scanOpen?`One scan every 10 minutes (${plural(w,'minute')} to go)`:'Ask nearby nodes to announce themselves (uses mesh airtime; once every 10 minutes)';
+}
+document.getElementById('nRefresh').onclick=()=>{if(resyncing)return;askedStale=true;send({type:'staleCount'})};
+document.getElementById('nScan').onclick=()=>send({type:'scanNodes'});
+function onStaleCount(m){
+  if(!askedStale)return; askedStale=false;
+  const clear=m.count>0&&confirm(`Refresh the node list from the radio and clear ${plural(m.count,'node')} not heard in ${plural(m.days,'day')}?\n\n`+
+    `Their saved history (messages, packets, telemetry, pings) is deleted too. Favorites are always kept.\n\nOK: refresh and clear · Cancel: refresh only`);
+  send({type:'refreshNodes',clearStale:clear});
+}
+function onNodesRefresh(m){
+  resyncing=m.state==='running';
+  if(m.state==='done')status(`Node list refreshed: ${plural(m.nodes,'node')}${m.added?`, ${m.added} new`:''}${m.removed?`, ${m.removed} stale cleared`:''}`);
+  else if(m.state==='fail')status('Refresh failed: '+m.error);
+  renderRefreshBtns();
+}
+function onScan(m){
+  scanReadyAt=m.readyAt||0; scanOpen=m.state==='sent';
+  if(m.state==='sent')status('Scan sent: nodes that answer appear in the list');
+  else if(m.state==='done')status(m.added?`Scan done: ${plural(m.added,'new node')}`:'Scan done: no new nodes');
+  else if(m.state==='fail')status('Scan failed: '+m.error);
+  renderRefreshBtns();
+}
+function onNodeRefresh(m){
+  const prev=nodeRefresh.get(m.num);
+  if(m.state==='sending')nodeRefresh.set(m.num,{state:'sending',t0:Date.now(),readyAt:Date.now()+60e3});
+  else nodeRefresh.set(m.num,{...prev,state:m.state,error:m.error,at:Date.now()});
+  if(m.num===selected)renderCard();
+}
+function refreshBtn(num){if(!caps.refresh)return '';const r=nodeRefresh.get(num), w=Math.ceil(((r?.readyAt||0)-Date.now())/1000);
+  if(r?.state==='sending')return `<button class="act" disabled>Asking…</button>`;
+  return w>0?`<button class="act" disabled title="One refresh per node every 60s">${w}s</button>`
+    :`<button class="act" data-refresh="${num}" title="Ask this node for its details, position and battery">Refresh</button>`}
+function refreshLine(num){const r=nodeRefresh.get(num); if(!r)return '';
+  if(r.state==='sending')return `<div class="pr wait">Asking for info… ${Math.floor((Date.now()-r.t0)/1000)}s</div>`;
+  if(r.state==='fail')return `<div class="pr fail">✕ Refresh: ${esc(r.error)}</div>`;
+  return `<div class="pr ok">✓ Updated ${ago(r.at)}${ago(r.at)==='now'?'':' ago'}</div>`}
+/** Nodes cleared as stale: forget them everywhere on the page. */
+function removeNodes(nums){
+  const gone=new Set(nums);
+  for(const num of nums){nodes.delete(num);markers.get(num)?.remove();markers.delete(num);pings.delete(num);nodeRefresh.delete(num);alertSettings.delete(num);nbReports.delete(num)}
+  for(const [k,l] of links)if(gone.has(l.x)||gone.has(l.y)){l.line.remove();links.delete(k)}
+  for(const r of nbReports.values())r.neighbors=r.neighbors.filter(v=>!gone.has(v.num));
+  isNeighbor=MeshPaths.neighborCheck(nbReports,Date.now()); scheduleNb();
+  if(gone.has(selected))clearDm(); else{renderNodes();renderCard()}
+}
+setInterval(()=>{renderRefreshBtns();
+  if(selected!=null&&[...nodeRefresh.values()].some(r=>r.state==='sending'||r.readyAt>Date.now()-1500||r.at>Date.now()-60e3))renderCard()},1000);
+
 function neighborLine(num){
   const mine=nbReports.get(num), heardBy=[...nbReports].filter(([r,x])=>r!==num&&x.neighbors.some(v=>v.num===num));
   const fmt=list=>list.slice(0,8).map(([n,snr])=>`${esc(label(n))}${snr!=null?` <em>${snr} dB</em>`:''}`).join(', ')+(list.length>8?` +${list.length-8}`:'');
@@ -293,20 +492,150 @@ function renderCard(){
   const p=pings.get(n.num);
   let route='';
   if(p?.state==='ok')route=`<div class="hop">There: ${routeText([me,...p.route,n.num],p.snrTowards)}<br>Back: ${routeText([n.num,...p.routeBack,me],p.snrBack)}</div>`;
-  el.innerHTML=`<div class="hd"><button class="star${n.fav?' on':''}" data-fav="${n.num}">${n.fav?'★':'☆'}</button><b>${esc(n.name||hex(n.num))}</b>${n.short?`<span class="tag">${esc(n.short)}</span>`:''}<button class="x" onclick="clearDm()" title="Close">×</button></div>
-    <small style="color:var(--mut)">${hex(n.num)} · heard ${ago(n.lastHeard)}${n.lastHeard&&ago(n.lastHeard)!=='now'?' ago':''}${n.hopsAway!=null?` · ${n.hopsAway} hops away`:''}${n.battery?` · ${n.battery}%`:''}</small>
+  const isMe=n.num===me, device=[n.role,n.hw].filter(Boolean).join(' · ');
+  const heard=isMe?'This radio':`heard ${ago(n.lastHeard)}${n.lastHeard&&ago(n.lastHeard)!=='now'?' ago':''}`;
+  el.innerHTML=`<div class="hd">${badge(n.num,n.short,{fav:n.fav})}${isMe?'':`<button class="star${n.fav?' on':''}" data-fav="${n.num}">${n.fav?'★':'☆'}</button>`}<b>${esc(n.name||hex(n.num))}</b><button class="x" onclick="clearDm()" title="Close">×</button></div>
+    <small style="color:var(--mut)">${heard} · ${hex(n.num)}${!isMe&&fmtHops(n)?` · ${fmtHops(n)}`:''}${fmtKm(distKm(n))?` · ${fmtKm(distKm(n))}`:''}</small>
+    ${device?`<div class="hop">${esc(device)}</div>`:''}
     <div class="tabs" role="tablist"><button data-tab="info" role="tab" class="${cardTab==='info'?'on':''}">Info</button><button data-tab="history" role="tab" class="${cardTab==='history'?'on':''}">History (24 h)</button></div>
     ${cardTab==='history'?historyBody(n.num):`
+    ${telemetryTiles(n)}
     ${neighborLine(n.num)}
-    <div class="btns">${pingBtn(n.num)}<button class="act" data-fav="${n.num}">${n.fav?'Unfavorite':'Favorite'}</button></div>
-    ${pingLine(n.num)}${route}${alertCfg(n)}`}`;
+    ${isMe?'':`<div class="btns">${pingBtn(n.num)}${refreshBtn(n.num)}<button class="act" data-fav="${n.num}">${n.fav?'Unfavorite':'Favorite'}</button></div>
+    ${pingLine(n.num)}${refreshLine(n.num)}${route}${alertCfg(n)}`}`}`;
   el.classList.add('show');
 }
+const fmtTemp=c=>TEMP_F?(c*9/5+32).toFixed(1)+' °F':c.toFixed(1)+' °C';
+/** The node's latest readings as tiles; only what it has reported. Sensor values come from the last 24 h of history. */
+function telemetryTiles(n){
+  const env=(nodeHistory(n.num).data?.environment||[]).at(-1);
+  const tiles=[['Battery',fmtBattery(n.battery)],['Voltage',n.voltage!=null?n.voltage.toFixed(2)+' V':null],
+    ['Channel util.',n.channelUtil!=null?n.channelUtil+'%':null],['Air time TX',n.airUtilTx!=null?n.airUtilTx+'%':null],
+    ['Signal',n.num!==me&&n.snr!=null?n.snr+' dB':null],['Altitude',n.alt!=null?n.alt+' m':null],
+    ['Temperature',env?.temperature!=null?fmtTemp(env.temperature):null],['Humidity',env?.humidity!=null?Math.round(env.humidity)+'%':null],
+    ['Pressure',env?.pressure!=null?Math.round(env.pressure)+' hPa':null]].filter(([,v])=>v!=null);
+  return tiles.length?`<div class="tiles">${tiles.map(([k,v])=>`<div><small>${k}</small> <b>${esc(v)}</b></div>`).join(' ')}</div>`:'';
+}
+
+// ---- radio picker: recent radios, Bluetooth scan, USB ports, WiFi address ----
+let radioKey, radioInfo=null, pickerAutoOpened=false;
+function reloadPage(){location.reload()} // a different radio: start clean (its own nodes, history, alerts)
+function onRadio(r){
+  if(radioKey!==undefined&&r.key!==radioKey){reloadPage();return true}
+  radioKey=r.key; radioInfo=r; renderStatus();
+  if(r.key===null&&!pickerAutoOpened){pickerAutoOpened=true;openPicker()}
+  return false;
+}
+const picker={recent:[],ble:null,serial:null,scanning:false,err:'',kind:'meshtastic'};
+/** A connection's key, as the server makes it ("serial:COM4", "meshcore:serial:COM5"). */
+const connKeyOf=(kind,mode,target)=>`${kind==='meshcore'?'meshcore:':''}${mode}:${target}`;
+const $p=()=>document.getElementById('radios');
+function openPicker(){
+  $p().classList.add('show'); picker.err=''; renderPicker();
+  fetch('/api/radios').then(r=>r.json()).then(j=>{picker.recent=j.recent||[];renderPicker()}).catch(e=>{picker.err=e.message;renderPicker()});
+  if(!picker.serial)loadSerial();
+}
+function closePicker(){$p().classList.remove('show')}
+function loadSerial(){picker.serial='loading';renderPicker();
+  fetch('/api/radios/serial').then(r=>r.json().then(j=>r.ok?j:Promise.reject(new Error(j.error)))).then(j=>{picker.serial=j.ports},e=>{picker.serial=[];picker.err=e.message}).finally(renderPicker)}
+function scanBle(){if(picker.scanning)return;picker.scanning=true;picker.ble=null;renderPicker();
+  fetch(`/api/radios/ble?seconds=6${picker.kind==='meshcore'?'&kind=meshcore':''}`).then(r=>r.json().then(j=>r.ok?j:Promise.reject(new Error(j.error)))).then(j=>{picker.ble=j.radios},e=>{picker.ble=[];picker.err=e.message}).finally(()=>{picker.scanning=false;renderPicker()})}
+function connectTo(mode,target,kind='meshtastic'){
+  picker.err=''; send(kind==='meshcore'?{type:'connect',mode,target,kind}:{type:'connect',mode,target}); closePicker();
+  status(`Switching to ${kind==='meshcore'?'MeshCore ':''}${mode==='ble'?'Bluetooth':mode==='serial'?'USB':'WiFi'} ${target||'(first radio found)'}…`);
+}
+// A scanned radio is connected to by its name, or by its id when it advertises none (Windows often doesn't):
+// the server's "(no name)" placeholder must never be used as a target, it matches nothing.
+const bleTarget=r=>r.name&&r.name!=='(no name)'?r.name:r.id;
+const optRow=(mode,target,title,sub,cur)=>`<div class="opt${cur?' cur':''}" data-mode="${mode}" data-target="${esc(target)}" data-kind="${picker.kind}" role="button" tabindex="0"><span>${esc(title)}${sub?` <small>${esc(sub)}</small>`:''}</span>${cur?'<small>current</small>':''}</div>`;
+const KIND_NAME={ble:'Bluetooth',serial:'USB',tcp:'WiFi'}, KIND_BADGE={ble:'BT',serial:'USB',tcp:'IP'};
+/** A radio you have used: its badge, name and how it connects; "Active" for the one in use. */
+const deviceRow=(r,cur)=>`<div class="opt rp-dev${cur?' cur':''}" data-mode="${r.mode}" data-target="${esc(r.target)}" data-kind="${r.kind||'meshtastic'}" role="button" tabindex="0" title="${cur?'In use':'Switch to this radio'}">
+  ${r.nodeNum!=null?badge(r.nodeNum,nodes.get(r.nodeNum>>>0)?.short):badge(null,KIND_BADGE[r.mode])}
+  <span><b>${esc(r.name||r.target||'(first radio found)')}</b> <small>${r.kind==='meshcore'?'MeshCore ':''}${KIND_NAME[r.mode]} ${esc(r.target||'')}</small></span>${cur?'<em class="active">Active</em>':''}</div>`;
+let firmware=null;
+/** The radio in use: badge, name, link state, and its power, firmware, channel use and air time. */
+function radioHeader(){
+  const close='<button class="x" id="pClose" title="Close" aria-label="Close">×</button>';
+  if(!radioInfo?.connection)return `<div class="rp-hd"><div class="rp-t"><b>No radio selected</b> <small>Choose one below</small></div> ${close}</div>`;
+  const l=linkStatus?.state, m=nodes.get(me);
+  const [dot,word]=l==='connected'?['ok','Connected']:l==='configuring'?['warn','Loading node data…']:l==='connecting'?['warn','Connecting…']
+    :l==='reconnecting'?['bad','Reconnecting…']:['bad','Not connected'];
+  const fw=(firmware||'').match(/^(\d+\.\d+\.\d+)\.?(.*)$/);
+  const stat=(name,val,extra='')=>`<div><small>${name}</small> <b>${val==null?'—':esc(val)}</b> ${extra}</div>`;
+  return `<div class="rp-hd">${badge(m?.num??radioInfo.nodeNum??null,m?.short||KIND_BADGE[radioInfo.connection.mode])}
+      <div class="rp-t"><b>${esc(radioInfo.name||radioInfo.label)}</b> <small><i class="${dot}"></i>${word} · ${esc(radioInfo.label)}</small></div> ${close}</div>
+    <div class="rp-stats">${stat('Power',m?fmtBattery(m.battery):null)}${stat('Firmware',fw?fw[1]:firmware,fw?.[2]?`<em>${esc(fw[2])}</em>`:'')}
+      ${stat('Channel util.',m?.channelUtil!=null?m.channelUtil+'%':null)}${stat('Air time TX',m?.airUtilTx!=null?m.airUtilTx+'%':null)}</div>
+    ${m?.hw||m?.role?`<div class="rp-hw">${esc([m.hw,m.role].filter(Boolean).join(' · '))}</div>`:''}
+    <div class="rp-acts"><button class="act" id="pDisc">Disconnect</button></div>`;
+}
+function renderPicker(){
+  const el=$p(); if(!el.classList.contains('show'))return;
+  const ck=radioInfo?.key, mc=picker.kind==='meshcore', key=(mode,target)=>connKeyOf(picker.kind,mode,target);
+  const cur=radioHeader();
+  if(picker.addOpen==null)picker.addOpen=!radioInfo?.connection;
+  const recent=picker.recent.length?picker.recent.map(r=>deviceRow(r,connKeyOf(r.kind,r.mode,r.target)===ck)).join(''):'<div class="note">None yet.</div>';
+  const ble=picker.scanning?'<div class="note">Scanning for 6 seconds…</div>':picker.ble==null?'<div class="note">Scan to find radios nearby. Turn off Bluetooth on your phone first: a radio takes one Bluetooth connection at a time.</div>'
+    :picker.ble.length?picker.ble.map(r=>{const t=bleTarget(r);return optRow('ble',t,t,`signal ${r.rssi} dBm`,key('ble',t)===ck)}).join(''):`<div class="note">No ${mc?'MeshCore':'Meshtastic'} radios found.</div>`;
+  const usbRow=p=>optRow('serial',p.path,p.path,p.manufacturer||'',key('serial',p.path)===ck);
+  const likely=(picker.serial||[]).filter?.(p=>p.likely!==false)||[], other=(picker.serial||[]).filter?.(p=>p.likely===false)||[];
+  const usb=picker.serial==='loading'?'<div class="note">Looking for USB ports…</div>'
+    :(likely.length?likely.map(usbRow).join(''):'<div class="note">No radio found on USB. Plug it in, then Refresh.</div>')+
+     (other.length?`<details class="other"><summary>Other ports (${other.length}) <small>built into this computer, not a radio</small></summary>${other.map(usbRow).join('')}</details>`:'');
+  el.innerHTML=`${cur}
+    <h4>Your radios</h4>${recent}
+    <button class="rp-add" id="pAdd" aria-expanded="${picker.addOpen}" aria-controls="pNew">${picker.addOpen?'Connect another device':'＋ Connect another device'}</button>
+    <div class="rp-new" id="pNew"${picker.addOpen?'':' hidden'}>
+      <div class="rp-kind" role="radiogroup" aria-label="Radio firmware">${[['meshtastic','Meshtastic'],['meshcore','MeshCore']].map(([k,t])=>
+        `<button role="radio" data-kind="${k}" aria-checked="${picker.kind===k}" class="${picker.kind===k?'on':''}">${t}</button>`).join('')}</div>
+      <h4>Bluetooth <button class="act" id="pScan"${picker.scanning?' disabled':''}>Scan</button></h4>${ble}
+      <h4>USB <button class="act" id="pUsb">Refresh</button></h4>${usb}
+      <h4>WiFi</h4><form class="wifi" id="pWifi"><input id="pHost" placeholder="${mc?'192.168.1.60[:5000]':'192.168.1.50 or name.local[:port]'}" autocomplete="off"><button class="act">Connect</button></form>
+    </div>
+    <p class="rp-foot">Meshtastic or MeshCore; Bluetooth, USB or WiFi. Each radio keeps its own history.</p>
+    ${picker.err?`<div class="err">${esc(picker.err)}</div>`:''}`;
+}
+document.getElementById('status').addEventListener('click',e=>{if(e.target.id==='radioBtn')$p().classList.contains('show')?closePicker():openPicker()});
+$p().addEventListener('click',e=>{
+  const t=e.target;
+  if(t.id==='pClose')return closePicker();
+  if(t.id==='pScan')return scanBle();
+  if(t.id==='pUsb')return loadSerial();
+  if(t.id==='pDisc'){send({type:'disconnect'});closePicker();return}
+  if(t.closest('#pAdd')){picker.addOpen=!picker.addOpen;renderPicker();return}
+  const k=t.closest('.rp-kind [data-kind]'); if(k){if(picker.kind!==k.dataset.kind){picker.kind=k.dataset.kind;if(!picker.scanning)picker.ble=null}renderPicker();return}
+  const o=t.closest('.opt[data-mode]'); if(o)connectTo(o.dataset.mode,o.dataset.target,o.dataset.kind);
+});
+$p().addEventListener('keydown',e=>{const o=e.target.closest('.opt[data-mode]');if(o&&(e.key==='Enter'||e.key===' ')){e.preventDefault();connectTo(o.dataset.mode,o.dataset.target,o.dataset.kind)}});
+$p().addEventListener('submit',e=>{e.preventDefault();const h=document.getElementById('pHost').value.trim();if(h)connectTo('tcp',h,picker.kind)});
 
 // ---- favorite alerts (raised by the server; settings are stored there too) ----
 let alertDefaults={quiet:true,quietMin:60,back:true,battery:true,batteryPct:20,message:true};
 const alertSettings=new Map(); let alertList=[];
-const KIND={quiet:'Quiet',back:'Back',battery:'Battery',message:'Message'};
+const KIND={quiet:'Quiet',back:'Back',battery:'Battery',message:'Message',new:'New',radio:'Radio',channel:'Busy',keyword:'Keyword'};
+// ---- alerts about the radio and the whole mesh (⚙ in the Alerts header) ----
+let radioAlerts={radio:true,radioMin:2,channel:true,channelPct:25,keywords:[],mutedChannels:[]};
+function renderAlertCfg(){
+  const el=document.getElementById('alertCfg'); if(el.hidden||el.contains(document.activeElement))return; // don't redraw under the cursor
+  const r=radioAlerts, chs=msgTabs().filter(t=>t.key!=='dm');
+  el.innerHTML=`<label>Node list: when refreshing (↻), offer to clear nodes not heard in <input type="number" data-stale min="1" max="365" value="${staleDays}"> days</label>
+    <label><input type="checkbox" data-ra="radio"${r.radio?' checked':''}> Radio disconnected for <input type="number" data-ra="radioMin" min="1" max="120" value="${r.radioMin}"> min, and when it's back</label>
+    <label><input type="checkbox" data-ra="channel"${r.channel?' checked':''}> My radio's channel use above <input type="number" data-ra="channelPct" min="5" max="90" value="${r.channelPct}"> %</label>
+    <label><b>Keywords</b> <input type="text" data-ra="keywords" maxlength="900" placeholder="e.g. storm, help, emergency" value="${esc(r.keywords.join(', '))}"></label>
+    <div class="hint">Alert when anyone's message contains one of these words (whole words, any case). Watch these channels:</div>
+    <div class="chs">${chs.map(t=>`<label><input type="checkbox" data-rch="${t.index}"${r.mutedChannels.includes(t.index)?'':' checked'}> ${esc(t.name)}</label>`).join('')}<label><input type="checkbox" checked disabled> Direct</label></div>`;
+}
+function saveAlertCfg(){
+  const el=document.getElementById('alertCfg'), v=k=>el.querySelector(`[data-ra="${k}"]`);
+  send({type:'radioAlerts',settings:{radio:v('radio').checked,radioMin:+v('radioMin').value,channel:v('channel').checked,channelPct:+v('channelPct').value,
+    keywords:v('keywords').value.split(',').map(s=>s.trim()).filter(Boolean),
+    mutedChannels:[...el.querySelectorAll('[data-rch]')].filter(c=>!c.checked).map(c=>+c.dataset.rch)}});
+}
+document.getElementById('alertCfg').addEventListener('change',e=>{
+  if(e.target.matches('[data-stale]')){const d=+e.target.value;if(Number.isInteger(d)&&d>=1&&d<=365)send({type:'staleDays',days:d});else status('Days must be 1 to 365');return}
+  saveAlertCfg()});
+document.getElementById('alertCfgBtn').onclick=e=>{const el=document.getElementById('alertCfg');el.hidden=!el.hidden;e.currentTarget.setAttribute('aria-expanded',String(!el.hidden));renderAlertCfg()};
 const alertsFor=num=>alertSettings.get(num)||alertDefaults;
 function alertCfg(n){
   if(n.num===me)return '';
@@ -331,9 +660,10 @@ function renderAlerts(){
   nb.hidden=perm!=='default'&&perm!=='denied'; nb.textContent=perm==='denied'?'Notifications blocked':'Turn on notifications';
   nb.disabled=perm==='denied'; nb.title=perm==='denied'?'Allow notifications for this site in your browser settings':'Show a desktop notification for each alert';
   document.title=(n?`(${n}) `:'')+'Meshtastic Watch';
-  if(!n){el.innerHTML='<div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you.</div>';return}
+  if(!n){el.innerHTML='<div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you. You also get one when a new node shows up.</div>';return}
   el.innerHTML=[...alertList].reverse().map(a=>`<div class="row" data-n="${a.num}"><span class="kind">${KIND[a.kind]||esc(a.kind)}</span><span>${esc(a.text)}</span><time>${hhmm(a.time)}</time></div>`).join('');
 }
+document.getElementById('newNodesBox').onchange=e=>send({type:'newNodeAlerts',on:e.target.checked});
 document.getElementById('alerts').onclick=e=>{const r=e.target.closest('.row[data-n]');if(r)selectNode(+r.dataset.n,true)};
 document.getElementById('seenBtn').onclick=()=>{const ids=alertList.map(a=>a.id).filter(Number.isFinite);if(ids.length)send({type:'alertsSeen',upTo:Math.max(...ids)});alertList=[];renderAlerts()};
 document.getElementById('notifyBtn').onclick=()=>{if(typeof Notification!=='undefined')Promise.resolve(Notification.requestPermission()).then(renderAlerts)};
@@ -345,6 +675,8 @@ function onAlert(a){
 }
 function loadAlerts(m){
   if(m.alertDefaults)alertDefaults=m.alertDefaults;
+  if(m.newNodeAlerts!==undefined)document.getElementById('newNodesBox').checked=m.newNodeAlerts;
+  if(m.radioAlerts){radioAlerts=m.radioAlerts;renderAlertCfg()}
   if(m.alertSettings){alertSettings.clear();m.alertSettings.forEach(({num,...s})=>alertSettings.set(num,s))}
   if(m.alerts)alertList=m.alerts.slice();
   renderAlerts();
@@ -352,6 +684,7 @@ function loadAlerts(m){
 
 // ---- node history charts (one metric per chart, single series, one axis; hover for exact values) ----
 let cardTab='info'; const histCache=new Map(); let charts=[];
+let TEMP_F=/^en-US/i.test(navigator.language||''); // sensor temperatures in °F for US browsers, °C elsewhere
 document.getElementById('card').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b){cardTab=b.dataset.tab;renderCard()}});
 function nodeHistory(num){
   const c=histCache.get(num); if(c&&(c.loading||Date.now()-c.at<60e3))return c;
@@ -359,20 +692,27 @@ function nodeHistory(num){
   fetch(`/api/nodes/${num}/history?hours=24`)
     .then(r=>r.json().then(j=>r.ok?j:Promise.reject(new Error(j.error||('HTTP '+r.status)))))
     .then(d=>{e.data=d;e.error=null},err=>{e.error=err.message})
-    .finally(()=>{e.loading=false;e.at=Date.now();if(selected===num&&cardTab==='history')renderCard()});
+    // redraw the charts, or the sensor tiles on Info (not if the page has gone away meanwhile)
+    .finally(()=>{e.loading=false;e.at=Date.now();if(selected===num&&globalThis.document?.getElementById('card'))renderCard()});
   return e;
 }
 function historyBody(num){
   const h=nodeHistory(num);
   if(!h.data)return `<div class="hop">${h.error?`Could not load history: ${esc(h.error)}`:'Loading the last 24 hours…'}</div>`;
-  const d=h.data, T=d.telemetry, A=d.activity, from=d.since, to=d.since+d.hours*3600e3, H=3600e3;
+  const d=h.data, T=d.telemetry, E=d.environment||[], A=d.activity, from=d.since, to=d.since+d.hours*3600e3, H=3600e3;
+  // weather / air sensor charts: only for nodes that have reported that reading (most nodes have no sensors)
+  const sensor=(name,key,fmt,conv=v=>v,note)=>{const pts=E.filter(r=>r[key]!=null).map(r=>[r.time,conv(r[key])]);return pts.length?{name,note,pts,fmt}:null};
   charts=[
     {name:'Battery',pts:T.filter(r=>r.battery!=null).map(r=>[r.time,r.battery]),fmt:v=>Math.round(v)+'%'},
     {name:'Voltage',pts:T.filter(r=>r.voltage!=null).map(r=>[r.time,r.voltage]),fmt:v=>v.toFixed(2)+' V'},
+    sensor('Temperature','temperature',v=>v.toFixed(1)+(TEMP_F?' °F':' °C'),c=>TEMP_F?c*9/5+32:c),
+    sensor('Humidity','humidity',v=>Math.round(v)+'%'),
+    sensor('Pressure','pressure',v=>Math.round(v)+' hPa'),
+    sensor('Gas','gasResistance',v=>v.toFixed(1)+' MΩ',undefined,'resistance'),
     {name:'Signal to you',note:'direct, hourly avg',pts:A.filter(a=>a.snr!=null).map(a=>[a.t+H/2,a.snr]),fmt:v=>v.toFixed(1)+' dB'},
     {name:'Channel use',pts:T.filter(r=>r.channelUtil!=null).map(r=>[r.time,r.channelUtil]),fmt:v=>v.toFixed(1)+'%'},
     {name:'Heard',note:'packets per hour',bars:true,bucket:H,pts:A.map(a=>[a.t,a.count]),fmt:v=>`${v} pkt`},
-  ].map(c=>({...c,from,to}));
+  ].filter(Boolean).map(c=>({...c,from,to}));
   return `<div class="charts">${charts.map(chartRow).join('')}</div>`;
 }
 const CW=120, CH=34, CP=3; // chart size in px (viewBox), padding
@@ -493,7 +833,8 @@ function renderStatus(){
   let cls='bad', text;
   if(sock?.readyState!==1)text='Server offline, retrying…';
   else if(!linkStatus)text='Connected to server';
-  else{const l=linkStatus, who=esc(l.label);
+  else if(linkStatus.state==='none'){cls='warn';text='No radio selected'}
+  else{const l=linkStatus, who=esc(radioInfo?.name?`${radioInfo.name} · ${l.label}`:l.label);
     if(l.state==='connected'){cls='ok';text=`Radio connected <small>${who}</small>`}
     else if(l.state==='configuring'){cls='warn';text=`Loading node data… <small>${who}</small>`}
     else if(l.state==='connecting'){cls='warn';text=`Connecting to radio… <small>${who}${l.attempt?` · attempt ${l.attempt+1}`:''}</small>`}
@@ -502,8 +843,8 @@ function renderStatus(){
     else text='Radio stopped';
   }
   s.className='box st-'+cls;
-  s.innerHTML=flash?`${esc(flash)}`:`<i class="led"></i>${text}`;
-  document.getElementById('send').disabled=!(sock?.readyState===1&&linkStatus?.state==='connected');
+  s.innerHTML=(flash?`${esc(flash)}`:`<i class="led"></i>${text}`)+(sock?.readyState===1?'<button id="radioBtn" title="Switch to another radio">Radio ▾</button>':'');
+  renderComposer();
 }
 setInterval(()=>{if(linkStatus?.state==='reconnecting'&&!flash)renderStatus()},1000);
 
@@ -580,10 +921,14 @@ function pulse(at,color){
 }
 function kill(a){a.dot.remove();a.lines.forEach(l=>l.remove())}
 function kick(){if(!raf)raf=requestAnimationFrame(frame)}
+// A frame's time can be a little before an animation started (Chrome stamps a frame when it begins, which may be before
+// a packet that arrived just then was launched), so elapsed times are never below 0. One animation that fails is dropped
+// rather than stopping the loop, which would freeze every other one where it is.
 function frame(now){
   raf=0;
   for(let i=anims.length-1;i>=0;i--){
-    const a=anims[i], el=now-a.t0, total=a.segs.length*SEG_MS;
+    const a=anims[i], el=Math.max(0,now-a.t0), total=a.segs.length*SEG_MS;
+    try{
     if(el<total){
       const s=Math.floor(el/SEG_MS), f=ease((el%SEG_MS)/SEG_MS);
       while(a.lines.length<=s){const g=a.segs[a.lines.length];
@@ -597,11 +942,12 @@ function frame(now){
       if(k>=1){kill(a);anims.splice(i,1);continue}
       a.lines.forEach(l=>l.setStyle({opacity:.9*(1-k)}));a.dot.setStyle({fillOpacity:1-k,opacity:1-k});
     }
+    }catch(e){console.warn('traffic animation dropped',e);kill(a);anims.splice(i,1)}
   }
   for(let i=pulses.length-1;i>=0;i--){
-    const p=pulses[i], k=(now-p.t0)/1000;
+    const p=pulses[i], k=Math.max(0,(now-p.t0)/1000);
     if(k>=1){p.c.remove();pulses.splice(i,1);continue}
-    p.c.setRadius(6+k*22).setStyle({opacity:1-k});
+    try{p.c.setRadius(6+k*22).setStyle({opacity:1-k})}catch(e){p.c.remove();pulses.splice(i,1)}
   }
   if(anims.length||pulses.length)kick();
 }
@@ -614,73 +960,191 @@ function traffic(p,mode='live'){
   if(mode===true)mode='hist';
   const hist=mode==='hist', replay=mode==='replay';
   if(mode==='live'&&TL.mode==='history')return; // shown again via a fresh snapshot when returning to Live
-  const t=typeOf(p.port), color=TYPES[t].color; counts[t]++; renderLegendCounts();
+  const t=typeOf(p.port), color=TYPES[t].color; if(!p.repeat){counts[t]++;renderLegendCounts()}
   if(mode==='live'&&p.from&&nodes.has(p.from))nodes.get(p.from).lastHeard=Date.now();
   const segs=p.mqtt||hist?[]:pathFor(p);
   segs.forEach(s=>{if(!s.dashed)noteLink(s.from,s.to,color,1,replay?p.time:Date.now(),s.to===me&&p.snr?p.snr:null)});
   if(!hist&&animOn&&shown[t]&&!document.hidden){
-    const origin=pos(p.from); if(origin&&!p.mqtt)pulse(origin,color);
+    const origin=pos(p.from); if(origin&&!p.mqtt&&!p.repeat)pulse(origin,color);
     if(segs.length)launch(segs,color);
   }
+  // Another copy of a packet already listed (a MeshCore repeater passing it on): count it on that row
+  if(p.repeat){const row=feedRows.get(p.pid);if(row){row.n++;row.el.querySelector('.heard').textContent=` · heard ${row.n}×`}return}
   const r=relayNode(p), f=document.getElementById('feed'), d=document.createElement('div'); d.className=hist?'row hist':'row';
-  d.innerHTML=`${hist||replay?`<time>${hhmm(p.time)}</time>`:''}<span class="dot" style="background:${color}"></span>${esc(label(p.from))} → ${p.to===BROADCAST?'all':esc(label(p.to))}`+
-    ` <small>${esc(p.port.replace(/_APP$/,'').toLowerCase())} · ${p.hops==null?'?':p.hops} hop${p.hops===1?'':'s'}${r!=null&&r!==p.from?` · via ${esc(label(r))}`:''}${p.mqtt?' · MQTT':''}${p.snr?` · ${p.snr} dB`:''}</small>`;
+  d.innerHTML=`${hist||replay?`<time>${hhmm(p.time)}</time>`:''}<span class="dot" style="background:${color}"></span>${esc(who(p.from,p.fromName))} → ${p.to===BROADCAST?'all':esc(who(p.to))}`+
+    ` <small>${esc(portLabel(p.port))} · ${p.hops!=null?`${p.hops} hop${p.hops===1?'':'s'}`:radioKind==='meshcore'?'set route':'? hops'}${r!=null&&r!==p.from?` · via ${esc(label(r))}`:''}${p.mqtt?' · MQTT':''}${p.snr?` · ${p.snr} dB`:''}<span class="heard">${p.heard>1?` · heard ${p.heard}×`:''}</span></small>`;
+  if(p.pid){feedRows.set(p.pid,{el:d,n:p.heard||1});if(feedRows.size>300)feedRows.delete(feedRows.keys().next().value)}
   d.onclick=()=>{const o=pos(p.from);if(o)map.panTo(o)};
   f.querySelector('.empty')?.remove();
   f.prepend(d); while(f.children.length>200)f.lastChild.remove();
   document.getElementById('fcount').textContent=++feedTotal;
 }
 let feedTotal=0;
+/** Rows in the Traffic list by packet fingerprint (MeshCore), so later copies of a packet count on its row. */
+const feedRows=new Map();
 let lc=0;function renderLegendCounts(){if(lc)return;lc=setTimeout(()=>{lc=0;document.querySelectorAll('#legend .k[data-k]').forEach(e=>e.querySelector('b').textContent=counts[e.dataset.k])},250)}
 
-function text(m){
-  const el=document.getElementById('msgs'), d=document.createElement('div'); d.className='row';
-  d.innerHTML=`<time>${hhmm(m.time)}</time><b>${esc(label(m.from))}</b>${m.to!==BROADCAST?' <small>(DM)</small>':''}<br>${esc(m.text)}`;
-  el.querySelector('.empty')?.remove(); el.prepend(d);
+// ---- messages: one tab per channel on the radio, plus Direct for DMs (both directions) ----
+let channels=[]; const msgs=[];
+let msgTab='ch0'; try{msgTab=localStorage.getItem('msgTab')||'ch0'}catch{}
+let lastRead={}; try{lastRead=JSON.parse(localStorage.getItem('msgRead')||'{}')}catch{}
+const tabOf=m=>m.to!==BROADCAST?'dm':'ch'+(m.channel||0);
+function msgTabs(){
+  const t=channels.map(c=>({key:'ch'+c.index,name:c.name,index:c.index}));
+  for(const m of msgs){const k=tabOf(m);if(k!=='dm'&&!t.some(x=>x.key===k))t.push({key:k,name:'Channel '+k.slice(2),index:+k.slice(2)})}
+  if(!t.some(x=>x.key.startsWith('ch')))t.push({key:'ch0',name:'Primary',index:0});
+  t.sort((a,b)=>a.index-b.index); t.push({key:'dm',name:'Direct'});
+  return t;
 }
+const unread=key=>msgs.filter(m=>tabOf(m)===key&&m.from!==me&&m.time>(lastRead[key]||0)).length;
+function markRead(){if(document.hidden)return;lastRead[msgTab]=Date.now();try{localStorage.setItem('msgRead',JSON.stringify(lastRead))}catch{}}
+function renderMsgTabs(){
+  const tabs=msgTabs(); if(!tabs.some(t=>t.key===msgTab))msgTab=tabs[0].key;
+  document.getElementById('msgtabs').innerHTML=tabs.map(t=>{const n=t.key===msgTab?0:unread(t.key);
+    return `<button role="tab" data-mt="${t.key}" class="${t.key===msgTab?'on':''}" aria-selected="${t.key===msgTab}">${esc(t.name)}${n?`<span class="badge" aria-label="${n} unread">${n>99?'99+':n}</span>`:''}</button>`}).join('');
+}
+function msgStatus(m){
+  if(m.from!==me||!m.status)return '';
+  if(m.status==='sending')return '<span class="st" title="Sending">…</span>';
+  if(m.status==='ok')return `<span class="st" title="${m.to===BROADCAST?'Heard by the mesh':'Delivered'}">✓ ${m.to===BROADCAST?'sent':'delivered'}</span>`;
+  return `<span class="st fail" title="${esc(m.error||'')}">✕ ${esc(m.error||'failed')}</span>`;
+}
+// ---- search: looks through every saved message (not just the ones on the page), across all channels ----
+let msgSearch=null, msgSearchTimer=0; // {q, loading, error, results, truncated}
+const markHits=(t,q)=>{const re=new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'gi');let o='',i=0,m;
+  while((m=re.exec(t))&&m[0]){o+=esc(t.slice(i,m.index))+'<mark>'+esc(m[0])+'</mark>';i=m.index+m[0].length}return o+esc(t.slice(i))};
+function whereLabel(m){const k=tabOf(m);return k==='dm'?'Direct':(msgTabs().find(t=>t.key===k)||{name:'Channel '+(m.channel||0)}).name}
+function renderSearch(){
+  const el=document.getElementById('msgs'), s=msgSearch;
+  if(s.loading){el.innerHTML='<div class="sr-head">Searching…</div>';return}
+  if(s.error){el.innerHTML=`<div class="sr-head">Search failed: ${esc(s.error)}</div>`;return}
+  if(!s.results.length){el.innerHTML=`<div class="sr-head">No saved messages match “${esc(s.q)}”.</div>`;return}
+  el.innerHTML=`<div class="sr-head">${s.results.length}${s.truncated?'+':''} match${s.results.length===1?'':'es'} for “${esc(s.q)}”${s.truncated?' (newest shown)':''}</div>`+
+    s.results.map((m,i)=>`<div class="row hit" data-hit="${i}" title="Open this conversation"><time>${hhmm(m.time)}</time><b class="who">${m.from===me?'You':esc(sender(m))}</b><span class="where">${esc(whereLabel(m))}</span><br>${markHits(m.text,s.q)}</div>`).join('');
+}
+function runSearch(q){
+  q=q.trim(); clearTimeout(msgSearchTimer);
+  if(!q){msgSearch=null;renderMsgs();return}
+  msgSearch={q,loading:true}; renderMsgs();
+  const mine=msgSearch;
+  fetch('/api/messages/search?q='+encodeURIComponent(q)).then(r=>r.json().then(j=>r.ok?j:Promise.reject(new Error(j.error||('HTTP '+r.status)))))
+    .then(j=>{if(msgSearch!==mine)return;mine.loading=false;mine.results=j.messages;mine.truncated=j.truncated},
+          e=>{if(msgSearch!==mine)return;mine.loading=false;mine.error=e.message})
+    .finally(()=>{if(msgSearch===mine)renderMsgs()});
+}
+const $q=document.getElementById('msgq');
+$q.addEventListener('input',()=>{clearTimeout(msgSearchTimer);msgSearchTimer=setTimeout(()=>runSearch($q.value),250)});
+$q.addEventListener('keydown',e=>{if(e.key==='Escape'){$q.value='';runSearch('')}else if(e.key==='Enter')runSearch($q.value)});
+$q.addEventListener('search',()=>{if(!$q.value)runSearch('')}); // the clear (x) button of a search field
+function renderMsgs(){
+  renderMsgTabs();
+  if(msgSearch){renderSearch();return}
+  const el=document.getElementById('msgs'), list=msgs.filter(m=>tabOf(m)===msgTab);
+  if(!list.length){el.innerHTML=`<div class="empty">${msgTab==='dm'?'No direct messages yet. Click a node to send it one.':'No messages on this channel yet'}</div>`;return}
+  el.innerHTML=list.slice(-200).reverse().map(m=>{
+    const who=msgTab==='dm'?(m.from===me?`You <small>→ ${esc(label(m.to))}</small>`:`${esc(label(m.from))} <small>→ you</small>`):(m.from===me?'You':esc(sender(m)));
+    const peer=m.from===me?m.to:m.from, dmAttr=msgTab==='dm'?` data-peer="${peer}" title="Reply to ${esc(label(peer))}"`:'';
+    return `<div class="row${m.from===me?' mine':''}"${dmAttr}><time>${hhmm(m.time)}</time><b class="who">${who}</b>${msgStatus(m)}<br>${esc(m.text)}</div>`}).join('');
+  if(msgTab==='dm')renderComposer();
+}
+/** The other side of the most recent direct message (who "Reply" goes to on the Direct tab). */
+function lastDmPeer(){for(let i=msgs.length-1;i>=0;i--){const m=msgs[i];if(tabOf(m)==='dm')return m.from===me?m.to:m.from}return null}
+/** Who a message typed now goes to: the selected node, else on the Direct tab the last DM partner; null = the channel. */
+function dmTarget(){const t=document.getElementById('txt');if(t.dataset.to)return +t.dataset.to;return msgTab==='dm'?lastDmPeer():null}
+function renderComposer(){
+  const t=document.getElementById('txt'), b=document.getElementById('send'), dm=dmTarget();
+  const radioUp=sock?.readyState===1&&linkStatus?.state==='connected';
+  const tab=msgTabs().find(x=>x.key===msgTab);
+  if(dm!=null&&t.dataset.to)t.placeholder=`Direct message to ${label(dm)}  (click the map to cancel)`;
+  else if(dm!=null)t.placeholder=`Reply to ${label(dm)}  (click a message or node to change)`;
+  else if(msgTab==='dm')t.placeholder='Click a node to send it a direct message';
+  else t.placeholder=`Message ${tab?tab.name:'channel'}…`;
+  b.disabled=!radioUp||(msgTab==='dm'&&dm==null);
+  document.querySelectorAll('#msgs .row[data-peer]').forEach(r=>r.classList.toggle('to',+r.dataset.peer===dm));
+}
+document.getElementById('msgs').onclick=e=>{
+  const hit=e.target.closest('.row[data-hit]');
+  if(hit&&msgSearch?.results){ // open the conversation the match came from, and leave the search
+    const m=msgSearch.results[+hit.dataset.hit]; if(!m)return;
+    msgTab=tabOf(m); try{localStorage.setItem('msgTab',msgTab)}catch{}
+    $q.value=''; msgSearch=null; markRead(); renderMsgs(); renderComposer(); return;
+  }
+  const r=e.target.closest('.row[data-peer]');if(!r)return;
+  const peer=+r.dataset.peer; if(peer===me)return;
+  const t=document.getElementById('txt'); t.dataset.to=peer; selected=peer; renderNodes(); renderCard(); renderComposer(); t.focus()};
+document.getElementById('msgtabs').onclick=e=>{const b=e.target.closest('[data-mt]');if(!b)return;
+  msgTab=b.dataset.mt;try{localStorage.setItem('msgTab',msgTab)}catch{}markRead();renderMsgs();renderComposer()};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){markRead();renderMsgTabs()}});
+function text(m,fromHistory=false){
+  if(m.id!=null&&msgs.some(x=>x.id===m.id&&x.from===m.from))return; // already shown
+  const msg={...m}; if(!fromHistory&&m.from===me&&m.id!=null)msg.status='sending';
+  msgs.push(msg); if(msgs.length>1000)msgs.shift();
+  if(tabOf(msg)===msgTab)markRead();
+  renderMsgs();
+}
+function textStatus(s){const m=msgs.find(x=>x.id===s.id&&x.from===me);if(!m)return;m.status=s.ok?'ok':'fail';m.error=s.error;renderMsgs()}
 function hhmm(t){const d=new Date(t||Date.now()), today=new Date().toDateString()===d.toDateString();
   return (today?'':d.toLocaleDateString([],{month:'short',day:'numeric'})+' ')+d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}
 
 // ---- saved history, sent with every snapshot (also after the page reconnects) ----
 function loadHistory(m){
   if(!m.packets&&!m.messages)return;
-  const feed=document.getElementById('feed'), msgs=document.getElementById('msgs');
-  feed.innerHTML=''; msgs.innerHTML=''; feedTotal=0; Object.keys(counts).forEach(k=>counts[k]=0);
+  const feed=document.getElementById('feed');
+  feed.innerHTML=''; msgs.length=0; feedTotal=0; Object.keys(counts).forEach(k=>counts[k]=0);
   links.forEach(l=>l.line.remove()); links.clear();
   const linkColor=getComputedStyle(document.body).getPropertyValue('--mut').trim()||'#8b98a8';
   (m.links||[]).forEach(l=>noteLink(l.a,l.b,linkColor,l.count,l.last,l.snr));
   nbReports.clear(); (m.neighbors||[]).forEach(setNeighborReport);
   isNeighbor=MeshPaths.neighborCheck(nbReports,Date.now()); scheduleNb(); // also redraw when the list is now empty
   (m.packets||[]).forEach(p=>traffic(p,true));
-  (m.messages||[]).forEach(text);
+  if(!Object.keys(lastRead).length){const now=Date.now();for(const t of ['dm',...Array.from({length:8},(_,i)=>'ch'+i)])lastRead[t]=now} // first visit: history counts as read
+  (m.messages||[]).forEach(x=>text(x,true)); renderMsgs();
   (m.pings||[]).forEach(p=>pings.set(p.num,p.ok?{state:'ok',rtt:p.rtt,route:p.route||[],routeBack:p.routeBack||[],snrTowards:p.snrTowards||[],snrBack:p.snrBack||[],at:p.time}:{state:'fail',error:p.error,at:p.time}));
   if(!feed.children.length)feed.innerHTML='<div class="empty">Waiting for packets…</div>';
-  if(!msgs.children.length)msgs.innerHTML='<div class="empty">No messages yet</div>';
   renderLegendCounts(); renderNodes(); renderCard();
 }
 
 let sock=null;
 function send(obj){if(sock?.readyState===1)sock.send(JSON.stringify(obj));else status('Not connected to server')}
+function goLogin(){location.href='/login'}
+// When the server has an access token and this page's sign-in is no longer valid, the socket is refused:
+// go to the sign-in page instead of retrying forever.
+function checkSignedIn(){fetch('/api/status').then(r=>{if(r.status===401)goLogin()}).catch(()=>{})}
 function connect(){
   const ws=sock=new WebSocket('ws://'+location.host);
-  ws.onopen=renderStatus; ws.onclose=()=>{renderStatus();setTimeout(connect,2000)};
+  ws.onopen=renderStatus; ws.onclose=()=>{renderStatus();checkSignedIn();setTimeout(connect,2000)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);
-    if(m.type==='snapshot'){if(TL.mode==='history')leaveHistory();loadAlerts(m);m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);linkStatus=m.link||null;renderStatus();loadHistory(m)}
-    else if(m.type==='link'){linkStatus=m.link;renderStatus()}
+    if(m.type==='snapshot'){if(m.radio&&onRadio(m.radio))return;applyCaps(m);if(TL.mode==='history')leaveHistory();loadAlerts(m);if('firmware' in m)firmware=m.firmware??null;if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);if('staleDays' in m)staleDays=m.staleDays;if('scanReadyAt' in m)scanReadyAt=m.scanReadyAt||0;renderRefreshBtns();linkStatus=m.link||null;renderStatus();loadHistory(m)}
+    else if(m.type==='link'){linkStatus=m.link;renderStatus();renderPicker()}
+    else if(m.type==='firmware'){firmware=m.firmware;renderPicker()}
     else if(m.type==='me')setMe(m.num);
-    else if(m.type==='node'){upsert(m.node);if(nbReports.size&&m.node.lat!=null)scheduleNb();styleMarker(m.node.num);if(m.node.num===selected)renderCard()}
+    else if(m.type==='node'){upsert(m.node);if(nbReports.size&&m.node.lat!=null)scheduleNb();styleMarker(m.node.num);if(m.node.num===selected)renderCard();if(m.node.num===me)renderPicker()}
     else if(m.type==='ping')onPing(m);
+    else if(m.type==='nodesRefresh')onNodesRefresh(m);
+    else if(m.type==='staleCount')onStaleCount(m);
+    else if(m.type==='staleDays'){staleDays=m.days;renderAlertCfg()}
+    else if(m.type==='scan')onScan(m);
+    else if(m.type==='nodeRefresh')onNodeRefresh(m);
+    else if(m.type==='nodesRemoved')removeNodes(m.nums);
     else if(m.type==='alert')onAlert(m.alert);
+    else if(m.type==='newNodeAlerts')document.getElementById('newNodesBox').checked=m.on;
+    else if(m.type==='radioAlerts'){radioAlerts=m.settings;renderAlertCfg()}
     else if(m.type==='alertSettings'){alertSettings.set(m.num,m.settings);if(selected===m.num)renderCard()}
     else if(m.type==='alertsSeen'){alertList=alertList.filter(a=>!(a.id<=m.upTo));renderAlerts()}
     else if(m.type==='neighbors'){setNeighborReport(m);if(selected===m.reporter||m.neighbors.some(v=>v.num===selected))renderCard()}
-    else if(m.type==='error')status(m.text);
+    else if(m.type==='error'){status(m.text);if(/radio/i.test(m.text)){picker.err=m.text;renderPicker()}}
+    else if(m.type==='channels'){channels=m.channels;renderMsgs();renderComposer();renderAlertCfg()}
+    else if(m.type==='textStatus')textStatus(m);
     else if(m.type==='packet')traffic(m); else if(m.type==='text')text(m)};
 }
 document.getElementById('chat').onsubmit=()=>{
   const t=document.getElementById('txt'); if(!t.value)return false;
-  send({type:'send',text:t.value,to:t.dataset.to?+t.dataset.to:undefined}); t.value=''; return false};
+  if(document.getElementById('send').disabled)return false;
+  const dm=dmTarget();
+  if(dm!=null){send({type:'send',text:t.value,to:dm});if(msgTab!=='dm'){msgTab='dm';try{localStorage.setItem('msgTab','dm')}catch{}renderMsgs()}}
+  else{const tab=msgTabs().find(x=>x.key===msgTab);if(!tab||msgTab==='dm')return false;send({type:'send',text:t.value,channel:tab.index})}
+  t.value=''; return false};
 document.getElementById('send').onclick=()=>document.getElementById('chat').onsubmit();
 connect(); setInterval(renderNodes,30000);
-renderTimeline(); loadBars(); renderAlerts(); setInterval(()=>{if(TL.mode==='live')loadBars()},5*60e3);
+renderTimeline(); loadBars(); renderAlerts(); renderMsgs(); renderComposer(); setInterval(()=>{if(TL.mode==='live')loadBars()},5*60e3);
 </script></body></html>

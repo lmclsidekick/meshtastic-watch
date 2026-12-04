@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MeshDb, SCHEMA_VERSION } from "../src/db.js";
-import { MeshState } from "../src/state.js";
+import { MeshState, environmentReading, altitude } from "../src/state.js";
 
 const DAY = 86_400_000;
 const BIG = 0xfedcba98; // node numbers above 2^31 must survive the round trip as unsigned
@@ -17,6 +17,34 @@ describe("MeshDb", () => {
     expect(db.stats()).toMatchObject({ nodes: 0, packets: 0, messages: 0, retentionDays: 7 });
   });
 
+  it("deletes nodes with everything saved about them, leaving other nodes alone", () => {
+    db.saveNodes([{ num: BIG, lastHeard: 1 }, { num: 7, lastHeard: 1 }]);
+    for (const n of [BIG, 7]) {
+      db.addTelemetry({ time: 1, num: n, battery: 50 });
+      db.addEnvironment({ time: 1, num: n, temperature: 20 });
+      db.addPing({ time: 1, num: n, ok: true, rtt: 5 });
+      db.addPacket({ time: 1, from: n, to: 0xffffffff, relay: null, hops: 0, port: "TEXT_MESSAGE_APP", mqtt: false });
+      db.addMessage({ time: 1, from: n, to: 0xffffffff, channel: 0, text: "from " + n });
+      db.saveAlertSettings(n, { quiet: true, quietMin: 60, back: true, battery: true, batteryPct: 20, message: true });
+      db.addAlert({ time: 1, num: n, kind: "quiet", text: "q", seen: false });
+    }
+    db.addMessage({ time: 2, from: 7, to: BIG, channel: 0, text: "dm to big" });
+    db.noteLink(BIG, 7, 1); db.noteLink(7, 9, 1);
+    db.saveNeighborReport({ reporter: BIG, time: 1, interval: null, neighbors: [{ num: 7, snr: 1 }] });
+    db.saveNeighborReport({ reporter: 7, time: 1, interval: null, neighbors: [{ num: BIG, snr: 1 }, { num: 9, snr: 2 }] });
+
+    const counts = db.deleteNodes([BIG]);
+    expect(counts).toMatchObject({ nodes: 1, telemetry: 1, environment: 1, pings: 1, packets: 1, messages: 2, alert_settings: 1, alerts: 1, links: 1, neighbor_reports: 1 });
+    expect(db.loadNodes().map((n) => n.num)).toEqual([7]);
+    expect(db.telemetryFor(BIG)).toEqual([]);
+    expect(db.telemetryFor(7)).toHaveLength(1);
+    expect(db.allMessages().map((m) => m.text)).toEqual(["from 7"]);
+    expect(db.recentLinks(0).map((l) => [l.a, l.b])).toEqual([[7, 9]]);
+    expect(db.neighborReports()).toEqual([{ reporter: 7, time: 1, interval: null, neighbors: [{ num: 9, snr: 2 }] }]);
+    expect([...db.alertSettings().keys()]).toEqual([7]);
+    expect(db.latestPings().map((p) => p.num)).toEqual([7]);
+  });
+
   it("saves and loads nodes, including unsigned node numbers and favorites", () => {
     db.saveNodes([
       { num: BIG, name: "Ridge", short: "RG", lat: 47.5, lon: -122.1, snr: 4.25, lastHeard: 1000, battery: 88, voltage: 4.01, fav: true, hopsAway: 1 },
@@ -26,6 +54,97 @@ describe("MeshDb", () => {
     const byNum = new Map(db.loadNodes().map((n) => [n.num, n]));
     expect(byNum.get(BIG)).toEqual({ num: BIG, name: "Ridge", short: "RG", lat: 47.5, lon: -122.1, snr: 4.25, lastHeard: 1000, battery: 88, voltage: 4.01, fav: true, hopsAway: 1 });
     expect(byNum.get(7)).toEqual({ num: 7, name: "Valley", lastHeard: 9 });
+  });
+
+  it("saves and loads a node's role, hardware, channel use and air time", () => {
+    db.saveNodes([{ num: 9, name: "Hill", lastHeard: 1, role: "ROUTER", hw: "HELTEC V3", channelUtil: 12.5, airUtilTx: 0.4 }]);
+    expect(db.loadNodes()).toEqual([{ num: 9, name: "Hill", lastHeard: 1, role: "ROUTER", hw: "HELTEC V3", channelUtil: 12.5, airUtilTx: 0.4 }]);
+  });
+
+  it("adds the new node columns to a history file from before them (schema 4), keeping its nodes", () => {
+    const dir = mkdtempSync(join(tmpdir(), "nodes-v4-"));
+    const file = join(dir, "old.db");
+    try {
+      const old = new MeshDb(file);
+      old.saveNodes([{ num: 9, name: "Hill", lastHeard: 1 }]);
+      for (const c of ["role", "hw", "channel_util", "air_util_tx"]) old.db.exec(`ALTER TABLE nodes DROP COLUMN ${c}`);
+      old.db.exec("PRAGMA user_version = 4");
+      old.close();
+      const upgraded = new MeshDb(file);
+      expect(Number((upgraded.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(SCHEMA_VERSION);
+      expect(upgraded.loadNodes()).toEqual([{ num: 9, name: "Hill", lastHeard: 1 }]);
+      upgraded.saveNodes([{ num: 9, name: "Hill", lastHeard: 2, hw: "RAK4631" }]);
+      expect(upgraded.loadNodes()[0]).toMatchObject({ hw: "RAK4631" });
+      upgraded.close();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it("saves and loads a node's altitude, and adds the column to a schema-5 history file", () => {
+    db.saveNodes([{ num: 9, name: "Hill", lastHeard: 1, alt: 141 }]);
+    expect(db.loadNodes()[0]).toMatchObject({ alt: 141 });
+    const dir = mkdtempSync(join(tmpdir(), "nodes-v5-"));
+    const file = join(dir, "v5.db");
+    try {
+      const old = new MeshDb(file);
+      old.saveNodes([{ num: 9, name: "Hill", lastHeard: 1, hw: "RAK4631" }]);
+      old.db.exec("ALTER TABLE nodes DROP COLUMN alt; PRAGMA user_version = 5");
+      old.close();
+      const upgraded = new MeshDb(file);
+      expect(Number((upgraded.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(SCHEMA_VERSION);
+      expect(upgraded.loadNodes()).toEqual([{ num: 9, name: "Hill", lastHeard: 1, hw: "RAK4631" }]);
+      upgraded.saveNodes([{ num: 9, name: "Hill", lastHeard: 2, alt: -12 }]);
+      expect(upgraded.loadNodes()[0]).toMatchObject({ alt: -12 });
+      upgraded.close();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it("keeps node keys and message sender names, and upgrades a schema-6 history file", () => {
+    db.setNodeKey(BIG, "ab".repeat(32));
+    db.addMessage({ time: 1, from: 0, to: 0xffffffff, channel: 0, text: "hi", fromName: "Stranger" });
+    expect(db.nodeKeys()).toEqual(new Map([[BIG, "ab".repeat(32)]]));
+    expect(db.recentMessages()).toEqual([{ time: 1, from: 0, to: 0xffffffff, channel: 0, text: "hi", fromName: "Stranger" }]);
+    db.deleteNodes([BIG]);
+    expect(db.nodeKeys().size).toBe(0);
+    const dir = mkdtempSync(join(tmpdir(), "nodes-v6-"));
+    const file = join(dir, "v6.db");
+    try {
+      const old = new MeshDb(file);
+      old.addMessage({ time: 5, from: 7, to: 8, channel: 1, text: "old" });
+      old.db.exec("DROP TABLE node_keys; ALTER TABLE messages DROP COLUMN from_name; PRAGMA user_version = 6");
+      old.close();
+      const upgraded = new MeshDb(file);
+      expect(Number((upgraded.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(SCHEMA_VERSION);
+      expect(upgraded.recentMessages()).toEqual([{ time: 5, from: 7, to: 8, channel: 1, text: "old" }]);
+      upgraded.setNodeKey(7, "cd".repeat(32));
+      expect(upgraded.nodeKeys().get(7)).toBe("cd".repeat(32));
+      upgraded.close();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it("keeps a MeshCore packet's sender name and counts its copies; upgrades a version 7 file", () => {
+    db.addPacket({ time: 100, from: 0, to: 0xffffffff, relay: null, hops: 1, port: "GRP_TXT", mqtt: false, fromName: "Stranger", pid: "abc" });
+    db.addPacket({ time: 110, from: 7, to: 0xffffffff, relay: null, hops: 0, port: "POSITION_APP", mqtt: false });
+    db.countCopy("abc", 50); db.countCopy("abc", 50);
+    db.countCopy("abc", 200);                                   // too long ago: not this packet
+    expect(db.recentPackets()).toEqual([
+      expect.objectContaining({ from: 0, port: "GRP_TXT", fromName: "Stranger", pid: "abc", heard: 3 }),
+      { id: expect.any(Number), time: 110, from: 7, to: 0xffffffff, relay: null, hops: 0, port: "POSITION_APP", snr: null, rssi: null, mqtt: false },
+    ]);
+    const dir = mkdtempSync(join(tmpdir(), "nodes-v7-"));
+    const file = join(dir, "v7.db");
+    try {
+      const old = new MeshDb(file);
+      old.addPacket({ time: 5, from: 7, to: 8, relay: null, hops: 0, port: "ADVERT", mqtt: false });
+      old.db.exec("ALTER TABLE packets DROP COLUMN from_name; ALTER TABLE packets DROP COLUMN pid; ALTER TABLE packets DROP COLUMN heard; PRAGMA user_version = 7");
+      old.close();
+      const upgraded = new MeshDb(file);
+      expect(Number((upgraded.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(SCHEMA_VERSION);
+      expect(upgraded.recentPackets()).toEqual([expect.objectContaining({ from: 7, port: "ADVERT" })]);
+      expect(upgraded.recentPackets()[0]).not.toHaveProperty("heard");
+      upgraded.addPacket({ time: 6, from: 0, to: 8, relay: null, hops: 0, port: "ADVERT", mqtt: false, fromName: "Car", pid: "p" });
+      expect(upgraded.recentPackets()[1]).toMatchObject({ fromName: "Car", heard: 1 });
+      upgraded.close();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
   it("remembers this radio's node number", () => {
@@ -142,6 +261,99 @@ function fakeDevice() {
   };
 }
 
+describe("searchMessages", () => {
+  const msg = (time: number, from: number, text: string, to = 0xffffffff, channel = 0) => db.addMessage({ time, from, to, channel, text });
+  beforeEach(() => {
+    db.saveNodes([{ num: BIG, name: "Ridge Top", short: "RDG", lastHeard: 1 }, { num: 7, name: "Valley", lastHeard: 1 }]);
+    msg(1, 7, "Storm coming in from the west");
+    msg(2, BIG, "all quiet up here");
+    msg(3, 7, "STORM passed, 100% sure", 99, 2);
+    msg(4, 7, "1000 sure?");
+  });
+
+  it("finds text anywhere in a message, ignoring case, newest first, from every channel and DMs", () => {
+    expect(db.searchMessages("storm").map((m) => m.time)).toEqual([3, 1]);
+    expect(db.searchMessages("storm")[0]).toEqual({ time: 3, from: 7, to: 99, channel: 2, text: "STORM passed, 100% sure" });
+  });
+
+  it("finds messages by the name of the node that sent them", () => {
+    expect(db.searchMessages("ridge").map((m) => m.text)).toEqual(["all quiet up here"]);
+    expect(db.searchMessages("RDG").map((m) => m.time)).toEqual([2]);       // short name
+    expect(db.searchMessages("valley").map((m) => m.time)).toEqual([4, 3, 1]);
+  });
+
+  it("matches % and _ literally, not as wildcards", () => {
+    expect(db.searchMessages("100%").map((m) => m.time)).toEqual([3]);      // not "1000 sure?"
+    expect(db.searchMessages("%").map((m) => m.time)).toEqual([3]);
+    expect(db.searchMessages("_")).toEqual([]);
+    expect(db.searchMessages("a\\b")).toEqual([]);
+    expect(db.searchMessages("it's \"x\"")).toEqual([]);                    // quotes are just text
+  });
+
+  it("limits the number of results and returns none for no match", () => {
+    expect(db.searchMessages("valley", 2).map((m) => m.time)).toEqual([4, 3]);
+    expect(db.searchMessages("nothing like this")).toEqual([]);
+  });
+});
+
+describe("environment (sensor) telemetry", () => {
+  it("stores readings per node, returns them oldest first from a start time, and keeps missing values as null", () => {
+    db.addEnvironment({ time: 300, num: BIG, temperature: 21.5, humidity: 40, pressure: 1012.5, gasResistance: 12.3 });
+    db.addEnvironment({ time: 100, num: BIG, temperature: -3.25 });
+    db.addEnvironment({ time: 200, num: 7, humidity: 55 });
+    expect(db.environmentFor(BIG).map((r) => r.time)).toEqual([100, 300]);
+    expect(db.environmentFor(BIG)[0]).toEqual({ time: 100, num: BIG, temperature: -3.25, humidity: null, pressure: null, gasResistance: null });
+    expect(db.environmentFor(BIG, 200).map((r) => r.time)).toEqual([300]);
+    expect(db.environmentFor(7)).toEqual([{ time: 200, num: 7, temperature: null, humidity: 55, pressure: null, gasResistance: null }]);
+    expect(db.stats().environment).toBe(3);
+  });
+
+  it("is pruned with the other telemetry after the retention window", () => {
+    db.addEnvironment({ time: 1 * DAY, num: 7, temperature: 10 });
+    db.addEnvironment({ time: 9 * DAY, num: 7, temperature: 11 });
+    db.prune(10 * DAY);                                  // 7-day window: the day-1 reading goes
+    expect(db.environmentFor(7).map((r) => r.temperature)).toEqual([11]);
+  });
+
+  it("adds the table when opening a database from before it existed (schema 3)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "env-"));
+    const file = join(dir, "old.db");
+    try {
+      const old = new MeshDb(file);
+      old.setMeta("keep", "me");
+      old.db.exec("DROP TABLE environment; PRAGMA user_version = 3;");
+      old.close();
+      const upgraded = new MeshDb(file);
+      expect(Number((upgraded.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(SCHEMA_VERSION);
+      expect(upgraded.getMeta("keep")).toBe("me");       // existing data untouched
+      upgraded.addEnvironment({ time: 1, num: 7, temperature: 5 });
+      expect(upgraded.environmentFor(7)).toHaveLength(1);
+      upgraded.close();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+describe("environmentReading", () => {
+  it("keeps real readings, rounded", () => {
+    expect(environmentReading({ temperature: 21.456, relativeHumidity: 40.004, barometricPressure: 1013.249, gasResistance: 12.346 }))
+      .toEqual({ temperature: 21.46, humidity: 40, pressure: 1013.25, gasResistance: 12.35 });
+  });
+  it("treats 0 as 'no sensor' for humidity, pressure and gas, so a temperature-only node is just a temperature", () => {
+    expect(environmentReading({ temperature: 18.5, relativeHumidity: 0, barometricPressure: 0, gasResistance: 0 }))
+      .toEqual({ temperature: 18.5, humidity: null, pressure: null, gasResistance: null });
+  });
+  it("only accepts exactly 0 °C when another sensor reported with it", () => {
+    expect(environmentReading({ temperature: 0 })).toBeNull();                              // an empty packet
+    expect(environmentReading({ temperature: 0, relativeHumidity: 80 })).toMatchObject({ temperature: 0, humidity: 80 });
+  });
+  it("drops impossible values from a faulty sensor, and a packet with nothing usable", () => {
+    expect(environmentReading({ temperature: 999, relativeHumidity: 250, barometricPressure: 5, gasResistance: -1 })).toBeNull();
+    expect(environmentReading({ temperature: NaN, relativeHumidity: Infinity })).toBeNull();
+    expect(environmentReading({ temperature: 20, relativeHumidity: 250 })).toMatchObject({ temperature: 20, humidity: null });
+    expect(environmentReading({})).toBeNull();
+  });
+});
+
 describe("MeshState with history", () => {
   const ME = 0x11111111, A = 0x222222aa, R = 0x333333bb;
   let now: number;
@@ -187,18 +399,76 @@ describe("MeshState with history", () => {
   it("stores messages, telemetry and ping results, and serves them in the snapshot", () => {
     dev.emit("onMessagePacket", { from: A, to: 0xffffffff, channel: 0, data: "hello" });
     dev.emit("onTelemetryPacket", { from: A, data: { variant: { case: "deviceMetrics", value: { batteryLevel: 77, voltage: 3.987, channelUtilization: 9.5 } } } });
-    dev.emit("onTelemetryPacket", { from: A, data: { variant: { case: "environmentMetrics", value: { temperature: 20 } } } }); // ignored
+    dev.emit("onTelemetryPacket", { from: A, data: { variant: { case: "environmentMetrics", value: { temperature: 20, relativeHumidity: 41.256, barometricPressure: 1013.2 } } } }); // sensor table, not device telemetry
     state.ping(A);
     now += 3000;
     dev.emit("onTraceRoutePacket", { from: A, data: { route: [], routeBack: [], snrTowards: [24], snrBack: [8] } });
 
     expect(state.nodes.get(A)).toMatchObject({ battery: 77, voltage: 3.99 });
     expect(db.telemetryFor(A)).toHaveLength(1);
+    expect(db.environmentFor(A)).toEqual([{ time: now - 3000, num: A, temperature: 20, humidity: 41.26, pressure: 1013.2, gasResistance: null }]);
     const snap: any = state.snapshot();
     expect(snap.messages).toEqual([{ type: "text", time: now - 3000, from: A, to: 0xffffffff, channel: 0, text: "hello" }]);
     expect(snap.pings).toEqual([expect.objectContaining({ num: A, ok: true, rtt: 3000, snrTowards: [6] })]);
     expect(snap).toHaveProperty("packets");
     expect(snap).toHaveProperty("links");
+  });
+
+  it("keeps a node's altitude from its node info and position packets (0 means not set)", () => {
+    const s = new MeshState(() => {}, () => dev as any, () => now, db);
+    s.attach(dev as any);
+    dev.emit("onNodeInfoPacket", { num: A, user: { longName: "Alpha" }, position: { latitudeI: 47.1e7, longitudeI: -122.1e7, altitude: 141 } });
+    expect(s.nodes.get(A)!.alt).toBe(141);
+    dev.emit("onPositionPacket", { from: A, data: { latitudeI: 47.11e7, longitudeI: -122.1e7, altitude: 0 } });       // not set: keep 141
+    expect(s.nodes.get(A)).toMatchObject({ lat: 47.11, alt: 141 });
+    dev.emit("onPositionPacket", { from: A, data: { latitudeI: 47.12e7, longitudeI: -122.1e7, altitude: 88.6 } });
+    expect(s.nodes.get(A)!.alt).toBe(89);
+    dev.emit("onPositionPacket", { from: A, data: { latitudeI: 47.12e7, longitudeI: -122.1e7, altitude: 99999 } });  // impossible: ignored
+    expect(s.nodes.get(A)!.alt).toBe(89);
+    expect(altitude(-30)).toBe(-30);                                                                                 // below sea level is fine
+    expect([altitude(0), altitude(undefined), altitude(NaN), altitude(-600)]).toEqual([undefined, undefined, undefined, undefined]);
+  });
+
+  it("keeps each node's role and hardware, channel use and air time, and this radio's firmware", () => {
+    const out: any[] = [];
+    const s = new MeshState((m) => out.push(m), () => dev as any, () => now, db);
+    s.attach(dev as any);
+    dev.emit("onMyNodeInfo", { myNodeNum: ME });
+    dev.emit("onNodeInfoPacket", { num: A, user: { longName: "Alpha", shortName: "ALP", hwModel: 43, role: 2 } });    // HELTEC_V3, ROUTER
+    dev.emit("onNodeInfoPacket", { num: R, user: { longName: "Relay", shortName: "RLY", hwModel: 0, role: 0 } });     // model unset
+    dev.emit("onNodeInfoPacket", { num: 0x77, snr: 3 });                                                              // no user at all
+    dev.emit("onTelemetryPacket", { from: A, data: { variant: { case: "deviceMetrics", value: { channelUtilization: 12.345, airUtilTx: 0.42 } } } });
+    dev.emit("onTelemetryPacket", { from: R, data: { variant: { case: "deviceMetrics", value: { channelUtilization: 250, airUtilTx: NaN } } } }); // nonsense: ignored
+    expect(s.nodes.get(A)).toMatchObject({ role: "ROUTER", hw: "HELTEC V3", channelUtil: 12.3, airUtilTx: 0.4 });
+    expect(s.nodes.get(R)).toMatchObject({ role: "CLIENT" });
+    expect(s.nodes.get(R)!.hw).toBeUndefined();
+    expect(s.nodes.get(R)!.channelUtil).toBeUndefined();
+    expect(s.nodes.get(0x77)!.role).toBeUndefined();
+
+    dev.emit("onNodeInfoPacket", { num: ME, user: { longName: "Home", shortName: "HOME" } });
+    dev.emit("onDeviceMetadataPacket", { data: { firmwareVersion: "2.7.26.54e0d8d", hwModel: 9, role: 0 } });          // RAK4631
+    expect(s.firmware).toBe("2.7.26.54e0d8d");
+    expect(out).toContainEqual({ type: "firmware", firmware: "2.7.26.54e0d8d" });
+    expect(s.nodes.get(ME)).toMatchObject({ hw: "RAK4631", role: "CLIENT" });
+    expect((s.snapshot() as any).firmware).toBe("2.7.26.54e0d8d");
+    s.flush();
+    const restarted = new MeshState(() => {}, () => undefined, () => now, db);
+    expect(restarted.firmware).toBe("2.7.26.54e0d8d");                                                                // kept in history
+    expect(restarted.nodes.get(A)).toMatchObject({ role: "ROUTER", hw: "HELTEC V3", channelUtil: 12.3 });
+  });
+
+  it("feeds this radio's channel use and every message to the alerts", async () => {
+    const { AlertMonitor } = await import("../src/alerts.js");
+    const out: any[] = [];
+    state.alerts = new AlertMonitor({ emit: (m) => out.push(m), now: () => now, db, myNode: () => state.myNode,
+      nodes: () => state.nodes.values(), node: (n) => state.nodes.get(n), listeningSince: () => now });
+    state.alerts.setRadioAlerts({ keywords: ["storm"] });
+    dev.emit("onTelemetryPacket", { from: ME, data: { variant: { case: "deviceMetrics", value: { channelUtilization: 33.3 } } } });
+    dev.emit("onTelemetryPacket", { from: A, data: { variant: { case: "deviceMetrics", value: { channelUtilization: 80 } } } }); // not this radio
+    dev.emit("onMessagePacket", { from: A, to: 0xffffffff, channel: 2, data: "storm coming" });
+    expect(out.filter((m) => m.type === "alert").map((m) => `${m.alert.kind}: ${m.alert.text}`)).toEqual([
+      "channel: The mesh is busy: channel use on your radio is 33% (above 25%), so messages may be delayed or lost",
+      `keyword: “storm” on channel 2 from n${A}: storm coming`]);
   });
 
   it("stores neighbor reports, sends them to the page and restores them after a restart", () => {
@@ -223,6 +493,14 @@ describe("MeshState with history", () => {
     dev.emit("onMeshPacket", { from: A, to: 0xffffffff, rxSnr: 2, hopStart: 3, hopLimit: 2, relayNode: 0xbb, payloadVariant: { case: "encrypted" } });
     const pairs = db.recentLinks(0).map((l) => [l.a, l.b].sort().join("-"));
     expect(pairs).toContain([ME, R].sort().join("-"));      // relayed by R (the neighbor), not R2
+  });
+
+  it("remembers channel names across a restart (so tabs have names while the radio is offline)", () => {
+    dev.emit("onChannelPacket", { index: 0, role: 1, settings: {} });
+    dev.emit("onChannelPacket", { index: 1, role: 2, settings: { name: "Family" } });
+    dev.emit("onConfigPacket", { payloadVariant: { case: "lora", value: { usePreset: true, modemPreset: 0 } } });
+    const restarted = new MeshState(() => {}, () => undefined, () => now, db);
+    expect(restarted.channels().map((c) => c.name)).toEqual(["LongFast", "Family"]);
   });
 
   it("does not record refused pings (cooldown) as results", () => {

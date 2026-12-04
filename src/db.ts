@@ -5,24 +5,33 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { NodeState } from "./state.js";
 
-export const SCHEMA_VERSION = 3; // 2: neighbor reports, 3: favorite alerts
+export const SCHEMA_VERSION = 8; // 2: neighbor reports, 3: favorite alerts, 4: environment (sensor) telemetry, 5: node role, hardware, channel use, 6: altitude,
+// 7: node public keys (MeshCore) and sender names on messages, 8: MeshCore packets: sender name, copies heard, fingerprint
 export const DEFAULT_RETENTION_DAYS = 7;
 
 export interface PacketRow {
   id?: number; time: number; from: number; to: number; relay: number | null; hops: number | null;
   port: string; snr?: number | null; rssi?: number | null; mqtt: boolean;
+  /** MeshCore: the sender's name when the packet gives only that; a fingerprint of the packet; how many copies were heard */
+  fromName?: string; pid?: string; heard?: number;
 }
-export interface MessageRow { time: number; from: number; to: number; channel: number; text: string }
+/** fromName: the sender's name when only that is known (a MeshCore channel message from someone not in the contacts) */
+export interface MessageRow { time: number; from: number; to: number; channel: number; text: string; fromName?: string }
 export interface TelemetryRow {
   time: number; num: number; battery?: number | null; voltage?: number | null;
   channelUtil?: number | null; airUtilTx?: number | null; uptime?: number | null;
+}
+/** A weather/air sensor reading from a node: degrees C, percent, hectopascals, megaohms. Missing values are null. */
+export interface EnvironmentRow {
+  time: number; num: number; temperature?: number | null; humidity?: number | null;
+  pressure?: number | null; gasResistance?: number | null;
 }
 export interface LinkRow { a: number; b: number; count: number; last: number; snr: number | null }
 export interface NeighborReportRow {
   reporter: number; time: number; interval: number | null;
   neighbors: { num: number; snr: number | null }[];
 }
-export type AlertKind = "quiet" | "back" | "battery" | "message";
+export type AlertKind = "quiet" | "back" | "battery" | "message" | "new" | "radio" | "channel" | "keyword";
 export interface AlertSettings {
   quiet: boolean; quietMin: number;   // not heard for quietMin minutes (while the radio was listening)
   back: boolean;                      // heard again after going quiet
@@ -37,6 +46,11 @@ export interface PingRow {
 }
 
 const u32 = (v: unknown) => Number(v) >>> 0;
+const messageFromRow = (r: any): MessageRow => {
+  const m: MessageRow = { time: Number(r.time), from: u32(r.from_num), to: u32(r.to_num), channel: Number(r.channel), text: r.text };
+  if (r.from_name != null) m.fromName = r.from_name;
+  return m;
+};
 const num = (v: unknown) => (v == null ? null : Number(v));
 
 export class MeshDb {
@@ -49,8 +63,14 @@ export class MeshDb {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
     this.retentionDays = opts.retentionDays ?? DEFAULT_RETENTION_DAYS;
-    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;");
-    this.migrate();
+    try {
+      this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;");
+      this.migrate();
+    } catch (e) {
+      // A damaged file fails here; don't leave it open (on Windows that locks the file against deletion)
+      try { this.db.close(); } catch { /* already closed */ }
+      throw e;
+    }
   }
 
   private migrate() {
@@ -60,7 +80,8 @@ export class MeshDb {
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
       CREATE TABLE IF NOT EXISTS nodes (
         num INTEGER PRIMARY KEY, name TEXT, short TEXT, lat REAL, lon REAL, snr REAL,
-        last_heard INTEGER NOT NULL DEFAULT 0, battery REAL, voltage REAL, fav INTEGER NOT NULL DEFAULT 0, hops_away INTEGER);
+        last_heard INTEGER NOT NULL DEFAULT 0, battery REAL, voltage REAL, fav INTEGER NOT NULL DEFAULT 0, hops_away INTEGER,
+        role TEXT, hw TEXT, channel_util REAL, air_util_tx REAL, alt INTEGER);
       CREATE TABLE IF NOT EXISTS packets (
         id INTEGER PRIMARY KEY AUTOINCREMENT, time INTEGER NOT NULL, from_num INTEGER NOT NULL, to_num INTEGER NOT NULL,
         relay INTEGER, hops INTEGER, port TEXT NOT NULL, snr REAL, rssi REAL, mqtt INTEGER NOT NULL DEFAULT 0);
@@ -94,8 +115,25 @@ export class MeshDb {
         id INTEGER PRIMARY KEY AUTOINCREMENT, time INTEGER NOT NULL, num INTEGER NOT NULL, kind TEXT NOT NULL,
         text TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0);
       CREATE INDEX IF NOT EXISTS alerts_num_kind ON alerts(num, kind, id);
-      PRAGMA user_version = ${SCHEMA_VERSION};
+      -- v4: weather / air sensor readings (environment telemetry), pruned with the rest of the telemetry
+      CREATE TABLE IF NOT EXISTS environment (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, time INTEGER NOT NULL, num INTEGER NOT NULL,
+        temperature REAL, humidity REAL, pressure REAL, gas_resistance REAL);
+      CREATE INDEX IF NOT EXISTS environment_num_time ON environment(num, time);
+      -- v7: a node's full public key (MeshCore identifies nodes by key; num is its first 4 bytes)
+      CREATE TABLE IF NOT EXISTS node_keys (num INTEGER PRIMARY KEY, pubkey TEXT NOT NULL);
     `);
+    // v5: columns added to an existing nodes table (CREATE TABLE IF NOT EXISTS doesn't add columns)
+    const have = new Set((this.db.prepare("PRAGMA table_info(nodes)").all() as any[]).map((c) => c.name));
+    for (const [col, type] of [["role", "TEXT"], ["hw", "TEXT"], ["channel_util", "REAL"], ["air_util_tx", "REAL"], ["alt", "INTEGER"]]) {
+      if (!have.has(col)) this.db.exec(`ALTER TABLE nodes ADD COLUMN ${col} ${type}`);
+    }
+    const msgCols = new Set((this.db.prepare("PRAGMA table_info(messages)").all() as any[]).map((c) => c.name));
+    if (!msgCols.has("from_name")) this.db.exec("ALTER TABLE messages ADD COLUMN from_name TEXT"); // v7
+    const pktCols = new Set((this.db.prepare("PRAGMA table_info(packets)").all() as any[]).map((c) => c.name));
+    for (const [col, type] of [["from_name", "TEXT"], ["pid", "TEXT"], ["heard", "INTEGER"]]) // v8
+      if (!pktCols.has(col)) this.db.exec(`ALTER TABLE packets ADD COLUMN ${col} ${type}`);
+    this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   }
 
   close() { clearInterval(this.pruneTimer); this.db.close(); }
@@ -114,15 +152,17 @@ export class MeshDb {
   // ---- nodes ----
   saveNodes(nodes: Iterable<NodeState>) {
     const stmt = this.db.prepare(`
-      INSERT INTO nodes(num, name, short, lat, lon, snr, last_heard, battery, voltage, fav, hops_away)
-      VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO nodes(num, name, short, lat, lon, snr, last_heard, battery, voltage, fav, hops_away, role, hw, channel_util, air_util_tx, alt)
+      VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(num) DO UPDATE SET name = excluded.name, short = excluded.short, lat = excluded.lat, lon = excluded.lon,
         snr = excluded.snr, last_heard = excluded.last_heard, battery = excluded.battery, voltage = excluded.voltage,
-        fav = excluded.fav, hops_away = excluded.hops_away`);
+        fav = excluded.fav, hops_away = excluded.hops_away, role = excluded.role, hw = excluded.hw,
+        channel_util = excluded.channel_util, air_util_tx = excluded.air_util_tx, alt = excluded.alt`);
     this.tx(() => {
       for (const n of nodes) {
         stmt.run(n.num >>> 0, n.name ?? null, n.short ?? null, n.lat ?? null, n.lon ?? null, n.snr ?? null,
-          Math.round(n.lastHeard || 0), n.battery ?? null, n.voltage ?? null, n.fav ? 1 : 0, n.hopsAway ?? null);
+          Math.round(n.lastHeard || 0), n.battery ?? null, n.voltage ?? null, n.fav ? 1 : 0, n.hopsAway ?? null,
+          n.role ?? null, n.hw ?? null, n.channelUtil ?? null, n.airUtilTx ?? null, n.alt ?? null);
       }
     });
   }
@@ -137,14 +177,25 @@ export class MeshDb {
       if (r.voltage != null) n.voltage = r.voltage;
       if (r.fav) n.fav = true;
       if (r.hops_away != null) n.hopsAway = Number(r.hops_away);
+      if (r.role != null) n.role = r.role;
+      if (r.hw != null) n.hw = r.hw;
+      if (r.channel_util != null) n.channelUtil = r.channel_util;
+      if (r.air_util_tx != null) n.airUtilTx = r.air_util_tx;
+      if (r.alt != null) n.alt = Number(r.alt);
       return n;
     });
   }
 
   // ---- packets ----
   addPacket(p: PacketRow) {
-    this.db.prepare("INSERT INTO packets(time, from_num, to_num, relay, hops, port, snr, rssi, mqtt) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(p.time, p.from >>> 0, p.to >>> 0, p.relay, p.hops, p.port, p.snr ?? null, p.rssi ?? null, p.mqtt ? 1 : 0);
+    this.db.prepare("INSERT INTO packets(time, from_num, to_num, relay, hops, port, snr, rssi, mqtt, from_name, pid, heard) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(p.time, p.from >>> 0, p.to >>> 0, p.relay, p.hops, p.port, p.snr ?? null, p.rssi ?? null, p.mqtt ? 1 : 0,
+        p.fromName ?? null, p.pid ?? null, p.pid ? 1 : null);
+  }
+  /** Another copy of a packet already saved (a MeshCore repeater passing it on): counted on the newest one with that fingerprint since `since`. */
+  countCopy(pid: string, since: number) {
+    this.db.prepare("UPDATE packets SET heard = COALESCE(heard, 1) + 1 WHERE id = (SELECT id FROM packets WHERE time >= ? AND pid = ? ORDER BY id DESC LIMIT 1)")
+      .run(since, pid);
   }
   /** Newest `limit` packets, returned oldest first. */
   recentPackets(limit = 200): PacketRow[] {
@@ -175,13 +226,46 @@ export class MeshDb {
 
   // ---- messages ----
   addMessage(m: MessageRow) {
-    this.db.prepare("INSERT INTO messages(time, from_num, to_num, channel, text) VALUES(?, ?, ?, ?, ?)")
-      .run(m.time, m.from >>> 0, m.to >>> 0, m.channel ?? 0, m.text);
+    this.db.prepare("INSERT INTO messages(time, from_num, to_num, channel, text, from_name) VALUES(?, ?, ?, ?, ?, ?)")
+      .run(m.time, m.from >>> 0, m.to >>> 0, m.channel ?? 0, m.text, m.fromName ?? null);
   }
   /** Newest `limit` messages, returned oldest first. */
   recentMessages(limit = 100): MessageRow[] {
     return (this.db.prepare("SELECT * FROM messages ORDER BY time DESC, id DESC LIMIT ?").all(limit) as any[]).reverse()
-      .map((r) => ({ time: Number(r.time), from: u32(r.from_num), to: u32(r.to_num), channel: Number(r.channel), text: r.text }));
+      .map(messageFromRow);
+  }
+
+  /** Every saved message, oldest first (for export). */
+  allMessages(): MessageRow[] {
+    return (this.db.prepare("SELECT * FROM messages ORDER BY time, id").all() as any[])
+      .map(messageFromRow);
+  }
+  /** Every saved packet (the last RETENTION_DAYS), oldest first (for export). */
+  allPackets(): PacketRow[] {
+    return (this.db.prepare("SELECT * FROM packets ORDER BY time, id").all() as any[]).map(packetFromRow);
+  }
+
+  /**
+   * Messages whose text contains `query`, or that were sent by a node whose name contains it (case-insensitive for
+   * plain letters), newest first. The query is matched literally: % and _ are not wildcards.
+   */
+  searchMessages(query: string, limit = 100): MessageRow[] {
+    const like = "%" + query.replace(/[\\%_]/g, "\\$&") + "%";
+    return (this.db.prepare(`
+      SELECT * FROM messages
+      WHERE text LIKE ?1 ESCAPE '\\'
+         OR from_num IN (SELECT num FROM nodes WHERE name LIKE ?1 ESCAPE '\\' OR short LIKE ?1 ESCAPE '\\')
+         OR from_name LIKE ?1 ESCAPE '\\'
+      ORDER BY time DESC, id DESC LIMIT ?2`).all(like, limit) as any[])
+      .map(messageFromRow);
+  }
+
+  // ---- node keys (MeshCore) ----
+  setNodeKey(num: number, pubkey: string) {
+    this.db.prepare("INSERT INTO node_keys(num, pubkey) VALUES(?, ?) ON CONFLICT(num) DO UPDATE SET pubkey = excluded.pubkey").run(num >>> 0, pubkey);
+  }
+  nodeKeys(): Map<number, string> {
+    return new Map((this.db.prepare("SELECT num, pubkey FROM node_keys").all() as any[]).map((r) => [u32(r.num), String(r.pubkey)]));
   }
 
   // ---- telemetry ----
@@ -193,6 +277,17 @@ export class MeshDb {
     return (this.db.prepare("SELECT * FROM telemetry WHERE num = ? AND time >= ? ORDER BY time").all(numId >>> 0, since) as any[])
       .map((r) => ({ time: Number(r.time), num: u32(r.num), battery: num(r.battery), voltage: num(r.voltage),
         channelUtil: num(r.channel_util), airUtilTx: num(r.air_util_tx), uptime: num(r.uptime) }));
+  }
+
+  // ---- environment (sensor) telemetry ----
+  addEnvironment(e: EnvironmentRow) {
+    this.db.prepare("INSERT INTO environment(time, num, temperature, humidity, pressure, gas_resistance) VALUES(?, ?, ?, ?, ?, ?)")
+      .run(e.time, e.num >>> 0, e.temperature ?? null, e.humidity ?? null, e.pressure ?? null, e.gasResistance ?? null);
+  }
+  environmentFor(numId: number, since = 0): EnvironmentRow[] {
+    return (this.db.prepare("SELECT * FROM environment WHERE num = ? AND time >= ? ORDER BY time").all(numId >>> 0, since) as any[])
+      .map((r) => ({ time: Number(r.time), num: u32(r.num), temperature: num(r.temperature), humidity: num(r.humidity),
+        pressure: num(r.pressure), gasResistance: num(r.gas_resistance) }));
   }
 
   // ---- links (hops our radio actually heard; stored with a < b) ----
@@ -271,6 +366,37 @@ export class MeshDb {
       .all(...kinds) as any[]).map(alertFromRow);
   }
 
+  // ---- clearing nodes ----
+  /**
+   * Delete nodes and everything saved about them: their row, telemetry, sensor readings, pings, heard links,
+   * neighbor reports (theirs, and mentions in others'), alert settings and alerts, packets they sent,
+   * and messages they sent or that were sent to them directly. Returns rows deleted per table.
+   */
+  deleteNodes(nums: number[]): Record<string, number> {
+    const out: Record<string, number> = {};
+    const del = (table: string, where: string, n: number, times = 1) => {
+      out[table] = (out[table] ?? 0) + Number(this.db.prepare(`DELETE FROM ${table} WHERE ${where}`).run(...Array(times).fill(n)).changes);
+    };
+    this.tx(() => {
+      for (const raw of nums) {
+        const n = raw >>> 0;
+        del("nodes", "num = ?", n);
+        del("telemetry", "num = ?", n);
+        del("environment", "num = ?", n);
+        del("pings", "num = ?", n);
+        del("links", "a = ? OR b = ?", n, 2);
+        del("neighbors", "reporter = ? OR num = ?", n, 2);
+        del("neighbor_reports", "reporter = ?", n);
+        del("alert_settings", "num = ?", n);
+        del("alerts", "num = ?", n);
+        del("packets", "from_num = ?", n);
+        del("messages", "from_num = ? OR to_num = ?", n, 2);
+        del("node_keys", "num = ?", n);
+      }
+    });
+    return out;
+  }
+
   // ---- retention ----
   /** Delete packets (and telemetry) older than the retention window. Returns rows deleted. */
   prune(now = Date.now()): number {
@@ -279,6 +405,7 @@ export class MeshDb {
     this.tx(() => {
       deleted += Number(this.db.prepare("DELETE FROM packets WHERE time < ?").run(cutoff).changes);
       deleted += Number(this.db.prepare("DELETE FROM telemetry WHERE time < ?").run(cutoff).changes);
+      deleted += Number(this.db.prepare("DELETE FROM environment WHERE time < ?").run(cutoff).changes);
     });
     return deleted;
   }
@@ -288,9 +415,17 @@ export class MeshDb {
     this.pruneTimer.unref();
   }
 
+  /**
+   * A consistent copy of the whole database in one file (SQLite's VACUUM INTO), safe while the radio is writing.
+   * The target must not exist yet.
+   */
+  backupTo(path: string) {
+    this.db.prepare("VACUUM INTO ?").run(path);
+  }
+
   stats() {
     const c = (t: string) => Number((this.db.prepare(`SELECT COUNT(*) c FROM ${t}`).get() as any).c);
-    return { nodes: c("nodes"), packets: c("packets"), messages: c("messages"), telemetry: c("telemetry"), links: c("links"),
+    return { nodes: c("nodes"), packets: c("packets"), messages: c("messages"), telemetry: c("telemetry"), environment: c("environment"), links: c("links"),
       pings: c("pings"), neighborReports: c("neighbor_reports"), alerts: c("alerts"), retentionDays: this.retentionDays };
   }
 
@@ -306,5 +441,6 @@ function alertFromRow(r: any): AlertRow {
 
 function packetFromRow(r: any): PacketRow {
   return { id: Number(r.id), time: Number(r.time), from: u32(r.from_num), to: u32(r.to_num), relay: num(r.relay), hops: num(r.hops),
-    port: r.port, snr: num(r.snr), rssi: num(r.rssi), mqtt: !!r.mqtt };
+    port: r.port, snr: num(r.snr), rssi: num(r.rssi), mqtt: !!r.mqtt,
+    ...(r.from_name != null ? { fromName: r.from_name } : {}), ...(r.pid != null ? { pid: r.pid, heard: Number(r.heard ?? 1) } : {}) };
 }

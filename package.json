@@ -6,12 +6,15 @@
     "start": "tsx src/server.ts",
     "check": "node scripts/check.mjs",
     "build": "node scripts/check.mjs",
-    "prepare": "git config core.hooksPath .githooks || true",
+    "prepare": "git config core.hooksPath .githooks || exit 0",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "notify:test": "tsx src/notify-test.ts"
   },
   "dependencies": {
     "@abandonware/noble": "^1.9.2-26",
+    "@bufbuild/protobuf": "^2.17.0",
+    "@liamcottle/meshcore.js": "^1.15.1",
     "@meshtastic/core": "^2.6.0",
     "@meshtastic/transport-node": "^0.0.2",
     "@meshtastic/transport-node-serial": "^0.0.2",

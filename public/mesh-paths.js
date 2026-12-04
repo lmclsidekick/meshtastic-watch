@@ -69,9 +69,11 @@
    * The node that handed packet `p` to our radio, or null if unknown.
    * p.relay is only the LAST BYTE of that node's number (firmware 2.5+), so several nodes can match:
    * prefer a known neighbor of the sender, then one with a position, then the most recently heard.
+   * MeshCore radios name the relay exactly, so for them p.relay is the whole node number (always above 0xff).
    */
   function relayNode(p, nodes, me, isNeighbor) {
     if (p.relay == null || p.hops === 0) return null;
+    if (p.relay > 0xff) return p.relay;
     if (p.relay === (p.from & 0xff)) return p.from;
     const c = [...nodes.values()].filter((n) => (n.num & 0xff) === p.relay && n.num !== me);
     const nb = (n) => (isNeighbor && isNeighbor(p.from, n.num) ? 1 : 0);
