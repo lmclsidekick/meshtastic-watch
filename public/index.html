@@ -237,8 +237,8 @@ const typeOf=port=>Object.keys(TYPES).find(k=>TYPES[k].ports.includes(port)||TYP
 const MC_PORTS={TXT_MSG:'direct text',GRP_TXT:'channel text',GRP_DATA:'channel data',ADVERT:'advert',ACK:'ack',PATH:'path',REQ:'request',
   RESPONSE:'response',ANON_REQ:'login request',TRACE:'trace',MULTIPART:'multipart',CONTROL:'control',RAW_CUSTOM:'custom'};
 const portLabel=port=>MC_PORTS[port]||port.replace(/_APP$/,'').toLowerCase();
-/** A packet's sender or receiver: 0 means the packet didn't say (or no known node matched). */
-const who=n=>n?label(n):'unknown';
+/** A packet's sender or receiver: 0 means the packet didn't say (or no known node matched); name: what it called itself. */
+const who=(n,name)=>n?label(n):name||'unknown';
 const shown=Object.fromEntries(Object.keys(TYPES).map(k=>[k,true])), counts=Object.fromEntries(Object.keys(TYPES).map(k=>[k,0]));
 let showLinks=true, animOn=true, showNb=true;
 // "type": link color follows the last packet type; "signal": link color follows SNR quality
@@ -955,23 +955,28 @@ function traffic(p,mode='live'){
   if(mode===true)mode='hist';
   const hist=mode==='hist', replay=mode==='replay';
   if(mode==='live'&&TL.mode==='history')return; // shown again via a fresh snapshot when returning to Live
-  const t=typeOf(p.port), color=TYPES[t].color; counts[t]++; renderLegendCounts();
+  const t=typeOf(p.port), color=TYPES[t].color; if(!p.repeat){counts[t]++;renderLegendCounts()}
   if(mode==='live'&&p.from&&nodes.has(p.from))nodes.get(p.from).lastHeard=Date.now();
   const segs=p.mqtt||hist?[]:pathFor(p);
   segs.forEach(s=>{if(!s.dashed)noteLink(s.from,s.to,color,1,replay?p.time:Date.now(),s.to===me&&p.snr?p.snr:null)});
   if(!hist&&animOn&&shown[t]&&!document.hidden){
-    const origin=pos(p.from); if(origin&&!p.mqtt)pulse(origin,color);
+    const origin=pos(p.from); if(origin&&!p.mqtt&&!p.repeat)pulse(origin,color);
     if(segs.length)launch(segs,color);
   }
+  // Another copy of a packet already listed (a MeshCore repeater passing it on): count it on that row
+  if(p.repeat){const row=feedRows.get(p.pid);if(row){row.n++;row.el.querySelector('.heard').textContent=` · heard ${row.n}×`}return}
   const r=relayNode(p), f=document.getElementById('feed'), d=document.createElement('div'); d.className=hist?'row hist':'row';
-  d.innerHTML=`${hist||replay?`<time>${hhmm(p.time)}</time>`:''}<span class="dot" style="background:${color}"></span>${esc(who(p.from))} → ${p.to===BROADCAST?'all':esc(who(p.to))}`+
-    ` <small>${esc(portLabel(p.port))} · ${p.hops!=null?`${p.hops} hop${p.hops===1?'':'s'}`:radioKind==='meshcore'?'set route':'? hops'}${r!=null&&r!==p.from?` · via ${esc(label(r))}`:''}${p.mqtt?' · MQTT':''}${p.snr?` · ${p.snr} dB`:''}</small>`;
+  d.innerHTML=`${hist||replay?`<time>${hhmm(p.time)}</time>`:''}<span class="dot" style="background:${color}"></span>${esc(who(p.from,p.fromName))} → ${p.to===BROADCAST?'all':esc(who(p.to))}`+
+    ` <small>${esc(portLabel(p.port))} · ${p.hops!=null?`${p.hops} hop${p.hops===1?'':'s'}`:radioKind==='meshcore'?'set route':'? hops'}${r!=null&&r!==p.from?` · via ${esc(label(r))}`:''}${p.mqtt?' · MQTT':''}${p.snr?` · ${p.snr} dB`:''}<span class="heard">${p.heard>1?` · heard ${p.heard}×`:''}</span></small>`;
+  if(p.pid){feedRows.set(p.pid,{el:d,n:p.heard||1});if(feedRows.size>300)feedRows.delete(feedRows.keys().next().value)}
   d.onclick=()=>{const o=pos(p.from);if(o)map.panTo(o)};
   f.querySelector('.empty')?.remove();
   f.prepend(d); while(f.children.length>200)f.lastChild.remove();
   document.getElementById('fcount').textContent=++feedTotal;
 }
 let feedTotal=0;
+/** Rows in the Traffic list by packet fingerprint (MeshCore), so later copies of a packet count on its row. */
+const feedRows=new Map();
 let lc=0;function renderLegendCounts(){if(lc)return;lc=setTimeout(()=>{lc=0;document.querySelectorAll('#legend .k[data-k]').forEach(e=>e.querySelector('b').textContent=counts[e.dataset.k])},250)}
 
 // ---- messages: one tab per channel on the radio, plus Direct for DMs (both directions) ----

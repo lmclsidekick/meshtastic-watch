@@ -273,13 +273,19 @@ export class MeshState {
   }
 
   /** One packet the radio heard (the Traffic feed), and the radio link it shows. @param rxSnr the raw SNR, 0 when unknown */
-  recordPacket(msg: { type: "packet"; from: number; hops: number | null; relay: number | null; mqtt: boolean; time: number } & Record<string, unknown>, rxSnr?: number) {
+  /**
+   * A packet the radio heard. `repeat`: another copy of a packet already recorded (same `pid`; MeshCore radios hear each
+   * repeater pass it on): it counts as a copy of that one, and its hop still shows as a heard link.
+   */
+  recordPacket(msg: { type: "packet"; from: number; hops: number | null; relay: number | null; mqtt: boolean; time: number; pid?: string; repeat?: boolean }
+    & Record<string, unknown>, rxSnr?: number) {
     if (msg.from) { // 0: the sender isn't known (some MeshCore packets don't say who sent them)
       this.touch(msg.from, msg.hops === 0 ? { snr: rxSnr } : {});
       this.alerts?.heard(msg.from);
     }
     this.save("packet", (db) => {
-      db.addPacket(msg as any);
+      if (msg.repeat && msg.pid) db.countCopy(msg.pid, msg.time - 10 * 60_000);
+      else db.addPacket(msg as any);
       // A hop our radio actually heard: last hop -> us (RF only, not our own packets)
       const hop = msg.mqtt || this.myNode == null || msg.from === this.myNode ? null : this.lastHop(msg);
       if (hop) db.noteLink(hop, this.myNode!, msg.time, typeof rxSnr === "number" && rxSnr !== 0 ? rxSnr : null);

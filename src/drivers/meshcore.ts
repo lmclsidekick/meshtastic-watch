@@ -3,6 +3,7 @@
 //
 // MeshCore identifies nodes by a 32-byte public key. The app keys everything by a 32-bit number, so a node's number is
 // the first 4 bytes of its key; the full key is kept (node_keys) because it is needed to send a direct message.
+import { createDecipheriv, createHash, createHmac } from "node:crypto";
 import { Constants } from "@liamcottle/meshcore.js";
 import type { MeshState, NodeState } from "../state.js";
 import type { Caps, RadioDriver } from "./types.js";
@@ -21,6 +22,8 @@ export const MESHCORE = {
   contactsDebounceMs: 3_000,
   /** Channel slots read from the radio (the app shows up to 8 channels). */
   channels: 8,
+  /** Copies of the same packet heard within this time (repeaters passing it on) count as one packet. */
+  repeatWindowMs: 60_000,
 };
 const BROADCAST = 0xffffffff;
 
@@ -59,6 +62,45 @@ export function parseRxPacket(raw: Uint8Array): { type: string; flood: boolean; 
   return { type: t === 15 ? "RAW_CUSTOM" : PAYLOAD_TYPES[t] ?? `TYPE_${t}`, flood: route <= 1, path, payload: raw.subarray(i + count * size) };
 }
 
+/** A channel key as packets use it: the 16-byte secret, and the 1-byte hash a packet names its channel by. */
+export interface ChannelKey { index: number; secret: Buffer; hash: number }
+export const channelKey = (index: number, secret: ArrayLike<number>): ChannelKey => {
+  const s = Buffer.from(Uint8Array.from(secret));
+  return { index, secret: s, hash: createHash("sha256").update(s).digest()[0] };
+};
+
+/**
+ * The text of a channel packet (GRP_TXT payload), when it is on one of our channels: channel hash (1 byte), MAC (2),
+ * then AES-128 (ECB) of timestamp (4), flags (1) and "Name: text". The MAC (HMAC-SHA256 over the ciphertext, keyed with
+ * the secret padded to 32 bytes) shows which channel key fits. Null when none does.
+ */
+export function openChannelText(payload: Uint8Array, keys: ChannelKey[]): { channel: number; text: string } | null {
+  const ct = payload.subarray(3);
+  if (!ct.length || ct.length % 16) return null;
+  for (const k of keys) {
+    if (k.hash !== payload[0]) continue;
+    const macKey = Buffer.alloc(32); k.secret.copy(macKey);
+    const mac = createHmac("sha256", macKey).update(ct).digest();
+    if (mac[0] !== payload[1] || mac[1] !== payload[2]) continue;
+    const d = createDecipheriv("aes-128-ecb", k.secret, null);
+    d.setAutoPadding(false);
+    const plain = Buffer.concat([d.update(ct), d.final()]).subarray(5);
+    const end = plain.indexOf(0);
+    return { channel: k.index, text: plain.subarray(0, end < 0 ? plain.length : end).toString("utf8") };
+  }
+  return null;
+}
+
+/** The name in an advert's payload (key 32, timestamp 4, signature 64, then flags and the optional fields), if it has one. */
+export function advertName(payload: Uint8Array): string | undefined {
+  if (payload.length < 101) return undefined;
+  const flags = payload[100];
+  let i = 101 + (flags & 0x10 ? 8 : 0) + (flags & 0x20 ? 2 : 0) + (flags & 0x40 ? 2 : 0);
+  if (!(flags & 0x80) || i >= payload.length) return undefined;
+  const raw = payload.subarray(i), end = raw.indexOf(0);
+  return Buffer.from(raw.subarray(0, end < 0 ? raw.length : end)).toString("utf8").trim() || undefined;
+}
+
 /** Rough charge of a single-cell lithium battery from its voltage (3.3 V empty, 4.2 V full), as Meshtastic estimates it. */
 export const batteryPercent = (mv: number) => Math.max(0, Math.min(100, Math.round(((mv / 1000 - 3.3) / 0.9) * 100)));
 /** MeshCore positions are degrees x 1e6; 0,0 means "not set". */
@@ -75,6 +117,10 @@ export class MeshCoreDriver implements RadioDriver {
   readonly caps: Caps = { traffic: true, neighbors: false, ping: false, favorites: false, refresh: false };
   /** Public keys by node number. */
   private keys = new Map<number, Uint8Array>();
+  /** This radio's channel keys, to read who sent a channel packet. */
+  private channelKeys: ChannelKey[] = [];
+  /** Packets heard lately, by fingerprint: when first heard. */
+  private heardPackets = new Map<string, number>();
   private pendingAcks = new Map<number, { id: number; timer: NodeJS.Timeout }>();
   /** Delivery confirmations that arrived before the radio said which one to expect. */
   private earlyAcks = new Set<number>();
@@ -195,6 +241,8 @@ export class MeshCoreDriver implements RadioDriver {
       catch { for (let j = i; j < this.opts.channels; j++) this.state.setChannel(j, null); return; } // no more slots
       const unused = !ch.name && !(ch.secret as Uint8Array).some((b) => b !== 0);
       this.state.setChannel(i, unused ? null : { role: i === 0 ? "primary" : "secondary", name: ch.name || undefined });
+      this.channelKeys = this.channelKeys.filter((k) => k.index !== i);
+      if (!unused && ch.secret?.length) this.channelKeys.push(channelKey(i, ch.secret));
     }
   }
 
@@ -240,10 +288,25 @@ export class MeshCoreDriver implements RadioDriver {
     const p = parseRxPacket(new Uint8Array(d.raw));
     if (!p) return;
     const s = this.state, pl = p.payload, known = (num: number) => (s.nodes.has(num) ? num : 0);
-    let from = 0, to = 0;
+    // Repeaters pass each packet on unchanged apart from its path, so the type and payload identify it
+    const pid = createHash("sha1").update(p.type).update(pl).digest("hex").slice(0, 16), now = s.now();
+    const first = this.heardPackets.get(pid), repeat = first != null && now - first < this.opts.repeatWindowMs;
+    if (!repeat) this.heardPackets.set(pid, now);
+    if (this.heardPackets.size > 2000) for (const [k, t] of this.heardPackets) if (now - t >= this.opts.repeatWindowMs) this.heardPackets.delete(k);
+    let from = 0, to = 0, fromName: string | undefined;
     switch (p.type) {
-      case "ADVERT": to = BROADCAST; if (pl.length >= 32) from = known(numOfKey(pl)); break;
-      case "GRP_TXT": case "GRP_DATA": to = BROADCAST; break;
+      case "ADVERT":
+        to = BROADCAST;
+        if (pl.length >= 32) from = known(numOfKey(pl));
+        if (!from && !repeat) fromName = advertName(pl);
+        break;
+      case "GRP_TXT": {
+        to = BROADCAST;
+        const name = repeat ? undefined : splitSender(openChannelText(pl, this.channelKeys)?.text ?? "").name;
+        if (name) { from = this.nodeNamed(name); if (!from) fromName = name; }
+        break;
+      }
+      case "GRP_DATA": to = BROADCAST; break;
       case "ANON_REQ": to = this.byPrefix(pl.subarray(0, 1)); if (pl.length >= 33) from = known(numOfKey(pl.subarray(1))); break;
       case "REQ": case "RESPONSE": case "TXT_MSG": case "PATH":
         if (pl.length >= 2) { to = this.byPrefix(pl.subarray(0, 1)); from = this.byPrefix(pl.subarray(1, 2)); }
@@ -252,7 +315,14 @@ export class MeshCoreDriver implements RadioDriver {
     const last = p.flood ? p.path.at(-1) : undefined;
     const snr = Number.isFinite(d.lastSnr) ? d.lastSnr : undefined;
     s.recordPacket({ type: "packet", from, to, hops: p.flood ? p.path.length : null, relay: last ? this.byPrefix(last) || null : null,
-      mqtt: false, port: p.type, snr, rssi: Number.isFinite(d.lastRssi) ? d.lastRssi : undefined, time: s.now() }, snr);
+      mqtt: false, port: p.type, snr, rssi: Number.isFinite(d.lastRssi) ? d.lastRssi : undefined, time: now, pid,
+      ...(repeat ? { repeat: true } : {}), ...(fromName ? { fromName } : {}) }, snr);
+  }
+
+  /** The node with this name (this radio included), or 0 when none or several have it. */
+  private nodeNamed(name: string): number {
+    const matches = [...this.state.nodes.values()].filter((n) => n.name === name);
+    return matches.length === 1 ? matches[0].num : 0;
   }
 
   // ---- messages ----

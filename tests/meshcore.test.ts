@@ -6,8 +6,8 @@ import { RadioManager } from "../src/radios.js";
 import { AppConfig } from "../src/app-config.js";
 import { MeshDb } from "../src/db.js";
 import { connKey, connLabel, validConnection } from "../src/connections.js";
-import { batteryPercent, numOfKey, parseRxPacket, shortName, splitSender } from "../src/drivers/meshcore.js";
-import { FakeMeshCore, fakeKey, rawPacket } from "./helpers/fake-meshcore.js";
+import { advertName, batteryPercent, channelKey, numOfKey, openChannelText, parseRxPacket, shortName, splitSender } from "../src/drivers/meshcore.js";
+import { FakeMeshCore, advertPayload, fakeKey, rawPacket, sealChannelText } from "./helpers/fake-meshcore.js";
 import { BleConnection } from "../src/meshcore-link.js";
 
 const ME = 0x1a2b3c01, ALICE = 0x2c4e6a81, RELAY = 0x7f00ae55;
@@ -43,6 +43,17 @@ describe("MeshCore helpers", () => {
     expect(parseRxPacket(Uint8Array.of(0x05))).toBeNull();                       // too short
     expect(parseRxPacket(Uint8Array.of(0x05, 0x03, 0x7f))).toBeNull();           // path runs past the end
     expect(parseRxPacket(Uint8Array.of(0x05, 0xc1, 1, 2, 3, 4))).toBeNull();     // reserved hash size
+  });
+  it("reads a channel packet with the right channel key, and the name in an advert", () => {
+    const pub = new Uint8Array(16).fill(7), other = new Uint8Array(16).fill(9);
+    const keys = [channelKey(0, other), channelKey(1, pub)];
+    expect(openChannelText(sealChannelText(pub, "Alice: hi there, this is longer than one block"), keys))
+      .toEqual({ channel: 1, text: "Alice: hi there, this is longer than one block" });
+    expect(openChannelText(sealChannelText(new Uint8Array(16).fill(5), "Eve: hi"), keys)).toBeNull();   // not our channel
+    const bad = sealChannelText(pub, "Alice: hi"); bad[2] ^= 1;
+    expect(openChannelText(bad, keys)).toBeNull();                                                    // MAC doesn't match
+    expect(advertName(advertPayload(fakeKey(1), "Car Kit"))).toBe("Car Kit");
+    expect(advertName(advertPayload(fakeKey(1), "").subarray(0, 101))).toBeUndefined();
   });
   it("keeps MeshCore connections apart from Meshtastic ones", () => {
     const c = validConnection({ kind: "meshcore", mode: "serial", target: "COM5" });
@@ -179,6 +190,43 @@ describe("a MeshCore radio", () => {
       expect.objectContaining({ a: Math.min(ALICE, ME), b: Math.max(ALICE, ME) }),
       expect.objectContaining({ a: Math.min(RELAY, ME), b: Math.max(RELAY, ME) }),
     ]));
+  });
+
+  it("counts copies of a packet passed on by repeaters as one, with a heard link for each", async () => {
+    const s = mgr.state, packets = () => out.filter((m) => m.type === "packet");
+    const payload = [0x1a, 0x2c, 0xaa, 0xbb];
+    radio.hear(rawPacket({ type: 2, payload }), 7);                       // straight from Alice
+    radio.hear(rawPacket({ type: 2, path: [[0x7f]], payload }), -2);      // and again through the relay
+    radio.hear(rawPacket({ type: 2, path: [[0x7f]], payload: [0x1a, 0x2c, 0xcc, 0xdd] })); // a different message
+    await until(() => packets().length === 3);
+    const [a, b, c] = packets();
+    expect(a).toMatchObject({ from: ALICE, hops: 0 });
+    expect(a.repeat).toBeUndefined();
+    expect(b).toMatchObject({ pid: a.pid, repeat: true, hops: 1, relay: RELAY });
+    expect(c.pid).not.toBe(a.pid);
+    expect(c.repeat).toBeUndefined();
+    await until(() => s.database!.recentPackets().length === 2 && s.database!.recentPackets()[0].heard === 2);
+    expect(s.database!.recentLinks(0)).toHaveLength(2);                   // Alice -> us and relay -> us
+  });
+
+  it("names the sender of a channel packet on one of its channels, and of an advert from a node not in the contacts", async () => {
+    const s = mgr.state, packets = () => out.filter((m) => m.type === "packet");
+    const pub = new Uint8Array(16).fill(7);                               // the fake radio's default channel secret
+    radio.hear(rawPacket({ type: 5, path: [[0x7f]], payload: sealChannelText(pub, "Alice: on the trail") }));
+    radio.hear(rawPacket({ type: 5, payload: sealChannelText(pub, "Passing Through: hello") }));
+    radio.hear(rawPacket({ type: 5, payload: sealChannelText(new Uint8Array(16).fill(3), "Hidden: secret") }));
+    radio.hear(rawPacket({ type: 4, payload: advertPayload(fakeKey(0x66778899, 0x55), "Car Kit") }));
+    await until(() => packets().length === 4);
+    expect(packets()).toEqual([
+      expect.objectContaining({ port: "GRP_TXT", from: ALICE, relay: RELAY }),
+      expect.objectContaining({ port: "GRP_TXT", from: 0, fromName: "Passing Through" }),
+      expect.objectContaining({ port: "GRP_TXT", from: 0 }),
+      expect.objectContaining({ port: "ADVERT", from: 0, fromName: "Car Kit" }),
+    ]);
+    expect(packets()[2].fromName).toBeUndefined();                        // a channel this radio doesn't have
+    expect(s.nodes.has(0x66778899)).toBe(false);
+    await until(() => s.database!.recentPackets().length === 4);
+    expect(s.database!.recentPackets()[1]).toMatchObject({ fromName: "Passing Through" });
   });
 
   it("leaves the sender unknown when several nodes share its key prefix", async () => {

@@ -1126,6 +1126,26 @@ describe("MeshCore radios", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("lists each MeshCore packet once, counting the copies repeaters pass on, with names the packet gave", async () => {
+    page = await bootPage({ api: mcApi });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, links: [], pings: [], neighbors: [], messages: [], packets: [
+      { type: "packet", time: now - 60e3, from: 0, to: BCAST, relay: null, hops: 0, port: "ADVERT", mqtt: false, fromName: "Car Kit", pid: "a1", heard: 4 }] }));
+    await page.wait(300);
+    expect(text(page.$("#feed .row"))).toMatch(/^.*Car Kit → all advert · 0 hops · heard 4×$/);
+    page.send({ type: "packet", time: now, from: 0, to: BCAST, relay: null, hops: 0, port: "GRP_TXT", mqtt: false, fromName: "Passing Through", pid: "b2" });
+    page.send({ type: "packet", time: now, from: 0, to: BCAST, relay: B, hops: 1, port: "GRP_TXT", mqtt: false, pid: "b2", repeat: true });
+    page.send({ type: "packet", time: now, from: 0, to: BCAST, relay: A, hops: 2, port: "GRP_TXT", mqtt: false, pid: "b2", repeat: true });
+    page.send({ type: "packet", time: now, from: 0, to: BCAST, relay: A, hops: 1, port: "ADVERT", mqtt: false, pid: "a1", repeat: true });
+    await page.wait(400);
+    const rows = page.$$("#feed .row").map(text);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatch(/^Passing Through → all channel text · 0 hops · heard 3×$/);
+    expect(rows[1]).toMatch(/Car Kit → all advert · 0 hops · heard 5×$/);
+    expect(text(page.$("#fcount"))).toBe("2");
+    expect(text(page.$('#legend .k[data-k="text"] b'))).toBe("1");          // copies aren't counted again
+    expect(page.errors).toEqual([]);
+  });
+
   it("connects a MeshCore radio by Bluetooth, USB or WiFi, and marks the one in use", async () => {
     page = await bootPage({ api: mcApi });
     page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS }));

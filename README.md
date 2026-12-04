@@ -105,12 +105,13 @@ What you get for a MeshCore radio:
 - **This radio's battery** (read every 5 minutes; this also notices a radio that stopped answering), firmware and model.
 - **Alerts and phone alerts** as for Meshtastic: new nodes, quiet and back, low battery for this radio, messages,
   keywords, link down. Favorites are kept in the app (MeshCore radios don't store them).
-
-- **Traffic**: every packet the radio hears, repeats included, with its type (direct or channel text, advert, ack,
-  path, request, trace...), signal and hops, in the Traffic list, the legend counts and the heard links on the map.
-  MeshCore packets name nodes only by the first byte or so of their key, so the sender and the repeater it came
-  through are shown when exactly one known node matches; otherwise the sender is "unknown". Channel messages and
-  acks never say who sent them. A packet sent along a set route (not flooded) shows "set route" instead of hops.
+- **Traffic**: every packet the radio hears, with its type (direct or channel text, advert, ack, path, request,
+  trace...), signal and hops, in the Traffic list, the legend counts and the heard links on the map. Repeaters pass
+  each packet on, so the radio often hears it many times: it is listed once, with **heard N×**, and every repeater it
+  came through still shows as a heard link. Who sent it: adverts carry the sender's key (and name); channel messages
+  on your radio's channels are opened to read the sender's name; direct messages, requests and paths name nodes only
+  by the first byte of their key, used when exactly one known node matches. Otherwise the sender is "unknown" (acks
+  never say). A packet sent along a set route (not flooded) shows "set route" instead of hops.
 
 What's not there: MeshCore has no neighbor reports, so those are hidden, and so are **Ping**, **Scan** and refreshing
 one node.
