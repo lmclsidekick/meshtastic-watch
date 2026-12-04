@@ -5,14 +5,16 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { NodeState } from "./state.js";
 
-export const SCHEMA_VERSION = 6; // 2: neighbor reports, 3: favorite alerts, 4: environment (sensor) telemetry, 5: node role, hardware, channel use, 6: altitude
+export const SCHEMA_VERSION = 7; // 2: neighbor reports, 3: favorite alerts, 4: environment (sensor) telemetry, 5: node role, hardware, channel use, 6: altitude,
+// 7: node public keys (MeshCore) and sender names on messages
 export const DEFAULT_RETENTION_DAYS = 7;
 
 export interface PacketRow {
   id?: number; time: number; from: number; to: number; relay: number | null; hops: number | null;
   port: string; snr?: number | null; rssi?: number | null; mqtt: boolean;
 }
-export interface MessageRow { time: number; from: number; to: number; channel: number; text: string }
+/** fromName: the sender's name when only that is known (a MeshCore channel message from someone not in the contacts) */
+export interface MessageRow { time: number; from: number; to: number; channel: number; text: string; fromName?: string }
 export interface TelemetryRow {
   time: number; num: number; battery?: number | null; voltage?: number | null;
   channelUtil?: number | null; airUtilTx?: number | null; uptime?: number | null;
@@ -42,6 +44,11 @@ export interface PingRow {
 }
 
 const u32 = (v: unknown) => Number(v) >>> 0;
+const messageFromRow = (r: any): MessageRow => {
+  const m: MessageRow = { time: Number(r.time), from: u32(r.from_num), to: u32(r.to_num), channel: Number(r.channel), text: r.text };
+  if (r.from_name != null) m.fromName = r.from_name;
+  return m;
+};
 const num = (v: unknown) => (v == null ? null : Number(v));
 
 export class MeshDb {
@@ -111,12 +118,16 @@ export class MeshDb {
         id INTEGER PRIMARY KEY AUTOINCREMENT, time INTEGER NOT NULL, num INTEGER NOT NULL,
         temperature REAL, humidity REAL, pressure REAL, gas_resistance REAL);
       CREATE INDEX IF NOT EXISTS environment_num_time ON environment(num, time);
+      -- v7: a node's full public key (MeshCore identifies nodes by key; num is its first 4 bytes)
+      CREATE TABLE IF NOT EXISTS node_keys (num INTEGER PRIMARY KEY, pubkey TEXT NOT NULL);
     `);
     // v5: columns added to an existing nodes table (CREATE TABLE IF NOT EXISTS doesn't add columns)
     const have = new Set((this.db.prepare("PRAGMA table_info(nodes)").all() as any[]).map((c) => c.name));
     for (const [col, type] of [["role", "TEXT"], ["hw", "TEXT"], ["channel_util", "REAL"], ["air_util_tx", "REAL"], ["alt", "INTEGER"]]) {
       if (!have.has(col)) this.db.exec(`ALTER TABLE nodes ADD COLUMN ${col} ${type}`);
     }
+    const msgCols = new Set((this.db.prepare("PRAGMA table_info(messages)").all() as any[]).map((c) => c.name));
+    if (!msgCols.has("from_name")) this.db.exec("ALTER TABLE messages ADD COLUMN from_name TEXT"); // v7
     this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   }
 
@@ -204,19 +215,19 @@ export class MeshDb {
 
   // ---- messages ----
   addMessage(m: MessageRow) {
-    this.db.prepare("INSERT INTO messages(time, from_num, to_num, channel, text) VALUES(?, ?, ?, ?, ?)")
-      .run(m.time, m.from >>> 0, m.to >>> 0, m.channel ?? 0, m.text);
+    this.db.prepare("INSERT INTO messages(time, from_num, to_num, channel, text, from_name) VALUES(?, ?, ?, ?, ?, ?)")
+      .run(m.time, m.from >>> 0, m.to >>> 0, m.channel ?? 0, m.text, m.fromName ?? null);
   }
   /** Newest `limit` messages, returned oldest first. */
   recentMessages(limit = 100): MessageRow[] {
     return (this.db.prepare("SELECT * FROM messages ORDER BY time DESC, id DESC LIMIT ?").all(limit) as any[]).reverse()
-      .map((r) => ({ time: Number(r.time), from: u32(r.from_num), to: u32(r.to_num), channel: Number(r.channel), text: r.text }));
+      .map(messageFromRow);
   }
 
   /** Every saved message, oldest first (for export). */
   allMessages(): MessageRow[] {
     return (this.db.prepare("SELECT * FROM messages ORDER BY time, id").all() as any[])
-      .map((r) => ({ time: Number(r.time), from: u32(r.from_num), to: u32(r.to_num), channel: Number(r.channel), text: r.text }));
+      .map(messageFromRow);
   }
   /** Every saved packet (the last RETENTION_DAYS), oldest first (for export). */
   allPackets(): PacketRow[] {
@@ -233,8 +244,17 @@ export class MeshDb {
       SELECT * FROM messages
       WHERE text LIKE ?1 ESCAPE '\\'
          OR from_num IN (SELECT num FROM nodes WHERE name LIKE ?1 ESCAPE '\\' OR short LIKE ?1 ESCAPE '\\')
+         OR from_name LIKE ?1 ESCAPE '\\'
       ORDER BY time DESC, id DESC LIMIT ?2`).all(like, limit) as any[])
-      .map((r) => ({ time: Number(r.time), from: u32(r.from_num), to: u32(r.to_num), channel: Number(r.channel), text: r.text }));
+      .map(messageFromRow);
+  }
+
+  // ---- node keys (MeshCore) ----
+  setNodeKey(num: number, pubkey: string) {
+    this.db.prepare("INSERT INTO node_keys(num, pubkey) VALUES(?, ?) ON CONFLICT(num) DO UPDATE SET pubkey = excluded.pubkey").run(num >>> 0, pubkey);
+  }
+  nodeKeys(): Map<number, string> {
+    return new Map((this.db.prepare("SELECT num, pubkey FROM node_keys").all() as any[]).map((r) => [u32(r.num), String(r.pubkey)]));
   }
 
   // ---- telemetry ----
@@ -360,6 +380,7 @@ export class MeshDb {
         del("alerts", "num = ?", n);
         del("packets", "from_num = ?", n);
         del("messages", "from_num = ? OR to_num = ?", n, 2);
+        del("node_keys", "num = ?", n);
       }
     });
     return out;

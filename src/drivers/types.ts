@@ -11,7 +11,7 @@ export type Caps = {
   ping: boolean;
   /** favorites kept on the radio */
   favorites: boolean;
-  /** re-send the node list, scan the mesh, refresh one node */
+  /** scan the mesh, refresh one node (re-reading the node list works on every radio) */
   refresh: boolean;
 };
 

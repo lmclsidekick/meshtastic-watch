@@ -130,6 +130,8 @@
  #radios .opt.cur{box-shadow:inset 3px 0 var(--acc)} #radios .cur-line{font-size:12px;color:var(--mut);margin-top:4px}
  #radios .wifi{display:flex;gap:6px} #radios .wifi input{flex:1;min-width:0;background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:6px;padding:5px 7px;font:inherit}
  #radios .note{font-size:12px;color:var(--mut);padding:2px 6px}
+ #radios .rp-kind{display:flex;gap:6px;margin:6px 0 2px} #radios .rp-kind button{flex:1;padding:7px;border:1px solid #3a4656;border-radius:8px;background:transparent;color:var(--mut);font:600 12px system-ui,sans-serif;cursor:pointer}
+ #radios .rp-kind button.on{border-color:var(--acc);color:var(--acc);background:rgba(103,234,148,.08)}
  #radios details.other summary{cursor:pointer;font-size:12px;color:var(--mut);padding:4px 6px} #radios details.other summary small{opacity:.8} #radios .err{color:#ff8080;font-size:12px;margin-top:6px}
  #legend{right:10px;bottom:76px;line-height:1.7;min-width:170px;max-height:calc(100% - 140px);overflow:auto}
  /* timeline */
@@ -188,7 +190,7 @@
  <div id="alertsBox"><h3>Alerts <span class="n" id="acount"></span><label title="Alert when a node this radio has never heard before shows up"><input type="checkbox" id="newNodesBox" checked>New nodes</label><button id="alertCfgBtn" title="Alerts about the radio and the whole mesh" aria-expanded="false" aria-controls="alertCfg">⚙</button><button id="notifyBtn" hidden>Turn on notifications</button><button id="seenBtn" hidden>Mark read</button></h3>
   <div id="alertCfg" hidden></div>
   <div class="pane" id="alerts"><div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you.</div></div></div>
- <h3>Traffic <span class="n" id="fcount"></span></h3><div class="pane" id="feed"><div class="empty">Waiting for packets…</div></div>
+ <h3 id="feedHd">Traffic <span class="n" id="fcount"></span></h3><div class="pane" id="feed"><div class="empty">Waiting for packets…</div></div>
  <h3>Messages <input id="msgq" type="search" placeholder="Search messages…" aria-label="Search saved messages" autocomplete="off" maxlength="100"></h3><div id="msgtabs" role="tablist" aria-label="Channels"></div><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
  <form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><button id="send">Send</button></form>
 </aside>
@@ -205,6 +207,17 @@ const linkR=L.canvas({pane:'links'}), animR=L.canvas({pane:'anims'}), nbR=L.svg(
 const nodes=new Map(), markers=new Map(); let me=null, fitted=false;
 const hex=n=>'!'+(n>>>0).toString(16).padStart(8,'0');
 const label=n=>{const x=nodes.get(n);return x?.short||x?.name||hex(n)};
+/** Who sent a message: its node, or the name it came with (MeshCore channel messages from nodes not in the list). */
+const sender=m=>m.fromName||label(m.from);
+// What the connected kind of radio can do (MeshCore radios don't report every packet, pings or remote refreshes)
+const ALL_CAPS={traffic:true,neighbors:true,ping:true,favorites:true,refresh:true};
+let caps=ALL_CAPS, radioKind='meshtastic';
+function applyCaps(m){
+  caps={...ALL_CAPS,...(m.caps||{})}; radioKind=m.kind||'meshtastic';
+  for(const id of ['feedHd','feed'])document.getElementById(id).style.display=caps.traffic?'':'none';
+  document.getElementById('nScan').style.display=caps.refresh?'':'none';
+  renderLegend();
+}
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const pos=n=>{const x=nodes.get(n);return x?.lat!=null?[x.lat,x.lon]:null};
 
@@ -243,6 +256,7 @@ function renderLegend(){
       ['nodes.gpx','GPX','Node positions for map apps (Google Earth, OsmAnd, Gaia GPS...)'],['messages.csv','messages','Every saved message (spreadsheet)'],
       ['packets.csv','packets','Every packet heard in the kept history (spreadsheet)'],['history.db','backup',"A copy of this radio's whole history file (SQLite)"]]
       .map(([f,t,title])=>`<a href="/api/export/${f}" download title="${title}">${t}</a>`).join('')+`</div>`;
+  if(!caps.traffic)document.querySelectorAll('#legend > :not(.dl)').forEach(e=>e.remove()); // nothing to show but the downloads
 }
 document.getElementById('legend').onclick=e=>{
   if(e.target.closest('[data-nb]')){showNb=!showNb;renderLegend();drawNeighbors();return}
@@ -367,7 +381,7 @@ function toggleFav(num){const n=nodes.get(num);if(!n||num===me)return;
 const pings=new Map(); let pingReadyAt=0;
 const COOLDOWN=30e3;
 function doPing(num){ if(Date.now()<pingReadyAt||pings.get(num)?.state==='sending')return; send({type:'ping',num}) }
-function pingBtn(num){const p=pings.get(num), wait=Math.ceil((pingReadyAt-Date.now())/1000);
+function pingBtn(num){if(!caps.ping)return ''; const p=pings.get(num), wait=Math.ceil((pingReadyAt-Date.now())/1000);
   if(p?.state==='sending')return `<button class="act" disabled>Pinging…</button>`;
   return wait>0?`<button class="act" disabled title="Meshtastic allows one ping every 30s">${wait}s</button>`:`<button class="act" data-ping="${num}">Ping</button>`}
 function pingLine(num){const p=pings.get(num); if(!p)return '';
@@ -433,7 +447,7 @@ function onNodeRefresh(m){
   else nodeRefresh.set(m.num,{...prev,state:m.state,error:m.error,at:Date.now()});
   if(m.num===selected)renderCard();
 }
-function refreshBtn(num){const r=nodeRefresh.get(num), w=Math.ceil(((r?.readyAt||0)-Date.now())/1000);
+function refreshBtn(num){if(!caps.refresh)return '';const r=nodeRefresh.get(num), w=Math.ceil(((r?.readyAt||0)-Date.now())/1000);
   if(r?.state==='sending')return `<button class="act" disabled>Asking…</button>`;
   return w>0?`<button class="act" disabled title="One refresh per node every 60s">${w}s</button>`
     :`<button class="act" data-refresh="${num}" title="Ask this node for its details, position and battery">Refresh</button>`}
@@ -504,7 +518,9 @@ function onRadio(r){
   if(r.key===null&&!pickerAutoOpened){pickerAutoOpened=true;openPicker()}
   return false;
 }
-const picker={recent:[],ble:null,serial:null,scanning:false,err:''};
+const picker={recent:[],ble:null,serial:null,scanning:false,err:'',kind:'meshtastic'};
+/** A connection's key, as the server makes it ("serial:COM4", "meshcore:serial:COM5"). */
+const connKeyOf=(kind,mode,target)=>`${kind==='meshcore'?'meshcore:':''}${mode}:${target}`;
 const $p=()=>document.getElementById('radios');
 function openPicker(){
   $p().classList.add('show'); picker.err=''; renderPicker();
@@ -516,19 +532,19 @@ function loadSerial(){picker.serial='loading';renderPicker();
   fetch('/api/radios/serial').then(r=>r.json().then(j=>r.ok?j:Promise.reject(new Error(j.error)))).then(j=>{picker.serial=j.ports},e=>{picker.serial=[];picker.err=e.message}).finally(renderPicker)}
 function scanBle(){if(picker.scanning)return;picker.scanning=true;picker.ble=null;renderPicker();
   fetch('/api/radios/ble?seconds=6').then(r=>r.json().then(j=>r.ok?j:Promise.reject(new Error(j.error)))).then(j=>{picker.ble=j.radios},e=>{picker.ble=[];picker.err=e.message}).finally(()=>{picker.scanning=false;renderPicker()})}
-function connectTo(mode,target){
-  picker.err=''; send({type:'connect',mode,target}); closePicker();
-  status(`Switching to ${mode==='ble'?'Bluetooth':mode==='serial'?'USB':'WiFi'} ${target||'(first radio found)'}…`);
+function connectTo(mode,target,kind='meshtastic'){
+  picker.err=''; send(kind==='meshcore'?{type:'connect',mode,target,kind}:{type:'connect',mode,target}); closePicker();
+  status(`Switching to ${kind==='meshcore'?'MeshCore ':''}${mode==='ble'?'Bluetooth':mode==='serial'?'USB':'WiFi'} ${target||'(first radio found)'}…`);
 }
 // A scanned radio is connected to by its name, or by its id when it advertises none (Windows often doesn't):
 // the server's "(no name)" placeholder must never be used as a target, it matches nothing.
 const bleTarget=r=>r.name&&r.name!=='(no name)'?r.name:r.id;
-const optRow=(mode,target,title,sub,cur)=>`<div class="opt${cur?' cur':''}" data-mode="${mode}" data-target="${esc(target)}" role="button" tabindex="0"><span>${esc(title)}${sub?` <small>${esc(sub)}</small>`:''}</span>${cur?'<small>current</small>':''}</div>`;
+const optRow=(mode,target,title,sub,cur)=>`<div class="opt${cur?' cur':''}" data-mode="${mode}" data-target="${esc(target)}" data-kind="${picker.kind}" role="button" tabindex="0"><span>${esc(title)}${sub?` <small>${esc(sub)}</small>`:''}</span>${cur?'<small>current</small>':''}</div>`;
 const KIND_NAME={ble:'Bluetooth',serial:'USB',tcp:'WiFi'}, KIND_BADGE={ble:'BT',serial:'USB',tcp:'IP'};
 /** A radio you have used: its badge, name and how it connects; "Active" for the one in use. */
-const deviceRow=(r,cur)=>`<div class="opt rp-dev${cur?' cur':''}" data-mode="${r.mode}" data-target="${esc(r.target)}" role="button" tabindex="0" title="${cur?'In use':'Switch to this radio'}">
+const deviceRow=(r,cur)=>`<div class="opt rp-dev${cur?' cur':''}" data-mode="${r.mode}" data-target="${esc(r.target)}" data-kind="${r.kind||'meshtastic'}" role="button" tabindex="0" title="${cur?'In use':'Switch to this radio'}">
   ${r.nodeNum!=null?badge(r.nodeNum,nodes.get(r.nodeNum>>>0)?.short):badge(null,KIND_BADGE[r.mode])}
-  <span><b>${esc(r.name||r.target||'(first radio found)')}</b> <small>${KIND_NAME[r.mode]} ${esc(r.target||'')}</small></span>${cur?'<em class="active">Active</em>':''}</div>`;
+  <span><b>${esc(r.name||r.target||'(first radio found)')}</b> <small>${r.kind==='meshcore'?'MeshCore ':''}${KIND_NAME[r.mode]} ${esc(r.target||'')}</small></span>${cur?'<em class="active">Active</em>':''}</div>`;
 let firmware=null;
 /** The radio in use: badge, name, link state, and its power, firmware, channel use and air time. */
 function radioHeader(){
@@ -548,13 +564,13 @@ function radioHeader(){
 }
 function renderPicker(){
   const el=$p(); if(!el.classList.contains('show'))return;
-  const ck=radioInfo?.key, kind=KIND_NAME;
+  const ck=radioInfo?.key, mc=picker.kind==='meshcore', key=(mode,target)=>connKeyOf(picker.kind,mode,target);
   const cur=radioHeader();
   if(picker.addOpen==null)picker.addOpen=!radioInfo?.connection;
-  const recent=picker.recent.length?picker.recent.map(r=>deviceRow(r,`${r.mode}:${r.target}`===ck)).join(''):'<div class="note">None yet.</div>';
+  const recent=picker.recent.length?picker.recent.map(r=>deviceRow(r,connKeyOf(r.kind,r.mode,r.target)===ck)).join(''):'<div class="note">None yet.</div>';
   const ble=picker.scanning?'<div class="note">Scanning for 6 seconds…</div>':picker.ble==null?'<div class="note">Scan to find radios nearby. Turn off Bluetooth on your phone first: a radio takes one Bluetooth connection at a time.</div>'
-    :picker.ble.length?picker.ble.map(r=>{const t=bleTarget(r);return optRow('ble',t,t,`signal ${r.rssi} dBm`,`ble:${t}`===ck)}).join(''):'<div class="note">No Meshtastic radios found.</div>';
-  const usbRow=p=>optRow('serial',p.path,p.path,p.manufacturer||'',`serial:${p.path}`===ck);
+    :picker.ble.length?picker.ble.map(r=>{const t=bleTarget(r);return optRow('ble',t,t,`signal ${r.rssi} dBm`,key('ble',t)===ck)}).join(''):'<div class="note">No Meshtastic radios found.</div>';
+  const usbRow=p=>optRow('serial',p.path,p.path,p.manufacturer||'',key('serial',p.path)===ck);
   const likely=(picker.serial||[]).filter?.(p=>p.likely!==false)||[], other=(picker.serial||[]).filter?.(p=>p.likely===false)||[];
   const usb=picker.serial==='loading'?'<div class="note">Looking for USB ports…</div>'
     :(likely.length?likely.map(usbRow).join(''):'<div class="note">No radio found on USB. Plug it in, then Refresh.</div>')+
@@ -563,11 +579,14 @@ function renderPicker(){
     <h4>Your radios</h4>${recent}
     <button class="rp-add" id="pAdd" aria-expanded="${picker.addOpen}" aria-controls="pNew">${picker.addOpen?'Connect another device':'＋ Connect another device'}</button>
     <div class="rp-new" id="pNew"${picker.addOpen?'':' hidden'}>
-      <h4>Bluetooth <button class="act" id="pScan"${picker.scanning?' disabled':''}>Scan</button></h4>${ble}
+      <div class="rp-kind" role="radiogroup" aria-label="Radio firmware">${[['meshtastic','Meshtastic'],['meshcore','MeshCore']].map(([k,t])=>
+        `<button role="radio" data-kind="${k}" aria-checked="${picker.kind===k}" class="${picker.kind===k?'on':''}">${t}</button>`).join('')}</div>
+      ${mc?'<h4>Bluetooth</h4><div class="note">MeshCore over Bluetooth isn\'t supported yet: connect it by USB or WiFi.</div>'
+        :`<h4>Bluetooth <button class="act" id="pScan"${picker.scanning?' disabled':''}>Scan</button></h4>${ble}`}
       <h4>USB <button class="act" id="pUsb">Refresh</button></h4>${usb}
-      <h4>WiFi</h4><form class="wifi" id="pWifi"><input id="pHost" placeholder="192.168.1.50 or name.local[:port]" autocomplete="off"><button class="act">Connect</button></form>
+      <h4>WiFi</h4><form class="wifi" id="pWifi"><input id="pHost" placeholder="${mc?'192.168.1.60[:5000]':'192.168.1.50 or name.local[:port]'}" autocomplete="off"><button class="act">Connect</button></form>
     </div>
-    <p class="rp-foot">Bluetooth, USB or WiFi. Each radio keeps its own history.</p>
+    <p class="rp-foot">Meshtastic or MeshCore; Bluetooth, USB or WiFi. Each radio keeps its own history.</p>
     ${picker.err?`<div class="err">${esc(picker.err)}</div>`:''}`;
 }
 document.getElementById('status').addEventListener('click',e=>{if(e.target.id==='radioBtn')$p().classList.contains('show')?closePicker():openPicker()});
@@ -578,10 +597,11 @@ $p().addEventListener('click',e=>{
   if(t.id==='pUsb')return loadSerial();
   if(t.id==='pDisc'){send({type:'disconnect'});closePicker();return}
   if(t.closest('#pAdd')){picker.addOpen=!picker.addOpen;renderPicker();return}
-  const o=t.closest('.opt[data-mode]'); if(o)connectTo(o.dataset.mode,o.dataset.target);
+  const k=t.closest('.rp-kind [data-kind]'); if(k){picker.kind=k.dataset.kind;renderPicker();return}
+  const o=t.closest('.opt[data-mode]'); if(o)connectTo(o.dataset.mode,o.dataset.target,o.dataset.kind);
 });
-$p().addEventListener('keydown',e=>{const o=e.target.closest('.opt[data-mode]');if(o&&(e.key==='Enter'||e.key===' ')){e.preventDefault();connectTo(o.dataset.mode,o.dataset.target)}});
-$p().addEventListener('submit',e=>{e.preventDefault();const h=document.getElementById('pHost').value.trim();if(h)connectTo('tcp',h)});
+$p().addEventListener('keydown',e=>{const o=e.target.closest('.opt[data-mode]');if(o&&(e.key==='Enter'||e.key===' ')){e.preventDefault();connectTo(o.dataset.mode,o.dataset.target,o.dataset.kind)}});
+$p().addEventListener('submit',e=>{e.preventDefault();const h=document.getElementById('pHost').value.trim();if(h)connectTo('tcp',h,picker.kind)});
 
 // ---- favorite alerts (raised by the server; settings are stored there too) ----
 let alertDefaults={quiet:true,quietMin:60,back:true,battery:true,batteryPct:20,message:true};
@@ -983,7 +1003,7 @@ function renderSearch(){
   if(s.error){el.innerHTML=`<div class="sr-head">Search failed: ${esc(s.error)}</div>`;return}
   if(!s.results.length){el.innerHTML=`<div class="sr-head">No saved messages match “${esc(s.q)}”.</div>`;return}
   el.innerHTML=`<div class="sr-head">${s.results.length}${s.truncated?'+':''} match${s.results.length===1?'':'es'} for “${esc(s.q)}”${s.truncated?' (newest shown)':''}</div>`+
-    s.results.map((m,i)=>`<div class="row hit" data-hit="${i}" title="Open this conversation"><time>${hhmm(m.time)}</time><b class="who">${m.from===me?'You':esc(label(m.from))}</b><span class="where">${esc(whereLabel(m))}</span><br>${markHits(m.text,s.q)}</div>`).join('');
+    s.results.map((m,i)=>`<div class="row hit" data-hit="${i}" title="Open this conversation"><time>${hhmm(m.time)}</time><b class="who">${m.from===me?'You':esc(sender(m))}</b><span class="where">${esc(whereLabel(m))}</span><br>${markHits(m.text,s.q)}</div>`).join('');
 }
 function runSearch(q){
   q=q.trim(); clearTimeout(msgSearchTimer);
@@ -1005,7 +1025,7 @@ function renderMsgs(){
   const el=document.getElementById('msgs'), list=msgs.filter(m=>tabOf(m)===msgTab);
   if(!list.length){el.innerHTML=`<div class="empty">${msgTab==='dm'?'No direct messages yet. Click a node to send it one.':'No messages on this channel yet'}</div>`;return}
   el.innerHTML=list.slice(-200).reverse().map(m=>{
-    const who=msgTab==='dm'?(m.from===me?`You <small>→ ${esc(label(m.to))}</small>`:`${esc(label(m.from))} <small>→ you</small>`):(m.from===me?'You':esc(label(m.from)));
+    const who=msgTab==='dm'?(m.from===me?`You <small>→ ${esc(label(m.to))}</small>`:`${esc(label(m.from))} <small>→ you</small>`):(m.from===me?'You':esc(sender(m)));
     const peer=m.from===me?m.to:m.from, dmAttr=msgTab==='dm'?` data-peer="${peer}" title="Reply to ${esc(label(peer))}"`:'';
     return `<div class="row${m.from===me?' mine':''}"${dmAttr}><time>${hhmm(m.time)}</time><b class="who">${who}</b>${msgStatus(m)}<br>${esc(m.text)}</div>`}).join('');
   if(msgTab==='dm')renderComposer();
@@ -1077,7 +1097,7 @@ function connect(){
   const ws=sock=new WebSocket('ws://'+location.host);
   ws.onopen=renderStatus; ws.onclose=()=>{renderStatus();checkSignedIn();setTimeout(connect,2000)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);
-    if(m.type==='snapshot'){if(m.radio&&onRadio(m.radio))return;if(TL.mode==='history')leaveHistory();loadAlerts(m);if('firmware' in m)firmware=m.firmware??null;if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);if('staleDays' in m)staleDays=m.staleDays;if('scanReadyAt' in m)scanReadyAt=m.scanReadyAt||0;renderRefreshBtns();linkStatus=m.link||null;renderStatus();loadHistory(m)}
+    if(m.type==='snapshot'){if(m.radio&&onRadio(m.radio))return;applyCaps(m);if(TL.mode==='history')leaveHistory();loadAlerts(m);if('firmware' in m)firmware=m.firmware??null;if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);if('staleDays' in m)staleDays=m.staleDays;if('scanReadyAt' in m)scanReadyAt=m.scanReadyAt||0;renderRefreshBtns();linkStatus=m.link||null;renderStatus();loadHistory(m)}
     else if(m.type==='link'){linkStatus=m.link;renderStatus();renderPicker()}
     else if(m.type==='firmware'){firmware=m.firmware;renderPicker()}
     else if(m.type==='me')setMe(m.num);

@@ -1,0 +1,150 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { RadioManager } from "../src/radios.js";
+import { AppConfig } from "../src/app-config.js";
+import { MeshDb } from "../src/db.js";
+import { connKey, connLabel, validConnection } from "../src/connections.js";
+import { batteryPercent, numOfKey, shortName, splitSender } from "../src/drivers/meshcore.js";
+import { FakeMeshCore, fakeKey } from "./helpers/fake-meshcore.js";
+
+const ME = 0x1a2b3c01, ALICE = 0x2c4e6a81, RELAY = 0x7f00ae55;
+const until = async (ok: () => boolean, ms = 5000) => {
+  const end = Date.now() + ms;
+  while (!ok()) { if (Date.now() > end) throw new Error("timed out waiting"); await new Promise((r) => setTimeout(r, 10)); }
+};
+
+describe("MeshCore helpers", () => {
+  it("numbers a node by the first 4 bytes of its key", () => {
+    expect(numOfKey(fakeKey(ME))).toBe(ME);
+    expect(numOfKey(fakeKey(0xfedcba98).slice(0, 6))).toBe(0xfedcba98);
+  });
+  it("makes a short name and splits the sender off a channel message", () => {
+    expect(shortName("Ridge Relay")).toBe("Ridg");
+    expect(shortName("")).toBeUndefined();
+    expect(splitSender("Alice: hello: there")).toEqual({ name: "Alice", text: "hello: there" });
+    expect(splitSender("no sender here")).toEqual({ text: "no sender here" });
+  });
+  it("estimates battery charge from voltage", () => {
+    expect(batteryPercent(4200)).toBe(100);
+    expect(batteryPercent(3750)).toBe(50);
+    expect(batteryPercent(3000)).toBe(0);
+  });
+  it("keeps MeshCore connections apart from Meshtastic ones", () => {
+    const c = validConnection({ kind: "meshcore", mode: "serial", target: "COM5" });
+    expect(c).toEqual({ kind: "meshcore", mode: "serial", target: "COM5" });
+    expect(connKey(c)).toBe("meshcore:serial:COM5");
+    expect(connLabel(c)).toBe("MeshCore USB COM5");
+    expect(connKey(validConnection({ mode: "serial", target: "COM5" }))).toBe("serial:COM5");
+    expect(() => validConnection({ kind: "meshcore", mode: "ble", target: "x" })).toThrow(/Bluetooth aren't supported yet/);
+    expect(() => validConnection({ kind: "reticulum", mode: "tcp", target: "x" })).toThrow(/Radio type/);
+  });
+});
+
+describe("a MeshCore radio", () => {
+  let dir: string, radio: FakeMeshCore, mgr: RadioManager, out: any[], port: number;
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), "meshcore-"));
+    radio = new FakeMeshCore({
+      key: fakeKey(ME), name: "Demo Base", lat: 40.015, lon: -105.27, model: "Heltec V3",
+      contacts: [
+        { key: fakeKey(ALICE, 0x22), name: "Alice", type: 1, lat: 40.03, lon: -105.3, lastAdvert: Math.floor(Date.now() / 1000) - 600 },
+        { key: fakeKey(RELAY, 0x33), name: "Ridge Relay", type: 2, lastAdvert: 0 },
+      ],
+      channels: [{ name: "Public" }, { name: "Hikers" }, { name: "", secret: new Uint8Array(16) }],
+    });
+    port = await radio.listen();
+    out = [];
+    mgr = new RadioManager({ dataDir: dir, emit: (m) => out.push(m), linkOptions: { baseDelayMs: 50, maxDelayMs: 100 } },
+      new AppConfig(join(dir, "app.json")));
+    await mgr.connect({ kind: "meshcore", mode: "tcp", target: `127.0.0.1:${port}` });
+    await until(() => mgr.status.state === "connected");
+  });
+  afterEach(async () => { await mgr.disconnect(false); await radio.close(); rmSync(dir, { recursive: true, force: true }); });
+
+  it("loads this radio, its contacts, channels and battery into its own history", async () => {
+    const s = mgr.state;
+    expect(s.myNode).toBe(ME);
+    expect(s.driver.kind).toBe("meshcore");
+    expect(s.nodes.get(ME)).toMatchObject({ name: "Demo Base", short: "Demo", role: "COMPANION", hw: "Heltec V3", lat: 40.015, lon: -105.27, battery: 72, voltage: 3.95 });
+    expect(s.nodes.get(ALICE)).toMatchObject({ name: "Alice", short: "Alic", role: "COMPANION", lat: 40.03, lon: -105.3 });
+    expect(s.nodes.get(RELAY)).toMatchObject({ name: "Ridge Relay", role: "REPEATER" });
+    expect(Date.now() - s.nodes.get(ALICE)!.lastHeard).toBeGreaterThan(590_000);
+    expect(s.channels().map((c) => c.name)).toEqual(["Public", "Hikers"]);
+    expect(s.firmware).toBe("v8 1 Dec 2026");
+    expect(s.snapshot()).toMatchObject({ kind: "meshcore", caps: { traffic: false, ping: false, favorites: false } });
+    expect(mgr.info().history).toBe(join(dir, "radios", "1a2b3c01.db"));
+    expect(mgr.config.recent()[0]).toMatchObject({ kind: "meshcore", mode: "tcp", nodeNum: ME, name: "Demo Base" });
+  });
+
+  it("receives direct and channel messages, naming channel senders it doesn't know", async () => {
+    radio.deliver({ kind: "dm", from: fakeKey(ALICE, 0x22), text: "hi there", snr: 6.5 });
+    radio.deliver({ kind: "channel", channel: 1, text: "Alice: trail is clear" });
+    radio.deliver({ kind: "channel", channel: 0, text: "Stranger: anyone on?" });
+    await until(() => out.filter((m) => m.type === "text").length === 3);
+    const texts = out.filter((m) => m.type === "text").map(({ id, time, ...m }) => m);
+    expect(texts).toEqual([
+      { type: "text", from: ALICE, to: ME, channel: 0, text: "hi there" },
+      { type: "text", from: ALICE, to: 0xffffffff, channel: 1, text: "trail is clear" },
+      { type: "text", from: 0, to: 0xffffffff, channel: 0, text: "anyone on?", fromName: "Stranger" },
+    ]);
+    expect(mgr.state.nodes.get(ALICE)!.snr).toBe(6.5);
+    await mgr.disconnect(false);
+    const db = new MeshDb(join(dir, "radios", "1a2b3c01.db"));
+    expect(db.recentMessages().map((m) => m.fromName ?? m.from)).toEqual([ALICE, ALICE, "Stranger"]);
+    expect(db.searchMessages("strang").map((m) => m.text)).toEqual(["anyone on?"]);
+    expect(db.nodeKeys().get(ALICE)).toBe(Buffer.from(fakeKey(ALICE, 0x22)).toString("hex"));
+    db.close();
+  });
+
+  it("sends on a channel and directly, and reports delivery", async () => {
+    await mgr.state.sendText("hello all", undefined, 1);
+    await mgr.state.sendText("hi Alice", ALICE, 0);
+    await until(() => out.filter((m) => m.type === "textStatus").length === 2);
+    expect(radio.sent).toEqual([
+      { channel: 1, text: "hello all" },
+      { to: Buffer.from(fakeKey(ALICE, 0x22).slice(0, 6)).toString("hex"), text: "hi Alice" },
+    ]);
+    const mine = out.filter((m) => m.type === "text");
+    expect(mine.map((m) => [m.from, m.to, m.channel, m.text])).toEqual([[ME, 0xffffffff, 1, "hello all"], [ME, ALICE, 0, "hi Alice"]]);
+    const status = out.filter((m) => m.type === "textStatus");
+    expect(status).toEqual([{ type: "textStatus", id: mine[0].id, ok: true }, { type: "textStatus", id: mine[1].id, ok: true }]);
+  });
+
+  it("refuses a direct message to a node whose key it doesn't have, and what the radio can't do", async () => {
+    await expect(mgr.state.sendText("hello?", 0x0badf00d, 0)).rejects.toThrow(/key isn't known yet/);
+    expect(() => mgr.state.scanNodes()).toThrow(/isn't available on this kind of radio/);
+    expect(() => mgr.state.refreshNode(ALICE)).toThrow(/isn't available/);
+    mgr.state.ping(ALICE);
+    expect(out).toContainEqual({ type: "ping", num: ALICE, state: "fail", error: "Ping isn't available on this kind of radio" });
+  });
+
+  it("keeps favorites in the app, and re-reads the contacts on refresh", async () => {
+    await mgr.state.setFavorite(ALICE, true);
+    expect(mgr.state.nodes.get(ALICE)!.fav).toBe(true);
+    radio.opts.contacts!.push({ key: fakeKey(0x66778899, 0x55), name: "Mesa Lookout", type: 2 });
+    mgr.state.refreshNodes();
+    await until(() => out.some((m) => m.type === "nodesRefresh" && m.state === "done"));
+    expect(out.find((m) => m.type === "nodesRefresh" && m.state === "done")).toMatchObject({ added: 1, removed: 0 });
+    expect(mgr.state.nodes.get(0x66778899)?.name).toBe("Mesa Lookout");
+  });
+
+  it("adds a node that advertises, and marks a known one as heard", async () => {
+    radio.advertNew({ key: fakeKey(0x55aa55aa, 0x44), name: "Car Kit", type: 1, lat: 40.1, lon: -105.1 });
+    await until(() => mgr.state.nodes.has(0x55aa55aa));
+    expect(mgr.state.nodes.get(0x55aa55aa)).toMatchObject({ name: "Car Kit", lat: 40.1 });
+    expect(out).toContainEqual(expect.objectContaining({ type: "alert" }));
+    const before = mgr.state.nodes.get(RELAY)!.lastHeard;
+    radio.advert(fakeKey(RELAY, 0x33));
+    await until(() => mgr.state.nodes.get(RELAY)!.lastHeard > before);
+  });
+
+  it("reconnects after the radio drops, and keeps its history", async () => {
+    radio.drop();
+    await until(() => mgr.status.state === "reconnecting");
+    await until(() => mgr.status.state === "connected");
+    expect(mgr.state.nodes.get(ALICE)?.name).toBe("Alice");
+    expect(existsSync(join(dir, "radios", "1a2b3c01.db"))).toBe(true);
+  });
+});

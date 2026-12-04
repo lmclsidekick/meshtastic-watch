@@ -98,6 +98,29 @@ describe("MeshDb", () => {
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
+  it("keeps node keys and message sender names, and upgrades a schema-6 history file", () => {
+    db.setNodeKey(BIG, "ab".repeat(32));
+    db.addMessage({ time: 1, from: 0, to: 0xffffffff, channel: 0, text: "hi", fromName: "Stranger" });
+    expect(db.nodeKeys()).toEqual(new Map([[BIG, "ab".repeat(32)]]));
+    expect(db.recentMessages()).toEqual([{ time: 1, from: 0, to: 0xffffffff, channel: 0, text: "hi", fromName: "Stranger" }]);
+    db.deleteNodes([BIG]);
+    expect(db.nodeKeys().size).toBe(0);
+    const dir = mkdtempSync(join(tmpdir(), "nodes-v6-"));
+    const file = join(dir, "v6.db");
+    try {
+      const old = new MeshDb(file);
+      old.addMessage({ time: 5, from: 7, to: 8, channel: 1, text: "old" });
+      old.db.exec("DROP TABLE node_keys; ALTER TABLE messages DROP COLUMN from_name; PRAGMA user_version = 6");
+      old.close();
+      const upgraded = new MeshDb(file);
+      expect(Number((upgraded.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(SCHEMA_VERSION);
+      expect(upgraded.recentMessages()).toEqual([{ time: 5, from: 7, to: 8, channel: 1, text: "old" }]);
+      upgraded.setNodeKey(7, "cd".repeat(32));
+      expect(upgraded.nodeKeys().get(7)).toBe("cd".repeat(32));
+      upgraded.close();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it("remembers this radio's node number", () => {
     expect(db.myNode).toBeUndefined();
     db.myNode = BIG;
