@@ -34,6 +34,8 @@ export interface RadioDriver {
   refreshNodes?(clearStale: boolean): void;
   scanNodes?(): void;
   refreshNode?(num: number): void;
+  /** Add a node to the radio's own contact list, or remove it from there (it stays in the app). */
+  setInRadio?(num: number, on: boolean): Promise<void>;
 }
 
 export class NotConnectedError extends Error { constructor() { super("Radio is not connected right now"); } }

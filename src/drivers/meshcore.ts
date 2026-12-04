@@ -117,15 +117,30 @@ export function openChannelText(payload: Uint8Array, keys: ChannelKey[]): { chan
   return null;
 }
 
-/** The name in an advert's payload (key 32, timestamp 4, signature 64, then flags and the optional fields), if it has one. */
-export function advertName(payload: Uint8Array): string | undefined {
-  if (payload.length < 101) return undefined;
-  const flags = payload[100];
-  let i = 101 + (flags & 0x10 ? 8 : 0) + (flags & 0x20 ? 2 : 0) + (flags & 0x40 ? 2 : 0);
-  if (!(flags & 0x80) || i >= payload.length) return undefined;
-  const raw = payload.subarray(i), end = raw.indexOf(0);
-  return Buffer.from(raw.subarray(0, end < 0 ? raw.length : end)).toString("utf8").trim() || undefined;
+/**
+ * An advert's payload: key (32), timestamp (4), signature (64), flags (the node's type in the low 4 bits; 0x10: a
+ * position follows, 0x20 and 0x40: two 2-byte feature fields, 0x80: a name), then those fields. Null when too short.
+ */
+export function parseAdvert(payload: Uint8Array): { key: Uint8Array; type: number; lat?: number; lon?: number; name?: string } | null {
+  if (payload.length < 101) return null;
+  const b = Buffer.from(payload.buffer, payload.byteOffset, payload.length), flags = b[100];
+  const a: { key: Uint8Array; type: number; lat?: number; lon?: number; name?: string } = { key: Uint8Array.from(b.subarray(0, 32)), type: flags & 0x0f };
+  let i = 101;
+  if (flags & 0x10) {
+    if (i + 8 > b.length) return null;
+    Object.assign(a, position(b.readInt32LE(i), b.readInt32LE(i + 4)));
+    i += 8;
+  }
+  i += (flags & 0x20 ? 2 : 0) + (flags & 0x40 ? 2 : 0);
+  if (flags & 0x80 && i < b.length) {
+    const raw = b.subarray(i), end = raw.indexOf(0);
+    const name = raw.subarray(0, end < 0 ? raw.length : end).toString("utf8").trim();
+    if (name) a.name = name;
+  }
+  return a;
 }
+/** The name in an advert's payload, if it has one. */
+export const advertName = (payload: Uint8Array) => parseAdvert(payload)?.name;
 
 /** Rough charge of a single-cell lithium battery from its voltage (3.3 V empty, 4.2 V full), as Meshtastic estimates it. */
 export const batteryPercent = (mv: number) => Math.max(0, Math.min(100, Math.round(((mv / 1000 - 3.3) / 0.9) * 100)));
@@ -149,6 +164,10 @@ export class MeshCoreDriver implements RadioDriver {
   /** The radio's airtime counters at the last poll, for channel use; statsOff: its firmware has none. */
   private lastAir?: { t: number; tx: number; rx: number };
   private statsOff = false;
+  /** The nodes in the radio's own contact list. */
+  private contacts = new Set<number>();
+  /** How many contacts the radio can keep (newer firmware says). */
+  contactsMax?: number;
   /** The route the radio knows to each contact (repeater key prefixes); missing: none known, the radio floods. */
   private routes = new Map<number, Uint8Array[]>();
   private pings = new Map<number, Ping>();
@@ -177,7 +196,7 @@ export class MeshCoreDriver implements RadioDriver {
 
   constructor(private state: MeshState, private conn: MeshCoreConnection, private opts = MESHCORE) {}
 
-  snapshot() { return { scanReadyAt: this.scanReadyAt }; }
+  snapshot() { return { scanReadyAt: this.scanReadyAt, contactsMax: this.contactsMax }; }
 
   /**
    * One command at a time: meshcore.js matches answers by type only, so two commands in flight could take each
@@ -204,6 +223,8 @@ export class MeshCoreDriver implements RadioDriver {
       const info = await this.run("device info", () => c.deviceQuery(Constants.SupportedCompanionProtocolVersion));
       if (info?.firmware_build_date) s.setFirmware(`v${info.firmwareVer} ${info.firmware_build_date}`.trim());
       if (info?.manufacturerModel) s.updateOwn({ hw: String(info.manufacturerModel).trim() });
+      const max = Number(info?.reserved?.[0]) * 2; // the firmware sends its contact capacity halved, to fit a byte
+      if (max > 0) { this.contactsMax = max; s.emit({ type: "contactsMax", max }); }
     } catch { /* older firmware: no device info */ }
     await this.syncClock();
     await this.loadChannels();
@@ -217,18 +238,25 @@ export class MeshCoreDriver implements RadioDriver {
   private listen() {
     const c = this.conn, P = Constants.PushCodes;
     c.on(P.MsgWaiting, () => { if (!this.stopped) void this.drain(); });
-    c.on(P.NewAdvert, (contact: any) => { if (!this.stopped) this.addContact(contact, true); });
+    // A node the radio heard but didn't add (it is set to add contacts by hand): shown, not in its contacts
+    c.on(P.NewAdvert, (contact: any) => { if (!this.stopped) this.fromRadio(contact, true, false); });
     c.on(P.Advert, (a: any) => { if (!this.stopped) this.heard(a.publicKey); });
     c.on(P.PathUpdated, (a: any) => { if (!this.stopped) this.heard(a.publicKey); });
     c.on(P.LogRxData, (d: any) => { if (!this.stopped) this.rxPacket(d); });
     c.on(P.TraceData, (d: any) => { if (!this.stopped) this.traceAnswer(d); });
     c.on(0x8d, (d: { data: Uint8Array }) => { if (!this.stopped) this.discoveryAnswer(d.data); });
     // Newer firmware (see NEWER_PUSHES in meshcore-link.ts). A contact the radio dropped to make room stays in the app.
+    c.on(0x8f, (d: { data: Uint8Array }) => {
+      if (this.stopped || d.data.length < 4) return;
+      const num = numOfKey(d.data), n = this.markContact(num, false);
+      if (n) this.state.emit({ type: "node", node: n });
+    });
     c.on(0x90, () => {
       if (this.contactsFullSaid || this.stopped) return;
       this.contactsFullSaid = true;
-      console.log("[meshcore] The radio's contact list is full, so nodes it hears for the first time aren't added to it. " +
-        "They still show in Traffic by name. To make room, remove contacts in the MeshCore app, or let it overwrite the oldest.");
+      console.log(`[meshcore] The radio's contact list is full${this.contactsMax ? ` (${this.contactsMax} contacts)` : ""}, so nodes it ` +
+        "hears for the first time aren't added to it. They still show as nodes, marked as not in the radio's contacts. " +
+        "To make room, remove some (Remove from radio on a node's card), or let the radio overwrite the oldest.");
     });
     c.on(P.SendConfirmed, (a: any) => {
       if (this.stopped) return;
@@ -254,11 +282,24 @@ export class MeshCoreDriver implements RadioDriver {
     return true;
   }
 
-  /** A contact from the radio's list (or a new advert): name, type and position. @param heard it advertised just now */
-  private addContact(ct: any, heard: boolean) {
+  /** Whether a node is in the radio's contacts. Returns the node when its entry changed. */
+  private markContact(num: number, on: boolean): NodeState | undefined {
+    if (on) this.contacts.add(num); else this.contacts.delete(num);
+    const n = this.state.nodes.get(num);
+    if (!n || n.contact === on) return undefined;
+    n.contact = on;
+    return n;
+  }
+
+  /**
+   * A contact from the radio's list (or a node it heard advertise): name, type and position.
+   * @param heard it advertised just now @param inRadio it is in the radio's contacts
+   */
+  private fromRadio(ct: any, heard: boolean, inRadio = true) {
     const s = this.state, num = numOfKey(ct.publicKey);
     if (num === s.myNode || !this.rememberKey(num, ct.publicKey)) return;
-    const patch: Partial<NodeState> = { ...position(ct.advLat, ct.advLon) };
+    if (inRadio) this.contacts.add(num); else this.contacts.delete(num);
+    const patch: Partial<NodeState> = { ...position(ct.advLat, ct.advLon), contact: inRadio };
     if (ct.advName) { patch.name = ct.advName; patch.short = shortName(ct.advName); }
     if (ROLES[ct.type]) patch.role = ROLES[ct.type];
     const hops = routeHops(ct.outPathLen, ct.outPath ?? []);
@@ -271,20 +312,30 @@ export class MeshCoreDriver implements RadioDriver {
     s.emit({ type: "node", node: s.touch(num, patch, heard) });
   }
 
-  /** A node was heard (an advert or a new route to it). Unknown ones are read from the contacts shortly. */
+  /**
+   * A contact was heard (an advert or a new route to it). Ones the app doesn't have as contacts yet (new, or the radio
+   * just added them) are read from the contacts shortly.
+   */
   private heard(key: Uint8Array) {
     const num = numOfKey(key);
     if (this.keys.has(num) && this.state.nodes.has(num)) {
       this.state.emit({ type: "node", node: this.state.touch(num) });
       this.state.alerts?.heard(num);
-      return;
+      if (this.contacts.has(num)) return;
     }
     this.contactsTimer ??= setTimeout(() => { this.contactsTimer = undefined; void this.loadContacts().catch(() => {}); }, this.opts.contactsDebounceMs);
   }
 
   private async loadContacts() {
     const list: any[] = await this.run("contacts", () => this.conn.getContacts());
-    for (const ct of list) this.addContact(ct, false);
+    const inRadio = new Set(list.map((ct) => numOfKey(ct.publicKey)));
+    for (const ct of list) this.fromRadio(ct, false);
+    // The other nodes with a known key were heard, or were contacts once: not in the radio's list now
+    for (const num of this.keys.keys()) {
+      if (num === this.state.myNode || inRadio.has(num)) continue;
+      const n = this.markContact(num, false);
+      if (n) this.state.emit({ type: "node", node: n });
+    }
   }
 
   private async loadChannels() {
@@ -394,6 +445,7 @@ export class MeshCoreDriver implements RadioDriver {
       case "ADVERT":
         to = BROADCAST;
         if (pl.length >= 32) from = known(numOfKey(pl));
+        if (!repeat && pl.length >= 32 && !this.contacts.has(numOfKey(pl))) from = this.stranger(pl) || from;
         if (!from && !repeat) fromName = advertName(pl);
         break;
       case "GRP_TXT": {
@@ -413,6 +465,22 @@ export class MeshCoreDriver implements RadioDriver {
     s.recordPacket({ type: "packet", from, to, hops: p.flood ? p.path.length : null, relay: last ? this.byPrefix(last) || null : null,
       mqtt: false, port: p.type, snr, rssi: Number.isFinite(d.lastRssi) ? d.lastRssi : undefined, time: now, pid,
       ...(repeat ? { repeat: true } : {}), ...(fromName ? { fromName } : {}) }, snr);
+  }
+
+  /**
+   * An advert from a node that isn't in the radio's contacts (the list is full, or the radio adds contacts by hand):
+   * it shows as a node, marked as not in the contacts, and can be added from its card. Returns its number, or 0.
+   */
+  private stranger(pl: Uint8Array): number {
+    const a = parseAdvert(pl), s = this.state;
+    if (!a || !ROLES[a.type]) return 0; // not a node type MeshCore knows: likely damaged
+    const num = numOfKey(a.key);
+    if (num === s.myNode || !this.rememberKey(num, a.key)) return 0;
+    this.contacts.delete(num);
+    const patch: Partial<NodeState> = { contact: false, role: ROLES[a.type], ...(a.lat != null ? { lat: a.lat, lon: a.lon } : {}) };
+    if (a.name) { patch.name = a.name; patch.short = shortName(a.name); }
+    s.emit({ type: "node", node: s.touch(num, patch) });
+    return num;
   }
 
   /** The node with this name (this radio included), or 0 when none or several have it. */
@@ -525,7 +593,7 @@ export class MeshCoreDriver implements RadioDriver {
       frame = Uint8Array.from([52, 0, ...key]);
       noAnswer = "it may be out of reach, or its owner doesn't let it share telemetry (MeshCore nodes only answer then)";
     }
-    this.run("ping", () => this.sendExpectingSent(frame)).then((sent) => {
+    this.run("ping", () => this.sendExpecting(frame, Constants.ResponseCodes.Sent, { 2: "the node isn't in the radio's contacts", 3: "the radio is busy" })).then((sent) => {
       if (this.pings.get(num) !== ping) return;
       const ms = Math.min(this.opts.pingMaxWaitMs, (Number(sent?.estTimeout) || 0) + this.opts.pingGraceMs);
       ping.timer = setTimeout(() => {
@@ -541,17 +609,21 @@ export class MeshCoreDriver implements RadioDriver {
     });
   }
 
-  /** Send a command frame and wait for the radio's "sent" answer (with its estimate of how long a reply takes). */
-  private sendExpectingSent(frame: Uint8Array): Promise<{ estTimeout: number }> {
+  /**
+   * Send a command frame and wait for the radio's answer with this response code (for "sent": its estimate of how
+   * long a reply takes). An error answer rejects with the text given for its code; err.code is the code.
+   */
+  private sendExpecting(frame: Uint8Array, code: number, errors: Record<number, string> = {}): Promise<any> {
     const c = this.conn, R = Constants.ResponseCodes;
     return new Promise((resolve, reject) => {
-      const onSent = (r: any) => { c.off(R.Err, onErr); resolve(r); };
+      const onDone = (r: any) => { c.off(R.Err, onErr); resolve(r); };
       const onErr = (r: any) => {
-        c.off(R.Sent, onSent);
-        reject(new Error(r?.errCode === 2 ? "the node isn't in the radio's contacts" : r?.errCode === 3 ? "the radio is busy" : `error ${r?.errCode ?? "?"}`));
+        c.off(code, onDone);
+        const n = r?.errCode;
+        reject(Object.assign(new Error(errors[n] ?? `the radio refused it (error ${n ?? "?"})`), { code: n }));
       };
-      c.once(R.Sent, onSent); c.once(R.Err, onErr);
-      Promise.resolve(c.sendToRadioFrame(frame)).catch((e: unknown) => { c.off(R.Sent, onSent); c.off(R.Err, onErr); reject(e); });
+      c.once(code, onDone); c.once(R.Err, onErr);
+      Promise.resolve(c.sendToRadioFrame(frame)).catch((e: unknown) => { c.off(code, onDone); c.off(R.Err, onErr); reject(e); });
     });
   }
 
@@ -601,9 +673,54 @@ export class MeshCoreDriver implements RadioDriver {
     this.state.emit({ type: "ping", num, state: "fail", error });
   }
 
-  /** These nodes were removed from the list. */
+  // ---- the radio's contacts ----
+
+  /**
+   * Add a node to the radio's contacts (with what the app knows of it: key, type, name, position; the radio finds a
+   * route when it next hears from it), or remove it from there. A removed node stays in the app, with its history.
+   */
+  async setInRadio(num: number, on: boolean) {
+    const s = this.state, key = this.keys.get(num), n = s.nodes.get(num), R = Constants.ResponseCodes;
+    if (this.stopped) throw new Error("Radio is not connected right now");
+    if (num === s.myNode) throw new Error("That is this radio");
+    if (!key || !n) throw new Error("This node's key isn't known yet: wait until it advertises, then try again");
+    if (on) {
+      if (this.contacts.has(num)) return;
+      const f = Buffer.alloc(1 + 32 + 3 + 64 + 32 + 12);
+      let i = f.writeUInt8(9, 0); // AddUpdateContact
+      i += Buffer.from(key).copy(f, i);
+      const type = Number(Object.keys(ROLES).find((k) => ROLES[+k] === n.role) ?? 1);
+      i = f.writeUInt8(type, i); i = f.writeUInt8(0, i); i = f.writeUInt8(0xff, i); // flags; no route known: flood
+      i += 64;
+      Buffer.from(n.name ?? "", "utf8").copy(f, i, 0, 31); i += 32;
+      i = f.writeUInt32LE(Math.floor((n.lastHeard || 0) / 1000), i);
+      i = f.writeInt32LE(n.lat != null ? Math.round(n.lat * 1e6) : 0, i);
+      f.writeInt32LE(n.lon != null ? Math.round((n.lon ?? 0) * 1e6) : 0, i);
+      await this.run("adding a contact", () => this.sendExpecting(f, R.Ok, { 3: "The radio's contact list is full: remove some first" }));
+      await this.loadContacts();
+    } else {
+      if (!this.contacts.has(num)) { const m = this.markContact(num, false); if (m) s.emit({ type: "node", node: m }); return; }
+      await this.run("removing a contact", () => this.sendExpecting(Uint8Array.from([15, ...key]), R.Ok)).catch((e) => {
+        if (e?.code !== 2) throw e; // 2: not in its list (already gone)
+      });
+      const m = this.markContact(num, false);
+      if (m) s.emit({ type: "node", node: m });
+    }
+  }
+
+  /** These nodes were removed from the list (cleared as stale): also take them off the radio's contacts. */
   forget(nums: number[]) {
-    for (const num of nums) { const p = this.pings.get(num); if (p) { clearTimeout(p.timer); this.pings.delete(num); } this.routes.delete(num); }
+    const R = Constants.ResponseCodes, inRadio = nums.filter((n) => this.contacts.has(n) && this.keys.has(n));
+    for (const num of nums) {
+      const p = this.pings.get(num); if (p) { clearTimeout(p.timer); this.pings.delete(num); }
+      this.routes.delete(num); this.contacts.delete(num);
+    }
+    if (!inRadio.length || this.stopped) return;
+    let removed = 0;
+    Promise.all(inRadio.map((num) => this.run("removing a contact", () => this.sendExpecting(Uint8Array.from([15, ...this.keys.get(num)!]), R.Ok))
+      .then(() => { removed++; }, () => {}))).then(() => {
+      if (removed) console.log(`[meshcore] removed ${removed} stale contact(s) from the radio`);
+    });
   }
 
   /** MeshCore radios don't keep favorites: they are kept in this app only (for the star and favorite alerts). */
