@@ -6,7 +6,7 @@ import { RadioManager } from "../src/radios.js";
 import { AppConfig } from "../src/app-config.js";
 import { MeshDb } from "../src/db.js";
 import { connKey, connLabel, validConnection } from "../src/connections.js";
-import { advertName, batteryPercent, channelKey, numOfKey, openChannelText, parseRxPacket, shortName, splitSender } from "../src/drivers/meshcore.js";
+import { MESHCORE, advertName, batteryPercent, channelKey, numOfKey, openChannelText, parseRxPacket, routeHops, shortName, splitSender } from "../src/drivers/meshcore.js";
 import { FakeMeshCore, advertPayload, fakeKey, rawPacket, sealChannelText } from "./helpers/fake-meshcore.js";
 import { BleConnection } from "../src/meshcore-link.js";
 
@@ -55,6 +55,14 @@ describe("MeshCore helpers", () => {
     expect(advertName(advertPayload(fakeKey(1), "Car Kit"))).toBe("Car Kit");
     expect(advertName(advertPayload(fakeKey(1), "").subarray(0, 101))).toBeUndefined();
   });
+  it("reads a route as the radio stores it", () => {
+    expect(routeHops(2, [0x7f, 0x2c, 0, 0])).toEqual([Uint8Array.of(0x7f), Uint8Array.of(0x2c)]);
+    expect(routeHops(0x41, [0x7f, 0x01, 9])).toEqual([Uint8Array.of(0x7f, 0x01)]);   // 2-byte hashes
+    expect(routeHops(0, [])).toEqual([]);                                              // direct
+    expect(routeHops(-1, [])).toBeUndefined();                                         // none known: flood
+    expect(routeHops(0xff, [])).toBeUndefined();
+    expect(routeHops(3, [1])).toBeUndefined();                                         // shorter than it says
+  });
   it("keeps MeshCore connections apart from Meshtastic ones", () => {
     const c = validConnection({ kind: "meshcore", mode: "serial", target: "COM5" });
     expect(c).toEqual({ kind: "meshcore", mode: "serial", target: "COM5" });
@@ -97,7 +105,7 @@ describe("a MeshCore radio", () => {
     expect(Date.now() - s.nodes.get(ALICE)!.lastHeard).toBeGreaterThan(590_000);
     expect(s.channels().map((c) => c.name)).toEqual(["Public", "Hikers"]);
     expect(s.firmware).toBe("v8 1 Dec 2026");
-    expect(s.snapshot()).toMatchObject({ kind: "meshcore", caps: { traffic: true, neighbors: false, ping: false, favorites: false } });
+    expect(s.snapshot()).toMatchObject({ kind: "meshcore", caps: { traffic: true, neighbors: false, ping: true, favorites: false } });
     expect(mgr.info().history).toBe(join(dir, "radios", "1a2b3c01.db"));
     expect(mgr.config.recent()[0]).toMatchObject({ kind: "meshcore", mode: "tcp", nodeNum: ME, name: "Demo Base" });
   });
@@ -140,8 +148,6 @@ describe("a MeshCore radio", () => {
     await expect(mgr.state.sendText("hello?", 0x0badf00d, 0)).rejects.toThrow(/key isn't known yet/);
     expect(() => mgr.state.scanNodes()).toThrow(/isn't available on this kind of radio/);
     expect(() => mgr.state.refreshNode(ALICE)).toThrow(/isn't available/);
-    mgr.state.ping(ALICE);
-    expect(out).toContainEqual({ type: "ping", num: ALICE, state: "fail", error: "Ping isn't available on this kind of radio" });
   });
 
   it("keeps favorites in the app, and re-reads the contacts on refresh", async () => {
@@ -184,6 +190,8 @@ describe("a MeshCore radio", () => {
     ]);
     expect(s.nodes.size).toBe(nodesBefore);                     // an unknown sender doesn't become a node
     expect(s.nodes.get(ALICE)!.snr).toBe(6.5);
+    expect(Date.now() - s.nodes.get(RELAY)!.lastHeard).toBeLessThan(5000); // the relay handed us a packet: heard directly
+    expect(s.nodes.get(RELAY)!.snr).toBe(-3.25);
     expect(s.database!.recentPackets()).toHaveLength(4);              // kept in this radio's history
     await until(() => s.database!.recentLinks(0).length === 2);
     expect(s.database!.recentLinks(0)).toEqual(expect.arrayContaining([
@@ -242,6 +250,75 @@ describe("a MeshCore radio", () => {
       expect(lines.filter((l) => /contact list is full/.test(l))).toHaveLength(1);
       expect(mgr.state.nodes.has(ALICE)).toBe(true);                    // dropped from the radio, kept in the app
     } finally { log.mockRestore(); }
+  });
+
+  describe("ping", () => {
+    const FAR = 0x9a0b0c0d, pings = () => out.filter((m) => m.type === "ping");
+    const saved = { ...MESHCORE };
+    beforeEach(async () => {
+      MESHCORE.pingCooldownMs = 0; MESHCORE.pingGraceMs = 150;
+      // a repeater two hops out, reached through Ridge Relay; and Ridge Relay itself in direct range
+      radio.opts.contacts = radio.opts.contacts!.map((c) => (numOfKey(c.key) === RELAY ? { ...c, outPath: [] } : c));
+      radio.opts.contacts.push({ key: fakeKey(FAR, 0x66), name: "Far Peak", type: 2, outPath: [0x7f] });
+      mgr.state.refreshNodes(false);
+      await until(() => mgr.state.nodes.has(FAR));
+    });
+    afterEach(() => { Object.assign(MESHCORE, saved); });
+
+    it("traces a repeater along the radio's route to it and back, with the signal at each hop", async () => {
+      radio.traceReply = () => ({ snrs: [5, -3.25, 4.5], last: 6 });
+      expect(mgr.state.nodes.get(FAR)!.lastHeard).toBe(0);                     // never advertised
+      mgr.state.ping(FAR);
+      await until(() => pings().some((p) => p.state === "ok"));
+      // it answered, and the relay passed the trace on: both heard just now (and the page told)
+      for (const n of [FAR, RELAY]) expect(Date.now() - mgr.state.nodes.get(n)!.lastHeard).toBeLessThan(5000);
+      expect(out.filter((m) => m.type === "node" && m.node.num === FAR).at(-1).node.lastHeard).toBeGreaterThan(Date.now() - 5000);
+      const trace = radio.received.find((f) => f[0] === 36)!;
+      expect(Array.from(trace.slice(10))).toEqual([0x7f, 0x9a, 0x7f]);           // relay, the repeater, relay again
+      expect(pings()[0]).toMatchObject({ num: FAR, state: "sending" });
+      expect(pings()[1]).toMatchObject({ num: FAR, state: "ok", route: [RELAY], routeBack: [RELAY], snrTowards: [5, -3.25], snrBack: [4.5, 6] });
+      expect(pings()[1].rtt).toBeGreaterThanOrEqual(0);
+      expect(mgr.state.database!.latestPings()).toEqual([expect.objectContaining({ num: FAR, ok: true, route: [RELAY] })]);
+      radio.traceReply = (path) => ({ snrs: path.map(() => 5), last: 6.5 });
+      mgr.state.ping(RELAY);                                                    // in direct range: just the repeater
+      await until(() => pings().filter((p) => p.state === "ok").length === 2);
+      expect(Array.from(radio.received.filter((f) => f[0] === 36)[1].slice(10))).toEqual([0x7f]);
+      expect(pings().at(-1)).toMatchObject({ num: RELAY, route: [], routeBack: [], snrTowards: [5], snrBack: [6.5] });
+    });
+
+    it("asks a companion for its route there and back (path discovery)", async () => {
+      radio.discoveryReply = { out: [0x7f], back: [0x7f, 0x99] };
+      mgr.state.ping(ALICE);
+      await until(() => pings().some((p) => p.state === "ok"));
+      expect(Array.from(radio.received.find((f) => f[0] === 52)!.slice(2))).toEqual(Array.from(fakeKey(ALICE, 0x22)));
+      expect(pings().at(-1)).toMatchObject({ num: ALICE, state: "ok", route: [RELAY], routeBack: [RELAY, 0xffffffff], snrTowards: [], snrBack: [] });
+    });
+
+    it("says why a ping got no answer, and keeps one ping at a time", async () => {
+      radio.pingAnswers = false;
+      mgr.state.ping(ALICE);
+      mgr.state.ping(ALICE);                                                    // already pinging: ignored
+      await until(() => pings().some((p) => p.state === "fail"));
+      expect(pings().filter((p) => p.state === "sending")).toHaveLength(1);
+      expect(pings().at(-1).error).toMatch(/^No answer within 0s: .*doesn't let it share telemetry/);
+      mgr.state.ping(FAR);
+      await until(() => pings().filter((p) => p.state === "fail").length === 2);
+      expect(pings().at(-1).error).toMatch(/route the radio knows to it may no longer work/);
+      expect(mgr.state.database!.latestPings().map((p) => p.ok)).toEqual([false, false]);
+    });
+
+    it("refuses this radio, unknown nodes and pings too close together", async () => {
+      mgr.state.ping(ME);
+      mgr.state.ping(0x0badf00d);
+      expect(pings()).toEqual([
+        { type: "ping", num: ME, state: "fail", error: "That is this node" },
+        expect.objectContaining({ num: 0x0badf00d, state: "fail", error: expect.stringMatching(/key isn't known yet/) }),
+      ]);
+      MESHCORE.pingCooldownMs = 30_000;
+      mgr.state.ping(ALICE);
+      mgr.state.ping(RELAY);
+      expect(pings().at(-1)).toMatchObject({ num: RELAY, state: "fail", error: expect.stringMatching(/^Wait 30s: one ping every 30s/) });
+    });
   });
 
   it("leaves the sender unknown when several nodes share its key prefix", async () => {

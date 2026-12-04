@@ -3,7 +3,7 @@
 //
 // MeshCore identifies nodes by a 32-byte public key. The app keys everything by a 32-bit number, so a node's number is
 // the first 4 bytes of its key; the full key is kept (node_keys) because it is needed to send a direct message.
-import { createDecipheriv, createHash, createHmac } from "node:crypto";
+import { createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
 import { Constants } from "@liamcottle/meshcore.js";
 import type { MeshState, NodeState } from "../state.js";
 import type { Caps, RadioDriver } from "./types.js";
@@ -24,6 +24,11 @@ export const MESHCORE = {
   channels: 8,
   /** Copies of the same packet heard within this time (repeaters passing it on) count as one packet. */
   repeatWindowMs: 60_000,
+  /** One ping at a time every this long (each one uses mesh airtime). */
+  pingCooldownMs: 30_000,
+  /** Wait this long on top of the radio's own estimate for a ping's answer (and never longer than pingMaxWaitMs). */
+  pingGraceMs: 10_000,
+  pingMaxWaitMs: 60_000,
 };
 const BROADCAST = 0xffffffff;
 
@@ -43,6 +48,18 @@ export function splitSender(text: string): { name?: string; text: string } {
   const m = text.match(/^([^:\n]{1,40}): ([\s\S]*)$/);
   return m ? { name: m[1], text: m[2] } : { text };
 }
+/**
+ * A route as the radio stores it: a length byte (top 2 bits: hash size - 1, low 6 bits: how many hops; -1 or 0xFF:
+ * no route known, the radio floods) and the hops' key prefixes. Returns the hops, or undefined when there's no route.
+ */
+export function routeHops(len: number, bytes: ArrayLike<number>): Uint8Array[] | undefined {
+  if (len < 0 || len === 0xff) return undefined;
+  const size = (len >> 6) + 1, count = len & 63, b = Uint8Array.from(bytes);
+  if (size > 3 || count * size > b.length) return undefined;
+  return Array.from({ length: count }, (_, i) => b.subarray(i * size, (i + 1) * size));
+}
+const int8 = (v: number) => (v > 127 ? v - 256 : v);
+
 /** MeshCore packet payload types (header bits 2-5), named as the firmware names them. */
 const PAYLOAD_TYPES = ["REQ", "RESPONSE", "TXT_MSG", "ACK", "ADVERT", "GRP_TXT", "GRP_DATA", "ANON_REQ", "PATH", "TRACE", "MULTIPART", "CONTROL"];
 
@@ -104,6 +121,7 @@ export function advertName(payload: Uint8Array): string | undefined {
 /** Rough charge of a single-cell lithium battery from its voltage (3.3 V empty, 4.2 V full), as Meshtastic estimates it. */
 export const batteryPercent = (mv: number) => Math.max(0, Math.min(100, Math.round(((mv / 1000 - 3.3) / 0.9) * 100)));
 /** MeshCore positions are degrees x 1e6; 0,0 means "not set". */
+const u32le = (v: number) => [v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff];
 const position = (lat: number, lon: number) => (lat || lon ? { lat: lat / 1e6, lon: lon / 1e6 } : {});
 
 function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
@@ -112,9 +130,15 @@ function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
     .finally(() => clearTimeout(t));
 }
 
+type Ping = { t0: number; timer?: NodeJS.Timeout; tag?: number; prefix?: string; route: number[] };
+
 export class MeshCoreDriver implements RadioDriver {
   readonly kind = "meshcore" as const;
-  readonly caps: Caps = { traffic: true, neighbors: false, ping: false, favorites: false, refresh: false };
+  readonly caps: Caps = { traffic: true, neighbors: false, ping: true, favorites: false, refresh: false };
+  /** The route the radio knows to each contact (repeater key prefixes); missing: none known, the radio floods. */
+  private routes = new Map<number, Uint8Array[]>();
+  private pings = new Map<number, Ping>();
+  private lastPing = 0;
   /** Public keys by node number. */
   private keys = new Map<number, Uint8Array>();
   /** This radio's channel keys, to read who sent a channel packet. */
@@ -180,6 +204,8 @@ export class MeshCoreDriver implements RadioDriver {
     c.on(P.Advert, (a: any) => { if (!this.stopped) this.heard(a.publicKey); });
     c.on(P.PathUpdated, (a: any) => { if (!this.stopped) this.heard(a.publicKey); });
     c.on(P.LogRxData, (d: any) => { if (!this.stopped) this.rxPacket(d); });
+    c.on(P.TraceData, (d: any) => { if (!this.stopped) this.traceAnswer(d); });
+    c.on(0x8d, (d: { data: Uint8Array }) => { if (!this.stopped) this.discoveryAnswer(d.data); });
     // Newer firmware (see NEWER_PUSHES in meshcore-link.ts). A contact the radio dropped to make room stays in the app.
     c.on(0x90, () => {
       if (this.contactsFullSaid || this.stopped) return;
@@ -218,6 +244,8 @@ export class MeshCoreDriver implements RadioDriver {
     const patch: Partial<NodeState> = { ...position(ct.advLat, ct.advLon) };
     if (ct.advName) { patch.name = ct.advName; patch.short = shortName(ct.advName); }
     if (ROLES[ct.type]) patch.role = ROLES[ct.type];
+    const hops = routeHops(ct.outPathLen, ct.outPath ?? []);
+    if (hops) this.routes.set(num, hops); else this.routes.delete(num);
     if (!heard) {
       // When it last advertised, by its own clock (which may be wrong): never in the future, never older than what we know
       const advertised = Math.min((ct.lastAdvert >>> 0) * 1000, s.now());
@@ -401,6 +429,121 @@ export class MeshCoreDriver implements RadioDriver {
     }, (e) => fail(e?.message ?? "The radio refused the message"));
   }
 
+  // ---- ping ----
+
+  /**
+   * Ping a node. MeshCore has no ping, so: a repeater or room server gets a trace (out along the radio's route to it,
+   * through it and back the same way; each hop adds the signal it heard), which they forward without a login. A
+   * companion or sensor gets a path discovery (a request flooded to it; it answers with the route it took there and
+   * the route its answer took back), which it only answers if its owner lets it share basic telemetry.
+   * The result is a {type:"ping"} message like a Meshtastic traceroute: round trip, route there and back, signals.
+   */
+  ping(num: number) {
+    const s = this.state;
+    if (num === s.myNode) return this.failPing(num, "That is this node");
+    if (this.pings.has(num)) return;
+    if (this.stopped) return this.failPing(num, "Radio is not connected right now");
+    const wait = this.opts.pingCooldownMs - (s.now() - this.lastPing);
+    if (wait > 0) return this.failPing(num, `Wait ${Math.ceil(wait / 1000)}s: one ping every ${this.opts.pingCooldownMs / 1000}s, to spare the mesh`);
+    const key = this.keys.get(num);
+    if (!key) return this.failPing(num, "This node's key isn't known yet: wait until it advertises, then try again");
+    const role = s.nodes.get(num)?.role, t0 = this.lastPing = s.now();
+    const ping: Ping = { t0, route: [] };
+    this.pings.set(num, ping);
+    s.emit({ type: "ping", num, state: "sending", t0 });
+    const pathKnown = this.routes.has(num);
+    let frame: Uint8Array, noAnswer: string;
+    if (role === "REPEATER" || role === "ROOM") {
+      const out = this.routes.get(num) ?? [];
+      ping.tag = randomBytes(4).readUInt32LE(0);
+      ping.route = out.map((h) => this.byPrefix(h) || BROADCAST);
+      const path = [...out.map((h) => h[0]), key[0], ...[...out].reverse().map((h) => h[0])];
+      frame = Uint8Array.from([36, ...u32le(ping.tag), 0, 0, 0, 0, 0, ...path]);
+      noAnswer = pathKnown ? "the route the radio knows to it may no longer work" : "the radio knows no route to it, so it must be in direct range";
+    } else {
+      ping.prefix = keyHex(key.subarray(0, 6));
+      frame = Uint8Array.from([52, 0, ...key]);
+      noAnswer = "it may be out of reach, or its owner doesn't let it share telemetry (MeshCore nodes only answer then)";
+    }
+    this.run("ping", () => this.sendExpectingSent(frame)).then((sent) => {
+      if (this.pings.get(num) !== ping) return;
+      const ms = Math.min(this.opts.pingMaxWaitMs, (Number(sent?.estTimeout) || 0) + this.opts.pingGraceMs);
+      ping.timer = setTimeout(() => {
+        if (this.pings.get(num) !== ping) return;
+        this.pings.delete(num);
+        this.failPing(num, `No answer within ${Math.round(ms / 1000)}s: ${noAnswer}`, true);
+      }, ms);
+      ping.timer.unref?.();
+    }, (e) => {
+      if (this.pings.get(num) !== ping) return;
+      this.pings.delete(num);
+      this.failPing(num, `The radio didn't send the ping: ${e?.message ?? e}`, true);
+    });
+  }
+
+  /** Send a command frame and wait for the radio's "sent" answer (with its estimate of how long a reply takes). */
+  private sendExpectingSent(frame: Uint8Array): Promise<{ estTimeout: number }> {
+    const c = this.conn, R = Constants.ResponseCodes;
+    return new Promise((resolve, reject) => {
+      const onSent = (r: any) => { c.off(R.Err, onErr); resolve(r); };
+      const onErr = (r: any) => {
+        c.off(R.Sent, onSent);
+        reject(new Error(r?.errCode === 2 ? "the node isn't in the radio's contacts" : r?.errCode === 3 ? "the radio is busy" : `error ${r?.errCode ?? "?"}`));
+      };
+      c.once(R.Sent, onSent); c.once(R.Err, onErr);
+      Promise.resolve(c.sendToRadioFrame(frame)).catch((e: unknown) => { c.off(R.Sent, onSent); c.off(R.Err, onErr); reject(e); });
+    });
+  }
+
+  /** A trace came back: the signal each hop heard it with, and ours for the last hop. */
+  private traceAnswer(d: { tag: number; pathSnrs: Uint8Array; lastSnr: number }) {
+    for (const [num, p] of this.pings) {
+      if (p.tag == null || p.tag !== d.tag >>> 0) continue;
+      const snrs = Array.from(d.pathSnrs, (v) => int8(v) / 4), there = p.route.length + 1;
+      this.pingDone(num, p, { route: p.route, routeBack: [...p.route].reverse(),
+        snrTowards: snrs.slice(0, there), snrBack: [...snrs.slice(there), d.lastSnr] });
+      return;
+    }
+  }
+
+  /** A path discovery was answered: the route there and the route the answer took back (no signal readings). */
+  private discoveryAnswer(data: Uint8Array) {
+    if (data.length < 8) return;
+    const prefix = keyHex(data.subarray(1, 7));
+    for (const [num, p] of this.pings) {
+      if (p.prefix !== prefix) continue;
+      let i = 7;
+      const outLen = data[i++], out = routeHops(outLen, data.subarray(i)) ?? [];
+      i += out.reduce((n, h) => n + h.length, 0);
+      const back = i < data.length ? routeHops(data[i], data.subarray(i + 1)) ?? [] : [];
+      this.routes.set(num, out); // the radio uses this route from now on
+      const resolve = (hops: Uint8Array[]) => hops.map((h) => this.byPrefix(h) || BROADCAST);
+      this.pingDone(num, p, { route: resolve(out), routeBack: resolve(back), snrTowards: [], snrBack: [] });
+      return;
+    }
+  }
+
+  private pingDone(num: number, p: Ping, r: { route: number[]; routeBack: number[]; snrTowards: number[]; snrBack: number[] }) {
+    clearTimeout(p.timer); this.pings.delete(num);
+    const s = this.state, result = { num, rtt: s.now() - p.t0, ...r };
+    // It answered, and the repeaters on the way passed it on: all were heard just now
+    for (const n of new Set([num, ...r.route, ...r.routeBack]))
+      if (n && n !== BROADCAST && n !== s.myNode && s.nodes.has(n)) { s.emit({ type: "node", node: s.touch(n) }); s.alerts?.heard(n); }
+    s.save("ping", (db) => db.addPing({ time: s.now(), ok: true, ...result }));
+    s.emit({ type: "ping", state: "ok", ...result });
+  }
+
+  /** @param record store it in history (only for pings that were actually sent) */
+  private failPing(num: number, error: string, record = false) {
+    if (record) this.state.save("ping", (db) => db.addPing({ time: this.state.now(), num, ok: false, error }));
+    this.state.emit({ type: "ping", num, state: "fail", error });
+  }
+
+  /** These nodes were removed from the list. */
+  forget(nums: number[]) {
+    for (const num of nums) { const p = this.pings.get(num); if (p) { clearTimeout(p.timer); this.pings.delete(num); } this.routes.delete(num); }
+  }
+
   /** MeshCore radios don't keep favorites: they are kept in this app only (for the star and favorite alerts). */
   async setFavorite(num: number, fav: boolean) { this.state.setFav(num, fav); }
 
@@ -425,5 +568,7 @@ export class MeshCoreDriver implements RadioDriver {
       this.state.emit({ type: "textStatus", id: p.id, ok: false, error: "Radio disconnected before delivery was confirmed" });
     }
     this.pendingAcks.clear();
+    for (const [num, p] of this.pings) { clearTimeout(p.timer); this.failPing(num, "Radio disconnected before the reply arrived", true); }
+    this.pings.clear();
   }
 }

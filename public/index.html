@@ -391,7 +391,7 @@ const COOLDOWN=30e3;
 function doPing(num){ if(Date.now()<pingReadyAt||pings.get(num)?.state==='sending')return; send({type:'ping',num}) }
 function pingBtn(num){if(!caps.ping)return ''; const p=pings.get(num), wait=Math.ceil((pingReadyAt-Date.now())/1000);
   if(p?.state==='sending')return `<button class="act" disabled>Pinging…</button>`;
-  return wait>0?`<button class="act" disabled title="Meshtastic allows one ping every 30s">${wait}s</button>`:`<button class="act" data-ping="${num}">Ping</button>`}
+  return wait>0?`<button class="act" disabled title="${radioKind==='meshcore'?'One ping every 30s, to spare the mesh':'Meshtastic allows one ping every 30s'}">${wait}s</button>`:`<button class="act" data-ping="${num}">Ping</button>`}
 function pingLine(num){const p=pings.get(num); if(!p)return '';
   if(p.state==='sending')return `<div class="pr wait">Waiting for reply… ${Math.floor((Date.now()-p.t0)/1000)}s</div>`;
   if(p.state==='fail')return `<div class="pr fail">✕ ${esc(p.error)}</div>`;
@@ -961,7 +961,11 @@ function traffic(p,mode='live'){
   const hist=mode==='hist', replay=mode==='replay';
   if(mode==='live'&&TL.mode==='history')return; // shown again via a fresh snapshot when returning to Live
   const t=typeOf(p.port), color=TYPES[t].color; if(!p.repeat){counts[t]++;renderLegendCounts()}
-  if(mode==='live'&&p.from&&nodes.has(p.from))nodes.get(p.from).lastHeard=Date.now();
+  if(mode==='live'){ // heard just now: the sender, and a relay named exactly (MeshCore), which our radio heard directly
+    const heard=[p.from,p.relay>0xff&&p.relay!==me?p.relay:0].filter(n=>n&&nodes.has(n));
+    heard.forEach(n=>{nodes.get(n).lastHeard=Date.now();if(n===p.relay&&p.snr)nodes.get(n).snr=p.snr});
+    if(heard.length){renderNodes();if(heard.includes(selected))renderCard()}
+  }
   const segs=p.mqtt||hist?[]:pathFor(p);
   segs.forEach(s=>{if(!s.dashed)noteLink(s.from,s.to,color,1,replay?p.time:Date.now(),s.to===me&&p.snr?p.snr:null)});
   if(!hist&&animOn&&shown[t]&&!document.hidden){
