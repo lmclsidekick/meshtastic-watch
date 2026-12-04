@@ -28,10 +28,13 @@ export const ECHO_ERROR = "This device sends back what it is sent, like a MeshCo
   "text console), not a companion radio. Connect your companion radio instead, then log in to the repeater from its node card";
 /** A meshcore.js connection (untyped) that remembers the last frame it sent. */
 type Echoing = any;
-/** Whether this frame is the last one we sent, coming back (then "echo" is emitted). */
+/**
+ * While connecting, whether this frame is the one we just sent, coming back (then "echo" is emitted). Only then: later,
+ * some real answers look like their command (e.g. "no more messages" answers "next message" with the same byte).
+ */
 function echoed(c: Echoing, frame: ArrayLike<number>) {
   const s = c.lastSent;
-  if (!s || s.length !== frame.length || !s.every((b: number, i: number) => b === frame[i])) return false;
+  if (!c.connecting || !s || s.length !== frame.length || !s.every((b: number, i: number) => b === frame[i])) return false;
   c.emit("echo");
   return true;
 }
@@ -39,7 +42,8 @@ function echoed(c: Echoing, frame: ArrayLike<number>) {
 function connected(c: Echoing) {
   let off = () => {};
   const echo = new Promise<never>((_, reject) => { const f = () => reject(new Error(ECHO_ERROR)); c.once("echo", f); off = () => c.off("echo", f); });
-  return Promise.race([c.onConnected(), echo]).finally(off);
+  c.connecting = true;
+  return Promise.race([c.onConnected(), echo]).finally(() => { c.connecting = false; off(); });
 }
 
 /**
