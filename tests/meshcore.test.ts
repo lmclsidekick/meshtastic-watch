@@ -454,7 +454,9 @@ describe("a MeshCore radio", () => {
       expect(last("login")).toMatchObject({ state: "fail", error: "MeshCore passwords are at most 15 characters" });
       radio.loginReply = () => null;
       await s.login(ROOM, "secret");
-      expect(last("login")).toMatchObject({ state: "fail", error: expect.stringMatching(/^No answer within 0s/) });
+      expect(last("login")).toMatchObject({ state: "fail", error: "No answer within 0s: the password may be wrong (a repeater doesn't answer a wrong one), or it is out of reach" });
+      await s.login(ROOM, "");
+      expect(last("login")).toMatchObject({ state: "fail", error: expect.stringMatching(/: it may not take guests \(a repeater then doesn't answer: enter its password\)/) });
     });
 
     it("shows a room server's posts with their authors", async () => {

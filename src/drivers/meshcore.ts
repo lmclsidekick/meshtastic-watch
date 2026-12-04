@@ -727,7 +727,7 @@ export class MeshCoreDriver implements RadioDriver {
    * Send a request to a node and wait for its answer (a push naming the node by its key prefix): first the radio's
    * "sent" (with its estimate of how long an answer takes), then the answer, or a time limit.
    */
-  private async ask(kind: "login" | "status", num: number, frame: Uint8Array, what: string): Promise<any> {
+  private async ask(kind: "login" | "status", num: number, frame: Uint8Array, what: string, noAnswer: string): Promise<any> {
     const key = this.keys.get(num)!, id = `${kind}:${keyHex(key.subarray(0, 6))}`;
     if (this.awaiting.has(id)) throw new Error("Still waiting for its answer");
     const sent = await this.run(what, () => this.sendExpecting(frame, Constants.ResponseCodes.Sent,
@@ -735,7 +735,7 @@ export class MeshCoreDriver implements RadioDriver {
     if (this.stopped) throw new Error("Radio is not connected right now");
     const ms = Math.min(this.opts.pingMaxWaitMs, (Number(sent?.estTimeout) || 0) + this.opts.pingGraceMs);
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.awaiting.delete(id); reject(new Error(`No answer within ${Math.round(ms / 1000)}s: it may be out of reach`)); }, ms);
+      const timer = setTimeout(() => { this.awaiting.delete(id); reject(new Error(`No answer within ${Math.round(ms / 1000)}s: ${noAnswer}`)); }, ms);
       timer.unref?.();
       this.awaiting.set(id, { resolve, reject, timer });
     });
@@ -762,7 +762,10 @@ export class MeshCoreDriver implements RadioDriver {
   async login(num: number, password: string) {
     const key = this.server(num), pw = Buffer.from(password, "utf8");
     if (pw.length > 15) throw new Error("MeshCore passwords are at most 15 characters");
-    const r = await this.ask("login", num, Uint8Array.from([26, ...key, ...pw]), "login");
+    // Repeaters don't answer a wrong password at all (room servers say so), so silence usually means that
+    const r = await this.ask("login", num, Uint8Array.from([26, ...key, ...pw]), "login", password
+      ? "the password may be wrong (a repeater doesn't answer a wrong one), or it is out of reach"
+      : "it may not take guests (a repeater then doesn't answer: enter its password), or it is out of reach");
     if (!r.ok) throw new Error(password ? "Wrong password" : "It doesn't take guests: enter a password");
     this.logins.set(num, { admin: r.admin });
     const s = this.state;
@@ -773,7 +776,7 @@ export class MeshCoreDriver implements RadioDriver {
   /** Ask a repeater or room server for its status; its battery and uptime also go to its history. */
   async status(num: number): Promise<NodeStatus> {
     const key = this.server(num);
-    const st = parseStatus(new Uint8Array(await this.ask("status", num, Uint8Array.from([27, ...key]), "status request")));
+    const st = parseStatus(new Uint8Array(await this.ask("status", num, Uint8Array.from([27, ...key]), "status request", "it may be out of reach, or no longer have you logged in")));
     if (!st) throw new Error("Its answer couldn't be read");
     this.state.recordTelemetry(num, { voltage: st.voltage, battery: st.battery, uptime: st.uptime });
     return st;
