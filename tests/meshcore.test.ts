@@ -423,6 +423,77 @@ describe("a MeshCore radio", () => {
     });
   });
 
+  describe("repeaters and room servers", () => {
+    const ROOM = 0x3c0ffee1, saved = { ...MESHCORE }, last = (t: string) => out.filter((m) => m.type === t).at(-1);
+    beforeEach(async () => {
+      MESHCORE.pingGraceMs = 150;
+      radio.opts.contacts!.push({ key: fakeKey(ROOM, 0x77), name: "Trail Room", type: 3 });
+      mgr.state.refreshNodes(false);
+      await until(() => mgr.state.nodes.has(ROOM));
+    });
+    afterEach(() => { Object.assign(MESHCORE, saved); });
+
+    it("logs in as a guest or an admin, and never keeps the password", async () => {
+      const s = mgr.state, logins = () => radio.received.filter((f) => f[0] === 26);
+      await s.login(ROOM, "");
+      expect(last("login")).toEqual({ type: "login", num: ROOM, state: "ok", admin: false });
+      expect(Array.from(logins().at(-1)!)).toEqual([26, ...fakeKey(ROOM, 0x77)]);       // blank: as a guest
+      await s.login(RELAY, "secret");
+      expect(last("login")).toEqual({ type: "login", num: RELAY, state: "ok", admin: true });
+      expect(new TextDecoder().decode(logins().at(-1)!.slice(33))).toBe("secret");
+      expect(s.snapshot()).toMatchObject({ logins: [{ num: ROOM, admin: false }, { num: RELAY, admin: true }] });
+      expect(JSON.stringify([s.snapshot(), out])).not.toContain("secret");
+      await s.login(RELAY, "wrong");
+      expect(last("login")).toMatchObject({ num: RELAY, state: "fail", error: "Wrong password" });
+      radio.loginReply = () => "fail";
+      await s.login(ROOM, "");
+      expect(last("login")).toMatchObject({ state: "fail", error: "It doesn't take guests: enter a password" });
+      await s.login(ALICE, "x");
+      expect(last("login")).toMatchObject({ num: ALICE, state: "fail", error: "Only repeaters and room servers take a login" });
+      await s.login(ROOM, "x".repeat(16));
+      expect(last("login")).toMatchObject({ state: "fail", error: "MeshCore passwords are at most 15 characters" });
+      radio.loginReply = () => null;
+      await s.login(ROOM, "secret");
+      expect(last("login")).toMatchObject({ state: "fail", error: "No answer within 0s: the password may be wrong (a repeater doesn't answer a wrong one), or it is out of reach" });
+      await s.login(ROOM, "");
+      expect(last("login")).toMatchObject({ state: "fail", error: expect.stringMatching(/: it may not take guests \(a repeater then doesn't answer: enter its password\)/) });
+    });
+
+    it("shows a room server's posts with their authors", async () => {
+      const ROOM_KEY = fakeKey(ROOM, 0x77);
+      radio.deliver({ kind: "dm", from: ROOM_KEY, author: fakeKey(ALICE, 0x22), text: "Trail is muddy" });
+      radio.deliver({ kind: "dm", from: ROOM_KEY, author: fakeKey(0x0fedcba9), text: "Who's up?" });
+      radio.deliver({ kind: "dm", from: ROOM_KEY, author: fakeKey(ME), text: "me, earlier" });
+      radio.deliver({ kind: "dm", from: fakeKey(ALICE, 0x22), text: "plain direct message" });
+      await until(() => out.filter((m) => m.type === "text").length === 4);
+      expect(out.filter((m) => m.type === "text").map(({ id, time, type, ...m }) => m)).toEqual([
+        { from: ROOM, to: ME, channel: 0, text: "Trail is muddy", fromName: "Alice" },
+        { from: ROOM, to: ME, channel: 0, text: "Who's up?", fromName: "!0fedcba9" },
+        { from: ROOM, to: ME, channel: 0, text: "me, earlier", fromName: "You" },
+        { from: ALICE, to: ME, channel: 0, text: "plain direct message" },
+      ]);
+      expect(mgr.state.database!.recentMessages(10).map((m) => m.fromName ?? null)).toEqual(["Alice", "!0fedcba9", "You", null]);
+    });
+
+    it("asks a repeater for its status, keeps its battery in history, and forgets logins on reconnect", async () => {
+      const s = mgr.state;
+      await s.login(RELAY, "");
+      await s.nodeStatus(RELAY);
+      expect(last("status")).toEqual({ type: "status", num: RELAY, state: "ok", status: {
+        voltage: 4.012, battery: 79, uptime: 90061, airTx: 3720, airRx: 5000, noise: -109, rssi: -84, snr: 6.5,
+        received: 1200, sent: 800, receivedFlood: 900, receivedDirect: 300, sentFlood: 500, sentDirect: 300, queue: 2 } });
+      expect(s.database!.telemetryFor(RELAY).at(-1)).toMatchObject({ voltage: 4.012, battery: 79, uptime: 90061 });
+      expect(s.nodes.get(RELAY)).toMatchObject({ voltage: 4.01, battery: 79 });
+      radio.statusAnswers = false;
+      await s.nodeStatus(RELAY);
+      expect(last("status")).toMatchObject({ state: "fail", error: expect.stringMatching(/^No answer/) });
+      radio.drop();
+      await until(() => mgr.status.state !== "connected");
+      await until(() => mgr.status.state === "connected");
+      expect(mgr.state.snapshot()).toMatchObject({ logins: [] });                      // log in again after a reconnect
+    });
+  });
+
   it("leaves the sender unknown when several nodes share its key prefix", async () => {
     radio.advertNew({ key: fakeKey(0x2c000001, 0x44), name: "Alicia", type: 1 }); // also starts with 0x2c, like Alice
     await until(() => mgr.state.nodes.has(0x2c000001));
@@ -437,6 +508,32 @@ describe("a MeshCore radio", () => {
     await until(() => mgr.status.state === "connected");
     expect(mgr.state.nodes.get(ALICE)?.name).toBe("Alice");
     expect(existsSync(join(dir, "radios", "1a2b3c01.db"))).toBe(true);
+  });
+});
+
+describe("a device that isn't a companion radio", () => {
+  it("says so at once when it just echoes what it is sent (a repeater's USB console)", async () => {
+    const { createServer } = await import("node:net");
+    const echo = createServer((s) => s.pipe(s));                       // sends every byte straight back
+    const port = await new Promise<number>((r) => echo.listen(0, "127.0.0.1", () => r((echo.address() as any).port)));
+    const dir = mkdtempSync(join(tmpdir(), "meshcore-echo-")), out: any[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const mgr = new RadioManager({ dataDir: dir, emit: (m) => out.push(m), linkOptions: { baseDelayMs: 5000, maxDelayMs: 5000 } },
+      new AppConfig(join(dir, "app.json")));
+    try {
+      const t0 = Date.now();
+      await mgr.connect({ kind: "meshcore", mode: "tcp", target: `127.0.0.1:${port}` });
+      await until(() => mgr.status.state === "failed");
+      expect(mgr.status.error).toMatch(/^This device sends back what it is sent, like a MeshCore repeater/);
+      expect(Date.now() - t0).toBeLessThan(3000);                       // not after the connect time limit
+      await new Promise((r) => setTimeout(r, 200));
+      expect(mgr.status.state).toBe("failed");                           // and no retrying: it won't start answering
+      expect(mgr.config.recent()).toEqual([]);                           // nor picked again on the next start
+      expect(log.mock.calls.flat().join(" ")).not.toMatch(/unhandled frame/);
+    } finally {
+      log.mockRestore();
+      await mgr.disconnect(false); echo.close(); rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

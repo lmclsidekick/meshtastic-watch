@@ -6,7 +6,7 @@
 import { createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
 import { Constants } from "@liamcottle/meshcore.js";
 import type { MeshState, NodeState, TelemetryReading } from "../state.js";
-import type { Caps, RadioDriver } from "./types.js";
+import type { Caps, NodeStatus, RadioDriver } from "./types.js";
 
 /** A meshcore.js connection (Connection subclass), already connected. */
 export type MeshCoreConnection = any;
@@ -142,6 +142,34 @@ export function parseAdvert(payload: Uint8Array): { key: Uint8Array; type: numbe
 /** The name in an advert's payload, if it has one. */
 export const advertName = (payload: Uint8Array) => parseAdvert(payload)?.name;
 
+/**
+ * A room server's post, from the raw contact-message frame (code 7, or 16 with the signal first): a "signed" text
+ * (type 2) starts with the first 4 bytes of its author's key. meshcore.js reads those as text, so they are taken from
+ * the frame. Null for any other frame.
+ */
+export function roomPost(frame: ArrayLike<number>): { from: Uint8Array; author: Uint8Array; text: string } | null {
+  const b = Buffer.from(Uint8Array.from(frame));
+  let i = b[0] === 16 ? 4 : b[0] === 7 ? 1 : -1;
+  if (i < 0 || b.length < i + 16) return null;
+  const from = Uint8Array.from(b.subarray(i, i + 6));
+  i += 7; // key prefix, path length
+  if (b[i++] !== Constants.TxtTypes.SignedPlain) return null;
+  i += 4; // the sender's timestamp
+  return { from, author: Uint8Array.from(b.subarray(i, i + 4)), text: b.subarray(i + 4).toString("utf8").replace(/\0+$/, "") };
+}
+
+/** A repeater's or room server's status (the bytes after its key prefix in the status push), as its firmware sends it. */
+export function parseStatus(d: Uint8Array): NodeStatus | null {
+  if (d.length < 48) return null;
+  const b = Buffer.from(d.buffer, d.byteOffset, d.length), mv = b.readUInt16LE(0);
+  return {
+    voltage: Math.round(mv) / 1000, battery: batteryPercent(mv), queue: b.readUInt16LE(2), noise: b.readInt16LE(4), rssi: b.readInt16LE(6),
+    received: b.readUInt32LE(8), sent: b.readUInt32LE(12), airTx: b.readUInt32LE(16), uptime: b.readUInt32LE(20),
+    sentFlood: b.readUInt32LE(24), sentDirect: b.readUInt32LE(28), receivedFlood: b.readUInt32LE(32), receivedDirect: b.readUInt32LE(36),
+    snr: b.readInt16LE(42) / 4, ...(b.length >= 52 ? { airRx: b.readUInt32LE(48) } : {}),
+  };
+}
+
 /** Rough charge of a single-cell lithium battery from its voltage (3.3 V empty, 4.2 V full), as Meshtastic estimates it. */
 export const batteryPercent = (mv: number) => Math.max(0, Math.min(100, Math.round(((mv / 1000 - 3.3) / 0.9) * 100)));
 /** MeshCore positions are degrees x 1e6; 0,0 means "not set". */
@@ -158,7 +186,13 @@ type Ping = { t0: number; timer?: NodeJS.Timeout; tag?: number; prefix?: string;
 
 export class MeshCoreDriver implements RadioDriver {
   readonly kind = "meshcore" as const;
-  readonly caps: Caps = { traffic: true, neighbors: false, ping: true, favorites: false, refresh: false, scan: true };
+  readonly caps: Caps = { traffic: true, neighbors: false, ping: true, favorites: false, refresh: false, scan: true, login: true };
+  /** Repeaters and room servers logged in to this session (passwords are never kept). */
+  private logins = new Map<number, { admin: boolean }>();
+  /** Answers awaited from nodes (logins, status requests), by kind and the node's 6-byte key prefix. */
+  private awaiting = new Map<string, { resolve: (v: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
+  /** The last contact-message frame the radio sent, as it came (room posts carry their author in it). */
+  private lastMsgFrame?: Uint8Array;
   /** When the next advert is allowed (ms epoch). */
   scanReadyAt = 0;
   /** The radio's airtime counters at the last poll, for channel use; statsOff: its firmware has none. */
@@ -196,7 +230,9 @@ export class MeshCoreDriver implements RadioDriver {
 
   constructor(private state: MeshState, private conn: MeshCoreConnection, private opts = MESHCORE) {}
 
-  snapshot() { return { scanReadyAt: this.scanReadyAt, contactsMax: this.contactsMax }; }
+  snapshot() {
+    return { scanReadyAt: this.scanReadyAt, contactsMax: this.contactsMax, logins: [...this.logins].map(([num, l]) => ({ num, ...l })) };
+  }
 
   /**
    * One command at a time: meshcore.js matches answers by type only, so two commands in flight could take each
@@ -246,6 +282,10 @@ export class MeshCoreDriver implements RadioDriver {
     c.on(P.TraceData, (d: any) => { if (!this.stopped) this.traceAnswer(d); });
     c.on(0x8d, (d: { data: Uint8Array }) => { if (!this.stopped) this.discoveryAnswer(d.data); });
     // Newer firmware (see NEWER_PUSHES in meshcore-link.ts). A contact the radio dropped to make room stays in the app.
+    c.on("rx", (f: ArrayLike<number>) => { if (f[0] === 7 || f[0] === 16) this.lastMsgFrame = Uint8Array.from(f); });
+    c.on(P.LoginSuccess, (d: any) => { if (!this.stopped) this.answer("login", d.pubKeyPrefix, { ok: true, admin: !!d.reserved }); });
+    c.on(0x86, (d: { data: Uint8Array }) => { if (!this.stopped) this.answer("login", d.data.subarray(1, 7), { ok: false }); });
+    c.on(P.StatusResponse, (d: any) => { if (!this.stopped) this.answer("status", d.pubKeyPrefix, d.statusData); });
     c.on(0x8f, (d: { data: Uint8Array }) => {
       if (this.stopped || d.data.length < 4) return;
       const num = numOfKey(d.data), n = this.markContact(num, false);
@@ -516,6 +556,14 @@ export class MeshCoreDriver implements RadioDriver {
     const from = numOfKey(m.pubKeyPrefix);
     s.emit({ type: "node", node: s.touch(from, typeof m.snr === "number" ? { snr: m.snr } : {}) });
     s.alerts?.heard(from);
+    // A room server passes on its members' posts: from the room, with the author's name
+    const post = m.txtType === Constants.TxtTypes.SignedPlain && this.lastMsgFrame ? roomPost(this.lastMsgFrame) : null;
+    if (post && keyHex(post.from) === keyHex(Uint8Array.from(m.pubKeyPrefix))) {
+      const author = numOfKey(post.author), who = s.nodes.get(author);
+      const fromName = author === s.myNode ? "You" : who?.name ?? `!${author.toString(16).padStart(8, "0")}`;
+      s.recordMessage({ from, to: s.myNode ?? 0, channel: 0, text: post.text, fromName });
+      return;
+    }
     s.recordMessage({ from, to: s.myNode ?? 0, channel: 0, text: String(m.text) });
   }
 
@@ -673,6 +721,67 @@ export class MeshCoreDriver implements RadioDriver {
     this.state.emit({ type: "ping", num, state: "fail", error });
   }
 
+  // ---- repeaters and room servers: login and status ----
+
+  /**
+   * Send a request to a node and wait for its answer (a push naming the node by its key prefix): first the radio's
+   * "sent" (with its estimate of how long an answer takes), then the answer, or a time limit.
+   */
+  private async ask(kind: "login" | "status", num: number, frame: Uint8Array, what: string, noAnswer: string): Promise<any> {
+    const key = this.keys.get(num)!, id = `${kind}:${keyHex(key.subarray(0, 6))}`;
+    if (this.awaiting.has(id)) throw new Error("Still waiting for its answer");
+    const sent = await this.run(what, () => this.sendExpecting(frame, Constants.ResponseCodes.Sent,
+      { 2: "it isn't in your radio's contacts: add it first" }));
+    if (this.stopped) throw new Error("Radio is not connected right now");
+    const ms = Math.min(this.opts.pingMaxWaitMs, (Number(sent?.estTimeout) || 0) + this.opts.pingGraceMs);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { this.awaiting.delete(id); reject(new Error(`No answer within ${Math.round(ms / 1000)}s: ${noAnswer}`)); }, ms);
+      timer.unref?.();
+      this.awaiting.set(id, { resolve, reject, timer });
+    });
+  }
+  private answer(kind: "login" | "status", prefix: ArrayLike<number>, value: unknown) {
+    const id = `${kind}:${keyHex(Uint8Array.from(prefix))}`, w = this.awaiting.get(id);
+    if (!w) return;
+    clearTimeout(w.timer); this.awaiting.delete(id);
+    w.resolve(value);
+  }
+  /** A node that takes logins and status requests: a repeater or room server whose key is known. */
+  private server(num: number) {
+    const n = this.state.nodes.get(num);
+    if (this.stopped) throw new Error("Radio is not connected right now");
+    if (!this.keys.has(num) || !n) throw new Error("This node's key isn't known yet: wait until it advertises, then try again");
+    if (n.role !== "REPEATER" && n.role !== "ROOM") throw new Error("Only repeaters and room servers take a login");
+    return this.keys.get(num)!;
+  }
+
+  /**
+   * Log in to a repeater or room server; a blank password logs in as a guest (where the server allows it). A room
+   * server then sends its members' posts. The password goes to the node only: it is never stored or logged.
+   */
+  async login(num: number, password: string) {
+    const key = this.server(num), pw = Buffer.from(password, "utf8");
+    if (pw.length > 15) throw new Error("MeshCore passwords are at most 15 characters");
+    // Repeaters don't answer a wrong password at all (room servers say so), so silence usually means that
+    const r = await this.ask("login", num, Uint8Array.from([26, ...key, ...pw]), "login", password
+      ? "the password may be wrong (a repeater doesn't answer a wrong one), or it is out of reach"
+      : "it may not take guests (a repeater then doesn't answer: enter its password), or it is out of reach");
+    if (!r.ok) throw new Error(password ? "Wrong password" : "It doesn't take guests: enter a password");
+    this.logins.set(num, { admin: r.admin });
+    const s = this.state;
+    s.emit({ type: "node", node: s.touch(num) }); s.alerts?.heard(num);
+    return { admin: r.admin };
+  }
+
+  /** Ask a repeater or room server for its status; its battery and uptime also go to its history. */
+  async status(num: number): Promise<NodeStatus> {
+    const key = this.server(num);
+    const st = parseStatus(new Uint8Array(await this.ask("status", num, Uint8Array.from([27, ...key]), "status request", "it may be out of reach, or no longer have you logged in")));
+    if (!st) throw new Error("Its answer couldn't be read");
+    this.state.recordTelemetry(num, { voltage: st.voltage, battery: st.battery, uptime: st.uptime });
+    return st;
+  }
+
   // ---- the radio's contacts ----
 
   /**
@@ -768,5 +877,7 @@ export class MeshCoreDriver implements RadioDriver {
     this.pendingAcks.clear();
     for (const [num, p] of this.pings) { clearTimeout(p.timer); this.failPing(num, "Radio disconnected before the reply arrived", true); }
     this.pings.clear();
+    for (const w of this.awaiting.values()) { clearTimeout(w.timer); w.reject(new Error("Radio disconnected before the answer arrived")); }
+    this.awaiting.clear(); this.logins.clear();
   }
 }

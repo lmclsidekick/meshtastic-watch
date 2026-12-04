@@ -15,6 +15,8 @@ export type Caps = {
   refresh: boolean;
   /** the Scan button: Meshtastic asks nearby nodes to announce themselves, MeshCore sends this radio's advert */
   scan: boolean;
+  /** log in to repeaters and room servers, and ask them for their status (MeshCore) */
+  login?: boolean;
 };
 
 export interface RadioDriver {
@@ -36,7 +38,23 @@ export interface RadioDriver {
   refreshNode?(num: number): void;
   /** Add a node to the radio's own contact list, or remove it from there (it stays in the app). */
   setInRadio?(num: number, on: boolean): Promise<void>;
+  /** Log in to a repeater or room server (blank password: as a guest). Resolves with whether it made us an admin. */
+  login?(num: number, password: string): Promise<{ admin: boolean }>;
+  /** Ask a repeater or room server (logged in to) for its status. */
+  status?(num: number): Promise<NodeStatus>;
 }
+
+/** A MeshCore repeater's or room server's status. */
+export type NodeStatus = {
+  /** battery (V); its estimated charge (%) */
+  voltage: number; battery: number;
+  /** seconds since it started; seconds it has spent sending (and receiving, newer firmware) */
+  uptime: number; airTx: number; airRx?: number;
+  /** noise floor (dBm), and the signal of the last packet it heard (dBm, dB) */
+  noise: number; rssi: number; snr: number;
+  /** packets heard and sent (flooded and along set routes), and how many waiting to go out */
+  received: number; sent: number; receivedFlood: number; receivedDirect: number; sentFlood: number; sentDirect: number; queue: number;
+};
 
 export class NotConnectedError extends Error { constructor() { super("Radio is not connected right now"); } }
 export class NotSupportedError extends Error { constructor(what: string) { super(`${what} isn't available on this kind of radio`); } }

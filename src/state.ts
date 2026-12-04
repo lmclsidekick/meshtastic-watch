@@ -12,7 +12,7 @@ import "../public/mesh-paths.js"; // defines globalThis.MeshPaths (same path log
 export * from "./drivers/meshtastic-proto.js";
 export { PING_COOLDOWN_MS, PING_TIMEOUT_MS, REFRESH } from "./drivers/meshtastic.js";
 export { NotConnectedError, NotSupportedError, MAX_CHANNEL } from "./drivers/types.js";
-export type { Caps, RadioDriver } from "./drivers/types.js";
+export type { Caps, NodeStatus, RadioDriver } from "./drivers/types.js";
 
 export type NodeState = {
   num: number; name?: string; short?: string; lat?: number; lon?: number; snr?: number;
@@ -349,6 +349,33 @@ export class MeshState {
    * Add a node to the radio's own contacts, or remove it from there. Progress and the result go to every page:
    * {type:"contact", num, action:"add"|"remove", state:"sending"|"ok"|"fail", error?}.
    */
+  /**
+   * Log in to a repeater or room server (MeshCore). The password is only sent to it, never stored. Progress and the
+   * result go to every page: {type:"login", num, state:"sending"|"ok"|"fail", admin?, error?}.
+   */
+  async login(num: number, password: string) {
+    const d = this.driver;
+    if (!d.login) throw new NotSupportedError("Logging in to a node");
+    this.emit({ type: "login", num, state: "sending" });
+    try {
+      const { admin } = await d.login(num, password);
+      this.emit({ type: "login", num, state: "ok", admin });
+    } catch (e) {
+      this.emit({ type: "login", num, state: "fail", error: (e as Error)?.message ?? String(e) });
+    }
+  }
+  /** Ask a repeater or room server for its status: {type:"status", num, state:"sending"|"ok"|"fail", status?, error?}. */
+  async nodeStatus(num: number) {
+    const d = this.driver;
+    if (!d.status) throw new NotSupportedError("Asking a node for its status");
+    this.emit({ type: "status", num, state: "sending" });
+    try {
+      this.emit({ type: "status", num, state: "ok", status: await d.status(num) });
+    } catch (e) {
+      this.emit({ type: "status", num, state: "fail", error: (e as Error)?.message ?? String(e) });
+    }
+  }
+
   async setInRadio(num: number, on: boolean) {
     const d = this.driver;
     if (!d.setInRadio) throw new NotSupportedError("Changing the radio's contacts");

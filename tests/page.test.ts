@@ -1168,6 +1168,50 @@ describe("MeshCore radios", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("logs in to a room server or repeater from its card, shows its status, and its posts by author", async () => {
+    page = await bootPage({ api: mcApi });
+    const room = { num: B, name: "Trail Room", short: "Trai", role: "ROOM", lat: 47.2, lon: -122.2, lastHeard: now, contact: true };
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: { ...MC_CAPS, login: true }, packets: [], links: [], pings: [], neighbors: [],
+      nodes: [{ num: ME, name: "Me", lat: 47, lon: -122, lastHeard: now }, { num: A, name: "Alpha", short: "AL", lat: 47.1, lon: -122.1, lastHeard: now, role: "COMPANION" }, room],
+      messages: [{ type: "text", time: now - 5e3, from: B, to: ME, channel: 0, text: "Trail is muddy", fromName: "Alpha" }] }));
+    await page.wait(400);
+    page.click(page.$(`#nodes .row[data-n="${A}"]`)); await page.wait(30);
+    expect(page.$("#card [data-login]")).toBeNull();                         // a companion takes no login
+    page.click(page.$(`#nodes .row[data-n="${B}"]`)); await page.wait(30);
+    expect(text(page.$("#card .login"))).toContain("Log in to get its posts");
+    page.$("#card [data-pw]").value = "secret";
+    page.click(page.$("#card [data-login]"));
+    expect(page.sent().at(-1)).toEqual({ type: "login", num: B, password: "secret" });
+    expect(page.$("#card [data-pw]").value).toBe("");                        // not left in the page
+    page.send({ type: "login", num: B, state: "sending" }); await page.wait(30);
+    expect(text(page.$("#card [data-login]"))).toBe("Logging in…");
+    page.send({ type: "login", num: B, state: "fail", error: "Wrong password" }); await page.wait(30);
+    expect(text(page.$("#card .login .err"))).toBe("Wrong password");
+    page.send({ type: "login", num: B, state: "ok", admin: false }); await page.wait(30);
+    expect(text(page.$("#card .login .ok"))).toBe("✓ Logged in as guest");
+    expect(text(page.$("#status"))).toMatch(/Logged in to Trail Room as guest/);
+    page.click(page.$("#card [data-status]"));
+    expect(page.sent().at(-1)).toEqual({ type: "nodeStatus", num: B });
+    page.send({ type: "status", num: B, state: "ok", status: { voltage: 4.012, battery: 79, uptime: 90061, airTx: 3720, noise: -109, rssi: -84, snr: 6.5,
+      received: 1200, sent: 800, receivedFlood: 900, receivedDirect: 300, sentFlood: 500, sentDirect: 300, queue: 2 } });
+    await page.wait(30);
+    expect(text(page.$("#card .login .tiles"))).toBe("Battery 4.01 V · 79% Uptime 1d 1h Noise -109 dBm Last heard -84 dBm · 6.5 dB Packets 1200 in · 800 out Air time TX 1h 2m");
+    page.click(page.$('#msgtabs [data-mt="dm"]')); await page.wait(30);
+    expect(text(page.$("#msgs .row"))).toContain("Alpha in Trai");                // a room post: its author, in the room
+    page.send({ type: "link", link: { state: "reconnecting", label: "x", attempt: 1, since: now } }); await page.wait(30);
+    expect(page.$("#card [data-login]")).not.toBeNull();                     // the radio forgets logins when it reconnects
+    expect(page.errors).toEqual([]);
+  });
+
+  it("says why a device can't be used, instead of retrying", async () => {
+    page = await bootPage({ api: mcApi });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, packets: [], links: [], pings: [], neighbors: [],
+      link: { state: "failed", label: "MeshCore USB COM5", attempt: 1, since: now, error: "This device sends back what it is sent, like a MeshCore repeater" } }));
+    await page.wait(50);
+    expect(text(page.$("#status"))).toMatch(/^Can't use this radio Demo Base · MeshCore USB COM5\s*This device sends back what it is sent/);
+    expect(page.errors).toEqual([]);
+  });
+
   it("sends an advert for Scan, and shows this radio's noise floor", async () => {
     page = await bootPage({ api: mcApi });
     page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, packets: [], links: [], pings: [], neighbors: [],
