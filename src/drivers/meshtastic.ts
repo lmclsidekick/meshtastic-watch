@@ -17,7 +17,7 @@ export const REFRESH = {
 
 export class MeshtasticDriver implements RadioDriver {
   readonly kind = "meshtastic" as const;
-  readonly caps: Caps = { traffic: true, neighbors: true, ping: true, favorites: true, refresh: true };
+  readonly caps: Caps = { traffic: true, neighbors: true, ping: true, favorites: true, refresh: true, scan: true };
   private pings = new Map<number, { t0: number; timer: NodeJS.Timeout }>();
   private lastPing = 0;
   /** This radio's own User (raw protobuf), needed to ask other nodes for theirs. */

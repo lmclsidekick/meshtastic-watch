@@ -5,7 +5,7 @@
 // the first 4 bytes of its key; the full key is kept (node_keys) because it is needed to send a direct message.
 import { createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
 import { Constants } from "@liamcottle/meshcore.js";
-import type { MeshState, NodeState } from "../state.js";
+import type { MeshState, NodeState, TelemetryReading } from "../state.js";
 import type { Caps, RadioDriver } from "./types.js";
 
 /** A meshcore.js connection (Connection subclass), already connected. */
@@ -29,6 +29,10 @@ export const MESHCORE = {
   /** Wait this long on top of the radio's own estimate for a ping's answer (and never longer than pingMaxWaitMs). */
   pingGraceMs: 10_000,
   pingMaxWaitMs: 60_000,
+  /** The radio's clock is set from this PC's when it is off by more than this. */
+  clockSkewS: 60,
+  /** One advert (the Scan button) every this long: it floods the whole mesh. */
+  advertCooldownMs: 10 * 60_000,
 };
 const BROADCAST = 0xffffffff;
 
@@ -59,6 +63,11 @@ export function routeHops(len: number, bytes: ArrayLike<number>): Uint8Array[] |
   return Array.from({ length: count }, (_, i) => b.subarray(i * size, (i + 1) * size));
 }
 const int8 = (v: number) => (v > 127 ? v - 256 : v);
+/** "3 min ahead", "2 days behind"... */
+function fmtSkew(secs: number) {
+  const a = Math.abs(secs), n = a >= 86_400 ? `${Math.round(a / 86_400)} days` : a >= 3600 ? `${Math.round(a / 3600)} h` : `${Math.round(a / 60)} min`;
+  return `${n} ${secs < 0 ? "behind" : "ahead"}`;
+}
 
 /** MeshCore packet payload types (header bits 2-5), named as the firmware names them. */
 const PAYLOAD_TYPES = ["REQ", "RESPONSE", "TXT_MSG", "ACK", "ADVERT", "GRP_TXT", "GRP_DATA", "ANON_REQ", "PATH", "TRACE", "MULTIPART", "CONTROL"];
@@ -134,7 +143,12 @@ type Ping = { t0: number; timer?: NodeJS.Timeout; tag?: number; prefix?: string;
 
 export class MeshCoreDriver implements RadioDriver {
   readonly kind = "meshcore" as const;
-  readonly caps: Caps = { traffic: true, neighbors: false, ping: true, favorites: false, refresh: false };
+  readonly caps: Caps = { traffic: true, neighbors: false, ping: true, favorites: false, refresh: false, scan: true };
+  /** When the next advert is allowed (ms epoch). */
+  scanReadyAt = 0;
+  /** The radio's airtime counters at the last poll, for channel use; statsOff: its firmware has none. */
+  private lastAir?: { t: number; tx: number; rx: number };
+  private statsOff = false;
   /** The route the radio knows to each contact (repeater key prefixes); missing: none known, the radio floods. */
   private routes = new Map<number, Uint8Array[]>();
   private pings = new Map<number, Ping>();
@@ -163,6 +177,8 @@ export class MeshCoreDriver implements RadioDriver {
 
   constructor(private state: MeshState, private conn: MeshCoreConnection, private opts = MESHCORE) {}
 
+  snapshot() { return { scanReadyAt: this.scanReadyAt }; }
+
   /**
    * One command at a time: meshcore.js matches answers by type only, so two commands in flight could take each
    * other's answer. Each has a time limit, because the library waits forever for an answer that never comes.
@@ -189,6 +205,7 @@ export class MeshCoreDriver implements RadioDriver {
       if (info?.firmware_build_date) s.setFirmware(`v${info.firmwareVer} ${info.firmware_build_date}`.trim());
       if (info?.manufacturerModel) s.updateOwn({ hw: String(info.manufacturerModel).trim() });
     } catch { /* older firmware: no device info */ }
+    await this.syncClock();
     await this.loadChannels();
     await this.loadContacts();
     await this.pollBattery();
@@ -245,7 +262,7 @@ export class MeshCoreDriver implements RadioDriver {
     if (ct.advName) { patch.name = ct.advName; patch.short = shortName(ct.advName); }
     if (ROLES[ct.type]) patch.role = ROLES[ct.type];
     const hops = routeHops(ct.outPathLen, ct.outPath ?? []);
-    if (hops) this.routes.set(num, hops); else this.routes.delete(num);
+    if (hops) { this.routes.set(num, hops); patch.hopsAway = hops.length; } else this.routes.delete(num);
     if (!heard) {
       // When it last advertised, by its own clock (which may be wrong): never in the future, never older than what we know
       const advertised = Math.min((ct.lastAdvert >>> 0) * 1000, s.now());
@@ -282,18 +299,61 @@ export class MeshCoreDriver implements RadioDriver {
     }
   }
 
-  /** This radio's battery, which also checks it still answers: two missed polls in a row end the connection. */
+  /**
+   * MeshCore stamps adverts and messages with the radio's clock, which resets when a radio without a clock chip
+   * restarts: set it from this PC's when it is off by more than a minute.
+   */
+  private async syncClock() {
+    try {
+      const r = await this.run("its clock", () => this.conn.getDeviceTime());
+      const now = Math.floor(this.state.now() / 1000), off = (Number(r?.epochSecs) >>> 0) - now;
+      if (Math.abs(off) <= this.opts.clockSkewS) return;
+      await this.run("setting its clock", () => this.conn.setDeviceTime(now));
+      console.log(`[meshcore] The radio's clock was ${fmtSkew(off)}; set it to this PC's time`);
+    } catch { /* older firmware: leave the clock alone */ }
+  }
+
+  /**
+   * This radio's battery and channel use, which also checks it still answers: two missed polls in a row end the
+   * connection.
+   */
   private async pollBattery() {
     if (this.stopped) return;
-    const me = this.state.myNode;
+    const s = this.state;
     try {
       const r = await this.run("battery", () => this.conn.getBatteryVoltage());
       this.missedPolls = 0;
-      const mv = Number(r?.batteryMilliVolts);
-      if (me != null && mv > 0) this.state.recordTelemetry(me, { voltage: mv / 1000, battery: batteryPercent(mv) });
+      const mv = Number(r?.batteryMilliVolts), reading: TelemetryReading = mv > 0 ? { voltage: mv / 1000, battery: batteryPercent(mv) } : {};
+      const stats = await this.radioStats();
+      Object.assign(reading, stats.reading);
+      const me = s.myNode, n = me != null ? s.nodes.get(me) : undefined;
+      if (me == null || !n) return;
+      const noiseChanged = stats.noise != null && stats.noise !== n.noise;
+      if (stats.noise != null) n.noise = stats.noise;
+      if (Object.keys(reading).length) s.recordTelemetry(me, reading);
+      else if (noiseChanged) s.emit({ type: "node", node: n });
     } catch (e) {
       if (++this.missedPolls >= 2 && !this.stopped) this.onDead?.("The radio stopped answering");
     }
+  }
+
+  /**
+   * The radio's noise floor, and its channel use since the last poll: the share of that time it spent sending or
+   * receiving (from its airtime counters, on newer firmware). Never throws: without them there is just no reading.
+   */
+  private async radioStats(): Promise<{ reading: TelemetryReading; noise?: number }> {
+    if (this.statsOff) return { reading: {} };
+    let d: any;
+    try { d = (await this.run("radio stats", () => this.conn.getStats(Constants.StatsTypes.Radio)))?.data; }
+    catch { this.statsOff = true; return { reading: {} }; } // not on this firmware: don't ask again
+    const t = this.state.now(), tx = Number(d?.txAirSecs) >>> 0, rx = Number(d?.rxAirSecs) >>> 0;
+    const noise = Number.isFinite(d?.noiseFloor) && d.noiseFloor < 0 ? d.noiseFloor : undefined;
+    const prev = this.lastAir;
+    this.lastAir = { t, tx, rx };
+    // The first reading only sets the baseline; counters going back mean the radio restarted
+    if (!prev || tx < prev.tx || rx < prev.rx || t - prev.t < 1000) return { reading: {}, noise };
+    const secs = (t - prev.t) / 1000, pct = (v: number) => Math.round(Math.min(100, (v / secs) * 100) * 10) / 10;
+    return { reading: { channelUtil: pct(tx - prev.tx + (rx - prev.rx)), airUtilTx: pct(tx - prev.tx) }, noise };
   }
 
   // ---- traffic ----
@@ -517,6 +577,8 @@ export class MeshCoreDriver implements RadioDriver {
       i += out.reduce((n, h) => n + h.length, 0);
       const back = i < data.length ? routeHops(data[i], data.subarray(i + 1)) ?? [] : [];
       this.routes.set(num, out); // the radio uses this route from now on
+      const n = this.state.nodes.get(num);
+      if (n) n.hopsAway = out.length; // saved and sent with the touch below
       const resolve = (hops: Uint8Array[]) => hops.map((h) => this.byPrefix(h) || BROADCAST);
       this.pingDone(num, p, { route: resolve(out), routeBack: resolve(back), snrTowards: [], snrBack: [] });
       return;
@@ -546,6 +608,25 @@ export class MeshCoreDriver implements RadioDriver {
 
   /** MeshCore radios don't keep favorites: they are kept in this app only (for the star and favorite alerts). */
   async setFavorite(num: number, fav: boolean) { this.state.setFav(num, fav); }
+
+  /**
+   * The Scan button: send this radio's advert across the mesh (flooded), so nodes that hear it can add it and see where
+   * it is. MeshCore has no way to ask other nodes to announce themselves. Once every 10 minutes.
+   */
+  scanNodes() {
+    const s = this.state;
+    if (this.stopped) throw new Error("Radio is not connected right now");
+    const wait = this.scanReadyAt - s.now();
+    if (wait > 0) throw new Error(`Wait ${Math.ceil(wait / 60_000)} min: one advert every ${this.opts.advertCooldownMs / 60_000} minutes`);
+    this.scanReadyAt = s.now() + this.opts.advertCooldownMs;
+    s.emit({ type: "scan", state: "sent", advert: true, readyAt: this.scanReadyAt });
+    this.run("advert", () => this.conn.sendFloodAdvert()).then(
+      () => s.emit({ type: "scan", state: "done", advert: true, readyAt: this.scanReadyAt }),
+      (e) => {
+        this.scanReadyAt = 0; // it didn't go out: allow another try
+        s.emit({ type: "scan", state: "fail", advert: true, error: e?.message ?? "The radio refused to send it", readyAt: 0 });
+      });
+  }
 
   /** Read the radio's contacts again; optionally clear stale nodes afterwards. */
   refreshNodes(clearStale: boolean) {

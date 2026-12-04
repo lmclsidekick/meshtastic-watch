@@ -105,7 +105,8 @@ describe("a MeshCore radio", () => {
     expect(Date.now() - s.nodes.get(ALICE)!.lastHeard).toBeGreaterThan(590_000);
     expect(s.channels().map((c) => c.name)).toEqual(["Public", "Hikers"]);
     expect(s.firmware).toBe("v8 1 Dec 2026");
-    expect(s.snapshot()).toMatchObject({ kind: "meshcore", caps: { traffic: true, neighbors: false, ping: true, favorites: false } });
+    expect(s.snapshot()).toMatchObject({ kind: "meshcore", caps: { traffic: true, neighbors: false, ping: true, favorites: false, refresh: false, scan: true } });
+    expect(s.nodes.get(ME)!.noise).toBe(-112);
     expect(mgr.info().history).toBe(join(dir, "radios", "1a2b3c01.db"));
     expect(mgr.config.recent()[0]).toMatchObject({ kind: "meshcore", mode: "tcp", nodeNum: ME, name: "Demo Base" });
   });
@@ -146,8 +147,63 @@ describe("a MeshCore radio", () => {
 
   it("refuses a direct message to a node whose key it doesn't have, and what the radio can't do", async () => {
     await expect(mgr.state.sendText("hello?", 0x0badf00d, 0)).rejects.toThrow(/key isn't known yet/);
-    expect(() => mgr.state.scanNodes()).toThrow(/isn't available on this kind of radio/);
     expect(() => mgr.state.refreshNode(ALICE)).toThrow(/isn't available/);
+  });
+
+  it("knows how many hops away a contact is from the radio's route to it", async () => {
+    radio.opts.contacts = radio.opts.contacts!.map((c) => (numOfKey(c.key) === RELAY ? { ...c, outPath: [] } : { ...c, outPath: [0x7f, 0x2c] }));
+    mgr.state.refreshNodes(false);
+    await until(() => mgr.state.nodes.get(RELAY)!.hopsAway === 0);
+    expect(mgr.state.nodes.get(ALICE)!.hopsAway).toBe(2);
+  });
+
+  it("sets the radio's clock when it is off by more than a minute", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const syncClock = () => (mgr.state.driver as any).syncClock();
+    try {
+      radio.clockOffsetSecs = 30;                                    // close enough: left alone
+      await syncClock();
+      expect(radio.received.some((f) => f[0] === 6)).toBe(false);
+      radio.clockOffsetSecs = -3 * 86_400;                           // a radio that restarted without a clock chip
+      await syncClock();
+      expect(Math.abs(radio.clockOffsetSecs)).toBeLessThanOrEqual(1);
+      expect(log).toHaveBeenCalledWith("[meshcore] The radio's clock was 3 days behind; set it to this PC's time");
+      radio.clockOffsetSecs = null;                                  // older firmware: no harm done
+      await syncClock();
+    } finally { log.mockRestore(); }
+  });
+
+  it("works out this radio's channel use from its airtime counters", async () => {
+    const d = mgr.state.driver as any, s = mgr.state;
+    d.lastAir.t -= 100_000;                                          // the last poll was 100 s ago...
+    radio.radioStats = { noise: -105, tx: 5, rx: 20 };               // ...since then: 5 s sending, 20 s receiving
+    await d.pollBattery();
+    expect(s.nodes.get(ME)).toMatchObject({ channelUtil: 25, airUtilTx: 5, noise: -105 });
+    const used = () => s.database!.telemetryFor(ME).filter((r) => r.channelUtil != null);
+    expect(used()).toEqual([expect.objectContaining({ voltage: 3.95, channelUtil: 25, airUtilTx: 5 })]); // one row with both
+    radio.radioStats = { noise: -105, tx: 1, rx: 1 };                // counters went back: the radio restarted, no reading
+    d.lastAir.t -= 100_000;
+    await d.pollBattery();
+    expect(used()).toHaveLength(1);
+    radio.radioStats = null;                                         // older firmware: asked once, then not again
+    await d.pollBattery(); await d.pollBattery();
+    expect(radio.received.filter((f) => f[0] === 56)).toHaveLength(4);
+    expect(s.nodes.get(ME)!.battery).toBe(72);
+  });
+
+  it("sends this radio's advert for Scan, once every 10 minutes", async () => {
+    const scans = () => out.filter((m) => m.type === "scan");
+    mgr.state.scanNodes();
+    await until(() => scans().some((m) => m.state === "done"));
+    expect(radio.adverts).toBe(1);
+    expect(scans()).toEqual([
+      { type: "scan", state: "sent", advert: true, readyAt: expect.any(Number) },
+      { type: "scan", state: "done", advert: true, readyAt: expect.any(Number) },
+    ]);
+    expect(scans()[0].readyAt - Date.now()).toBeGreaterThan(9 * 60_000);
+    expect(mgr.state.snapshot()).toMatchObject({ scanReadyAt: scans()[0].readyAt });
+    expect(() => mgr.state.scanNodes()).toThrow(/^Wait 10 min: one advert every 10 minutes/);
+    expect(radio.adverts).toBe(1);
   });
 
   it("keeps favorites in the app, and re-reads the contacts on refresh", async () => {
