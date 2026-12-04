@@ -526,6 +526,9 @@ export class MeshCoreDriver implements RadioDriver {
   private pingDone(num: number, p: Ping, r: { route: number[]; routeBack: number[]; snrTowards: number[]; snrBack: number[] }) {
     clearTimeout(p.timer); this.pings.delete(num);
     const s = this.state, result = { num, rtt: s.now() - p.t0, ...r };
+    // It answered, and the repeaters on the way passed it on: all were heard just now
+    for (const n of new Set([num, ...r.route, ...r.routeBack]))
+      if (n && n !== BROADCAST && n !== s.myNode && s.nodes.has(n)) { s.emit({ type: "node", node: s.touch(n) }); s.alerts?.heard(n); }
     s.save("ping", (db) => db.addPing({ time: s.now(), ok: true, ...result }));
     s.emit({ type: "ping", state: "ok", ...result });
   }

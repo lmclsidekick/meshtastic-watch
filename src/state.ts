@@ -283,6 +283,11 @@ export class MeshState {
       this.touch(msg.from, msg.hops === 0 ? { snr: rxSnr } : {});
       this.alerts?.heard(msg.from);
     }
+    // A relay named exactly (MeshCore: the whole node number) handed the packet to our radio: heard directly
+    if (msg.relay != null && msg.relay > 0xff && msg.relay !== msg.from && msg.relay !== this.myNode && this.nodes.has(msg.relay)) {
+      this.touch(msg.relay, typeof rxSnr === "number" ? { snr: rxSnr } : {});
+      this.alerts?.heard(msg.relay);
+    }
     this.save("packet", (db) => {
       if (msg.repeat && msg.pid) db.countCopy(msg.pid, msg.time - 10 * 60_000);
       else db.addPacket(msg as any);

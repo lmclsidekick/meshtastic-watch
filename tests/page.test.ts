@@ -1143,12 +1143,16 @@ describe("MeshCore radios", () => {
     expect(page.$$("#legend .k[data-k]").map((e: any) => e.firstChild.nextSibling.textContent))
       .toEqual(["Messages", "Adverts", "Requests / acks / paths", "Trace", "Other"]);  // no Position or Telemetry
     expect(text(page.$("#feed .row"))).toMatch(/AL → all advert · 0 hops · 6.5 dB/);
+    page.click(page.$(`#nodes .row[data-n="${B}"]`)); await page.wait(30);
+    expect(text(page.$("#card"))).toContain("heard 1h ago");
     page.send({ type: "packet", time: now, from: 0, to: BCAST, relay: B, hops: 2, port: "GRP_TXT", snr: -4, mqtt: false });
     page.send({ type: "packet", time: now, from: 0, to: 0, relay: null, hops: null, port: "ACK", mqtt: false });
     await page.wait(400);                                                     // legend counts update after 250 ms
     const rows = page.$$("#feed .row").map(text);
     expect(rows[0]).toMatch(/^unknown → unknown ack · set route/);
     expect(rows[1]).toMatch(/^unknown → all channel text · 2 hops · via Bravo · -4 dB/); // relay is a whole node number
+    expect(text(page.$("#card"))).toContain("heard now");                    // the relay was heard directly: updated at once
+    expect(text(page.$(`#nodes .row[data-n="${B}"] .ago`))).toBe("now");
     expect(text(page.$('#legend .k[data-k="text"] b'))).toBe("1");
     expect(page.errors).toEqual([]);
   });

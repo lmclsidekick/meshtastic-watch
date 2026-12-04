@@ -961,7 +961,11 @@ function traffic(p,mode='live'){
   const hist=mode==='hist', replay=mode==='replay';
   if(mode==='live'&&TL.mode==='history')return; // shown again via a fresh snapshot when returning to Live
   const t=typeOf(p.port), color=TYPES[t].color; if(!p.repeat){counts[t]++;renderLegendCounts()}
-  if(mode==='live'&&p.from&&nodes.has(p.from))nodes.get(p.from).lastHeard=Date.now();
+  if(mode==='live'){ // heard just now: the sender, and a relay named exactly (MeshCore), which our radio heard directly
+    const heard=[p.from,p.relay>0xff&&p.relay!==me?p.relay:0].filter(n=>n&&nodes.has(n));
+    heard.forEach(n=>{nodes.get(n).lastHeard=Date.now();if(n===p.relay&&p.snr)nodes.get(n).snr=p.snr});
+    if(heard.length){renderNodes();if(heard.includes(selected))renderCard()}
+  }
   const segs=p.mqtt||hist?[]:pathFor(p);
   segs.forEach(s=>{if(!s.dashed)noteLink(s.from,s.to,color,1,replay?p.time:Date.now(),s.to===me&&p.snr?p.snr:null)});
   if(!hist&&animOn&&shown[t]&&!document.hidden){

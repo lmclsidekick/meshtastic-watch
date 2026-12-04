@@ -190,6 +190,8 @@ describe("a MeshCore radio", () => {
     ]);
     expect(s.nodes.size).toBe(nodesBefore);                     // an unknown sender doesn't become a node
     expect(s.nodes.get(ALICE)!.snr).toBe(6.5);
+    expect(Date.now() - s.nodes.get(RELAY)!.lastHeard).toBeLessThan(5000); // the relay handed us a packet: heard directly
+    expect(s.nodes.get(RELAY)!.snr).toBe(-3.25);
     expect(s.database!.recentPackets()).toHaveLength(4);              // kept in this radio's history
     await until(() => s.database!.recentLinks(0).length === 2);
     expect(s.database!.recentLinks(0)).toEqual(expect.arrayContaining([
@@ -265,8 +267,12 @@ describe("a MeshCore radio", () => {
 
     it("traces a repeater along the radio's route to it and back, with the signal at each hop", async () => {
       radio.traceReply = () => ({ snrs: [5, -3.25, 4.5], last: 6 });
+      expect(mgr.state.nodes.get(FAR)!.lastHeard).toBe(0);                     // never advertised
       mgr.state.ping(FAR);
       await until(() => pings().some((p) => p.state === "ok"));
+      // it answered, and the relay passed the trace on: both heard just now (and the page told)
+      for (const n of [FAR, RELAY]) expect(Date.now() - mgr.state.nodes.get(n)!.lastHeard).toBeLessThan(5000);
+      expect(out.filter((m) => m.type === "node" && m.node.num === FAR).at(-1).node.lastHeard).toBeGreaterThan(Date.now() - 5000);
       const trace = radio.received.find((f) => f[0] === 36)!;
       expect(Array.from(trace.slice(10))).toEqual([0x7f, 0x9a, 0x7f]);           // relay, the repeater, relay again
       expect(pings()[0]).toMatchObject({ num: FAR, state: "sending" });
