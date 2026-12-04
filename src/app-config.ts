@@ -1,5 +1,5 @@
 // App settings that are not about one radio: the recent radios list (data/app.json).
-import { readFileSync, writeFileSync, mkdirSync, renameSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 import { connKey, validConnection, type Connection } from "./connections.js";
 
@@ -44,10 +44,37 @@ export class AppConfig {
 
   forget(c: Connection) { this.recentList = this.recentList.filter((r) => connKey(r) !== connKey(c)); this.save(); }
 
+  /** Write the list. Never throws: failing to remember a radio mustn't stop it connecting. */
   private save() {
-    mkdirSync(dirname(this.path), { recursive: true });
-    const tmp = this.path + ".tmp";
-    writeFileSync(tmp, JSON.stringify({ recent: this.recent() }, null, 2));
-    renameSync(tmp, this.path); // atomic replace: a crash never leaves half a file
+    const data = JSON.stringify({ recent: this.recent() }, null, 2);
+    try {
+      mkdirSync(dirname(this.path), { recursive: true });
+      const tmp = this.path + ".tmp";
+      writeFileSync(tmp, data);
+      replaceFile(tmp, this.path, data);
+    } catch (e) {
+      console.warn(`[config] couldn't save the recent radios list (${this.path}): ${(e as Error).message}`);
+    }
   }
+}
+
+/** File errors that mean "busy right now" on Windows: another program (OneDrive, antivirus, an editor) has it open. */
+const BUSY = new Set(["EPERM", "EACCES", "EBUSY"]);
+const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/**
+ * Replace `path` with `tmp` (atomic: a crash never leaves half a file). On Windows the rename fails while another
+ * program has the file open, e.g. OneDrive syncing it: try again a few times, then write the file in place.
+ */
+export function replaceFile(tmp: string, path: string, data: string, tries = 5, rename = renameSync) {
+  for (let i = 0; ; i++) {
+    try { rename(tmp, path); return; }
+    catch (e) {
+      if (!BUSY.has((e as NodeJS.ErrnoException).code ?? "")) throw e;
+      if (i + 1 >= tries) break;
+      pause(40 * (i + 1));
+    }
+  }
+  writeFileSync(path, data);
+  try { rmSync(tmp, { force: true }); } catch { /* left behind: overwritten next time */ }
 }

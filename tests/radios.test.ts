@@ -1,10 +1,10 @@
 // Switching radios: per-radio history, recent list, connection parsing, legacy migration.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, renameSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RadioManager, migrateLegacyDb, hexId } from "../src/radios.js";
-import { AppConfig } from "../src/app-config.js";
+import { AppConfig, replaceFile } from "../src/app-config.js";
 import { MeshDb } from "../src/db.js";
 import { connKey, connLabel, parseTcpTarget, validConnection, openSerial, serialErrorText, isLikelyRadioPort, quietOnAbort, isAbort } from "../src/connections.js";
 import { SerialPortMock } from "serialport";
@@ -130,6 +130,32 @@ describe("AppConfig (recent radios)", () => {
     expect(new AppConfig(join(dir, "app.json")).recent()).toEqual([]);
     writeFileSync(join(dir, "app.json"), JSON.stringify({ recent: [{ mode: "bogus", target: "x" }, { mode: "ble", target: "ok", lastUsed: 3 }] }));
     expect(new AppConfig(join(dir, "app.json")).recent().map((r) => r.target)).toEqual(["ok"]);
+  });
+  it("saves even while another program (OneDrive, antivirus) holds the file, and never breaks connecting", () => {
+    const busy = () => Object.assign(new Error("EPERM: operation not permitted, rename"), { code: "EPERM" });
+    const path = join(dir, "app.json"), tmp = path + ".tmp";
+    // busy twice, then free: replaced by the rename
+    let calls = 0;
+    writeFileSync(tmp, "new"); writeFileSync(path, "old");
+    replaceFile(tmp, path, "new", 5, (a, b) => { if (++calls <= 2) throw busy(); renameSync(a, b); });
+    expect([calls, readFileSync(path, "utf8"), existsSync(tmp)]).toEqual([3, "new", false]);
+    // busy every time: written in place instead
+    writeFileSync(tmp, "newer");
+    replaceFile(tmp, path, "newer", 3, () => { throw busy(); });
+    expect([readFileSync(path, "utf8"), existsSync(tmp)]).toEqual(["newer", false]);
+    // any other error is not retried
+    calls = 0;
+    expect(() => replaceFile(tmp, path, "x", 5, () => { calls++; throw Object.assign(new Error("nope"), { code: "ENOENT" }); })).toThrow("nope");
+    expect(calls).toBe(1);
+    // the app's list: a save that fails is logged, not thrown
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      writeFileSync(join(dir, "blocked"), "a file where its folder should be");
+      const c = new AppConfig(join(dir, "blocked", "app.json"));
+      expect(() => c.remember({ mode: "ble", target: "A" })).not.toThrow();
+      expect(c.recent().map((r) => r.target)).toEqual(["A"]);                // still remembered for this run
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^\[config\] couldn't save the recent radios list/));
+    } finally { warn.mockRestore(); }
   });
 });
 
