@@ -37,7 +37,6 @@ export function validConnection(x: any): Connection {
   const kind = String(x?.kind ?? "meshtastic");
   if (!(MODES as readonly string[]).includes(mode)) throw new Error(`Connection type must be one of: ${MODES.join(", ")}`);
   if (!(KINDS as readonly string[]).includes(kind)) throw new Error(`Radio type must be one of: ${KINDS.join(", ")}`);
-  if (kind === "meshcore" && mode === "ble") throw new Error("MeshCore radios over Bluetooth aren't supported yet: use USB or WiFi");
   if (target.length > 200 || /[\u0000-\u001f]/.test(target)) throw new Error("That address doesn't look right");
   if (mode === "tcp") {
     if (!target) throw new Error("Enter the radio's WiFi address, e.g. 192.168.1.50");
@@ -138,7 +137,7 @@ export async function listSerialPorts() {
     .sort((a, b) => Number(b.likely) - Number(a.likely) || a.path.localeCompare(b.path));
 }
 
-/** Nearby Meshtastic radios over Bluetooth. */
-export async function scanBluetooth(ms: number) {
-  return (await import("./transport-ble.js")).scanBle(ms);
+/** Nearby Meshtastic (or MeshCore) radios over Bluetooth. */
+export async function scanBluetooth(ms: number, kind?: Kind) {
+  return (await import("./transport-ble.js")).scanBle(ms, kind);
 }

@@ -1,5 +1,6 @@
-// A MeshCore companion radio over USB or WiFi, with automatic reconnect (the same loop as Meshtastic radios).
-import { SerialConnection, TCPConnection } from "@liamcottle/meshcore.js";
+// A MeshCore companion radio over USB, WiFi or Bluetooth, with automatic reconnect (the same loop as Meshtastic radios).
+import { Connection as McConnection, SerialConnection, TCPConnection } from "@liamcottle/meshcore.js";
+import { MESHCORE_BLE } from "./ble-uuids.js";
 import { ReconnectingLink, errText, withTimeout, type LinkOptions } from "./device.js";
 import { DEFAULT_MESHCORE_TCP_PORT, parseTcpTarget, serialErrorText, type Connection } from "./connections.js";
 import type { MeshCoreConnection, MeshCoreDriver } from "./drivers/meshcore.js";
@@ -43,11 +44,55 @@ class WifiConnection extends TCPConnection {
   }
 }
 
-/** A meshcore.js connection for a USB port or a WiFi address (not connected yet). */
+/**
+ * A MeshCore radio over Bluetooth LE (noble), like meshcore.js's browser connection: each frame is one write to the
+ * RX characteristic, and each notification from TX is one frame. No length header, unlike USB and WiFi.
+ */
+export class BleConnection extends McConnection {
+  private peripheral: any;
+  private rx: any;
+  private writing: Promise<unknown> = Promise.resolve();
+  private closing = false;
+  /** @param find for tests: a stand-in for scanning (by default noble finds the radio advertising MeshCore's service) */
+  constructor(private target: string, private find?: (target: string) => Promise<any>) { super(); }
+  async connect() {
+    // noble is loaded only to scan for real, so the tests (which pass `find`) don't need a Bluetooth adapter
+    const find = this.find ?? (async (t: string) => (await import("./transport-ble.js")).findPeripheral(MESHCORE_BLE.service, t, 20_000, "MeshCore"));
+    const p = await find(this.target);
+    this.peripheral = p;
+    console.log(`Connecting to ${p.advertisement?.localName ?? p.id}...`);
+    await p.connectAsync();
+    const { characteristics } = await p.discoverSomeServicesAndCharacteristicsAsync([MESHCORE_BLE.service], [MESHCORE_BLE.rx, MESHCORE_BLE.tx]);
+    const rx = characteristics.find((c: any) => c.uuid === MESHCORE_BLE.rx), tx = characteristics.find((c: any) => c.uuid === MESHCORE_BLE.tx);
+    if (!rx || !tx) {
+      await p.disconnectAsync().catch(() => {});
+      throw new Error("This device is missing the MeshCore Bluetooth characteristics (is it running companion radio firmware for Bluetooth?)");
+    }
+    this.rx = rx;
+    p.once("disconnect", () => this.onDisconnected());
+    tx.on("data", (data: Buffer) => this.onFrameReceived(new Uint8Array(data)));
+    await tx.subscribeAsync();
+    await this.onConnected();
+  }
+  /** One write at a time (a second write while one is in progress fails on Bluetooth). */
+  async sendToRadioFrame(frame: Uint8Array) {
+    this.emit("tx", frame);
+    const write = this.writing.then(() => this.rx.writeAsync(Buffer.from(frame), !(this.rx.properties ?? []).includes("write")));
+    this.writing = write.catch(() => {});
+    await write;
+  }
+  async close() {
+    if (this.closing) return;
+    this.closing = true;
+    try { await this.peripheral?.disconnectAsync(); } catch { /* already gone */ }
+  }
+}
+
+/** A meshcore.js connection for a USB port, a WiFi address or a Bluetooth radio (not connected yet). */
 export function openMeshCore(c: Connection): MeshCoreConnection {
   if (c.mode === "serial") return new UsbConnection(c.target);
   if (c.mode === "tcp") { const { host, port } = parseTcpTarget(c.target, DEFAULT_MESHCORE_TCP_PORT); return new WifiConnection(host, port); }
-  throw new Error("MeshCore radios over Bluetooth aren't supported yet: use USB or WiFi");
+  return new BleConnection(c.target);
 }
 
 /** Events "status" and "lost" as for Meshtastic; the driver for each session comes from `makeDriver`. */

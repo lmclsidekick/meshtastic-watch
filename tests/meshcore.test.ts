@@ -8,6 +8,7 @@ import { MeshDb } from "../src/db.js";
 import { connKey, connLabel, validConnection } from "../src/connections.js";
 import { batteryPercent, numOfKey, shortName, splitSender } from "../src/drivers/meshcore.js";
 import { FakeMeshCore, fakeKey } from "./helpers/fake-meshcore.js";
+import { BleConnection } from "../src/meshcore-link.js";
 
 const ME = 0x1a2b3c01, ALICE = 0x2c4e6a81, RELAY = 0x7f00ae55;
 const until = async (ok: () => boolean, ms = 5000) => {
@@ -37,7 +38,7 @@ describe("MeshCore helpers", () => {
     expect(connKey(c)).toBe("meshcore:serial:COM5");
     expect(connLabel(c)).toBe("MeshCore USB COM5");
     expect(connKey(validConnection({ mode: "serial", target: "COM5" }))).toBe("serial:COM5");
-    expect(() => validConnection({ kind: "meshcore", mode: "ble", target: "x" })).toThrow(/Bluetooth aren't supported yet/);
+    expect(validConnection({ kind: "meshcore", mode: "ble", target: "MeshCore-Base" })).toEqual({ kind: "meshcore", mode: "ble", target: "MeshCore-Base" });
     expect(() => validConnection({ kind: "reticulum", mode: "tcp", target: "x" })).toThrow(/Radio type/);
   });
 });
@@ -146,5 +147,40 @@ describe("a MeshCore radio", () => {
     await until(() => mgr.status.state === "connected");
     expect(mgr.state.nodes.get(ALICE)?.name).toBe("Alice");
     expect(existsSync(join(dir, "radios", "1a2b3c01.db"))).toBe(true);
+  });
+});
+
+describe("a MeshCore radio over Bluetooth", () => {
+  let dir: string, radio: FakeMeshCore, mgr: RadioManager, out: any[], peripheral: any, found: string[];
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), "meshcore-ble-"));
+    radio = new FakeMeshCore({ key: fakeKey(ME), name: "Pocket", contacts: [{ key: fakeKey(ALICE, 0x22), name: "Alice", type: 1 }], channels: [{ name: "Public" }] });
+    out = []; found = [];
+    peripheral = radio.blePeripheral();
+    mgr = new RadioManager({ dataDir: dir, emit: (m) => out.push(m), linkOptions: { baseDelayMs: 50, maxDelayMs: 100 },
+      openMeshCore: (c) => new BleConnection(c.target, async (t) => { found.push(t); return peripheral; }) }, new AppConfig(join(dir, "app.json")));
+    await mgr.connect({ kind: "meshcore", mode: "ble", target: "MeshCore-Fake" });
+    await until(() => mgr.status.state === "connected");
+  });
+  afterEach(async () => { await mgr.disconnect(false); await radio.close(); rmSync(dir, { recursive: true, force: true }); });
+
+  it("connects, loads the radio and its contacts, and exchanges messages one write at a time", async () => {
+    expect(found).toEqual(["MeshCore-Fake"]);
+    expect(mgr.info()).toMatchObject({ key: "meshcore:ble:MeshCore-Fake", label: "MeshCore Bluetooth MeshCore-Fake", nodeNum: ME });
+    expect(mgr.state.nodes.get(ALICE)?.name).toBe("Alice");
+    radio.deliver({ kind: "dm", from: fakeKey(ALICE, 0x22), text: "over bluetooth" });
+    await until(() => out.some((m) => m.type === "text" && m.text === "over bluetooth"));
+    await mgr.state.sendText("hi back", ALICE, 0);
+    await until(() => out.some((m) => m.type === "textStatus"));
+    expect(out.find((m) => m.type === "textStatus")).toMatchObject({ ok: true });
+    expect(radio.sent).toEqual([{ to: Buffer.from(fakeKey(ALICE, 0x22).slice(0, 6)).toString("hex"), text: "hi back" }]);
+    expect(peripheral.rx.writes[0][0]).toBe(22); // frames go as written, without a length header (22 = device query)
+  });
+
+  it("reconnects when the radio goes out of range", async () => {
+    await peripheral.disconnectAsync();
+    await until(() => mgr.status.state === "reconnecting");
+    await until(() => mgr.status.state === "connected");
+    expect(found.length).toBe(2);
   });
 });

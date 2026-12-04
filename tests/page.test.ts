@@ -1085,6 +1085,7 @@ describe("MeshCore radios", () => {
       { kind: "meshcore", mode: "serial", target: "COM5", nodeNum: ME, name: "Demo Base", lastUsed: 2 },
       { mode: "serial", target: "COM4", nodeNum: A, name: "Homebase", lastUsed: 1 }] } };
     if (url.pathname === "/api/radios/serial") return { body: { ports: [{ path: "COM7", manufacturer: "Silicon Labs" }] } };
+    if (url.pathname === "/api/radios/ble") return { body: { radios: [{ name: "MeshCore-Base", id: "y", rssi: -61 }] } };
     return api([])(url);
   };
 
@@ -1108,7 +1109,7 @@ describe("MeshCore radios", () => {
     expect(page.errors).toEqual([]);
   });
 
-  it("connects a MeshCore radio by USB or WiFi, and marks the one in use", async () => {
+  it("connects a MeshCore radio by Bluetooth, USB or WiFi, and marks the one in use", async () => {
     page = await bootPage({ api: mcApi });
     page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS }));
     await page.wait(100);
@@ -1116,8 +1117,11 @@ describe("MeshCore radios", () => {
     expect(text(page.$("#radios .opt.cur"))).toMatch(/Demo Base MeshCore USB COM5/);
     page.click(page.$("#pAdd")); await page.wait(20);
     page.click(page.$('#radios .rp-kind [data-kind="meshcore"]')); await page.wait(20);
-    expect(page.$("#pScan")).toBeNull();                                     // no Bluetooth for MeshCore yet
-    expect(text(page.$("#pNew"))).toContain("MeshCore over Bluetooth isn't supported yet");
+    page.click(page.$("#pScan")); await page.wait(50);                        // Bluetooth: scans for MeshCore radios
+    expect(page.fetched).toContain("/api/radios/ble?seconds=6&kind=meshcore");
+    page.click(page.$('#radios .opt[data-target="MeshCore-Base"]'));
+    expect(page.sent()).toContainEqual({ type: "connect", mode: "ble", target: "MeshCore-Base", kind: "meshcore" });
+    page.click(page.$("#radioBtn")); await page.wait(50);
     page.$("#pHost").value = "192.168.1.60";
     page.$("#pWifi").dispatchEvent(new page.window.Event("submit", { bubbles: true, cancelable: true }));
     expect(page.sent()).toContainEqual({ type: "connect", mode: "tcp", target: "192.168.1.60", kind: "meshcore" });
