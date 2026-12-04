@@ -511,6 +511,28 @@ describe("a MeshCore radio", () => {
   });
 });
 
+describe("a device that isn't a companion radio", () => {
+  it("says so at once when it just echoes what it is sent (a repeater's USB console)", async () => {
+    const { createServer } = await import("node:net");
+    const echo = createServer((s) => s.pipe(s));                       // sends every byte straight back
+    const port = await new Promise<number>((r) => echo.listen(0, "127.0.0.1", () => r((echo.address() as any).port)));
+    const dir = mkdtempSync(join(tmpdir(), "meshcore-echo-")), out: any[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const mgr = new RadioManager({ dataDir: dir, emit: (m) => out.push(m), linkOptions: { baseDelayMs: 5000, maxDelayMs: 5000 } },
+      new AppConfig(join(dir, "app.json")));
+    try {
+      const t0 = Date.now();
+      await mgr.connect({ kind: "meshcore", mode: "tcp", target: `127.0.0.1:${port}` });
+      await until(() => /sends back what it is sent/.test(JSON.stringify(mgr.status)));
+      expect(Date.now() - t0).toBeLessThan(3000);                       // not after the connect time limit
+      expect(log.mock.calls.flat().join(" ")).not.toMatch(/unhandled frame/);
+    } finally {
+      log.mockRestore();
+      await mgr.disconnect(false); echo.close(); rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("a MeshCore radio over Bluetooth", () => {
   let dir: string, radio: FakeMeshCore, mgr: RadioManager, out: any[], peripheral: any, found: string[];
   beforeEach(async () => {

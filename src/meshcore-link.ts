@@ -21,11 +21,34 @@ function newerPush(c: any, frame: ArrayLike<number>) {
 }
 
 /**
+ * A device that sends our own command straight back is a MeshCore repeater's or room server's text console (it echoes
+ * what is typed), not a companion radio. meshcore.js would read the echo as an unknown reply and wait forever.
+ */
+export const ECHO_ERROR = "This device sends back what it is sent, like a MeshCore repeater or room server (its USB port is a " +
+  "text console), not a companion radio. Connect your companion radio instead, then log in to the repeater from its node card";
+/** A meshcore.js connection (untyped) that remembers the last frame it sent. */
+type Echoing = any;
+/** Whether this frame is the last one we sent, coming back (then "echo" is emitted). */
+function echoed(c: Echoing, frame: ArrayLike<number>) {
+  const s = c.lastSent;
+  if (!s || s.length !== frame.length || !s.every((b: number, i: number) => b === frame[i])) return false;
+  c.emit("echo");
+  return true;
+}
+/** Finish connecting (meshcore.js asks the device what it is), failing at once if the device just echoes. */
+function connected(c: Echoing) {
+  let off = () => {};
+  const echo = new Promise<never>((_, reject) => { const f = () => reject(new Error(ECHO_ERROR)); c.once("echo", f); off = () => c.off("echo", f); });
+  return Promise.race([c.onConnected(), echo]).finally(off);
+}
+
+/**
  * meshcore.js's own USB connection only logs a port that fails to open (so connecting would just time out),
  * and logs every port error. This one reports a failed open as a readable error.
  */
 class UsbConnection extends SerialConnection {
   private port: any;
+  lastSent?: Uint8Array;
   constructor(private path: string) { super(); }
   async connect() {
     const { SerialPort } = await import("serialport");
@@ -35,17 +58,20 @@ class UsbConnection extends SerialConnection {
     await new Promise<void>((resolve, reject) => port.open((err) => (err ? reject(new Error(serialErrorText(err.message))) : resolve())));
     port.on("close", () => this.onDisconnected());
     port.on("data", (data: Buffer) => this.onDataReceived(data));
-    await this.onConnected();
+    await connected(this);
   }
-  onFrameReceived(frame: Uint8Array) { if (!newerPush(this, frame)) super.onFrameReceived(frame); }
+  async sendToRadioFrame(frame: Uint8Array) { this.lastSent = Uint8Array.from(frame); return super.sendToRadioFrame(frame); }
+  onFrameReceived(frame: Uint8Array) { if (!echoed(this, frame) && !newerPush(this, frame)) super.onFrameReceived(frame); }
   async write(bytes: Uint8Array) { this.port.write(bytes); }
   async close() { await new Promise<void>((r) => { try { this.port?.close(() => r()); } catch { r(); } }); }
 }
 
 /** meshcore.js's WiFi connection, but a failed connect is an error (not a log line and a hang). */
 class WifiConnection extends TCPConnection {
+  lastSent?: Uint8Array;
   constructor(host: string, port: number) { super(host, port); }
-  onFrameReceived(frame: Uint8Array) { if (!newerPush(this, frame)) super.onFrameReceived(frame); }
+  async sendToRadioFrame(frame: Uint8Array) { this.lastSent = Uint8Array.from(frame); return super.sendToRadioFrame(frame); }
+  onFrameReceived(frame: Uint8Array) { if (!echoed(this, frame) && !newerPush(this, frame)) super.onFrameReceived(frame); }
   async connect() {
     const { Socket } = await import("node:net");
     const socket = new Socket();
@@ -57,7 +83,7 @@ class WifiConnection extends TCPConnection {
     socket.on("error", () => {}); // followed by "close"
     socket.on("close", () => this.onDisconnected());
     socket.on("data", (data: Buffer) => this.onSocketDataReceived(data));
-    await this.onConnected();
+    await connected(this);
   }
 }
 
