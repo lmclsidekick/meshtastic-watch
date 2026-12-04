@@ -135,6 +135,15 @@ lists only the contacts.
 - Clearing stale nodes (↻) also removes them from the radio's contacts.
 - When the radio drops a contact to make room for a new one (newer firmware), the app marks it.
 
+**Repeaters and room servers.** Their node card has **Log in**, with a password (leave it blank to log in as a guest,
+where the server allows it). The password is sent to that node only: the app never stores or logs it. The radio
+forgets logins when it reconnects, so log in again after that.
+- A **room server** then sends its members' posts. They show under **Direct** in the room's conversation, each with its
+  author's name ("Alice in Trail Room"); reply there to post to the room.
+- **Status** (once logged in) asks a repeater or room server for its battery, uptime, noise floor, the signal of the
+  last packet it heard, packets in and out, and air time. Its battery and uptime also go to its history (the battery
+  chart on its card).
+
 What's not there: MeshCore has no neighbor reports, so those are hidden, and so is refreshing one node.
 
 ## Access from other devices

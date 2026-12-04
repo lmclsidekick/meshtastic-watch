@@ -8,7 +8,8 @@ const require = createRequire(import.meta.url);
 /** outPath: the route the radio knows to it (repeater key bytes); [] = in direct range; missing = none known */
 export interface FakeContact { key: Uint8Array; name: string; type?: number; lat?: number; lon?: number; lastAdvert?: number; outPath?: number[] }
 export interface FakeChannel { name: string; secret?: Uint8Array }
-type Queued = { kind: "dm"; from: Uint8Array; text: string; snr?: number; txtType?: number } | { kind: "channel"; channel: number; text: string; snr?: number };
+/** author: a room server's post (the text is "signed": the author's key prefix comes first) */
+type Queued = { kind: "dm"; from: Uint8Array; text: string; snr?: number; txtType?: number; author?: Uint8Array } | { kind: "channel"; channel: number; text: string; snr?: number };
 
 /** A 32-byte key whose first 4 bytes are `num` (so its node number is `num`). */
 export function fakeKey(num: number, fill = 0x11) {
@@ -92,6 +93,10 @@ export class FakeMeshCore {
   adverts = 0;
   /** How many contacts it can keep. */
   maxContacts = 100;
+  /** How a repeater or room server answers a login (null: no answer). */
+  loginReply = (password: string): "admin" | "guest" | "fail" | null => (password === "secret" ? "admin" : password === "" ? "guest" : "fail");
+  /** When false, status requests get no answer. */
+  statusAnswers = true;
   private ack = 0x1000;
 
   constructor(public opts: { key: Uint8Array; name: string; lat?: number; lon?: number; contacts?: FakeContact[]; channels?: FakeChannel[];
@@ -203,7 +208,8 @@ export class FakeMeshCore {
         const m = this.queue.shift();
         if (!m) return reply(Uint8Array.of(10));
         const snr = Math.round((m.snr ?? 0) * 4);
-        if (m.kind === "dm") return reply(new W().u8(16).i8(snr).u8(0).u8(0).bytes(m.from.slice(0, 6)).u8(0).u8(m.txtType ?? 0).u32(1).str(m.text).done());
+        if (m.kind === "dm") return reply(new W().u8(16).i8(snr).u8(0).u8(0).bytes(m.from.slice(0, 6)).u8(0).u8(m.txtType ?? (m.author ? 2 : 0)).u32(1)
+          .bytes(m.author ? m.author.slice(0, 4) : []).str(m.text).done());
         return reply(new W().u8(17).i8(snr).u8(0).u8(0).i8(m.channel).u8(0).u8(0).u32(1).str(m.text).done());
       }
       case 2: { // SendTxtMsg: type, attempt, ts(4), prefix(6), text
@@ -253,6 +259,21 @@ export class FakeMeshCore {
         else if (list.length >= this.maxContacts) return reply(Uint8Array.of(1, 3)); // Err TableFull
         else list.push(c);
         return reply(Uint8Array.of(0));
+      }
+      case 26: case 27: { // SendLogin: key(32), password / SendStatusReq: key(32)
+        const key = f.slice(1, 33), prefix = key.slice(0, 6);
+        if (!(o.contacts ?? []).some((c) => Buffer.from(c.key).equals(Buffer.from(key)))) return reply(Uint8Array.of(1, 2)); // NotFound
+        reply(new W().u8(6).i8(0).u32(0x7777).u32(this.pingEstimate).done());
+        if (f[0] === 27) {
+          if (this.statusAnswers) setTimeout(() => this.push(new W().u8(0x87).u8(0).bytes(prefix)
+            .u16(4012).u16(2).u16(-109 & 0xffff).u16(-84 & 0xffff).u32(1200).u32(800).u32(3720).u32(90061)
+            .u32(500).u32(300).u32(900).u32(300).u16(0).u16(26).u16(0).u16(0).u32(5000).done()), 20);
+          return;
+        }
+        const r = this.loginReply(new TextDecoder().decode(f.slice(33)));
+        if (r) setTimeout(() => this.push(r === "fail" ? new W().u8(0x86).u8(0).bytes(prefix).done()
+          : new W().u8(0x85).u8(r === "admin" ? 1 : 0).bytes(prefix).u32(0x7777).u8(r === "admin" ? 3 : 1).done()), 20);
+        return;
       }
       case 15: { // RemoveContact: key(32)
         const key = Buffer.from(f.slice(1, 33)), list = o.contacts ?? [];
