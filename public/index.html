@@ -391,7 +391,7 @@ const COOLDOWN=30e3;
 function doPing(num){ if(Date.now()<pingReadyAt||pings.get(num)?.state==='sending')return; send({type:'ping',num}) }
 function pingBtn(num){if(!caps.ping)return ''; const p=pings.get(num), wait=Math.ceil((pingReadyAt-Date.now())/1000);
   if(p?.state==='sending')return `<button class="act" disabled>Pinging…</button>`;
-  return wait>0?`<button class="act" disabled title="Meshtastic allows one ping every 30s">${wait}s</button>`:`<button class="act" data-ping="${num}">Ping</button>`}
+  return wait>0?`<button class="act" disabled title="${radioKind==='meshcore'?'One ping every 30s, to spare the mesh':'Meshtastic allows one ping every 30s'}">${wait}s</button>`:`<button class="act" data-ping="${num}">Ping</button>`}
 function pingLine(num){const p=pings.get(num); if(!p)return '';
   if(p.state==='sending')return `<div class="pr wait">Waiting for reply… ${Math.floor((Date.now()-p.t0)/1000)}s</div>`;
   if(p.state==='fail')return `<div class="pr fail">✕ ${esc(p.error)}</div>`;

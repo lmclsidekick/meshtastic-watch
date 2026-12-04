@@ -5,7 +5,8 @@ import { createCipheriv, createHash, createHmac } from "node:crypto";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 
-export interface FakeContact { key: Uint8Array; name: string; type?: number; lat?: number; lon?: number; lastAdvert?: number }
+/** outPath: the route the radio knows to it (repeater key bytes); [] = in direct range; missing = none known */
+export interface FakeContact { key: Uint8Array; name: string; type?: number; lat?: number; lon?: number; lastAdvert?: number; outPath?: number[] }
 export interface FakeChannel { name: string; secret?: Uint8Array }
 type Queued = { kind: "dm"; from: Uint8Array; text: string; snr?: number; txtType?: number } | { kind: "channel"; channel: number; text: string; snr?: number };
 
@@ -72,6 +73,14 @@ export class FakeMeshCore {
   /** When false, the radio stops answering commands (but stays connected). */
   answering = true;
   millivolts = 3950;
+  /** When false, pings (traces and path discoveries) go out but nothing answers. */
+  pingAnswers = true;
+  /** How long the radio says an answer may take (ms). */
+  pingEstimate = 50;
+  /** A trace's answer: the signal each hop heard it with (by default 5, 4, 3... dB), and ours for the last hop. */
+  traceReply = (path: number[]) => ({ snrs: path.map((_, i) => 5 - i), last: 6.5 });
+  /** A path discovery's answer: the route there and the route back (repeater key bytes). */
+  discoveryReply: { out: number[]; back: number[] } = { out: [], back: [] };
   private ack = 0x1000;
 
   constructor(public opts: { key: Uint8Array; name: string; lat?: number; lon?: number; contacts?: FakeContact[]; channels?: FakeChannel[];
@@ -154,7 +163,8 @@ export class FakeMeshCore {
   advert(key: Uint8Array) { this.push(new W().u8(0x80).bytes(key).done()); }
 
   private contact(code: number, c: FakeContact) {
-    return new W().u8(code).bytes(c.key).u8(c.type ?? 1).u8(0).i8(-1).bytes(new Uint8Array(64)).cstr(c.name, 32)
+    const path = new Uint8Array(64); path.set(c.outPath ?? []);
+    return new W().u8(code).bytes(c.key).u8(c.type ?? 1).u8(0).i8(c.outPath ? c.outPath.length : -1).bytes(path).cstr(c.name, 32)
       .u32(c.lastAdvert ?? 0).i32(Math.round((c.lat ?? 0) * 1e6)).i32(Math.round((c.lon ?? 0) * 1e6)).u32(0).done();
   }
 
@@ -196,6 +206,24 @@ export class FakeMeshCore {
       case 3: { // SendChannelTxtMsg: type, channel, ts(4), text
         this.sent.push({ channel: f[2], text: new TextDecoder().decode(f.slice(7)) });
         return reply(Uint8Array.of(0));
+      }
+      case 36: { // SendTracePath: tag(4), auth(4), flags, path
+        const tag = Buffer.from(f.slice(1, 5)).readUInt32LE(0), path = Array.from(f.slice(10));
+        reply(new W().u8(6).i8(0).u32(tag).u32(this.pingEstimate).done());
+        if (!this.pingAnswers) return;
+        const { snrs, last } = this.traceReply(path);
+        setTimeout(() => this.push(new W().u8(0x89).u8(0).u8(path.length).u8(0).u32(tag).u32(0).bytes(path)
+          .bytes(snrs.map((v) => (Math.round(v * 4) + 256) & 0xff)).i8(Math.round(last * 4)).done()), 20);
+        return;
+      }
+      case 52: { // SendPathDiscoveryReq: 0, key(32)
+        const key = f.slice(2, 34);
+        if (!(this.opts.contacts ?? []).some((c) => Buffer.from(c.key).equals(Buffer.from(key)))) return reply(Uint8Array.of(1, 2)); // NotFound
+        reply(new W().u8(6).i8(1).u32(0x5151).u32(this.pingEstimate).done());
+        if (!this.pingAnswers) return;
+        const { out, back } = this.discoveryReply;
+        setTimeout(() => this.push(new W().u8(0x8d).u8(0).bytes(key.slice(0, 6)).u8(out.length).bytes(out).u8(back.length).bytes(back).done()), 20);
+        return;
       }
       default: return reply(Uint8Array.of(1, 1)); // Err UnsupportedCmd
     }

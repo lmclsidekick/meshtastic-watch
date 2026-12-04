@@ -1095,7 +1095,7 @@ describe("traffic animation", () => {
 
 describe("MeshCore radios", () => {
   const MC = { key: "meshcore:serial:COM5", connection: { kind: "meshcore", mode: "serial", target: "COM5" }, label: "MeshCore USB COM5", nodeNum: ME, name: "Demo Base", history: "data/radios/11111111.db" };
-  const MC_CAPS = { traffic: true, neighbors: false, ping: false, favorites: false, refresh: false };
+  const MC_CAPS = { traffic: true, neighbors: false, ping: true, favorites: false, refresh: false };
   const mcApi = (url: URL) => {
     if (url.pathname === "/api/radios") return { body: { current: MC, recent: [
       { kind: "meshcore", mode: "serial", target: "COM5", nodeNum: ME, name: "Demo Base", lastUsed: 2 },
@@ -1117,7 +1117,18 @@ describe("MeshCore radios", () => {
     expect(text(page.$("#msgs .row"))).toContain("Stranger");
     page.click(page.$(`#nodes .row[data-n="${A}"]`));
     await page.wait(50);
-    expect(page.$("#card [data-ping]")).toBeNull();
+    expect(page.$("#card [data-ping]")).not.toBeNull();                    // ping: a trace or path discovery
+    page.click(page.$("#card [data-ping]"));
+    expect(page.sent().at(-1)).toEqual({ type: "ping", num: A });
+    page.send({ type: "ping", num: A, state: "sending", t0: Date.now() });
+    await page.wait(30);
+    expect(page.$("#card button[disabled]")?.textContent).toBe("Pinging…");
+    page.send({ type: "ping", num: A, state: "ok", rtt: 3400, route: [B], routeBack: [B, BCAST], snrTowards: [], snrBack: [] });
+    await page.wait(30);
+    expect(text(page.$("#card .pr.ok"))).toBe("✓ 3.4s round trip · 2 hops there, 3 back");
+    expect(page.$("#card .hop").innerHTML.split("<br>").map((h: string) => h.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim()))
+      .toEqual(["There: You → Bravo → AL", "Back: AL → Bravo → ? → You"]);
+    expect(page.$("#card [data-ping]")?.title ?? page.$("#card button[title*=ping]")?.title).toMatch(/to spare the mesh/);
     expect(page.$("#card [data-refresh]")).toBeNull();
     expect(page.$("#card [data-fav]")).not.toBeNull();                       // favorites stay (kept in the app)
     expect(page.errors).toEqual([]);
