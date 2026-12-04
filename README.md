@@ -98,11 +98,18 @@ What you get for a MeshCore radio:
 
 - **Nodes** are the radio's contacts: name, type (Companion, Repeater, Room, Sensor) and position, on the map and in
   the list. A node that advertises is added or marked as heard. MeshCore has no short names, so the badge uses the
-  first four letters of the name. ↻ re-reads the contacts.
+  first four letters of the name. ↻ re-reads the contacts. **Hops** come from the route your radio knows to each
+  contact (Direct, or N hops; blank while it has none), so the **Direct** filter works too.
 - **Messages** on its channels and direct messages, in and out. A direct message shows as delivered once the other
   node confirms it. Channel messages only carry the sender's name, so a sender that isn't in the contacts is shown
   by that name.
 - **This radio's battery** (read every 5 minutes; this also notices a radio that stopped answering), firmware and model.
+  On newer firmware also its **channel use** and **air time TX** (from its airtime counters, so the first reading comes
+  after 5 minutes), which feed the busy-channel alert, and the **noise** floor it hears.
+- **The radio's clock**: MeshCore stamps adverts and messages with it, and a radio without a clock chip loses it
+  when it restarts. On connect, the app sets it from the PC's clock when it is off by more than a minute.
+- **Advert** (the Scan button) sends your radio's advert across the mesh, so nodes that hear it can add you and see
+  where you are. MeshCore can't ask other nodes to announce themselves. Once every 10 minutes.
 - **Alerts and phone alerts** as for Meshtastic: new nodes, quiet and back, low battery for this radio, messages,
   keywords, link down. Favorites are kept in the app (MeshCore radios don't store them).
 - **Ping** on the node card. MeshCore has no ping, so it uses what the firmware offers, and shows the round trip and
@@ -122,7 +129,7 @@ A MeshCore radio keeps a limited number of contacts. When its list is full, node
 added (the server says so once); they still show in Traffic by the name they advertise. Remove contacts in the
 MeshCore app to make room, or let the radio overwrite the oldest.
 
-What's not there: MeshCore has no neighbor reports, so those are hidden, and so are **Scan** and refreshing one node.
+What's not there: MeshCore has no neighbor reports, so those are hidden, and so is refreshing one node.
 
 ## Access from other devices
 

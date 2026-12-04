@@ -210,13 +210,13 @@ const label=n=>{const x=nodes.get(n);return x?.short||x?.name||hex(n)};
 /** Who sent a message: its node, or the name it came with (MeshCore channel messages from nodes not in the list). */
 const sender=m=>m.fromName||label(m.from);
 // What the connected kind of radio can do (MeshCore radios have no pings, neighbor reports or remote refreshes)
-const ALL_CAPS={traffic:true,neighbors:true,ping:true,favorites:true,refresh:true};
+const ALL_CAPS={traffic:true,neighbors:true,ping:true,favorites:true,refresh:true,scan:true};
 let caps=ALL_CAPS, radioKind='meshtastic';
 function applyCaps(m){
   caps={...ALL_CAPS,...(m.caps||{})}; radioKind=m.kind||'meshtastic';
   for(const id of ['feedHd','feed'])document.getElementById(id).style.display=caps.traffic?'':'none';
-  document.getElementById('nScan').style.display=caps.refresh?'':'none';
-  renderLegend();
+  document.getElementById('nScan').style.display=caps.scan?'':'none';
+  renderLegend(); renderRefreshBtns();
 }
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const pos=n=>{const x=nodes.get(n);return x?.lat!=null?[x.lat,x.lon]:null};
@@ -425,8 +425,12 @@ const plural=(n,w)=>`${n} ${w}${n===1?'':'s'}`;
 function renderRefreshBtns(){
   const r=document.getElementById('nRefresh'), s=document.getElementById('nScan'), w=Math.ceil((scanReadyAt-Date.now())/60e3);
   r.disabled=resyncing; r.textContent=resyncing?'↻ …':'↻';
-  s.disabled=scanOpen||w>0; s.textContent=scanOpen?'Scanning…':w>0?`Scan ${w} min`:'Scan';
-  s.title=w>0&&!scanOpen?`One scan every 10 minutes (${plural(w,'minute')} to go)`:'Ask nearby nodes to announce themselves (uses mesh airtime; once every 10 minutes)';
+  // MeshCore: there's no asking other nodes, so the button sends this radio's advert instead
+  const adv=radioKind==='meshcore', word=adv?'Advert':'Scan';
+  s.disabled=scanOpen||w>0; s.textContent=scanOpen?(adv?'Sending…':'Scanning…'):w>0?`${word} ${w} min`:word;
+  s.title=w>0&&!scanOpen?`One ${word.toLowerCase()} every 10 minutes (${plural(w,'minute')} to go)`
+    :adv?'Send this radio\'s advert across the mesh, so nodes that hear it can add it (uses mesh airtime; once every 10 minutes)'
+    :'Ask nearby nodes to announce themselves (uses mesh airtime; once every 10 minutes)';
 }
 document.getElementById('nRefresh').onclick=()=>{if(resyncing)return;askedStale=true;send({type:'staleCount'})};
 document.getElementById('nScan').onclick=()=>send({type:'scanNodes'});
@@ -444,7 +448,11 @@ function onNodesRefresh(m){
 }
 function onScan(m){
   scanReadyAt=m.readyAt||0; scanOpen=m.state==='sent';
-  if(m.state==='sent')status('Scan sent: nodes that answer appear in the list');
+  if(m.advert){
+    if(m.state==='done')status('Advert sent: nodes that hear it can add you');
+    else if(m.state==='fail')status('Advert failed: '+m.error);
+  }
+  else if(m.state==='sent')status('Scan sent: nodes that answer appear in the list');
   else if(m.state==='done')status(m.added?`Scan done: ${plural(m.added,'new node')}`:'Scan done: no new nodes');
   else if(m.state==='fail')status('Scan failed: '+m.error);
   renderRefreshBtns();
@@ -511,7 +519,7 @@ function telemetryTiles(n){
   const env=(nodeHistory(n.num).data?.environment||[]).at(-1);
   const tiles=[['Battery',fmtBattery(n.battery)],['Voltage',n.voltage!=null?n.voltage.toFixed(2)+' V':null],
     ['Channel util.',n.channelUtil!=null?n.channelUtil+'%':null],['Air time TX',n.airUtilTx!=null?n.airUtilTx+'%':null],
-    ['Signal',n.num!==me&&n.snr!=null?n.snr+' dB':null],['Altitude',n.alt!=null?n.alt+' m':null],
+    ['Noise',n.noise!=null?n.noise+' dBm':null],['Signal',n.num!==me&&n.snr!=null?n.snr+' dB':null],['Altitude',n.alt!=null?n.alt+' m':null],
     ['Temperature',env?.temperature!=null?fmtTemp(env.temperature):null],['Humidity',env?.humidity!=null?Math.round(env.humidity)+'%':null],
     ['Pressure',env?.pressure!=null?Math.round(env.pressure)+' hPa':null]].filter(([,v])=>v!=null);
   return tiles.length?`<div class="tiles">${tiles.map(([k,v])=>`<div><small>${k}</small> <b>${esc(v)}</b></div>`).join(' ')}</div>`:'';

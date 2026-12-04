@@ -81,6 +81,12 @@ export class FakeMeshCore {
   traceReply = (path: number[]) => ({ snrs: path.map((_, i) => 5 - i), last: 6.5 });
   /** A path discovery's answer: the route there and the route back (repeater key bytes). */
   discoveryReply: { out: number[]; back: number[] } = { out: [], back: [] };
+  /** How far the radio's clock is off from the real time (s); null: its firmware can't tell the time. */
+  clockOffsetSecs: number | null = 0;
+  /** Its noise floor and airtime counters (s); null: firmware too old to report them. */
+  radioStats: { noise: number; tx: number; rx: number } | null = { noise: -112, tx: 0, rx: 0 };
+  /** Adverts the app asked it to send. */
+  adverts = 0;
   private ack = 0x1000;
 
   constructor(public opts: { key: Uint8Array; name: string; lat?: number; lon?: number; contacts?: FakeContact[]; channels?: FakeChannel[];
@@ -224,6 +230,18 @@ export class FakeMeshCore {
         const { out, back } = this.discoveryReply;
         setTimeout(() => this.push(new W().u8(0x8d).u8(0).bytes(key.slice(0, 6)).u8(out.length).bytes(out).u8(back.length).bytes(back).done()), 20);
         return;
+      }
+      case 5: // GetDeviceTime -> CurrTime
+        if (this.clockOffsetSecs == null) return reply(Uint8Array.of(1, 1));
+        return reply(new W().u8(9).u32(Math.floor(Date.now() / 1000) + this.clockOffsetSecs).done());
+      case 6: // SetDeviceTime: epoch secs
+        this.clockOffsetSecs = Buffer.from(f.slice(1, 5)).readUInt32LE(0) - Math.floor(Date.now() / 1000);
+        return reply(Uint8Array.of(0));
+      case 7: this.adverts++; return reply(Uint8Array.of(0)); // SendSelfAdvert
+      case 56: { // GetStats: type (1 = radio)
+        const st = this.radioStats;
+        if (f[1] !== 1 || !st) return reply(Uint8Array.of(1, 1));
+        return reply(new W().u8(24).u8(1).u16(st.noise & 0xffff).i8(-90).i8(20).u32(st.tx).u32(st.rx).done());
       }
       default: return reply(Uint8Array.of(1, 1)); // Err UnsupportedCmd
     }

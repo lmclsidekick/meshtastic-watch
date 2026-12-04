@@ -11,8 +11,10 @@ export type Caps = {
   ping: boolean;
   /** favorites kept on the radio */
   favorites: boolean;
-  /** scan the mesh, refresh one node (re-reading the node list works on every radio) */
+  /** refresh one node (re-reading the node list works on every radio) */
   refresh: boolean;
+  /** the Scan button: Meshtastic asks nearby nodes to announce themselves, MeshCore sends this radio's advert */
+  scan: boolean;
 };
 
 export interface RadioDriver {

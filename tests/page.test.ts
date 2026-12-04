@@ -1095,7 +1095,7 @@ describe("traffic animation", () => {
 
 describe("MeshCore radios", () => {
   const MC = { key: "meshcore:serial:COM5", connection: { kind: "meshcore", mode: "serial", target: "COM5" }, label: "MeshCore USB COM5", nodeNum: ME, name: "Demo Base", history: "data/radios/11111111.db" };
-  const MC_CAPS = { traffic: true, neighbors: false, ping: true, favorites: false, refresh: false };
+  const MC_CAPS = { traffic: true, neighbors: false, ping: true, favorites: false, refresh: false, scan: true };
   const mcApi = (url: URL) => {
     if (url.pathname === "/api/radios") return { body: { current: MC, recent: [
       { kind: "meshcore", mode: "serial", target: "COM5", nodeNum: ME, name: "Demo Base", lastUsed: 2 },
@@ -1110,7 +1110,8 @@ describe("MeshCore radios", () => {
     page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, packets: [], links: [], pings: [], neighbors: [],
       messages: [{ type: "text", time: now - 10e3, from: 0, to: BCAST, channel: 0, text: "anyone on?", fromName: "Stranger" }] }));
     await page.wait(400);
-    expect(page.$("#nScan").style.display).toBe("none");
+    expect(text(page.$("#nScan"))).toBe("Advert");                         // Scan sends this radio's advert
+    expect(page.$("#nScan").title).toMatch(/^Send this radio's advert across the mesh/);
     expect(page.$("#nRefresh").style.display).toBe("");                     // re-reading the contacts works
     expect(page.$("[data-nb]")).toBeNull();                                  // no neighbor reports
     expect(page.$("#legend .dl")).not.toBeNull();
@@ -1131,6 +1132,27 @@ describe("MeshCore radios", () => {
     expect(page.$("#card [data-ping]")?.title ?? page.$("#card button[title*=ping]")?.title).toMatch(/to spare the mesh/);
     expect(page.$("#card [data-refresh]")).toBeNull();
     expect(page.$("#card [data-fav]")).not.toBeNull();                       // favorites stay (kept in the app)
+    expect(page.errors).toEqual([]);
+  });
+
+  it("sends an advert for Scan, and shows this radio's noise floor", async () => {
+    page = await bootPage({ api: mcApi });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, packets: [], links: [], pings: [], neighbors: [],
+      nodes: [{ num: ME, name: "Demo Base", short: "Demo", lastHeard: now, channelUtil: 12.5, airUtilTx: 1.2, noise: -112 }] }));
+    await page.wait(50);
+    page.click(page.$("#nScan"));
+    expect(page.sent().at(-1)).toEqual({ type: "scanNodes" });
+    page.send({ type: "scan", state: "sent", advert: true, readyAt: Date.now() + 10 * 60e3 });
+    expect(text(page.$("#nScan"))).toBe("Sending…");
+    page.send({ type: "scan", state: "done", advert: true, readyAt: Date.now() + 10 * 60e3 });
+    expect(text(page.$("#nScan"))).toBe("Advert 10 min");
+    expect(page.$("#nScan").title).toBe("One advert every 10 minutes (10 minutes to go)");
+    expect(text(page.$("#status"))).toMatch(/Advert sent: nodes that hear it can add you/);
+    page.send({ type: "scan", state: "fail", advert: true, error: "The radio didn't answer (advert)", readyAt: 0 });
+    expect(text(page.$("#nScan"))).toBe("Advert");
+    expect(text(page.$("#status"))).toMatch(/Advert failed: The radio didn't answer/);
+    page.click(page.$(`#nodes .row[data-n="${ME}"]`)); await page.wait(30);
+    expect(text(page.$("#card"))).toMatch(/Channel util\. 12\.5%.*Air time TX 1\.2%.*Noise -112 dBm/);
     expect(page.errors).toEqual([]);
   });
 

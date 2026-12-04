@@ -6,7 +6,7 @@ import { MeshtasticDriver } from "../src/drivers/meshtastic.js";
 function textOnly(): RadioDriver & { sendText: ReturnType<typeof vi.fn>; detach: ReturnType<typeof vi.fn> } {
   return {
     kind: "meshcore",
-    caps: { traffic: false, neighbors: false, ping: false, favorites: false, refresh: false },
+    caps: { traffic: false, neighbors: false, ping: false, favorites: false, refresh: false, scan: false },
     snapshot: () => ({ extra: 1 }),
     detach: vi.fn(),
     sendText: vi.fn(async () => {}),

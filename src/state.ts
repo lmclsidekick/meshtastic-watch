@@ -21,6 +21,8 @@ export type NodeState = {
   role?: string; hw?: string; channelUtil?: number; airUtilTx?: number;
   /** Altitude in metres, from the node's position. */
   alt?: number;
+  /** The noise floor this radio hears (dBm; MeshCore radios report it). Not saved: it is read again on connect. */
+  noise?: number;
 };
 export type Emit = (msg: unknown) => void;
 
