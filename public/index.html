@@ -166,6 +166,9 @@
  .ch .val{font-size:12px;font-variant-numeric:tabular-nums;line-height:1.2} .ch .val small{display:block;color:var(--mut);font-size:10px}
  .ch svg{width:100%;height:34px;display:block;overflow:visible;cursor:crosshair} .ch .none{font-size:11px;color:var(--mut)}
  #legend .k{display:flex;align-items:center;gap:7px;cursor:pointer;user-select:none}
+ #legend .lt{display:flex;align-items:center;gap:6px;width:100%;background:none;border:0;padding:0 0 3px;color:var(--mut);font:600 11px system-ui,sans-serif;text-transform:uppercase;letter-spacing:.06em;cursor:pointer}
+ #legend .lt:hover{color:var(--fg)} #legend .lt b{margin-left:auto;font-weight:400}
+ #legend.folded{min-width:0} #legend.folded .lt{padding:0}
  #legend .k.off{opacity:.35} #legend .k b{margin-left:auto;font-weight:500;color:var(--mut);font-variant-numeric:tabular-nums}
  #legend i{width:18px;height:3px;border-radius:2px;display:inline-block}
  #legend .ctl{display:flex;gap:10px;border-top:1px solid #2b3848;margin-top:5px;padding-top:5px;color:var(--mut)}
@@ -264,7 +267,11 @@ const viewNow=()=>TL.mode==='live'?Date.now():TL.t;
 
 function renderLegend(){
   const mc=radioKind==='meshcore';
-  document.getElementById('legend').innerHTML=Object.entries(TYPES).filter(([,t])=>!mc||t.mc).map(([k,t])=>
+  const lg=document.getElementById('legend');
+  lg.classList.toggle('folded',legendHidden);
+  const head=`<button type="button" class="lt" data-legend aria-expanded="${!legendHidden}" title="${legendHidden?'Show the legend':'Hide the legend'}">Legend<b>${legendHidden?'▸':'▾'}</b></button>`;
+  if(legendHidden){lg.innerHTML=head;return}
+  lg.innerHTML=head+Object.entries(TYPES).filter(([,t])=>!mc||t.mc).map(([k,t])=>
     `<div class="k${shown[k]?'':' off'}" data-k="${k}"><i style="background:${t.color}"></i>${mc&&t.mcName||t.name}<b>${counts[k]}</b></div>`).join('')+
     `<div class="k" style="cursor:default"><i class="dash"></i><small style="color:var(--mut)">guessed leg</small></div>`+
     (!caps.neighbors?'':`<div class="k${showNb?'':' off'}" data-nb title="Links from neighbor reports: who each node hears directly. Click to hide."><i style="background:var(--nb)"></i>Neighbor reports<b id="nbcount">${nbReporting()}</b></div>`)+
@@ -276,9 +283,11 @@ function renderLegend(){
       ['nodes.gpx','GPX','Node positions for map apps (Google Earth, OsmAnd, Gaia GPS...)'],['messages.csv','messages','Every saved message (spreadsheet)'],
       ['packets.csv','packets','Every packet heard in the kept history (spreadsheet)'],['history.db','backup',"A copy of this radio's whole history file (SQLite)"]]
       .map(([f,t,title])=>`<a href="/api/export/${f}" download title="${title}">${t}</a>`).join('')+`</div>`;
-  if(!caps.traffic)document.querySelectorAll('#legend > :not(.dl)').forEach(e=>e.remove()); // nothing to show but the downloads
+  if(!caps.traffic)document.querySelectorAll('#legend > :not(.dl):not(.lt)').forEach(e=>e.remove()); // nothing to show but the downloads
 }
+let legendHidden=false; try{legendHidden=localStorage.getItem('legendHidden')==='1'}catch{}
 document.getElementById('legend').onclick=e=>{
+  if(e.target.closest('[data-legend]')){legendHidden=!legendHidden;try{localStorage.setItem('legendHidden',legendHidden?'1':'0')}catch{}renderLegend();return}
   if(e.target.closest('[data-nb]')){showNb=!showNb;renderLegend();drawNeighbors();return}
   const k=e.target.closest('.k[data-k]')?.dataset.k; if(k){shown[k]=!shown[k];renderLegend();return}
   if(e.target.id==='cl'){showLinks=e.target.checked;links.forEach(l=>showLinks?l.line.addTo(map):l.line.remove())}
@@ -1065,12 +1074,31 @@ function traffic(p,mode='live'){
   d.innerHTML=`${hist||replay?`<time>${hhmm(p.time)}</time>`:''}<span class="dot" style="background:${color}"></span>${esc(who(p.from,p.fromName))} → ${p.to===BROADCAST?'all':esc(who(p.to))}`+
     ` <small>${esc(portLabel(p.port))} · ${p.hops!=null?`${p.hops} hop${p.hops===1?'':'s'}`:radioKind==='meshcore'?'set route':'? hops'}${r!=null&&r!==p.from?` · via ${esc(label(r))}`:''}${p.mqtt?' · MQTT':''}${p.snr?` · ${p.snr} dB`:''}<span class="heard">${p.heard>1?` · heard ${p.heard}×`:''}</span></small>`;
   if(p.pid){feedRows.set(p.pid,{el:d,n:p.heard||1});if(feedRows.size>300)feedRows.delete(feedRows.keys().next().value)}
-  d.onclick=()=>{const o=pos(p.from);if(o)map.panTo(o)};
+  d.title='Show the sender'; d.onclick=()=>showSender(p);
   f.querySelector('.empty')?.remove();
   f.prepend(d); while(f.children.length>200)f.lastChild.remove();
   document.getElementById('fcount').textContent=++feedTotal;
 }
 let feedTotal=0;
+/**
+ * A Traffic row was clicked: select the node that sent it (its card, and the map zoomed to it). A sender known only by
+ * name (a MeshCore channel message from someone not in the list) is looked up by that name in the node search.
+ */
+function showSender(p){
+  if(p.from&&nodes.has(p.from)){
+    if(document.getElementById('nfilter').value){document.getElementById('nfilter').value=''}
+    selectNode(p.from,true); if(pos(p.from)==null)status(`${label(p.from)} hasn't shared a position`); return;
+  }
+  const f=document.getElementById('nfilter');
+  if(p.fromName){
+    const named=[...nodes.values()].filter(n=>n.name===p.fromName);
+    if(named.length===1){f.value='';selectNode(named[0].num,true);return}
+    f.value=p.fromName; renderNodes(); f.focus();
+    status(named.length?`More than one node is named ${p.fromName}`:`${p.fromName} isn't in the node list yet (it shows once it advertises)`);
+    return;
+  }
+  status(p.from?`${hex(p.from)} isn't in the node list yet`:'The sender of this packet isn’t known');
+}
 /** Rows in the Traffic list by packet fingerprint (MeshCore), so later copies of a packet count on its row. */
 const feedRows=new Map();
 let lc=0;function renderLegendCounts(){if(lc)return;lc=setTimeout(()=>{lc=0;document.querySelectorAll('#legend .k[data-k]').forEach(e=>e.querySelector('b').textContent=counts[e.dataset.k])},250)}
