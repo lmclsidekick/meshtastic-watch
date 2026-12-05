@@ -124,6 +124,8 @@ What you get for a MeshCore radio:
   on your radio's channels are opened to read the sender's name; direct messages, requests and paths name nodes only
   by the first byte of their key, used when exactly one known node matches. Otherwise the sender is "unknown" (acks
   never say). A packet sent along a set route (not flooded) shows "set route" instead of hops.
+- **Click a Traffic row** to see who sent it: its card opens and the map zooms to it. A sender known only by the name
+  in its message (not in your node list yet) is looked up in the node search instead.
 
 **The radio's contacts.** A MeshCore radio keeps a limited number of contacts (the node list says how many, e.g. "92 of
 100 contacts on the radio"). Nodes it hears advertising that aren't in its contacts (its list is full, or it is set to
@@ -298,6 +300,8 @@ API: `GET /api/packets?from=&to=&limit=`, `GET /api/histogram?from=&to=&bucket=`
 `GET /api/nodes/<num>/history?hours=` (times in ms; default the last 24 h; includes the node's `environment` sensor readings).
 
 ## Link colors
+
+Click **Legend** at the top of the map legend to fold it away (and again to bring it back); the page remembers it.
 
 The legend's **color links by** switch picks how link lines are colored (your choice is remembered):
 
