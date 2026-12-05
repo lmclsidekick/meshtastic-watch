@@ -585,6 +585,68 @@ describe("message channel tabs", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("replies to a message where it was, quotes what a reply answers, and gathers reactions under it", async () => {
+    page = await bootPage();
+    const q = (from: number, txt: string) => ({ from, text: txt });
+    page.send(snapshot({ channels: CH, messages: [
+      msg(A, BCAST, 1, "Trail is muddy", { mid: 10 }),
+      msg(B, BCAST, 1, "how muddy?", { mid: 11, replyTo: 10, quote: q(A, "Trail is muddy") }),
+      msg(B, BCAST, 1, "👍", { mid: 12, replyTo: 10, reaction: true, quote: q(A, "Trail is muddy") }),
+      msg(ME, BCAST, 1, "👍", { mid: 13, replyTo: 10, reaction: true, quote: q(A, "Trail is muddy") }),
+      msg(A, BCAST, 1, "😂", { mid: 14, replyTo: 3, reaction: true, quote: q(ME, "a joke from last week") }),
+      msg(A, ME, 0, "psst", { mid: 20 }),
+    ] }));
+    await page.wait(100);
+    clickTab(page, "ch1");
+    expect(tabs(page)).toEqual(["LongFast", "Family", "Direct"]);                  // reactions aren't unread messages
+    expect(rows(page)).toEqual([
+      expect.stringMatching(/^.*AL reacted 😂 to “a joke from last week”/),           // its message isn't shown: a row of its own
+      expect.stringMatching(/Bravo↩ AL: Trail is muddyhow muddy\?$/),
+      expect.stringMatching(/AL.*Trail is muddy👍 2$/),                              // two reactions, under the message
+    ]);
+    expect(page.$('#msgs .row[data-mid="10"] .rx').title).toBe("Bravo, You");
+    page.click(page.$('#msgs .row[data-mid="11"] .quote'));
+    expect(page.$('#msgs .row[data-mid="10"]').classList.contains("flash")).toBe(true);
+
+    // Reply: a bar says to what; Esc cancels; sending goes with the message's mid
+    page.click(page.$('#msgs [data-reply="10"]'));
+    expect(text(page.$("#replyBar"))).toMatch(/^Replying to AL: Trail is muddy/);
+    expect(page.$("#txt").placeholder).toMatch(/^Reply to AL…/);
+    page.$("#txt").dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(page.$("#replyBar").hidden).toBe(true);
+    expect(page.$("#txt").placeholder).toBe("Message Family…");
+    page.click(page.$('#msgs [data-reply="10"]'));
+    page.$("#txt").value = "very";
+    page.click(page.$("#send"));
+    expect(page.sent().at(-1)).toEqual({ type: "send", text: "very", replyTo: 10 });
+    expect(page.$("#replyBar").hidden).toBe(true);
+
+    // React: pick from a few
+    page.click(page.$('#msgs [data-react="11"]'));
+    expect(page.$$('#msgs .row[data-mid="11"] .picker button').map((b) => text(b))).toEqual(["👍", "❤️", "😂", "😮", "😢", "🙏"]);
+    page.click(page.$('#msgs .picker [data-emoji="❤️"]'));
+    expect(page.sent().at(-1)).toEqual({ type: "send", text: "❤️", replyTo: 11, reaction: true });
+    expect(page.$("#msgs .picker")).toBeNull();
+
+    // A reply to a direct message: switching tabs cancels it; Reply doesn't send anything by itself
+    clickTab(page, "dm");
+    page.click(page.$('#msgs [data-reply="20"]'));
+    clickTab(page, "ch0");
+    expect(page.$("#replyBar").hidden).toBe(true);
+    clickTab(page, "dm");
+    page.click(page.$('#msgs [data-reply="20"]'));
+    expect(page.sent().filter((m) => m.type === "send")).toHaveLength(2);
+    page.$("#txt").value = "what?";
+    page.click(page.$("#send"));
+    expect(page.sent().at(-1)).toEqual({ type: "send", text: "what?", replyTo: 20 });
+    page.send(msg(B, BCAST, 1, "🙏", { mid: 15, replyTo: 11, reaction: true, quote: q(B, "how muddy?") }));
+    page.send(msg(B, BCAST, 1, "🙏", { mid: 15, replyTo: 11, reaction: true, quote: q(B, "how muddy?") })); // shown once
+    await page.wait(20);
+    clickTab(page, "ch1");
+    expect(text(page.$('#msgs .row[data-mid="11"] .rxs'))).toBe("🙏");
+    expect(page.errors).toEqual([]);
+  });
+
   it("names the channel tabs from the live channel list and keeps messages from unknown channels", async () => {
     page = await bootPage();
     page.send(snapshot({ channels: [], messages: [msg(A, BCAST, 3, "old channel")] }));

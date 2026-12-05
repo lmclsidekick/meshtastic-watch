@@ -116,7 +116,7 @@ describe("a MeshCore radio", () => {
     radio.deliver({ kind: "channel", channel: 1, text: "Alice: trail is clear" });
     radio.deliver({ kind: "channel", channel: 0, text: "Stranger: anyone on?" });
     await until(() => out.filter((m) => m.type === "text").length === 3);
-    const texts = out.filter((m) => m.type === "text").map(({ id, time, ...m }) => m);
+    const texts = out.filter((m) => m.type === "text").map(({ id, time, mid, ...m }) => m);
     expect(texts).toEqual([
       { type: "text", from: ALICE, to: ME, channel: 0, text: "hi there" },
       { type: "text", from: ALICE, to: 0xffffffff, channel: 1, text: "trail is clear" },
@@ -143,6 +143,39 @@ describe("a MeshCore radio", () => {
     expect(mine.map((m) => [m.from, m.to, m.channel, m.text])).toEqual([[ME, 0xffffffff, 1, "hello all"], [ME, ALICE, 0, "hi Alice"]]);
     const status = out.filter((m) => m.type === "textStatus");
     expect(status).toEqual([{ type: "textStatus", id: mine[0].id, ok: true }, { type: "textStatus", id: mine[1].id, ok: true }]);
+  });
+
+  it("replies and reacts with @[Name], and links replies that come in that way", async () => {
+    const texts = () => out.filter((m) => m.type === "text");
+    radio.deliver({ kind: "channel", channel: 1, text: "Alice: trail is clear" });
+    radio.deliver({ kind: "channel", channel: 1, text: "Stranger: anyone on?" });
+    await until(() => texts().length === 2);
+    const [alice, stranger] = texts();
+    await mgr.state.sendText("thanks!", undefined, 0, { replyTo: alice.mid });
+    await mgr.state.sendText("👍", undefined, 0, { replyTo: stranger.mid, reaction: true });
+    await until(() => radio.sent.length === 2);
+    expect(radio.sent).toEqual([{ channel: 1, text: "@[Alice] thanks!" }, { channel: 1, text: "@[Stranger] 👍" }]); // on the channel replied to
+    expect(texts().slice(2).map(({ text, replyTo, reaction }) => ({ text, replyTo, reaction })))
+      .toEqual([{ text: "thanks!", replyTo: alice.mid, reaction: undefined }, { text: "👍", replyTo: stranger.mid, reaction: true }]);
+    const mine = texts()[2];
+    // From the mesh: a reply to this radio, a reaction to a sender known by name only, a name with nothing to answer
+    radio.deliver({ kind: "channel", channel: 1, text: "Alice: @[Demo Base] any time" });
+    radio.deliver({ kind: "channel", channel: 1, text: "Alice: @[Stranger] 😂" });
+    radio.deliver({ kind: "channel", channel: 0, text: "Alice: @[Nobody] hello?" });
+    radio.deliver({ kind: "dm", from: fakeKey(ALICE, 0x22), text: "@[Alice] talking to myself" });
+    await until(() => texts().length === 8);
+    expect(texts().slice(4).map(({ text, replyTo, reaction, quote }) => ({ text, replyTo, reaction, quote }))).toEqual([
+      { text: "any time", replyTo: mine.mid, reaction: undefined, quote: { from: ME, text: "thanks!" } },
+      { text: "😂", replyTo: stranger.mid, reaction: true, quote: { from: 0, fromName: "Stranger", text: "anyone on?" } },
+      { text: "@[Nobody] hello?", replyTo: undefined, reaction: undefined, quote: undefined },
+      { text: "@[Alice] talking to myself", replyTo: undefined, reaction: undefined, quote: undefined }, // no DM from Alice before
+    ]);
+    // A direct reply goes back to Alice with her name
+    radio.deliver({ kind: "dm", from: fakeKey(ALICE, 0x22), text: "meet at 6?" });
+    await until(() => texts().length === 9);
+    await mgr.state.sendText("yes", undefined, 0, { replyTo: texts()[8].mid });
+    await until(() => radio.sent.length === 3);
+    expect(radio.sent[2]).toEqual({ to: Buffer.from(fakeKey(ALICE, 0x22).slice(0, 6)).toString("hex"), text: "@[Alice] yes" });
   });
 
   it("refuses a direct message to a node whose key it doesn't have, and what the radio can't do", async () => {
@@ -466,7 +499,7 @@ describe("a MeshCore radio", () => {
       radio.deliver({ kind: "dm", from: ROOM_KEY, author: fakeKey(ME), text: "me, earlier" });
       radio.deliver({ kind: "dm", from: fakeKey(ALICE, 0x22), text: "plain direct message" });
       await until(() => out.filter((m) => m.type === "text").length === 4);
-      expect(out.filter((m) => m.type === "text").map(({ id, time, type, ...m }) => m)).toEqual([
+      expect(out.filter((m) => m.type === "text").map(({ id, time, type, mid, ...m }) => m)).toEqual([
         { from: ROOM, to: ME, channel: 0, text: "Trail is muddy", fromName: "Alice" },
         { from: ROOM, to: ME, channel: 0, text: "Who's up?", fromName: "!0fedcba9" },
         { from: ROOM, to: ME, channel: 0, text: "me, earlier", fromName: "You" },

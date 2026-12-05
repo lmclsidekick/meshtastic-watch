@@ -102,7 +102,7 @@ describe("MeshDb", () => {
     db.setNodeKey(BIG, "ab".repeat(32));
     db.addMessage({ time: 1, from: 0, to: 0xffffffff, channel: 0, text: "hi", fromName: "Stranger" });
     expect(db.nodeKeys()).toEqual(new Map([[BIG, "ab".repeat(32)]]));
-    expect(db.recentMessages()).toEqual([{ time: 1, from: 0, to: 0xffffffff, channel: 0, text: "hi", fromName: "Stranger" }]);
+    expect(db.recentMessages()).toEqual([{ mid: 1, time: 1, from: 0, to: 0xffffffff, channel: 0, text: "hi", fromName: "Stranger" }]);
     db.deleteNodes([BIG]);
     expect(db.nodeKeys().size).toBe(0);
     const dir = mkdtempSync(join(tmpdir(), "nodes-v6-"));
@@ -114,7 +114,7 @@ describe("MeshDb", () => {
       old.close();
       const upgraded = new MeshDb(file);
       expect(Number((upgraded.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(SCHEMA_VERSION);
-      expect(upgraded.recentMessages()).toEqual([{ time: 5, from: 7, to: 8, channel: 1, text: "old" }]);
+      expect(upgraded.recentMessages()).toEqual([{ mid: 1, time: 5, from: 7, to: 8, channel: 1, text: "old" }]);
       upgraded.setNodeKey(7, "cd".repeat(32));
       expect(upgraded.nodeKeys().get(7)).toBe("cd".repeat(32));
       upgraded.close();
@@ -143,6 +143,41 @@ describe("MeshDb", () => {
       expect(upgraded.recentPackets()[0]).not.toHaveProperty("heard");
       upgraded.addPacket({ time: 6, from: 0, to: 8, relay: null, hops: 0, port: "ADVERT", mqtt: false, fromName: "Car", pid: "p" });
       expect(upgraded.recentPackets()[1]).toMatchObject({ fromName: "Car", heard: 1 });
+      upgraded.close();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it("keeps replies and reactions with the message they answer, and upgrades a schema-8 history file", () => {
+    const B = 0xffffffff;
+    const a = db.addMessage({ time: 1, from: 7, to: B, channel: 2, text: "Trail is muddy", pktId: 0xfeedbeef });
+    const b = db.addMessage({ time: 2, from: 0, to: B, channel: 2, text: "how muddy?", fromName: "Stranger", replyTo: a });
+    db.addMessage({ time: 3, from: 9, to: B, channel: 2, text: "👍", replyTo: a, reaction: true });
+    db.addMessage({ time: 4, from: 7, to: 42, text: "boots", channel: 0, replyTo: b });
+    expect(db.recentMessages().slice(1)).toEqual([
+      { mid: b, time: 2, from: 0, to: B, channel: 2, text: "how muddy?", fromName: "Stranger", replyTo: a, quote: { from: 7, text: "Trail is muddy" } },
+      { mid: 3, time: 3, from: 9, to: B, channel: 2, text: "👍", replyTo: a, reaction: true, quote: { from: 7, text: "Trail is muddy" } },
+      { mid: 4, time: 4, from: 7, to: 42, channel: 0, text: "boots", replyTo: b, quote: { from: 0, fromName: "Stranger", text: "how muddy?" } },
+    ]);
+    expect(db.searchMessages("boots")[0].quote).toEqual({ from: 0, fromName: "Stranger", text: "how muddy?" });
+    expect(db.messageByPktId(0xfeedbeef)).toMatchObject({ mid: a, pktId: 0xfeedbeef });
+    expect(db.messageByPktId(1)).toBeUndefined();
+    // the newest message (not a reaction) by someone in a conversation
+    expect(db.lastMessageBy({ from: 7 }, { channel: 2 }, 0)?.mid).toBe(a);
+    expect(db.lastMessageBy({ fromName: "Stranger" }, { channel: 2 }, 0)?.mid).toBe(b);
+    expect(db.lastMessageBy({ from: 9 }, { channel: 2 }, 0)).toBeUndefined();          // only reacted
+    expect(db.lastMessageBy({ from: 7 }, { peer: 7, me: 42 }, 0)?.text).toBe("boots");
+    expect(db.lastMessageBy({ from: 7 }, { channel: 2 }, 2)).toBeUndefined();           // too old
+    const dir = mkdtempSync(join(tmpdir(), "nodes-v8-"));
+    const file = join(dir, "v8.db");
+    try {
+      const old = new MeshDb(file);
+      old.addMessage({ time: 5, from: 7, to: 8, channel: 1, text: "old" });
+      old.db.exec("DROP INDEX messages_pkt; ALTER TABLE messages DROP COLUMN pkt_id; ALTER TABLE messages DROP COLUMN reply_to; ALTER TABLE messages DROP COLUMN reaction; PRAGMA user_version = 8");
+      old.close();
+      const upgraded = new MeshDb(file);
+      expect(Number((upgraded.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(SCHEMA_VERSION);
+      const reply = upgraded.addMessage({ time: 6, from: 8, to: 7, channel: 0, text: "new", replyTo: 1 });
+      expect(upgraded.message(reply)).toMatchObject({ replyTo: 1, quote: { from: 7, text: "old" } });
       upgraded.close();
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
@@ -273,7 +308,7 @@ describe("searchMessages", () => {
 
   it("finds text anywhere in a message, ignoring case, newest first, from every channel and DMs", () => {
     expect(db.searchMessages("storm").map((m) => m.time)).toEqual([3, 1]);
-    expect(db.searchMessages("storm")[0]).toEqual({ time: 3, from: 7, to: 99, channel: 2, text: "STORM passed, 100% sure" });
+    expect(db.searchMessages("storm")[0]).toEqual({ mid: 3, time: 3, from: 7, to: 99, channel: 2, text: "STORM passed, 100% sure" });
   });
 
   it("finds messages by the name of the node that sent them", () => {
@@ -408,7 +443,7 @@ describe("MeshState with history", () => {
     expect(db.telemetryFor(A)).toHaveLength(1);
     expect(db.environmentFor(A)).toEqual([{ time: now - 3000, num: A, temperature: 20, humidity: 41.26, pressure: 1013.2, gasResistance: null }]);
     const snap: any = state.snapshot();
-    expect(snap.messages).toEqual([{ type: "text", time: now - 3000, from: A, to: 0xffffffff, channel: 0, text: "hello" }]);
+    expect(snap.messages).toEqual([{ type: "text", mid: 1, time: now - 3000, from: A, to: 0xffffffff, channel: 0, text: "hello" }]);
     expect(snap.pings).toEqual([expect.objectContaining({ num: A, ok: true, rtt: 3000, snrTowards: [6] })]);
     expect(snap).toHaveProperty("packets");
     expect(snap).toHaveProperty("links");
