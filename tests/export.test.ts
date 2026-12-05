@@ -51,10 +51,10 @@ describe("CSV", () => {
       { time: T + 1000, from: ME, to: RIDGE, channel: 0, text: "thanks" },
       { time: T + 2000, from: 0x99, to: ME, channel: 0, text: "from an unknown node" },
     ], name).slice(1).trim().split("\r\n");
-    expect(csv[0]).toBe("time (UTC),from id,from,to id,to,channel,direct,text");
-    expect(csv[1]).toBe(`2026-11-30T12:00:00.000Z,!fedcba98,"Ridge, ""Top"" 🏔",,everyone,1,no,"Storm, coming"`);
-    expect(csv[2]).toBe(`2026-11-30T12:00:01.000Z,!7574036c,Motomesh HomeBase,!fedcba98,"Ridge, ""Top"" 🏔",0,yes,thanks`);
-    expect(csv[3]).toBe("2026-11-30T12:00:02.000Z,!00000099,,!7574036c,Motomesh HomeBase,0,yes,from an unknown node");
+    expect(csv[0]).toBe("time (UTC),from id,from,to id,to,channel,direct,text,reaction,reply to");
+    expect(csv[1]).toBe(`2026-11-30T12:00:00.000Z,!fedcba98,"Ridge, ""Top"" 🏔",,everyone,1,no,"Storm, coming",no,`);
+    expect(csv[2]).toBe(`2026-11-30T12:00:01.000Z,!7574036c,Motomesh HomeBase,!fedcba98,"Ridge, ""Top"" 🏔",0,yes,thanks,no,`);
+    expect(csv[3]).toBe("2026-11-30T12:00:02.000Z,!00000099,,!7574036c,Motomesh HomeBase,0,yes,from an unknown node,no,");
   });
 
   it("packets: type, hops, relay byte, signal, MQTT", () => {

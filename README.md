@@ -198,6 +198,15 @@ both directions. Tabs show how many unread messages arrived since you last opene
   Direct after sending); click the map to cancel.
 - On the **Direct** tab you can reply right away: it goes to the last person you messaged with. Click any message
   in Direct to reply to that person instead.
+- **Reply and react:** point at a message for **↩** (reply) and **☺** (react: 👍 ❤️ 😂 😮 😢 🙏). A reply goes where
+  the message was (its channel, or that person) and shows the message it answers above it; click that to jump to it.
+  **Esc** cancels a reply. Reactions gather under the message they react to (point at one to see who). Replies and
+  reactions from the phone apps show the same way. A favorite's reply or reaction to one of your messages raises a
+  message alert.
+  - **Meshtastic** sends them as real replies and reactions, so the Meshtastic apps show them as such.
+  - **MeshCore** has no replies on air: like its phone app, a reply starts with `@[Name]`, and a reaction is
+    `@[Name] 👍`. An incoming message starting with `@[Name]` is linked to that person's latest message in the same
+    conversation (within a day); with none it shows as it came.
 - Your own messages show with their delivery status: **…** sending, **✓ sent** (heard by the mesh) or
   **✓ delivered** (a DM was acknowledged), or **✕** with the reason.
 - Channel names are remembered, so the tabs keep their names while the radio is offline.

@@ -6,7 +6,7 @@
 import { createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
 import { Constants } from "@liamcottle/meshcore.js";
 import type { MeshState, NodeState, TelemetryReading } from "../state.js";
-import type { Caps, NodeStatus, RadioDriver } from "./types.js";
+import { isOneEmoji, type Caps, type NodeStatus, type RadioDriver, type Reply } from "./types.js";
 
 /** A meshcore.js connection (Connection subclass), already connected. */
 export type MeshCoreConnection = any;
@@ -48,6 +48,13 @@ export function shortName(name: string | undefined): string | undefined {
   return chars.length ? chars.slice(0, 4).join("") : undefined;
 }
 /** Channel messages carry the sender only as a "Name: " prefix on the text. */
+/** A MeshCore reply: the phone app starts it with "@[Name] ", naming whose message it answers. */
+export function splitMention(text: string): { name?: string; text: string } {
+  const m = text.match(/^@\[([^\]\n]{1,40})\] ?([\s\S]*)$/);
+  return m && m[2] ? { name: m[1], text: m[2] } : { text };
+}
+/** How long back an "@[Name]" reply looks for the message it answers. */
+const MENTION_WINDOW_MS = 24 * 3600_000;
 export function splitSender(text: string): { name?: string; text: string } {
   const m = text.match(/^([^:\n]{1,40}): ([\s\S]*)$/);
   return m ? { name: m[1], text: m[2] } : { text };
@@ -561,10 +568,28 @@ export class MeshCoreDriver implements RadioDriver {
     if (post && keyHex(post.from) === keyHex(Uint8Array.from(m.pubKeyPrefix))) {
       const author = numOfKey(post.author), who = s.nodes.get(author);
       const fromName = author === s.myNode ? "You" : who?.name ?? `!${author.toString(16).padStart(8, "0")}`;
-      s.recordMessage({ from, to: s.myNode ?? 0, channel: 0, text: post.text, fromName });
+      s.recordMessage({ from, to: s.myNode ?? 0, channel: 0, fromName, ...this.mention(post.text, { peer: from }) });
       return;
     }
-    s.recordMessage({ from, to: s.myNode ?? 0, channel: 0, text: String(m.text) });
+    s.recordMessage({ from, to: s.myNode ?? 0, channel: 0, ...this.mention(String(m.text), { peer: from }) });
+  }
+
+  /**
+   * A text starting "@[Name] " answers Name's latest message in the conversation: it becomes a reply to it (a lone emoji:
+   * a reaction), shown without the prefix. With no such message the text stays as it came.
+   */
+  private mention(text: string, where: { channel: number } | { peer: number }): { text: string; replyTo?: number; reaction?: boolean } {
+    const { name, text: rest } = splitMention(text);
+    if (!name) return { text };
+    const s = this.state, since = s.now() - MENTION_WINDOW_MS, me = s.myNode;
+    const named = this.nodeNamed(name);
+    const who: { from?: number; fromName?: string }[] = [
+      ...(me != null && s.nodes.get(me)?.name === name ? [{ from: me }] : []), { fromName: name }, ...(named ? [{ from: named }] : [])];
+    for (const w of who) {
+      const o = s.lastMessageBy(w, where, since);
+      if (o?.mid != null) return { text: rest, replyTo: o.mid, ...(isOneEmoji(rest) ? { reaction: true } : {}) };
+    }
+    return { text };
   }
 
   private channelMessage(m: any) {
@@ -574,18 +599,22 @@ export class MeshCoreDriver implements RadioDriver {
     const matches = name ? [...s.nodes.values()].filter((n) => n.name === name && n.num !== s.myNode) : [];
     const from = matches.length === 1 ? matches[0].num : 0;
     if (from) { s.emit({ type: "node", node: s.touch(from) }); s.alerts?.heard(from); }
-    s.recordMessage({ from, to: BROADCAST, channel: Number(m.channelIdx) || 0, text, ...(from ? {} : name ? { fromName: name } : {}) });
+    const channel = Number(m.channelIdx) || 0;
+    s.recordMessage({ from, to: BROADCAST, channel, ...(from ? {} : name ? { fromName: name } : {}), ...this.mention(text, { channel }) });
   }
 
   /**
    * Send a text. The message shows right away; {type:"textStatus", id, ok} follows: for a channel once the radio has
    * sent it, for a direct message once the other node confirms it (or no confirmation came in time).
    */
-  async sendText(text: string, to: number | undefined, channel: number) {
+  async sendText(shown: string, to: number | undefined, channel: number, reply?: Reply) {
     const s = this.state, me = s.myNode ?? 0, id = this.nextId++;
     const fail = (error: string) => s.emit({ type: "textStatus", id, ok: false, error });
+    // MeshCore has no reply field on air: like its phone app, a reply starts with "@[Name] " (shown here without it)
+    const text = reply ? `@[${reply.name}] ${shown}` : shown;
+    const link = reply ? { replyTo: reply.mid, ...(reply.reaction ? { reaction: true } : {}) } : {};
     if (to === undefined || to === BROADCAST) {
-      s.recordMessage({ from: me, to: BROADCAST, channel, text }, id);
+      s.recordMessage({ from: me, to: BROADCAST, channel, text: shown, ...link }, id);
       this.run("send", () => this.conn.sendChannelTextMessage(channel, text)).then(
         () => s.emit({ type: "textStatus", id, ok: true }),
         (e) => fail(e?.message ?? "The radio refused the message"));
@@ -593,7 +622,7 @@ export class MeshCoreDriver implements RadioDriver {
     }
     const key = this.keys.get(to);
     if (!key) throw new Error("This node's key isn't known yet: wait until it advertises, then try again");
-    s.recordMessage({ from: me, to, channel: 0, text }, id);
+    s.recordMessage({ from: me, to, channel: 0, text: shown, ...link }, id);
     this.run("send", () => this.conn.sendTextMessage(key, text)).then((sent: any) => {
       if (this.stopped) return fail("Radio disconnected before delivery was confirmed");
       const ack = Number(sent?.expectedAckCrc) >>> 0;

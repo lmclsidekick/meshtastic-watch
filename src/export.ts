@@ -41,9 +41,9 @@ export function nodesCsv(nodes: Iterable<NodeState>) {
 
 export function messagesCsv(messages: MessageRow[], name: Names) {
   return toCsv(
-    ["time (UTC)", "from id", "from", "to id", "to", "channel", "direct", "text"],
+    ["time (UTC)", "from id", "from", "to id", "to", "channel", "direct", "text", "reaction", "reply to"],
     messages.map((m) => [iso(m.time), nodeId(m.from), name(m.from), m.to >>> 0 === BROADCAST ? "" : nodeId(m.to), name(m.to),
-      m.channel, m.to >>> 0 !== BROADCAST, m.text]));
+      m.channel, m.to >>> 0 !== BROADCAST, m.text, !!m.reaction, m.quote?.text ?? ""]));
 }
 
 export function packetsCsv(packets: PacketRow[], name: Names) {

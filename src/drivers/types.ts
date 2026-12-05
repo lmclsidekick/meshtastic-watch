@@ -30,7 +30,8 @@ export interface RadioDriver {
   forget?(nums: number[]): void;
   /** A node the list didn't have yet arrived. */
   nodeAdded?(): void;
-  sendText(text: string, to: number | undefined, channel: number): Promise<void>;
+  /** @param reply answering a saved message: the reply goes where it was (the state has already set `to` and `channel`) */
+  sendText(text: string, to: number | undefined, channel: number, reply?: Reply): Promise<void>;
   ping?(num: number): void;
   setFavorite?(num: number, fav: boolean): Promise<void>;
   refreshNodes?(clearStale: boolean): void;
@@ -60,3 +61,13 @@ export class NotConnectedError extends Error { constructor() { super("Radio is n
 export class NotSupportedError extends Error { constructor(what: string) { super(`${what} isn't available on this kind of radio`); } }
 /** Highest channel index (Meshtastic has 8 channels). */
 export const MAX_CHANNEL = 7;
+
+/** A reply to a saved message: its mid, the radio's packet id for it (Meshtastic), who sent it, and whether this is a reaction. */
+export type Reply = { mid: number; pktId?: number; name: string; reaction: boolean };
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+/** One emoji (with its skin tone or joined parts), nothing else: what a reaction is. */
+export function isOneEmoji(text: string): boolean {
+  const g = [...graphemes.segment(text.trim())];
+  return g.length === 1 && /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(g[0].segment);
+}

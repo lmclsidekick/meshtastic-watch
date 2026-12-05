@@ -38,7 +38,7 @@ describe("GET /api/messages/search", () => {
     expect(body.q).toBe("STORM");
     expect(body.truncated).toBe(false);
     expect(body.messages.map((m: any) => m.text)).toEqual(["storm is over", "Storm warning"]);
-    expect(body.messages[0]).toEqual({ time: NOW - HOUR, from: 5, to: BIG, channel: 0, text: "storm is over" });
+    expect(body.messages[0]).toMatchObject({ time: NOW - HOUR, from: 5, to: BIG, channel: 0, text: "storm is over" });
   });
 
   it("also matches the name of the sender", async () => {

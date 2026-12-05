@@ -115,6 +115,13 @@ describe("messages", () => {
     mon.message({ from: FAV, to: ME, text: "muted" });
     expect(alerts()).toHaveLength(1);
   });
+
+  it("counts a favorite's reply or reaction to one of this radio's messages as a message to it", () => {
+    mon.message({ from: FAV, to: 0xffffffff, text: "on my way" }, true);
+    mon.message({ from: FAV, to: 0xffffffff, text: "👍", reaction: true }, true);
+    mon.message({ from: OTHER, to: 0xffffffff, text: "not a favorite" }, true);
+    expect(alerts()).toEqual(["message: Reply from Ridge: on my way", "message: Ridge reacted to your message: 👍"]);
+  });
 });
 
 describe("new nodes", () => {
@@ -238,9 +245,9 @@ describe("settings, storage and snapshot", () => {
     expect(db.stats().alerts).toBe(2);
   });
 
-  it("is schema version 8", () => {
-    expect(SCHEMA_VERSION).toBe(8);
-    expect(Number((db.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(8);
+  it("is schema version 9", () => {
+    expect(SCHEMA_VERSION).toBe(9);
+    expect(Number((db.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(9);
   });
 });
 

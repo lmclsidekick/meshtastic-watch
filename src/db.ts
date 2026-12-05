@@ -5,8 +5,9 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { NodeState } from "./state.js";
 
-export const SCHEMA_VERSION = 8; // 2: neighbor reports, 3: favorite alerts, 4: environment (sensor) telemetry, 5: node role, hardware, channel use, 6: altitude,
-// 7: node public keys (MeshCore) and sender names on messages, 8: MeshCore packets: sender name, copies heard, fingerprint
+export const SCHEMA_VERSION = 9; // 2: neighbor reports, 3: favorite alerts, 4: environment (sensor) telemetry, 5: node role, hardware, channel use, 6: altitude,
+// 7: node public keys (MeshCore) and sender names on messages, 8: MeshCore packets: sender name, copies heard, fingerprint,
+// 9: replies and reactions on messages (the radio's packet id, the message answered, a reaction flag)
 export const DEFAULT_RETENTION_DAYS = 7;
 
 export interface PacketRow {
@@ -15,8 +16,17 @@ export interface PacketRow {
   /** MeshCore: the sender's name when the packet gives only that; a fingerprint of the packet; how many copies were heard */
   fromName?: string; pid?: string; heard?: number;
 }
-/** fromName: the sender's name when only that is known (a MeshCore channel message from someone not in the contacts) */
-export interface MessageRow { time: number; from: number; to: number; channel: number; text: string; fromName?: string }
+/** The message a reply answers, as shown above the reply. */
+export interface MessageQuote { from: number; fromName?: string; text: string }
+/**
+ * fromName: the sender's name when only that is known (a MeshCore channel message from someone not in the contacts).
+ * mid: the saved row's id. pktId: the radio's packet id (Meshtastic), which replies on air refer to.
+ * replyTo: the mid of the message this one answers; reaction: an emoji reacting to it. quote: that message, when saved.
+ */
+export interface MessageRow {
+  time: number; from: number; to: number; channel: number; text: string; fromName?: string;
+  mid?: number; pktId?: number; replyTo?: number; reaction?: boolean; quote?: MessageQuote;
+}
 export interface TelemetryRow {
   time: number; num: number; battery?: number | null; voltage?: number | null;
   channelUtil?: number | null; airUtilTx?: number | null; uptime?: number | null;
@@ -49,8 +59,16 @@ const u32 = (v: unknown) => Number(v) >>> 0;
 const messageFromRow = (r: any): MessageRow => {
   const m: MessageRow = { time: Number(r.time), from: u32(r.from_num), to: u32(r.to_num), channel: Number(r.channel), text: r.text };
   if (r.from_name != null) m.fromName = r.from_name;
+  if (r.id != null) m.mid = Number(r.id);
+  if (r.pkt_id != null) m.pktId = u32(r.pkt_id);
+  if (r.reply_to != null) m.replyTo = Number(r.reply_to);
+  if (r.reaction) m.reaction = true;
+  if (r.q_text != null) m.quote = { from: u32(r.q_from), ...(r.q_name != null ? { fromName: r.q_name } : {}), text: r.q_text };
   return m;
 };
+/** Messages with the message each one answers (q_*), when it is still saved. */
+const WITH_QUOTE = `SELECT m.*, q.from_num AS q_from, q.from_name AS q_name, q.text AS q_text
+  FROM messages m LEFT JOIN messages q ON q.id = m.reply_to`;
 const num = (v: unknown) => (v == null ? null : Number(v));
 
 export class MeshDb {
@@ -130,6 +148,9 @@ export class MeshDb {
     }
     const msgCols = new Set((this.db.prepare("PRAGMA table_info(messages)").all() as any[]).map((c) => c.name));
     if (!msgCols.has("from_name")) this.db.exec("ALTER TABLE messages ADD COLUMN from_name TEXT"); // v7
+    for (const [col, type] of [["pkt_id", "INTEGER"], ["reply_to", "INTEGER"], ["reaction", "INTEGER"]]) // v9
+      if (!msgCols.has(col)) this.db.exec(`ALTER TABLE messages ADD COLUMN ${col} ${type}`);
+    this.db.exec("CREATE INDEX IF NOT EXISTS messages_pkt ON messages(pkt_id)");
     const pktCols = new Set((this.db.prepare("PRAGMA table_info(packets)").all() as any[]).map((c) => c.name));
     for (const [col, type] of [["from_name", "TEXT"], ["pid", "TEXT"], ["heard", "INTEGER"]]) // v8
       if (!pktCols.has(col)) this.db.exec(`ALTER TABLE packets ADD COLUMN ${col} ${type}`);
@@ -225,19 +246,44 @@ export class MeshDb {
   }
 
   // ---- messages ----
-  addMessage(m: MessageRow) {
-    this.db.prepare("INSERT INTO messages(time, from_num, to_num, channel, text, from_name) VALUES(?, ?, ?, ?, ?, ?)")
-      .run(m.time, m.from >>> 0, m.to >>> 0, m.channel ?? 0, m.text, m.fromName ?? null);
+  /** Saves a message. @returns its row id (the message's `mid`) */
+  addMessage(m: MessageRow): number {
+    const r = this.db.prepare("INSERT INTO messages(time, from_num, to_num, channel, text, from_name, pkt_id, reply_to, reaction) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(m.time, m.from >>> 0, m.to >>> 0, m.channel ?? 0, m.text, m.fromName ?? null,
+        m.pktId == null ? null : m.pktId >>> 0, m.replyTo ?? null, m.reaction ? 1 : null);
+    return Number(r.lastInsertRowid);
   }
   /** Newest `limit` messages, returned oldest first. */
   recentMessages(limit = 100): MessageRow[] {
-    return (this.db.prepare("SELECT * FROM messages ORDER BY time DESC, id DESC LIMIT ?").all(limit) as any[]).reverse()
+    return (this.db.prepare(`${WITH_QUOTE} ORDER BY m.time DESC, m.id DESC LIMIT ?`).all(limit) as any[]).reverse()
       .map(messageFromRow);
+  }
+  message(mid: number): MessageRow | undefined {
+    const r = this.db.prepare(`${WITH_QUOTE} WHERE m.id = ?`).get(mid);
+    return r ? messageFromRow(r) : undefined;
+  }
+  /** The newest message with this radio packet id (what a Meshtastic reply refers to). */
+  messageByPktId(pktId: number): MessageRow | undefined {
+    const r = this.db.prepare(`${WITH_QUOTE} WHERE m.pkt_id = ? ORDER BY m.id DESC LIMIT 1`).get(pktId >>> 0);
+    return r ? messageFromRow(r) : undefined;
+  }
+  /**
+   * The newest message since `since` in a conversation (a channel, or the direct messages with `peer`) sent by a node
+   * (`from`) or by a sender known by name only (`fromName`): what a MeshCore "@[Name]" reply answers.
+   */
+  lastMessageBy(who: { from?: number; fromName?: string }, where: { channel: number } | { peer: number; me: number }, since: number): MessageRow | undefined {
+    const by = who.from != null ? ["m.from_num = ?", who.from >>> 0] : ["m.from_name = ?", who.fromName ?? ""];
+    const [inConv, ...args] = "peer" in where
+      ? ["((m.from_num = ? AND m.to_num = ?) OR (m.from_num = ? AND m.to_num = ?))", where.peer >>> 0, where.me >>> 0, where.me >>> 0, where.peer >>> 0]
+      : ["m.to_num = 4294967295 AND m.channel = ?", where.channel];
+    const r = this.db.prepare(`${WITH_QUOTE} WHERE ${by[0]} AND ${inConv} AND m.time >= ? AND m.reaction IS NULL ORDER BY m.time DESC, m.id DESC LIMIT 1`)
+      .get(by[1], ...(args as any[]), since);
+    return r ? messageFromRow(r) : undefined;
   }
 
   /** Every saved message, oldest first (for export). */
   allMessages(): MessageRow[] {
-    return (this.db.prepare("SELECT * FROM messages ORDER BY time, id").all() as any[])
+    return (this.db.prepare(`${WITH_QUOTE} ORDER BY m.time, m.id`).all() as any[])
       .map(messageFromRow);
   }
   /** Every saved packet (the last RETENTION_DAYS), oldest first (for export). */
@@ -252,11 +298,11 @@ export class MeshDb {
   searchMessages(query: string, limit = 100): MessageRow[] {
     const like = "%" + query.replace(/[\\%_]/g, "\\$&") + "%";
     return (this.db.prepare(`
-      SELECT * FROM messages
-      WHERE text LIKE ?1 ESCAPE '\\'
-         OR from_num IN (SELECT num FROM nodes WHERE name LIKE ?1 ESCAPE '\\' OR short LIKE ?1 ESCAPE '\\')
-         OR from_name LIKE ?1 ESCAPE '\\'
-      ORDER BY time DESC, id DESC LIMIT ?2`).all(like, limit) as any[])
+      ${WITH_QUOTE}
+      WHERE m.text LIKE ?1 ESCAPE '\\'
+         OR m.from_num IN (SELECT num FROM nodes WHERE name LIKE ?1 ESCAPE '\\' OR short LIKE ?1 ESCAPE '\\')
+         OR m.from_name LIKE ?1 ESCAPE '\\'
+      ORDER BY m.time DESC, m.id DESC LIMIT ?2`).all(like, limit) as any[])
       .map(messageFromRow);
   }
 

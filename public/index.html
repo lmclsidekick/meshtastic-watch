@@ -97,6 +97,15 @@
  #msgs .where{margin-left:6px;font-size:10px;font-weight:600;padding:0 5px;border-radius:4px;background:#26313f;color:var(--fg);text-transform:uppercase;letter-spacing:.04em} #msgs mark{background:rgba(255,200,74,.3);color:inherit;border-radius:2px}
  #msgs .row[data-peer]{cursor:pointer} #msgs .row[data-peer]:hover{background:#1e2835} #msgs .row.to{box-shadow:inset 3px 0 var(--chart)}
  #feed .row.hist{opacity:.6}
+ #msgs .acts{float:right;margin-right:6px;visibility:hidden} #msgs .row:hover .acts,#msgs .row:focus-within .acts{visibility:visible}
+ #msgs .acts button,#msgs .picker button{background:none;border:0;color:var(--mut);cursor:pointer;font-size:13px;padding:0 3px;line-height:1} #msgs .acts button:hover{color:var(--fg)}
+ #msgs .quote{display:block;margin:2px 0 1px;padding:1px 7px;border-left:2px solid #3a4a5c;color:var(--mut);font-size:12px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ #msgs .quote:hover{color:var(--fg)} #msgs .row.flash{background:rgba(106,183,255,.18);transition:background .3s}
+ #msgs .rxs{margin-top:3px} #msgs .rx{display:inline-block;margin-right:4px;padding:0 6px;border-radius:10px;background:#26313f;font-size:12px;line-height:18px}
+ #msgs .picker{display:block;margin-top:3px} #msgs .picker button{font-size:17px;padding:0 4px} #msgs .picker button:hover{transform:scale(1.2)}
+ #msgs .row.react{color:var(--mut);font-size:12px}
+ #replyBar{display:flex;gap:6px;align-items:center;padding:5px 12px 0;color:var(--mut);font-size:12px} #replyBar[hidden]{display:none}
+ #replyBar span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis} #replyBar button{background:none;border:0;color:var(--mut);cursor:pointer;font-size:13px}
  #chat{display:flex;gap:6px;padding:10px;border-top:1px solid #26313f} #chat input{flex:1;min-width:0;background:var(--bg);color:var(--fg);border:1px solid #2b3848;padding:8px;border-radius:6px;font:inherit}
  #chat button{background:var(--acc);color:#0b1016;border:0;border-radius:6px;padding:0 14px;font-weight:600;cursor:pointer}
  .box{position:absolute;z-index:999;background:rgba(24,32,43,.92);border-radius:8px;padding:6px 10px}
@@ -195,7 +204,7 @@
   <div class="pane" id="alerts"><div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you.</div></div></div>
  <h3 id="feedHd">Traffic <span class="n" id="fcount"></span></h3><div class="pane" id="feed"><div class="empty">Waiting for packets…</div></div>
  <h3>Messages <input id="msgq" type="search" placeholder="Search messages…" aria-label="Search saved messages" autocomplete="off" maxlength="100"></h3><div id="msgtabs" role="tablist" aria-label="Channels"></div><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
- <form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><button id="send">Send</button></form>
+ <div id="replyBar" hidden></div><form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><button id="send">Send</button></form>
 </aside>
 <script>
 const BROADCAST=0xffffffff, SEG_MS=900, FADE_MS=1600, MAX_ANIMS=80, LINK_TTL=30*60e3;
@@ -1078,7 +1087,7 @@ function msgTabs(){
   t.sort((a,b)=>a.index-b.index); t.push({key:'dm',name:'Direct'});
   return t;
 }
-const unread=key=>msgs.filter(m=>tabOf(m)===key&&m.from!==me&&m.time>(lastRead[key]||0)).length;
+const unread=key=>msgs.filter(m=>tabOf(m)===key&&m.from!==me&&!m.reaction&&m.time>(lastRead[key]||0)).length;
 function markRead(){if(document.hidden)return;lastRead[msgTab]=Date.now();try{localStorage.setItem('msgRead',JSON.stringify(lastRead))}catch{}}
 function renderMsgTabs(){
   const tabs=msgTabs(); if(!tabs.some(t=>t.key===msgTab))msgTab=tabs[0].key;
@@ -1123,11 +1132,51 @@ function renderMsgs(){
   if(msgSearch){renderSearch();return}
   const el=document.getElementById('msgs'), list=msgs.filter(m=>tabOf(m)===msgTab);
   if(!list.length){el.innerHTML=`<div class="empty">${msgTab==='dm'?'No direct messages yet. Click a node to send it one.':'No messages on this channel yet'}</div>`;return}
-  el.innerHTML=list.slice(-200).reverse().map(m=>{
+  // Reactions gather under the message they react to; one whose message isn't shown gets a slim row of its own
+  const shown=new Set(list.map(m=>m.mid).filter(x=>x!=null)), rx=new Map();
+  for(const m of list)if(m.reaction&&shown.has(m.replyTo)){if(!rx.has(m.replyTo))rx.set(m.replyTo,[]);rx.get(m.replyTo).push(m)}
+  el.innerHTML=list.filter(m=>!(m.reaction&&shown.has(m.replyTo))).slice(-200).reverse().map(m=>{
     const who=msgTab==='dm'?(m.from===me?`You <small>→ ${esc(label(m.to))}</small>`:m.fromName?`${esc(m.fromName)} <small>in ${esc(label(m.from))}</small>`:`${esc(label(m.from))} <small>→ you</small>`):(m.from===me?'You':esc(sender(m)));
-    const peer=m.from===me?m.to:m.from, dmAttr=msgTab==='dm'?` data-peer="${peer}" title="Reply to ${esc(label(peer))}"`:'';
-    return `<div class="row${m.from===me?' mine':''}"${dmAttr}><time>${hhmm(m.time)}</time><b class="who">${who}</b>${msgStatus(m)}<br>${esc(m.text)}</div>`}).join('');
+    const peer=m.from===me?m.to:m.from, dmAttr=msgTab==='dm'?` data-peer="${peer}" title="Direct message ${esc(label(peer))}"`:'';
+    const midAttr=m.mid!=null?` data-mid="${m.mid}"`:'';
+    if(m.reaction)return `<div class="row react${m.from===me?' mine':''}"${dmAttr}${midAttr}><time>${hhmm(m.time)}</time><b class="who">${m.from===me?'You':esc(sender(m))}</b> reacted ${esc(m.text)}${m.quote?` to “${esc(clip(m.quote.text,60))}”`:''}${msgStatus(m)}</div>`;
+    const acts=m.mid!=null?`<span class="acts"><button type="button" data-reply="${m.mid}" title="Reply" aria-label="Reply">↩</button><button type="button" data-react="${m.mid}" title="React" aria-label="React">☺</button></span>`:'';
+    const quote=m.quote?`<span class="quote" data-goto="${m.replyTo}" title="Show the message this answers">↩ ${esc(quoteWho(m.quote))}: ${esc(clip(m.quote.text,80))}</span>`:'<br>';
+    const chips=rx.has(m.mid)?`<div class="rxs">${reactionChips(rx.get(m.mid))}</div>`:'';
+    const picker=reactFor===m.mid?`<span class="picker">${REACTIONS.map(e=>`<button type="button" data-emoji="${e}" data-for="${m.mid}" aria-label="React ${e}">${e}</button>`).join('')}</span>`:'';
+    return `<div class="row${m.from===me?' mine':''}"${dmAttr}${midAttr}><time>${hhmm(m.time)}</time>${acts}<b class="who">${who}</b>${msgStatus(m)}${quote}${esc(m.text)}${chips}${picker}</div>`}).join('');
   if(msgTab==='dm')renderComposer();
+}
+// ---- replies and reactions: a reply goes where the message it answers was (its channel, or that person) ----
+const REACTIONS=['👍','❤️','😂','😮','😢','🙏'];
+let replyingTo=null, reactFor=null; // the message being answered; the message whose reaction choices are open
+const clip=(t,n)=>t.length>n?t.slice(0,n-1)+'…':t;
+const quoteWho=q=>q.from===me&&!q.fromName?'You':(q.fromName||label(q.from));
+function reactionChips(list){
+  const by=new Map(); for(const r of list){if(!by.has(r.text))by.set(r.text,[]);by.get(r.text).push(r.from===me?'You':sender(r))}
+  return [...by].map(([e,who])=>`<span class="rx" title="${esc(who.join(', '))}">${esc(e)}${who.length>1?' '+who.length:''}</span>`).join('');
+}
+function startReply(mid){
+  const m=msgs.find(x=>x.mid===mid); if(!m)return;
+  replyingTo=m; reactFor=null; renderMsgs(); renderComposer(); document.getElementById('txt').focus();
+}
+function cancelReply(){if(!replyingTo)return;replyingTo=null;renderComposer()}
+function renderReplyBar(){
+  const bar=document.getElementById('replyBar'), m=replyingTo;
+  bar.hidden=!m; if(!m){bar.innerHTML='';return}
+  bar.innerHTML=`<span>Replying to <b>${esc(m.from===me?'yourself':sender(m))}</b>: <i>${esc(clip(m.text,80))}</i></span><button type="button" data-cancel-reply title="Cancel the reply (Esc)" aria-label="Cancel the reply">✕</button>`;
+}
+document.getElementById('replyBar').onclick=e=>{if(e.target.closest('[data-cancel-reply]')){cancelReply();document.getElementById('txt').focus()}};
+document.getElementById('txt').addEventListener('keydown',e=>{if(e.key==='Escape'&&replyingTo){e.preventDefault();cancelReply()}});
+function react(mid,emoji){
+  reactFor=null; renderMsgs();
+  if(linkStatus?.state!=='connected'){status('The radio is not connected');return}
+  send({type:'send',text:emoji,replyTo:mid,reaction:true});
+}
+function gotoMsg(mid){
+  const r=document.querySelector(`#msgs .row[data-mid="${mid}"]`);
+  if(!r){status('That message is older than the ones shown here');return}
+  r.scrollIntoView?.({block:'nearest'}); r.classList.add('flash'); setTimeout(()=>r.classList.remove('flash'),1500);
 }
 /** The other side of the most recent direct message (who "Reply" goes to on the Direct tab). */
 function lastDmPeer(){for(let i=msgs.length-1;i>=0;i--){const m=msgs[i];if(tabOf(m)==='dm')return m.from===me?m.to:m.from}return null}
@@ -1137,11 +1186,13 @@ function renderComposer(){
   const t=document.getElementById('txt'), b=document.getElementById('send'), dm=dmTarget();
   const radioUp=sock?.readyState===1&&linkStatus?.state==='connected';
   const tab=msgTabs().find(x=>x.key===msgTab);
-  if(dm!=null&&t.dataset.to)t.placeholder=`Direct message to ${label(dm)}  (click the map to cancel)`;
+  renderReplyBar();
+  if(replyingTo)t.placeholder=`Reply to ${replyingTo.from===me?'your message':sender(replyingTo)}…  (Esc to cancel)`;
+  else if(dm!=null&&t.dataset.to)t.placeholder=`Direct message to ${label(dm)}  (click the map to cancel)`;
   else if(dm!=null)t.placeholder=`Reply to ${label(dm)}  (click a message or node to change)`;
   else if(msgTab==='dm')t.placeholder='Click a node to send it a direct message';
   else t.placeholder=`Message ${tab?tab.name:'channel'}…`;
-  b.disabled=!radioUp||(msgTab==='dm'&&dm==null);
+  b.disabled=!radioUp||(msgTab==='dm'&&dm==null&&!replyingTo);
   document.querySelectorAll('#msgs .row[data-peer]').forEach(r=>r.classList.toggle('to',+r.dataset.peer===dm));
 }
 document.getElementById('msgs').onclick=e=>{
@@ -1151,14 +1202,23 @@ document.getElementById('msgs').onclick=e=>{
     msgTab=tabOf(m); try{localStorage.setItem('msgTab',msgTab)}catch{}
     $q.value=''; msgSearch=null; markRead(); renderMsgs(); renderComposer(); return;
   }
+  const btn=e.target.closest('[data-reply],[data-react],[data-emoji],[data-goto]');
+  if(btn){
+    if(btn.dataset.reply)startReply(+btn.dataset.reply);
+    else if(btn.dataset.react){const mid=+btn.dataset.react;reactFor=reactFor===mid?null:mid;renderMsgs()}
+    else if(btn.dataset.emoji)react(+btn.dataset.for,btn.dataset.emoji);
+    else gotoMsg(+btn.dataset.goto);
+    return;
+  }
   const r=e.target.closest('.row[data-peer]');if(!r)return;
   const peer=+r.dataset.peer; if(peer===me)return;
   const t=document.getElementById('txt'); t.dataset.to=peer; selected=peer; renderNodes(); renderCard(); renderComposer(); t.focus()};
 document.getElementById('msgtabs').onclick=e=>{const b=e.target.closest('[data-mt]');if(!b)return;
-  msgTab=b.dataset.mt;try{localStorage.setItem('msgTab',msgTab)}catch{}markRead();renderMsgs();renderComposer()};
+  msgTab=b.dataset.mt;try{localStorage.setItem('msgTab',msgTab)}catch{}replyingTo=null;reactFor=null;markRead();renderMsgs();renderComposer()};
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){markRead();renderMsgTabs()}});
 function text(m,fromHistory=false){
   if(m.id!=null&&msgs.some(x=>x.id===m.id&&x.from===m.from))return; // already shown
+  if(m.mid!=null&&msgs.some(x=>x.mid===m.mid))return;
   const msg={...m}; if(!fromHistory&&m.from===me&&m.id!=null)msg.status='sending';
   msgs.push(msg); if(msgs.length>1000)msgs.shift();
   if(tabOf(msg)===msgTab)markRead();
@@ -1226,6 +1286,11 @@ function connect(){
 document.getElementById('chat').onsubmit=()=>{
   const t=document.getElementById('txt'); if(!t.value)return false;
   if(document.getElementById('send').disabled)return false;
+  if(replyingTo){ // it goes where the message it answers was
+    const r=replyingTo, k=tabOf(r); send({type:'send',text:t.value,replyTo:r.mid}); replyingTo=null; t.value='';
+    if(k!==msgTab){msgTab=k;try{localStorage.setItem('msgTab',k)}catch{}}
+    renderMsgs(); renderComposer(); return false;
+  }
   const dm=dmTarget();
   if(dm!=null){send({type:'send',text:t.value,to:dm});if(msgTab!=='dm'){msgTab='dm';try{localStorage.setItem('msgTab','dm')}catch{}renderMsgs()}}
   else{const tab=msgTabs().find(x=>x.key===msgTab);if(!tab||msgTab==='dm')return false;send({type:'send',text:t.value,channel:tab.index})}
