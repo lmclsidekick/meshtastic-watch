@@ -98,13 +98,25 @@ What you get for a MeshCore radio:
 
 - **Nodes** are the radio's contacts: name, type (Companion, Repeater, Room, Sensor) and position, on the map and in
   the list. A node that advertises is added or marked as heard. MeshCore has no short names, so the badge uses the
-  first four letters of the name. ↻ re-reads the contacts.
+  first four letters of the name. ↻ re-reads the contacts. **Hops** come from the route your radio knows to each
+  contact (Direct, or N hops; blank while it has none), so the **Direct** filter works too.
 - **Messages** on its channels and direct messages, in and out. A direct message shows as delivered once the other
   node confirms it. Channel messages only carry the sender's name, so a sender that isn't in the contacts is shown
   by that name.
 - **This radio's battery** (read every 5 minutes; this also notices a radio that stopped answering), firmware and model.
+  On newer firmware also its **channel use** and **air time TX** (from its airtime counters, so the first reading comes
+  after 5 minutes), which feed the busy-channel alert, and the **noise** floor it hears.
+- **The radio's clock**: MeshCore stamps adverts and messages with it, and a radio without a clock chip loses it
+  when it restarts. On connect, the app sets it from the PC's clock when it is off by more than a minute.
+- **Advert** (the Scan button) sends your radio's advert across the mesh, so nodes that hear it can add you and see
+  where you are. MeshCore can't ask other nodes to announce themselves. Once every 10 minutes.
 - **Alerts and phone alerts** as for Meshtastic: new nodes, quiet and back, low battery for this radio, messages,
   keywords, link down. Favorites are kept in the app (MeshCore radios don't store them).
+- **Ping** on the node card. MeshCore has no ping, so it uses what the firmware offers, and shows the round trip and
+  the route there and back like a Meshtastic ping. A **repeater or room server** gets a trace: out along the route your
+  radio knows to it (or straight to it, if none) and back the same way, with the signal at each hop; they forward it
+  without a login. A **companion or sensor** gets a path discovery: it answers with the route there and the route its
+  answer took back (no signal readings), but only if its owner lets it share basic telemetry. One ping every 30 s.
 - **Traffic**: every packet the radio hears, with its type (direct or channel text, advert, ack, path, request,
   trace...), signal and hops, in the Traffic list, the legend counts and the heard links on the map. Repeaters pass
   each packet on, so the radio often hears it many times: it is listed once, with **heard N×**, and every repeater it
@@ -113,12 +125,27 @@ What you get for a MeshCore radio:
   by the first byte of their key, used when exactly one known node matches. Otherwise the sender is "unknown" (acks
   never say). A packet sent along a set route (not flooded) shows "set route" instead of hops.
 
-A MeshCore radio keeps a limited number of contacts. When its list is full, nodes it hears for the first time aren't
-added (the server says so once); they still show in Traffic by the name they advertise. Remove contacts in the
-MeshCore app to make room, or let the radio overwrite the oldest.
+**The radio's contacts.** A MeshCore radio keeps a limited number of contacts (the node list says how many, e.g. "92 of
+100 contacts on the radio"). Nodes it hears advertising that aren't in its contacts (its list is full, or it is set to
+add contacts by hand) still show as nodes, dimmed and marked **Not in your radio's contacts**; the **In radio** filter
+lists only the contacts.
+- **Add to radio** on a node's card adds it to the radio's contacts (with the name, type and position the app knows),
+  so you can message and ping it. When the list is full the radio refuses: remove some first.
+- **Remove from radio** takes it off the radio's list. It stays in the app with its history, and can be added back.
+- Clearing stale nodes (↻) also removes them from the radio's contacts.
+- When the radio drops a contact to make room for a new one (newer firmware), the app marks it.
 
-What's not there: MeshCore has no neighbor reports, so those are hidden, and so are **Ping**, **Scan** and refreshing
-one node.
+**Repeaters and room servers** can't be connected to directly (their USB port is a text console, and the app says so):
+connect your companion radio, and reach them over the mesh. Their node card has **Log in**, with a password (leave it blank to log in as a guest,
+where the server allows it). The password is sent to that node only: the app never stores or logs it. The radio
+forgets logins when it reconnects, so log in again after that.
+- A **room server** then sends its members' posts. They show under **Direct** in the room's conversation, each with its
+  author's name ("Alice in Trail Room"); reply there to post to the room.
+- **Status** (once logged in) asks a repeater or room server for its battery, uptime, noise floor, the signal of the
+  last packet it heard, packets in and out, and air time. Its battery and uptime also go to its history (the battery
+  chart on its card).
+
+What's not there: MeshCore has no neighbor reports, so those are hidden, and so is refreshing one node.
 
 ## Access from other devices
 

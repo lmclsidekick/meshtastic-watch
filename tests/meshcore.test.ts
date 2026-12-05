@@ -6,7 +6,7 @@ import { RadioManager } from "../src/radios.js";
 import { AppConfig } from "../src/app-config.js";
 import { MeshDb } from "../src/db.js";
 import { connKey, connLabel, validConnection } from "../src/connections.js";
-import { advertName, batteryPercent, channelKey, numOfKey, openChannelText, parseRxPacket, shortName, splitSender } from "../src/drivers/meshcore.js";
+import { MESHCORE, advertName, batteryPercent, channelKey, numOfKey, openChannelText, parseRxPacket, routeHops, shortName, splitSender } from "../src/drivers/meshcore.js";
 import { FakeMeshCore, advertPayload, fakeKey, rawPacket, sealChannelText } from "./helpers/fake-meshcore.js";
 import { BleConnection } from "../src/meshcore-link.js";
 
@@ -55,6 +55,14 @@ describe("MeshCore helpers", () => {
     expect(advertName(advertPayload(fakeKey(1), "Car Kit"))).toBe("Car Kit");
     expect(advertName(advertPayload(fakeKey(1), "").subarray(0, 101))).toBeUndefined();
   });
+  it("reads a route as the radio stores it", () => {
+    expect(routeHops(2, [0x7f, 0x2c, 0, 0])).toEqual([Uint8Array.of(0x7f), Uint8Array.of(0x2c)]);
+    expect(routeHops(0x41, [0x7f, 0x01, 9])).toEqual([Uint8Array.of(0x7f, 0x01)]);   // 2-byte hashes
+    expect(routeHops(0, [])).toEqual([]);                                              // direct
+    expect(routeHops(-1, [])).toBeUndefined();                                         // none known: flood
+    expect(routeHops(0xff, [])).toBeUndefined();
+    expect(routeHops(3, [1])).toBeUndefined();                                         // shorter than it says
+  });
   it("keeps MeshCore connections apart from Meshtastic ones", () => {
     const c = validConnection({ kind: "meshcore", mode: "serial", target: "COM5" });
     expect(c).toEqual({ kind: "meshcore", mode: "serial", target: "COM5" });
@@ -97,7 +105,8 @@ describe("a MeshCore radio", () => {
     expect(Date.now() - s.nodes.get(ALICE)!.lastHeard).toBeGreaterThan(590_000);
     expect(s.channels().map((c) => c.name)).toEqual(["Public", "Hikers"]);
     expect(s.firmware).toBe("v8 1 Dec 2026");
-    expect(s.snapshot()).toMatchObject({ kind: "meshcore", caps: { traffic: true, neighbors: false, ping: false, favorites: false } });
+    expect(s.snapshot()).toMatchObject({ kind: "meshcore", caps: { traffic: true, neighbors: false, ping: true, favorites: false, refresh: false, scan: true } });
+    expect(s.nodes.get(ME)!.noise).toBe(-112);
     expect(mgr.info().history).toBe(join(dir, "radios", "1a2b3c01.db"));
     expect(mgr.config.recent()[0]).toMatchObject({ kind: "meshcore", mode: "tcp", nodeNum: ME, name: "Demo Base" });
   });
@@ -138,10 +147,108 @@ describe("a MeshCore radio", () => {
 
   it("refuses a direct message to a node whose key it doesn't have, and what the radio can't do", async () => {
     await expect(mgr.state.sendText("hello?", 0x0badf00d, 0)).rejects.toThrow(/key isn't known yet/);
-    expect(() => mgr.state.scanNodes()).toThrow(/isn't available on this kind of radio/);
     expect(() => mgr.state.refreshNode(ALICE)).toThrow(/isn't available/);
-    mgr.state.ping(ALICE);
-    expect(out).toContainEqual({ type: "ping", num: ALICE, state: "fail", error: "Ping isn't available on this kind of radio" });
+  });
+
+  it("shows nodes heard advertising that aren't in the radio's contacts, and adds and removes contacts", async () => {
+    const s = mgr.state, CAR = 0x66778899, results = () => out.filter((m) => m.type === "contact");
+    expect(s.nodes.get(ALICE)!.contact).toBe(true);
+    expect(s.nodes.get(ME)!.contact).toBeUndefined();
+    expect(s.snapshot()).toMatchObject({ contactsMax: 100 });
+    radio.hear(rawPacket({ type: 4, payload: advertPayload(fakeKey(CAR, 0x55), "Car Kit", { type: 2, lat: 40.2, lon: -105.2 }) }));
+    await until(() => s.nodes.has(CAR));
+    expect(s.nodes.get(CAR)).toMatchObject({ name: "Car Kit", short: "CarK", role: "REPEATER", lat: 40.2, lon: -105.2, contact: false });
+    radio.hear(rawPacket({ type: 4, payload: advertPayload(fakeKey(0x0a0b0c0d, 0x56), "Odd", { type: 9 }) }));
+    await until(() => out.filter((m) => m.type === "packet").length === 2);
+    expect(s.nodes.has(0x0a0b0c0d)).toBe(false);                     // not a node type MeshCore has: likely damaged
+
+    radio.maxContacts = 2;                                            // the radio's list is full
+    await s.setInRadio(CAR, true);
+    expect(results().slice(-2)).toEqual([
+      { type: "contact", num: CAR, action: "add", state: "sending" },
+      { type: "contact", num: CAR, action: "add", state: "fail", error: "The radio's contact list is full: remove some first" }]);
+    await s.setInRadio(RELAY, false);
+    expect(radio.opts.contacts!.map((c) => c.name)).toEqual(["Alice"]);
+    expect(s.nodes.get(RELAY)).toMatchObject({ name: "Ridge Relay", contact: false });   // still in the app
+    await s.setInRadio(CAR, true);
+    expect(results().at(-1)).toEqual({ type: "contact", num: CAR, action: "add", state: "ok" });
+    expect(radio.opts.contacts!.find((c) => numOfKey(c.key) === CAR)).toMatchObject({ name: "Car Kit", type: 2, lat: 40.2, lon: -105.2 });
+    expect(s.nodes.get(CAR)!.contact).toBe(true);
+    expect(out.filter((m) => m.type === "node" && m.node.num === CAR).at(-1).node.contact).toBe(true);
+
+    await s.setInRadio(0x0badf00d, true);
+    expect(results().at(-1)).toMatchObject({ state: "fail", error: expect.stringMatching(/key isn't known yet/) });
+    // the radio dropped one to make room for another (newer firmware)
+    radio.push(Uint8Array.of(0x8f, ...fakeKey(ALICE, 0x22)));
+    await until(() => s.nodes.get(ALICE)!.contact === false);
+  });
+
+  it("takes stale nodes off the radio's contacts when clearing them", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      mgr.state.refreshNodes(true);                                   // Ridge Relay last advertised long ago
+      await until(() => out.some((m) => m.type === "nodesRefresh" && m.state === "done"));
+      expect(out.find((m) => m.type === "nodesRefresh" && m.state === "done")).toMatchObject({ removed: 1 });
+      await until(() => radio.opts.contacts!.length === 1);
+      expect(radio.opts.contacts![0].name).toBe("Alice");
+      await until(() => log.mock.calls.some((c) => c[0] === "[meshcore] removed 1 stale contact(s) from the radio"));
+    } finally { log.mockRestore(); }
+  });
+
+  it("knows how many hops away a contact is from the radio's route to it", async () => {
+    radio.opts.contacts = radio.opts.contacts!.map((c) => (numOfKey(c.key) === RELAY ? { ...c, outPath: [] } : { ...c, outPath: [0x7f, 0x2c] }));
+    mgr.state.refreshNodes(false);
+    await until(() => mgr.state.nodes.get(RELAY)!.hopsAway === 0);
+    expect(mgr.state.nodes.get(ALICE)!.hopsAway).toBe(2);
+  });
+
+  it("sets the radio's clock when it is off by more than a minute", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const syncClock = () => (mgr.state.driver as any).syncClock();
+    try {
+      radio.clockOffsetSecs = 30;                                    // close enough: left alone
+      await syncClock();
+      expect(radio.received.some((f) => f[0] === 6)).toBe(false);
+      radio.clockOffsetSecs = -3 * 86_400;                           // a radio that restarted without a clock chip
+      await syncClock();
+      expect(Math.abs(radio.clockOffsetSecs)).toBeLessThanOrEqual(1);
+      expect(log).toHaveBeenCalledWith("[meshcore] The radio's clock was 3 days behind; set it to this PC's time");
+      radio.clockOffsetSecs = null;                                  // older firmware: no harm done
+      await syncClock();
+    } finally { log.mockRestore(); }
+  });
+
+  it("works out this radio's channel use from its airtime counters", async () => {
+    const d = mgr.state.driver as any, s = mgr.state;
+    d.lastAir.t -= 100_000;                                          // the last poll was 100 s ago...
+    radio.radioStats = { noise: -105, tx: 5, rx: 20 };               // ...since then: 5 s sending, 20 s receiving
+    await d.pollBattery();
+    expect(s.nodes.get(ME)).toMatchObject({ channelUtil: 25, airUtilTx: 5, noise: -105 });
+    const used = () => s.database!.telemetryFor(ME).filter((r) => r.channelUtil != null);
+    expect(used()).toEqual([expect.objectContaining({ voltage: 3.95, channelUtil: 25, airUtilTx: 5 })]); // one row with both
+    radio.radioStats = { noise: -105, tx: 1, rx: 1 };                // counters went back: the radio restarted, no reading
+    d.lastAir.t -= 100_000;
+    await d.pollBattery();
+    expect(used()).toHaveLength(1);
+    radio.radioStats = null;                                         // older firmware: asked once, then not again
+    await d.pollBattery(); await d.pollBattery();
+    expect(radio.received.filter((f) => f[0] === 56)).toHaveLength(4);
+    expect(s.nodes.get(ME)!.battery).toBe(72);
+  });
+
+  it("sends this radio's advert for Scan, once every 10 minutes", async () => {
+    const scans = () => out.filter((m) => m.type === "scan");
+    mgr.state.scanNodes();
+    await until(() => scans().some((m) => m.state === "done"));
+    expect(radio.adverts).toBe(1);
+    expect(scans()).toEqual([
+      { type: "scan", state: "sent", advert: true, readyAt: expect.any(Number) },
+      { type: "scan", state: "done", advert: true, readyAt: expect.any(Number) },
+    ]);
+    expect(scans()[0].readyAt - Date.now()).toBeGreaterThan(9 * 60_000);
+    expect(mgr.state.snapshot()).toMatchObject({ scanReadyAt: scans()[0].readyAt });
+    expect(() => mgr.state.scanNodes()).toThrow(/^Wait 10 min: one advert every 10 minutes/);
+    expect(radio.adverts).toBe(1);
   });
 
   it("keeps favorites in the app, and re-reads the contacts on refresh", async () => {
@@ -157,7 +264,7 @@ describe("a MeshCore radio", () => {
   it("adds a node that advertises, and marks a known one as heard", async () => {
     radio.advertNew({ key: fakeKey(0x55aa55aa, 0x44), name: "Car Kit", type: 1, lat: 40.1, lon: -105.1 });
     await until(() => mgr.state.nodes.has(0x55aa55aa));
-    expect(mgr.state.nodes.get(0x55aa55aa)).toMatchObject({ name: "Car Kit", lat: 40.1 });
+    expect(mgr.state.nodes.get(0x55aa55aa)).toMatchObject({ name: "Car Kit", lat: 40.1, contact: false }); // heard, not added
     expect(out).toContainEqual(expect.objectContaining({ type: "alert" }));
     const before = mgr.state.nodes.get(RELAY)!.lastHeard;
     radio.advert(fakeKey(RELAY, 0x33));
@@ -184,6 +291,8 @@ describe("a MeshCore radio", () => {
     ]);
     expect(s.nodes.size).toBe(nodesBefore);                     // an unknown sender doesn't become a node
     expect(s.nodes.get(ALICE)!.snr).toBe(6.5);
+    expect(Date.now() - s.nodes.get(RELAY)!.lastHeard).toBeLessThan(5000); // the relay handed us a packet: heard directly
+    expect(s.nodes.get(RELAY)!.snr).toBe(-3.25);
     expect(s.database!.recentPackets()).toHaveLength(4);              // kept in this radio's history
     await until(() => s.database!.recentLinks(0).length === 2);
     expect(s.database!.recentLinks(0)).toEqual(expect.arrayContaining([
@@ -210,6 +319,7 @@ describe("a MeshCore radio", () => {
   });
 
   it("names the sender of a channel packet on one of its channels, and of an advert from a node not in the contacts", async () => {
+    const CAR = 0x66778899;
     const s = mgr.state, packets = () => out.filter((m) => m.type === "packet");
     const pub = new Uint8Array(16).fill(7);                               // the fake radio's default channel secret
     radio.hear(rawPacket({ type: 5, path: [[0x7f]], payload: sealChannelText(pub, "Alice: on the trail") }));
@@ -221,10 +331,10 @@ describe("a MeshCore radio", () => {
       expect.objectContaining({ port: "GRP_TXT", from: ALICE, relay: RELAY }),
       expect.objectContaining({ port: "GRP_TXT", from: 0, fromName: "Passing Through" }),
       expect.objectContaining({ port: "GRP_TXT", from: 0 }),
-      expect.objectContaining({ port: "ADVERT", from: 0, fromName: "Car Kit" }),
+      expect.objectContaining({ port: "ADVERT", from: CAR }),             // now a node, though not in the contacts
     ]);
     expect(packets()[2].fromName).toBeUndefined();                        // a channel this radio doesn't have
-    expect(s.nodes.has(0x66778899)).toBe(false);
+    expect(s.nodes.get(CAR)).toMatchObject({ name: "Car Kit", role: "COMPANION", contact: false });
     await until(() => s.database!.recentPackets().length === 4);
     expect(s.database!.recentPackets()[1]).toMatchObject({ fromName: "Passing Through" });
   });
@@ -244,6 +354,146 @@ describe("a MeshCore radio", () => {
     } finally { log.mockRestore(); }
   });
 
+  describe("ping", () => {
+    const FAR = 0x9a0b0c0d, pings = () => out.filter((m) => m.type === "ping");
+    const saved = { ...MESHCORE };
+    beforeEach(async () => {
+      MESHCORE.pingCooldownMs = 0; MESHCORE.pingGraceMs = 150;
+      // a repeater two hops out, reached through Ridge Relay; and Ridge Relay itself in direct range
+      radio.opts.contacts = radio.opts.contacts!.map((c) => (numOfKey(c.key) === RELAY ? { ...c, outPath: [] } : c));
+      radio.opts.contacts.push({ key: fakeKey(FAR, 0x66), name: "Far Peak", type: 2, outPath: [0x7f] });
+      mgr.state.refreshNodes(false);
+      await until(() => mgr.state.nodes.has(FAR));
+    });
+    afterEach(() => { Object.assign(MESHCORE, saved); });
+
+    it("traces a repeater along the radio's route to it and back, with the signal at each hop", async () => {
+      radio.traceReply = () => ({ snrs: [5, -3.25, 4.5], last: 6 });
+      expect(mgr.state.nodes.get(FAR)!.lastHeard).toBe(0);                     // never advertised
+      mgr.state.ping(FAR);
+      await until(() => pings().some((p) => p.state === "ok"));
+      // it answered, and the relay passed the trace on: both heard just now (and the page told)
+      for (const n of [FAR, RELAY]) expect(Date.now() - mgr.state.nodes.get(n)!.lastHeard).toBeLessThan(5000);
+      expect(out.filter((m) => m.type === "node" && m.node.num === FAR).at(-1).node.lastHeard).toBeGreaterThan(Date.now() - 5000);
+      const trace = radio.received.find((f) => f[0] === 36)!;
+      expect(Array.from(trace.slice(10))).toEqual([0x7f, 0x9a, 0x7f]);           // relay, the repeater, relay again
+      expect(pings()[0]).toMatchObject({ num: FAR, state: "sending" });
+      expect(pings()[1]).toMatchObject({ num: FAR, state: "ok", route: [RELAY], routeBack: [RELAY], snrTowards: [5, -3.25], snrBack: [4.5, 6] });
+      expect(pings()[1].rtt).toBeGreaterThanOrEqual(0);
+      expect(mgr.state.database!.latestPings()).toEqual([expect.objectContaining({ num: FAR, ok: true, route: [RELAY] })]);
+      radio.traceReply = (path) => ({ snrs: path.map(() => 5), last: 6.5 });
+      mgr.state.ping(RELAY);                                                    // in direct range: just the repeater
+      await until(() => pings().filter((p) => p.state === "ok").length === 2);
+      expect(Array.from(radio.received.filter((f) => f[0] === 36)[1].slice(10))).toEqual([0x7f]);
+      expect(pings().at(-1)).toMatchObject({ num: RELAY, route: [], routeBack: [], snrTowards: [5], snrBack: [6.5] });
+    });
+
+    it("asks a companion for its route there and back (path discovery)", async () => {
+      radio.discoveryReply = { out: [0x7f], back: [0x7f, 0x99] };
+      mgr.state.ping(ALICE);
+      await until(() => pings().some((p) => p.state === "ok"));
+      expect(Array.from(radio.received.find((f) => f[0] === 52)!.slice(2))).toEqual(Array.from(fakeKey(ALICE, 0x22)));
+      expect(pings().at(-1)).toMatchObject({ num: ALICE, state: "ok", route: [RELAY], routeBack: [RELAY, 0xffffffff], snrTowards: [], snrBack: [] });
+    });
+
+    it("says why a ping got no answer, and keeps one ping at a time", async () => {
+      radio.pingAnswers = false;
+      mgr.state.ping(ALICE);
+      mgr.state.ping(ALICE);                                                    // already pinging: ignored
+      await until(() => pings().some((p) => p.state === "fail"));
+      expect(pings().filter((p) => p.state === "sending")).toHaveLength(1);
+      expect(pings().at(-1).error).toMatch(/^No answer within 0s: .*doesn't let it share telemetry/);
+      mgr.state.ping(FAR);
+      await until(() => pings().filter((p) => p.state === "fail").length === 2);
+      expect(pings().at(-1).error).toMatch(/route the radio knows to it may no longer work/);
+      expect(mgr.state.database!.latestPings().map((p) => p.ok)).toEqual([false, false]);
+    });
+
+    it("refuses this radio, unknown nodes and pings too close together", async () => {
+      mgr.state.ping(ME);
+      mgr.state.ping(0x0badf00d);
+      expect(pings()).toEqual([
+        { type: "ping", num: ME, state: "fail", error: "That is this node" },
+        expect.objectContaining({ num: 0x0badf00d, state: "fail", error: expect.stringMatching(/key isn't known yet/) }),
+      ]);
+      MESHCORE.pingCooldownMs = 30_000;
+      mgr.state.ping(ALICE);
+      mgr.state.ping(RELAY);
+      expect(pings().at(-1)).toMatchObject({ num: RELAY, state: "fail", error: expect.stringMatching(/^Wait 30s: one ping every 30s/) });
+    });
+  });
+
+  describe("repeaters and room servers", () => {
+    const ROOM = 0x3c0ffee1, saved = { ...MESHCORE }, last = (t: string) => out.filter((m) => m.type === t).at(-1);
+    beforeEach(async () => {
+      MESHCORE.pingGraceMs = 150;
+      radio.opts.contacts!.push({ key: fakeKey(ROOM, 0x77), name: "Trail Room", type: 3 });
+      mgr.state.refreshNodes(false);
+      await until(() => mgr.state.nodes.has(ROOM));
+    });
+    afterEach(() => { Object.assign(MESHCORE, saved); });
+
+    it("logs in as a guest or an admin, and never keeps the password", async () => {
+      const s = mgr.state, logins = () => radio.received.filter((f) => f[0] === 26);
+      await s.login(ROOM, "");
+      expect(last("login")).toEqual({ type: "login", num: ROOM, state: "ok", admin: false });
+      expect(Array.from(logins().at(-1)!)).toEqual([26, ...fakeKey(ROOM, 0x77)]);       // blank: as a guest
+      await s.login(RELAY, "secret");
+      expect(last("login")).toEqual({ type: "login", num: RELAY, state: "ok", admin: true });
+      expect(new TextDecoder().decode(logins().at(-1)!.slice(33))).toBe("secret");
+      expect(s.snapshot()).toMatchObject({ logins: [{ num: ROOM, admin: false }, { num: RELAY, admin: true }] });
+      expect(JSON.stringify([s.snapshot(), out])).not.toContain("secret");
+      await s.login(RELAY, "wrong");
+      expect(last("login")).toMatchObject({ num: RELAY, state: "fail", error: "Wrong password" });
+      radio.loginReply = () => "fail";
+      await s.login(ROOM, "");
+      expect(last("login")).toMatchObject({ state: "fail", error: "It doesn't take guests: enter a password" });
+      await s.login(ALICE, "x");
+      expect(last("login")).toMatchObject({ num: ALICE, state: "fail", error: "Only repeaters and room servers take a login" });
+      await s.login(ROOM, "x".repeat(16));
+      expect(last("login")).toMatchObject({ state: "fail", error: "MeshCore passwords are at most 15 characters" });
+      radio.loginReply = () => null;
+      await s.login(ROOM, "secret");
+      expect(last("login")).toMatchObject({ state: "fail", error: "No answer within 0s: the password may be wrong (a repeater doesn't answer a wrong one), or it is out of reach" });
+      await s.login(ROOM, "");
+      expect(last("login")).toMatchObject({ state: "fail", error: expect.stringMatching(/: it may not take guests \(a repeater then doesn't answer: enter its password\)/) });
+    });
+
+    it("shows a room server's posts with their authors", async () => {
+      const ROOM_KEY = fakeKey(ROOM, 0x77);
+      radio.deliver({ kind: "dm", from: ROOM_KEY, author: fakeKey(ALICE, 0x22), text: "Trail is muddy" });
+      radio.deliver({ kind: "dm", from: ROOM_KEY, author: fakeKey(0x0fedcba9), text: "Who's up?" });
+      radio.deliver({ kind: "dm", from: ROOM_KEY, author: fakeKey(ME), text: "me, earlier" });
+      radio.deliver({ kind: "dm", from: fakeKey(ALICE, 0x22), text: "plain direct message" });
+      await until(() => out.filter((m) => m.type === "text").length === 4);
+      expect(out.filter((m) => m.type === "text").map(({ id, time, type, ...m }) => m)).toEqual([
+        { from: ROOM, to: ME, channel: 0, text: "Trail is muddy", fromName: "Alice" },
+        { from: ROOM, to: ME, channel: 0, text: "Who's up?", fromName: "!0fedcba9" },
+        { from: ROOM, to: ME, channel: 0, text: "me, earlier", fromName: "You" },
+        { from: ALICE, to: ME, channel: 0, text: "plain direct message" },
+      ]);
+      expect(mgr.state.database!.recentMessages(10).map((m) => m.fromName ?? null)).toEqual(["Alice", "!0fedcba9", "You", null]);
+    });
+
+    it("asks a repeater for its status, keeps its battery in history, and forgets logins on reconnect", async () => {
+      const s = mgr.state;
+      await s.login(RELAY, "");
+      await s.nodeStatus(RELAY);
+      expect(last("status")).toEqual({ type: "status", num: RELAY, state: "ok", status: {
+        voltage: 4.012, battery: 79, uptime: 90061, airTx: 3720, airRx: 5000, noise: -109, rssi: -84, snr: 6.5,
+        received: 1200, sent: 800, receivedFlood: 900, receivedDirect: 300, sentFlood: 500, sentDirect: 300, queue: 2 } });
+      expect(s.database!.telemetryFor(RELAY).at(-1)).toMatchObject({ voltage: 4.012, battery: 79, uptime: 90061 });
+      expect(s.nodes.get(RELAY)).toMatchObject({ voltage: 4.01, battery: 79 });
+      radio.statusAnswers = false;
+      await s.nodeStatus(RELAY);
+      expect(last("status")).toMatchObject({ state: "fail", error: expect.stringMatching(/^No answer/) });
+      radio.drop();
+      await until(() => mgr.status.state !== "connected");
+      await until(() => mgr.status.state === "connected");
+      expect(mgr.state.snapshot()).toMatchObject({ logins: [] });                      // log in again after a reconnect
+    });
+  });
+
   it("leaves the sender unknown when several nodes share its key prefix", async () => {
     radio.advertNew({ key: fakeKey(0x2c000001, 0x44), name: "Alicia", type: 1 }); // also starts with 0x2c, like Alice
     await until(() => mgr.state.nodes.has(0x2c000001));
@@ -258,6 +508,32 @@ describe("a MeshCore radio", () => {
     await until(() => mgr.status.state === "connected");
     expect(mgr.state.nodes.get(ALICE)?.name).toBe("Alice");
     expect(existsSync(join(dir, "radios", "1a2b3c01.db"))).toBe(true);
+  });
+});
+
+describe("a device that isn't a companion radio", () => {
+  it("says so at once when it just echoes what it is sent (a repeater's USB console)", async () => {
+    const { createServer } = await import("node:net");
+    const echo = createServer((s) => s.pipe(s));                       // sends every byte straight back
+    const port = await new Promise<number>((r) => echo.listen(0, "127.0.0.1", () => r((echo.address() as any).port)));
+    const dir = mkdtempSync(join(tmpdir(), "meshcore-echo-")), out: any[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const mgr = new RadioManager({ dataDir: dir, emit: (m) => out.push(m), linkOptions: { baseDelayMs: 5000, maxDelayMs: 5000 } },
+      new AppConfig(join(dir, "app.json")));
+    try {
+      const t0 = Date.now();
+      await mgr.connect({ kind: "meshcore", mode: "tcp", target: `127.0.0.1:${port}` });
+      await until(() => mgr.status.state === "failed");
+      expect(mgr.status.error).toMatch(/^This device sends back what it is sent, like a MeshCore repeater/);
+      expect(Date.now() - t0).toBeLessThan(3000);                       // not after the connect time limit
+      await new Promise((r) => setTimeout(r, 200));
+      expect(mgr.status.state).toBe("failed");                           // and no retrying: it won't start answering
+      expect(mgr.config.recent()).toEqual([]);                           // nor picked again on the next start
+      expect(log.mock.calls.flat().join(" ")).not.toMatch(/unhandled frame/);
+    } finally {
+      log.mockRestore();
+      await mgr.disconnect(false); echo.close(); rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

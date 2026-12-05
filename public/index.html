@@ -34,6 +34,8 @@
  #card .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px 0 4px}
  #card .tiles div{background:#1e2835;border-radius:6px;padding:5px 7px;min-width:0} #card .tiles small{display:block;color:var(--mut);font-size:10px}
  #card .tiles b{display:block;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+ #card .login{margin:8px 0 2px} #card .login input{width:170px;background:#1e2835;color:inherit;border:1px solid #2c3a4a;border-radius:6px;padding:4px 7px}
+ #card .login .ok{color:var(--acc);font-size:13px} #card .login .err{color:#ff8080;font-size:12px;margin-top:4px} #card .login .note{color:var(--mut);font-size:12px;margin-top:4px}
  .mk-wrap{background:none;border:0} .mk{display:inline-flex;align-items:center;padding:2px;border-radius:8px;background:rgba(16,21,28,.9);box-shadow:0 1px 4px rgba(0,0,0,.6);cursor:pointer;white-space:nowrap}
  .mk .badge{height:22px;min-width:38px;font-size:11px} .mk.long{padding-right:9px}
  .mk-name{margin-left:7px;font:600 12px system-ui,sans-serif;color:var(--fg);max-width:170px;overflow:hidden;text-overflow:ellipsis}
@@ -46,6 +48,7 @@
  .ntools{display:flex;gap:6px;align-items:center;margin:0 14px 10px} .ntools label{color:var(--mut);font-size:12px}
  .ntools select{flex:1;min-width:0;background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:6px;padding:4px 6px;font:12px system-ui,sans-serif}
  #nodes .row{display:flex;gap:10px;align-items:flex-start;padding:8px 12px 8px 14px} #nodes .row>.badge{margin-top:2px}
+ #nodes .row.out>.badge,#nodes .row.out .nb,.mk.out{opacity:.55} /* MeshCore: not in the radio's contacts */
  #nodes .nb{flex:1;min-width:0} #nodes .nm{gap:5px} #nodes .nm>span:first-child{font-weight:600}
  #nodes .meta{color:var(--mut);font-size:11px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
  #nodes .stats{display:flex;align-items:center;gap:4px 10px;flex-wrap:wrap;margin-top:3px;font-size:12px;font-variant-numeric:tabular-nums}
@@ -210,13 +213,13 @@ const label=n=>{const x=nodes.get(n);return x?.short||x?.name||hex(n)};
 /** Who sent a message: its node, or the name it came with (MeshCore channel messages from nodes not in the list). */
 const sender=m=>m.fromName||label(m.from);
 // What the connected kind of radio can do (MeshCore radios have no pings, neighbor reports or remote refreshes)
-const ALL_CAPS={traffic:true,neighbors:true,ping:true,favorites:true,refresh:true};
+const ALL_CAPS={traffic:true,neighbors:true,ping:true,favorites:true,refresh:true,scan:true,login:false};
 let caps=ALL_CAPS, radioKind='meshtastic';
 function applyCaps(m){
   caps={...ALL_CAPS,...(m.caps||{})}; radioKind=m.kind||'meshtastic';
   for(const id of ['feedHd','feed'])document.getElementById(id).style.display=caps.traffic?'':'none';
-  document.getElementById('nScan').style.display=caps.refresh?'':'none';
-  renderLegend();
+  document.getElementById('nScan').style.display=caps.scan?'':'none';
+  renderLegend(); renderRefreshBtns();
 }
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const pos=n=>{const x=nodes.get(n);return x?.lat!=null?[x.lat,x.lon]:null};
@@ -297,7 +300,7 @@ function upsert(n){
 const LABEL_ZOOM=13;
 function styleMarker(num){
   const m=markers.get(num), n=nodes.get(num); if(!m||!n)return;
-  const long=map.getZoom()>=LABEL_ZOOM&&!!n.name, cls=[num===me&&'me',num===selected&&'sel',long&&'long'].filter(Boolean).join(' ');
+  const long=map.getZoom()>=LABEL_ZOOM&&!!n.name, cls=[num===me&&'me',num===selected&&'sel',long&&'long',n.contact===false&&'out'].filter(Boolean).join(' ');
   const html=`<div class="mk ${cls}">${badge(num,n.short,{fav:n.fav})}${long?`<span class="mk-name">${esc(n.name)}</span>`:''}</div>`;
   if(m._html!==html){m._html=html;m.setIcon(L.divIcon({className:'mk-wrap',html,iconSize:null,iconAnchor:[21,13]}))}
   m.setZIndexOffset(num===selected?3000:num===me?2000:n.fav?1000:0);
@@ -323,7 +326,11 @@ function distKm(n){const m=nodes.get(me); if(!m||n.num===me||m.lat==null||n.lat=
 const fmtKm=d=>d==null?null:d<10?d.toFixed(1)+' km':Math.round(d)+' km';
 const RECENT_MS=2*3600e3;
 const FILTERS=[['all','All',()=>true],['fav','Favorites',n=>n.fav],['recent','Heard < 2 h',n=>n.num!==me&&Date.now()-n.lastHeard<RECENT_MS],
-  ['direct','Direct',n=>n.num!==me&&n.hopsAway===0],['pos','Has position',n=>n.lat!=null]];
+  ['direct','Direct',n=>n.num!==me&&n.hopsAway===0],['pos','Has position',n=>n.lat!=null],
+  ['radio','In radio',n=>n.contact===true,()=>radioKind==='meshcore']]; // [key, label, test, shown for this radio?]
+const shownFilters=()=>FILTERS.filter(f=>!f[3]||f[3]());
+/** MeshCore: how many contacts the radio can keep (newer firmware says). */
+let contactsMax=null;
 const SORTS={heard:(a,b)=>(!!b.fav-!!a.fav)||b.lastHeard-a.lastHeard,
   name:(a,b)=>(a.name||a.short||hex(a.num)).localeCompare(b.name||b.short||hex(b.num),undefined,{sensitivity:'base'}),
   hops:(a,b)=>(a.hopsAway??99)-(b.hopsAway??99)||b.lastHeard-a.lastHeard, snr:(a,b)=>(b.snr??-999)-(a.snr??-999),
@@ -334,19 +341,20 @@ if(!FILTERS.some(f=>f[0]===nodeFilter))nodeFilter='all'; if(!SORTS[nodeSort])nod
 document.getElementById('nsort').value=nodeSort;
 function drawNodes(){
   const el=document.getElementById('nodes'), q=document.getElementById('nfilter').value.trim().toLowerCase();
-  const all=[...nodes.values()], pass=FILTERS.find(f=>f[0]===nodeFilter)[2];
+  const all=[...nodes.values()], active=shownFilters().find(f=>f[0]===nodeFilter)??FILTERS[0], pass=active[2];
   let list=all.filter(pass);
   if(q)list=list.filter(n=>[n.name,n.short,hex(n.num),hex(n.num).slice(1)].some(v=>v&&v.toLowerCase().includes(q)));
   list.sort((a,b)=>(b.num===me)-(a.num===me)||SORTS[nodeSort](a,b));
   const heard=all.filter(n=>n.num!==me&&Date.now()-n.lastHeard<RECENT_MS).length;
   document.getElementById('ncount').textContent=list.length===all.length?all.length:`${list.length} / ${all.length}`;
-  document.getElementById('nsum').textContent=all.length?`${all.length} known · ${heard} heard in the last 2 h`:'';
-  document.getElementById('chips').innerHTML=FILTERS.map(([k,name,f])=>`<button data-f="${k}" class="${k===nodeFilter?'on':''}" aria-pressed="${k===nodeFilter}">${name}${k==='all'?'':` <b>${all.filter(f).length}</b>`}</button>`).join('');
+  const inRadio=radioKind==='meshcore'?` · ${all.filter(n=>n.contact).length}${contactsMax?` of ${contactsMax}`:''} contacts on the radio`:'';
+  document.getElementById('nsum').textContent=all.length?`${all.length} known · ${heard} heard in the last 2 h${inRadio}`:'';
+  document.getElementById('chips').innerHTML=shownFilters().map(([k,name,f])=>`<button data-f="${k}" class="${k===active[0]?'on':''}" aria-pressed="${k===active[0]}">${name}${k==='all'?'':` <b>${all.filter(f).length}</b>`}</button>`).join('');
   if(!list.length){el.innerHTML=`<div class="empty">${!all.length?'Waiting for nodes…':nodeFilter==='fav'&&!q&&!all.some(n=>n.fav)?'No favorites yet. Click ☆ on a node to add it.':'No matching nodes'}</div>`;return}
   el.innerHTML=list.map(n=>{const age=Date.now()-n.lastHeard, isMe=n.num===me;
     const meta=[hex(n.num),n.role,n.hw].filter(Boolean).map(esc).join(' · ');
     const stats=[fmtHops(n),n.snr!=null&&!isMe?`${n.snr} dB`:null,fmtBattery(n.battery),fmtKm(distKm(n)),n.lat==null&&!isMe?'no GPS':null].filter(Boolean);
-    return `<div class="row${isMe?' me':''}${n.num===selected?' sel':''}" data-n="${n.num}">${badge(n.num,n.short,{fav:n.fav})}
+    return `<div class="row${isMe?' me':''}${n.num===selected?' sel':''}${n.contact===false?' out':''}" data-n="${n.num}"${n.contact===false?` title="Not in your radio's contacts"`:''}>${badge(n.num,n.short,{fav:n.fav})}
       <div class="nb"><div class="nm"><span>${esc(n.name||hex(n.num))}</span>${isMe?'<b class="me-tag">YOU</b>':`<button class="star${n.fav?' on':''}" data-fav="${n.num}" title="${n.fav?'Remove from':'Add to'} favorites">${n.fav?'★':'☆'}</button>`}
         <span class="ago">${isMe?'':`<i class="fresh${age<15*60e3?' on':age<RECENT_MS?' warm':''}"></i>${ago(n.lastHeard)}${ago(n.lastHeard)==='now'||!n.lastHeard?'':' ago'}`}</span></div>
       <div class="meta">${meta}</div>
@@ -360,9 +368,12 @@ document.getElementById('nsort').onchange=e=>{nodeSort=e.target.value;try{localS
 setInterval(renderNodes,60e3); // "heard in the last 2 h" and the ages move on even when nothing new arrives
 // star / ping buttons anywhere (node list or map card)
 document.addEventListener('click',e=>{
-  const f=e.target.closest('[data-fav]'), p=e.target.closest('[data-ping]'), r=e.target.closest('[data-refresh]');
+  const f=e.target.closest('[data-fav]'), p=e.target.closest('[data-ping]'), r=e.target.closest('[data-refresh]'), c=e.target.closest('[data-contact]');
   if(f){e.stopPropagation();toggleFav(+f.dataset.fav)} else if(p){e.stopPropagation();doPing(+p.dataset.ping)}
   else if(r){e.stopPropagation();send({type:'refreshNode',num:+r.dataset.refresh})}
+  else if(c){e.stopPropagation();setInRadio(+c.dataset.contact,c.dataset.on==='1')}
+  else if(e.target.closest('[data-login]')){e.stopPropagation();doLogin(+e.target.closest('[data-login]').dataset.login)}
+  else if(e.target.closest('[data-status]')){e.stopPropagation();send({type:'nodeStatus',num:+e.target.closest('[data-status]').dataset.status})}
 },true);
 document.getElementById('nodes').onclick=e=>{
   if(e.target.closest('[data-fav],[data-ping]'))return;
@@ -391,7 +402,7 @@ const COOLDOWN=30e3;
 function doPing(num){ if(Date.now()<pingReadyAt||pings.get(num)?.state==='sending')return; send({type:'ping',num}) }
 function pingBtn(num){if(!caps.ping)return ''; const p=pings.get(num), wait=Math.ceil((pingReadyAt-Date.now())/1000);
   if(p?.state==='sending')return `<button class="act" disabled>Pinging…</button>`;
-  return wait>0?`<button class="act" disabled title="Meshtastic allows one ping every 30s">${wait}s</button>`:`<button class="act" data-ping="${num}">Ping</button>`}
+  return wait>0?`<button class="act" disabled title="${radioKind==='meshcore'?'One ping every 30s, to spare the mesh':'Meshtastic allows one ping every 30s'}">${wait}s</button>`:`<button class="act" data-ping="${num}">Ping</button>`}
 function pingLine(num){const p=pings.get(num); if(!p)return '';
   if(p.state==='sending')return `<div class="pr wait">Waiting for reply… ${Math.floor((Date.now()-p.t0)/1000)}s</div>`;
   if(p.state==='fail')return `<div class="pr fail">✕ ${esc(p.error)}</div>`;
@@ -425,15 +436,19 @@ const plural=(n,w)=>`${n} ${w}${n===1?'':'s'}`;
 function renderRefreshBtns(){
   const r=document.getElementById('nRefresh'), s=document.getElementById('nScan'), w=Math.ceil((scanReadyAt-Date.now())/60e3);
   r.disabled=resyncing; r.textContent=resyncing?'↻ …':'↻';
-  s.disabled=scanOpen||w>0; s.textContent=scanOpen?'Scanning…':w>0?`Scan ${w} min`:'Scan';
-  s.title=w>0&&!scanOpen?`One scan every 10 minutes (${plural(w,'minute')} to go)`:'Ask nearby nodes to announce themselves (uses mesh airtime; once every 10 minutes)';
+  // MeshCore: there's no asking other nodes, so the button sends this radio's advert instead
+  const adv=radioKind==='meshcore', word=adv?'Advert':'Scan';
+  s.disabled=scanOpen||w>0; s.textContent=scanOpen?(adv?'Sending…':'Scanning…'):w>0?`${word} ${w} min`:word;
+  s.title=w>0&&!scanOpen?`One ${word.toLowerCase()} every 10 minutes (${plural(w,'minute')} to go)`
+    :adv?'Send this radio\'s advert across the mesh, so nodes that hear it can add it (uses mesh airtime; once every 10 minutes)'
+    :'Ask nearby nodes to announce themselves (uses mesh airtime; once every 10 minutes)';
 }
 document.getElementById('nRefresh').onclick=()=>{if(resyncing)return;askedStale=true;send({type:'staleCount'})};
 document.getElementById('nScan').onclick=()=>send({type:'scanNodes'});
 function onStaleCount(m){
   if(!askedStale)return; askedStale=false;
   const clear=m.count>0&&confirm(`Refresh the node list from the radio and clear ${plural(m.count,'node')} not heard in ${plural(m.days,'day')}?\n\n`+
-    `Their saved history (messages, packets, telemetry, pings) is deleted too. Favorites are always kept.\n\nOK: refresh and clear · Cancel: refresh only`);
+    `Their saved history (messages, packets, telemetry, pings) is deleted too.${radioKind==='meshcore'?" They're also removed from your radio's contacts.":''} Favorites are always kept.\n\nOK: refresh and clear · Cancel: refresh only`);
   send({type:'refreshNodes',clearStale:clear});
 }
 function onNodesRefresh(m){
@@ -444,10 +459,72 @@ function onNodesRefresh(m){
 }
 function onScan(m){
   scanReadyAt=m.readyAt||0; scanOpen=m.state==='sent';
-  if(m.state==='sent')status('Scan sent: nodes that answer appear in the list');
+  if(m.advert){
+    if(m.state==='done')status('Advert sent: nodes that hear it can add you');
+    else if(m.state==='fail')status('Advert failed: '+m.error);
+  }
+  else if(m.state==='sent')status('Scan sent: nodes that answer appear in the list');
   else if(m.state==='done')status(m.added?`Scan done: ${plural(m.added,'new node')}`:'Scan done: no new nodes');
   else if(m.state==='fail')status('Scan failed: '+m.error);
   renderRefreshBtns();
+}
+// ---- MeshCore: the radio's own contact list (Add to radio / Remove from radio on the card) ----
+const contactBusy=new Map(); // num -> 'add'|'remove' while the radio is asked
+function contactBtn(n){
+  if(radioKind!=='meshcore'||n.num===me||n.contact==null)return '';
+  const b=contactBusy.get(n.num);
+  if(b)return `<button class="act" disabled>${b==='add'?'Adding…':'Removing…'}</button>`;
+  return n.contact?`<button class="act" data-contact="${n.num}" data-on="0" title="Take it off your radio's contact list (it stays here, with its history)">Remove from radio</button>`
+    :`<button class="act" data-contact="${n.num}" data-on="1" title="Add it to your radio's contact list">Add to radio</button>`;
+}
+function setInRadio(num,on){
+  const name=nodes.get(num)?.name||label(num);
+  if(!on&&!confirm(`Remove ${name} from your radio's contacts?\n\nIt stays in this app, with its history, and you can add it back from its card.`))return;
+  send({type:on?'addContact':'removeContact',num});
+}
+function onContact(m){
+  const name=nodes.get(m.num)?.name||label(m.num);
+  if(m.state==='sending')contactBusy.set(m.num,m.action); else contactBusy.delete(m.num);
+  if(m.state==='ok')status(m.action==='add'?`${name} added to your radio's contacts`:`${name} removed from your radio's contacts (still listed here)`);
+  else if(m.state==='fail')status(`Could not ${m.action} ${name}: ${m.error}`);
+  if(m.num===selected)renderCard();
+}
+// ---- MeshCore repeaters and room servers: log in (the password is sent once, never kept), then ask for status ----
+const logins=new Map();     // num -> {state:'sending'|'ok'|'fail', admin, error}; the server forgets them on reconnect
+const nodeStatus=new Map(); // num -> {state, status, error, at}
+function doLogin(num){
+  const input=document.querySelector(`#card [data-pw="${num}"]`), password=input?.value??'';
+  if(input)input.value='';
+  send({type:'login',num,password});
+}
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches?.('#card [data-pw]'))doLogin(+e.target.dataset.pw)});
+function onLogin(m){
+  const name=nodes.get(m.num)?.name||label(m.num);
+  logins.set(m.num,{state:m.state,admin:m.admin,error:m.error});
+  if(m.state==='ok')status(`Logged in to ${name} as ${m.admin?'admin':'guest'}`);
+  else if(m.state==='fail')status(`Could not log in to ${name}: ${m.error}`);
+  if(m.num===selected)renderCard();
+}
+function onNodeStatus(m){
+  nodeStatus.set(m.num,{state:m.state,status:m.status,error:m.error,at:Date.now()});
+  if(m.num===selected)renderCard();
+}
+const fmtDur=s=>s>=86400?`${Math.floor(s/86400)}d ${Math.floor(s%86400/3600)}h`:s>=3600?`${Math.floor(s/3600)}h ${Math.floor(s%3600/60)}m`:`${Math.floor(s/60)}m`;
+function statusTiles(st){
+  if(!st||st.state==='sending')return '';
+  if(st.state==='fail')return `<div class="err">Status: ${esc(st.error)}</div>`;
+  const s=st.status, tiles=[['Battery',`${s.voltage.toFixed(2)} V · ${s.battery}%`],['Uptime',fmtDur(s.uptime)],['Noise',`${s.noise} dBm`],
+    ['Last heard',`${s.rssi} dBm · ${s.snr} dB`],['Packets',`${s.received} in · ${s.sent} out`],['Air time TX',fmtDur(s.airTx)]];
+  return `<div class="tiles">${tiles.map(([k,v])=>`<div><small>${k}</small> <b>${esc(v)}</b></div>`).join(' ')}</div><div class="note">Status at ${hhmm(st.at)}</div>`;
+}
+function loginBlock(n){
+  if(!caps.login||n.num===me||!['REPEATER','ROOM'].includes(n.role))return '';
+  const l=logins.get(n.num), st=nodeStatus.get(n.num);
+  if(l?.state==='ok'){const busy=st?.state==='sending';
+    return `<div class="login"><span class="ok">✓ Logged in as ${l.admin?'admin':'guest'}</span> <button class="act" data-status="${n.num}"${busy?' disabled':''}>${busy?'Asking…':'Status'}</button>${statusTiles(st)}</div>`}
+  const busy=l?.state==='sending';
+  return `<div class="login"><input type="password" data-pw="${n.num}" maxlength="15" placeholder="Password (blank: guest)" autocomplete="off"${busy?' disabled':''}> <button class="act" data-login="${n.num}"${busy?' disabled':''}>${busy?'Logging in…':'Log in'}</button>`+
+    `${l?.state==='fail'?`<div class="err">${esc(l.error)}</div>`:''}${n.role==='ROOM'?'<div class="note">Log in to get its posts (under Direct). Log in again after the radio reconnects.</div>':''}</div>`;
 }
 function onNodeRefresh(m){
   const prev=nodeRefresh.get(m.num);
@@ -488,7 +565,7 @@ function neighborLine(num){
 function renderCard(){
   const el=document.getElementById('card'), n=nodes.get(selected);
   if(!n){el.classList.remove('show');return}
-  if(el.contains(document.activeElement)&&document.activeElement.matches('input[type=number]'))return; // don't interrupt typing
+  if(el.contains(document.activeElement)&&document.activeElement.matches('input[type=number],input[type=password]'))return; // don't interrupt typing
   const p=pings.get(n.num);
   let route='';
   if(p?.state==='ok')route=`<div class="hop">There: ${routeText([me,...p.route,n.num],p.snrTowards)}<br>Back: ${routeText([n.num,...p.routeBack,me],p.snrBack)}</div>`;
@@ -496,13 +573,13 @@ function renderCard(){
   const heard=isMe?'This radio':`heard ${ago(n.lastHeard)}${n.lastHeard&&ago(n.lastHeard)!=='now'?' ago':''}`;
   el.innerHTML=`<div class="hd">${badge(n.num,n.short,{fav:n.fav})}${isMe?'':`<button class="star${n.fav?' on':''}" data-fav="${n.num}">${n.fav?'★':'☆'}</button>`}<b>${esc(n.name||hex(n.num))}</b><button class="x" onclick="clearDm()" title="Close">×</button></div>
     <small style="color:var(--mut)">${heard} · ${hex(n.num)}${!isMe&&fmtHops(n)?` · ${fmtHops(n)}`:''}${fmtKm(distKm(n))?` · ${fmtKm(distKm(n))}`:''}</small>
-    ${device?`<div class="hop">${esc(device)}</div>`:''}
+    ${device?`<div class="hop">${esc(device)}</div>`:''}${!isMe&&radioKind==='meshcore'&&n.contact===false?`<div class="hop">Not in your radio's contacts</div>`:''}
     <div class="tabs" role="tablist"><button data-tab="info" role="tab" class="${cardTab==='info'?'on':''}">Info</button><button data-tab="history" role="tab" class="${cardTab==='history'?'on':''}">History (24 h)</button></div>
     ${cardTab==='history'?historyBody(n.num):`
     ${telemetryTiles(n)}
     ${neighborLine(n.num)}
-    ${isMe?'':`<div class="btns">${pingBtn(n.num)}${refreshBtn(n.num)}<button class="act" data-fav="${n.num}">${n.fav?'Unfavorite':'Favorite'}</button></div>
-    ${pingLine(n.num)}${refreshLine(n.num)}${route}${alertCfg(n)}`}`}`;
+    ${isMe?'':`<div class="btns">${pingBtn(n.num)}${refreshBtn(n.num)}${contactBtn(n)}<button class="act" data-fav="${n.num}">${n.fav?'Unfavorite':'Favorite'}</button></div>
+    ${loginBlock(n)}${pingLine(n.num)}${refreshLine(n.num)}${route}${alertCfg(n)}`}`}`;
   el.classList.add('show');
 }
 const fmtTemp=c=>TEMP_F?(c*9/5+32).toFixed(1)+' °F':c.toFixed(1)+' °C';
@@ -511,7 +588,7 @@ function telemetryTiles(n){
   const env=(nodeHistory(n.num).data?.environment||[]).at(-1);
   const tiles=[['Battery',fmtBattery(n.battery)],['Voltage',n.voltage!=null?n.voltage.toFixed(2)+' V':null],
     ['Channel util.',n.channelUtil!=null?n.channelUtil+'%':null],['Air time TX',n.airUtilTx!=null?n.airUtilTx+'%':null],
-    ['Signal',n.num!==me&&n.snr!=null?n.snr+' dB':null],['Altitude',n.alt!=null?n.alt+' m':null],
+    ['Noise',n.noise!=null?n.noise+' dBm':null],['Signal',n.num!==me&&n.snr!=null?n.snr+' dB':null],['Altitude',n.alt!=null?n.alt+' m':null],
     ['Temperature',env?.temperature!=null?fmtTemp(env.temperature):null],['Humidity',env?.humidity!=null?Math.round(env.humidity)+'%':null],
     ['Pressure',env?.pressure!=null?Math.round(env.pressure)+' hPa':null]].filter(([,v])=>v!=null);
   return tiles.length?`<div class="tiles">${tiles.map(([k,v])=>`<div><small>${k}</small> <b>${esc(v)}</b></div>`).join(' ')}</div>`:'';
@@ -560,7 +637,7 @@ function radioHeader(){
   if(!radioInfo?.connection)return `<div class="rp-hd"><div class="rp-t"><b>No radio selected</b> <small>Choose one below</small></div> ${close}</div>`;
   const l=linkStatus?.state, m=nodes.get(me);
   const [dot,word]=l==='connected'?['ok','Connected']:l==='configuring'?['warn','Loading node data…']:l==='connecting'?['warn','Connecting…']
-    :l==='reconnecting'?['bad','Reconnecting…']:['bad','Not connected'];
+    :l==='reconnecting'?['bad','Reconnecting…']:l==='failed'?['bad','Not usable']:['bad','Not connected'];
   const fw=(firmware||'').match(/^(\d+\.\d+\.\d+)\.?(.*)$/);
   const stat=(name,val,extra='')=>`<div><small>${name}</small> <b>${val==null?'—':esc(val)}</b> ${extra}</div>`;
   return `<div class="rp-hd">${badge(m?.num??radioInfo.nodeNum??null,m?.short||KIND_BADGE[radioInfo.connection.mode])}
@@ -840,6 +917,7 @@ function renderStatus(){
     else if(l.state==='connecting'){cls='warn';text=`Connecting to radio… <small>${who}${l.attempt?` · attempt ${l.attempt+1}`:''}</small>`}
     else if(l.state==='reconnecting'){const w=Math.max(0,Math.ceil(((l.retryAt||0)-Date.now())/1000));
       text=`Radio disconnected, retrying ${w?`in ${w}s`:'now'} <small>attempt ${l.attempt}</small>${l.error?`<br><small>${esc(l.error)}</small>`:''}`}
+    else if(l.state==='failed')text=`Can't use this radio <small>${who}</small>${l.error?`<br><small>${esc(l.error)}</small>`:''}`;
     else text='Radio stopped';
   }
   s.className='box st-'+cls;
@@ -961,7 +1039,11 @@ function traffic(p,mode='live'){
   const hist=mode==='hist', replay=mode==='replay';
   if(mode==='live'&&TL.mode==='history')return; // shown again via a fresh snapshot when returning to Live
   const t=typeOf(p.port), color=TYPES[t].color; if(!p.repeat){counts[t]++;renderLegendCounts()}
-  if(mode==='live'&&p.from&&nodes.has(p.from))nodes.get(p.from).lastHeard=Date.now();
+  if(mode==='live'){ // heard just now: the sender, and a relay named exactly (MeshCore), which our radio heard directly
+    const heard=[p.from,p.relay>0xff&&p.relay!==me?p.relay:0].filter(n=>n&&nodes.has(n));
+    heard.forEach(n=>{nodes.get(n).lastHeard=Date.now();if(n===p.relay&&p.snr)nodes.get(n).snr=p.snr});
+    if(heard.length){renderNodes();if(heard.includes(selected))renderCard()}
+  }
   const segs=p.mqtt||hist?[]:pathFor(p);
   segs.forEach(s=>{if(!s.dashed)noteLink(s.from,s.to,color,1,replay?p.time:Date.now(),s.to===me&&p.snr?p.snr:null)});
   if(!hist&&animOn&&shown[t]&&!document.hidden){
@@ -1042,7 +1124,7 @@ function renderMsgs(){
   const el=document.getElementById('msgs'), list=msgs.filter(m=>tabOf(m)===msgTab);
   if(!list.length){el.innerHTML=`<div class="empty">${msgTab==='dm'?'No direct messages yet. Click a node to send it one.':'No messages on this channel yet'}</div>`;return}
   el.innerHTML=list.slice(-200).reverse().map(m=>{
-    const who=msgTab==='dm'?(m.from===me?`You <small>→ ${esc(label(m.to))}</small>`:`${esc(label(m.from))} <small>→ you</small>`):(m.from===me?'You':esc(sender(m)));
+    const who=msgTab==='dm'?(m.from===me?`You <small>→ ${esc(label(m.to))}</small>`:m.fromName?`${esc(m.fromName)} <small>in ${esc(label(m.from))}</small>`:`${esc(label(m.from))} <small>→ you</small>`):(m.from===me?'You':esc(sender(m)));
     const peer=m.from===me?m.to:m.from, dmAttr=msgTab==='dm'?` data-peer="${peer}" title="Reply to ${esc(label(peer))}"`:'';
     return `<div class="row${m.from===me?' mine':''}"${dmAttr}><time>${hhmm(m.time)}</time><b class="who">${who}</b>${msgStatus(m)}<br>${esc(m.text)}</div>`}).join('');
   if(msgTab==='dm')renderComposer();
@@ -1114,8 +1196,8 @@ function connect(){
   const ws=sock=new WebSocket('ws://'+location.host);
   ws.onopen=renderStatus; ws.onclose=()=>{renderStatus();checkSignedIn();setTimeout(connect,2000)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);
-    if(m.type==='snapshot'){if(m.radio&&onRadio(m.radio))return;applyCaps(m);if(TL.mode==='history')leaveHistory();loadAlerts(m);if('firmware' in m)firmware=m.firmware??null;if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);if('staleDays' in m)staleDays=m.staleDays;if('scanReadyAt' in m)scanReadyAt=m.scanReadyAt||0;renderRefreshBtns();linkStatus=m.link||null;renderStatus();loadHistory(m)}
-    else if(m.type==='link'){linkStatus=m.link;renderStatus();renderPicker()}
+    if(m.type==='snapshot'){if(m.radio&&onRadio(m.radio))return;applyCaps(m);if(TL.mode==='history')leaveHistory();loadAlerts(m);if('firmware' in m)firmware=m.firmware??null;if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);if('staleDays' in m)staleDays=m.staleDays;if('scanReadyAt' in m)scanReadyAt=m.scanReadyAt||0;contactsMax=m.contactsMax??null;contactBusy.clear();logins.clear();nodeStatus.clear();(m.logins||[]).forEach(l=>logins.set(l.num,{state:'ok',admin:l.admin}));renderRefreshBtns();linkStatus=m.link||null;renderStatus();loadHistory(m)}
+    else if(m.type==='link'){linkStatus=m.link;if(m.link?.state!=='connected'&&logins.size){logins.clear();if(selected!=null)renderCard()}renderStatus();renderPicker()}
     else if(m.type==='firmware'){firmware=m.firmware;renderPicker()}
     else if(m.type==='me')setMe(m.num);
     else if(m.type==='node'){upsert(m.node);if(nbReports.size&&m.node.lat!=null)scheduleNb();styleMarker(m.node.num);if(m.node.num===selected)renderCard();if(m.node.num===me)renderPicker()}
@@ -1124,6 +1206,10 @@ function connect(){
     else if(m.type==='staleCount')onStaleCount(m);
     else if(m.type==='staleDays'){staleDays=m.days;renderAlertCfg()}
     else if(m.type==='scan')onScan(m);
+    else if(m.type==='contact')onContact(m);
+    else if(m.type==='login')onLogin(m);
+    else if(m.type==='status')onNodeStatus(m);
+    else if(m.type==='contactsMax'){contactsMax=m.max;renderNodes()}
     else if(m.type==='nodeRefresh')onNodeRefresh(m);
     else if(m.type==='nodesRemoved')removeNodes(m.nums);
     else if(m.type==='alert')onAlert(m.alert);

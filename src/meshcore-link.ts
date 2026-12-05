@@ -1,22 +1,49 @@
 // A MeshCore companion radio over USB, WiFi or Bluetooth, with automatic reconnect (the same loop as Meshtastic radios).
 import { Connection as McConnection, SerialConnection, TCPConnection } from "@liamcottle/meshcore.js";
 import { MESHCORE_BLE } from "./ble-uuids.js";
-import { ReconnectingLink, errText, withTimeout, type LinkOptions } from "./device.js";
+import { FatalLinkError, ReconnectingLink, errText, withTimeout, type LinkOptions } from "./device.js";
 import { DEFAULT_MESHCORE_TCP_PORT, parseTcpTarget, serialErrorText, type Connection } from "./connections.js";
 import type { MeshCoreConnection, MeshCoreDriver } from "./drivers/meshcore.js";
 
 /**
- * Pushes newer firmware sends that meshcore.js (1.15) doesn't know, so it would log "unhandled frame" for each:
- * 0x8F a contact was deleted to make room (its 32-byte key follows), 0x90 the contact list is full.
+ * Pushes that meshcore.js (1.15) doesn't know, so it would log "unhandled frame" for each: 0x86 a login was refused,
+ * 0x8D the answer to a path discovery, 0x8F a contact was deleted to make room (its 32-byte key follows), 0x90 the
+ * contact list is full.
  */
-export const NEWER_PUSHES = { ContactDeleted: 0x8f, ContactsFull: 0x90 };
+export const NEWER_PUSHES = { LoginFail: 0x86, PathDiscovery: 0x8d, ContactDeleted: 0x8f, ContactsFull: 0x90 };
 const newer = new Set(Object.values(NEWER_PUSHES));
-/** Emit a newer push as an event named by its code (like meshcore.js does); false if the frame is something else. */
+/** Emit one of these as an event named by its code (like meshcore.js does), with the bytes after the code; false if the frame is something else. */
 function newerPush(c: any, frame: ArrayLike<number>) {
   if (!newer.has(frame[0])) return false;
   c.emit("rx", frame);
-  c.emit(frame[0], { publicKey: Uint8Array.from(frame).subarray(1, 33) }); // USB and WiFi frames come as plain arrays
+  c.emit(frame[0], { data: Uint8Array.from(frame).subarray(1) }); // USB and WiFi frames come as plain arrays
   return true;
+}
+
+/**
+ * A device that sends our own command straight back is a MeshCore repeater's or room server's text console (it echoes
+ * what is typed), not a companion radio. meshcore.js would read the echo as an unknown reply and wait forever.
+ */
+export const ECHO_ERROR = "This device sends back what it is sent, like a MeshCore repeater or room server (its USB port is a " +
+  "text console), not a companion radio. Connect your companion radio instead, then log in to the repeater from its node card";
+/** A meshcore.js connection (untyped) that remembers the last frame it sent. */
+type Echoing = any;
+/**
+ * While connecting, whether this frame is the one we just sent, coming back (then "echo" is emitted). Only then: later,
+ * some real answers look like their command (e.g. "no more messages" answers "next message" with the same byte).
+ */
+function echoed(c: Echoing, frame: ArrayLike<number>) {
+  const s = c.lastSent;
+  if (!c.connecting || !s || s.length !== frame.length || !s.every((b: number, i: number) => b === frame[i])) return false;
+  c.emit("echo");
+  return true;
+}
+/** Finish connecting (meshcore.js asks the device what it is), failing at once if the device just echoes. */
+function connected(c: Echoing) {
+  let off = () => {};
+  const echo = new Promise<never>((_, reject) => { const f = () => reject(new FatalLinkError(ECHO_ERROR)); c.once("echo", f); off = () => c.off("echo", f); });
+  c.connecting = true;
+  return Promise.race([c.onConnected(), echo]).finally(() => { c.connecting = false; off(); });
 }
 
 /**
@@ -25,6 +52,7 @@ function newerPush(c: any, frame: ArrayLike<number>) {
  */
 class UsbConnection extends SerialConnection {
   private port: any;
+  lastSent?: Uint8Array;
   constructor(private path: string) { super(); }
   async connect() {
     const { SerialPort } = await import("serialport");
@@ -34,17 +62,20 @@ class UsbConnection extends SerialConnection {
     await new Promise<void>((resolve, reject) => port.open((err) => (err ? reject(new Error(serialErrorText(err.message))) : resolve())));
     port.on("close", () => this.onDisconnected());
     port.on("data", (data: Buffer) => this.onDataReceived(data));
-    await this.onConnected();
+    await connected(this);
   }
-  onFrameReceived(frame: Uint8Array) { if (!newerPush(this, frame)) super.onFrameReceived(frame); }
+  async sendToRadioFrame(frame: Uint8Array) { this.lastSent = Uint8Array.from(frame); return super.sendToRadioFrame(frame); }
+  onFrameReceived(frame: Uint8Array) { if (!echoed(this, frame) && !newerPush(this, frame)) super.onFrameReceived(frame); }
   async write(bytes: Uint8Array) { this.port.write(bytes); }
   async close() { await new Promise<void>((r) => { try { this.port?.close(() => r()); } catch { r(); } }); }
 }
 
 /** meshcore.js's WiFi connection, but a failed connect is an error (not a log line and a hang). */
 class WifiConnection extends TCPConnection {
+  lastSent?: Uint8Array;
   constructor(host: string, port: number) { super(host, port); }
-  onFrameReceived(frame: Uint8Array) { if (!newerPush(this, frame)) super.onFrameReceived(frame); }
+  async sendToRadioFrame(frame: Uint8Array) { this.lastSent = Uint8Array.from(frame); return super.sendToRadioFrame(frame); }
+  onFrameReceived(frame: Uint8Array) { if (!echoed(this, frame) && !newerPush(this, frame)) super.onFrameReceived(frame); }
   async connect() {
     const { Socket } = await import("node:net");
     const socket = new Socket();
@@ -56,7 +87,7 @@ class WifiConnection extends TCPConnection {
     socket.on("error", () => {}); // followed by "close"
     socket.on("close", () => this.onDisconnected());
     socket.on("data", (data: Buffer) => this.onSocketDataReceived(data));
-    await this.onConnected();
+    await connected(this);
   }
 }
 
@@ -119,7 +150,7 @@ export class MeshCoreLink extends ReconnectingLink {
     super(label, opts);
   }
 
-  protected async session(failures: number): Promise<{ configured: boolean; reason: string }> {
+  protected async session(failures: number): Promise<{ configured: boolean; reason: string; fatal?: boolean }> {
     let configured = false, mc: MeshCoreConnection | undefined, driver: MeshCoreDriver | undefined;
     try {
       this.set({ state: "connecting", attempt: failures });
@@ -144,7 +175,7 @@ export class MeshCoreLink extends ReconnectingLink {
       const reason = await Promise.race([lost, dead, setUp]);
       return { configured, reason };
     } catch (e) {
-      return { configured, reason: errText(e) };
+      return { configured, reason: errText(e), fatal: e instanceof FatalLinkError };
     } finally {
       this.endSession = undefined;
       if (mc) {

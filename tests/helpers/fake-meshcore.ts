@@ -5,9 +5,11 @@ import { createCipheriv, createHash, createHmac } from "node:crypto";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 
-export interface FakeContact { key: Uint8Array; name: string; type?: number; lat?: number; lon?: number; lastAdvert?: number }
+/** outPath: the route the radio knows to it (repeater key bytes); [] = in direct range; missing = none known */
+export interface FakeContact { key: Uint8Array; name: string; type?: number; lat?: number; lon?: number; lastAdvert?: number; outPath?: number[] }
 export interface FakeChannel { name: string; secret?: Uint8Array }
-type Queued = { kind: "dm"; from: Uint8Array; text: string; snr?: number; txtType?: number } | { kind: "channel"; channel: number; text: string; snr?: number };
+/** author: a room server's post (the text is "signed": the author's key prefix comes first) */
+type Queued = { kind: "dm"; from: Uint8Array; text: string; snr?: number; txtType?: number; author?: Uint8Array } | { kind: "channel"; channel: number; text: string; snr?: number };
 
 /** A 32-byte key whose first 4 bytes are `num` (so its node number is `num`). */
 export function fakeKey(num: number, fill = 0x11) {
@@ -42,8 +44,11 @@ export function sealChannelText(secret: Uint8Array, nameAndText: string) {
 }
 
 /** An advert's payload: key, timestamp, signature (not checked), then flags with a position and a name. */
-export function advertPayload(key: Uint8Array, name: string) {
-  return Uint8Array.from([...key, 1, 2, 3, 4, ...new Uint8Array(64), 0x80 | 0x10 | 1, ...new Uint8Array(8), ...Buffer.from(name, "utf8")]);
+/** An advert's payload: key, timestamp, signature (zeros), flags (type 1 = companion by default), position, name. */
+export function advertPayload(key: Uint8Array, name: string, o: { type?: number; lat?: number; lon?: number } = {}) {
+  const pos = Buffer.alloc(8);
+  pos.writeInt32LE(Math.round((o.lat ?? 0) * 1e6), 0); pos.writeInt32LE(Math.round((o.lon ?? 0) * 1e6), 4);
+  return Uint8Array.from([...key, 1, 2, 3, 4, ...new Uint8Array(64), 0x80 | 0x10 | (o.type ?? 1), ...pos, ...Buffer.from(name, "utf8")]);
 }
 
 class W {
@@ -72,6 +77,26 @@ export class FakeMeshCore {
   /** When false, the radio stops answering commands (but stays connected). */
   answering = true;
   millivolts = 3950;
+  /** When false, pings (traces and path discoveries) go out but nothing answers. */
+  pingAnswers = true;
+  /** How long the radio says an answer may take (ms). */
+  pingEstimate = 50;
+  /** A trace's answer: the signal each hop heard it with (by default 5, 4, 3... dB), and ours for the last hop. */
+  traceReply = (path: number[]) => ({ snrs: path.map((_, i) => 5 - i), last: 6.5 });
+  /** A path discovery's answer: the route there and the route back (repeater key bytes). */
+  discoveryReply: { out: number[]; back: number[] } = { out: [], back: [] };
+  /** How far the radio's clock is off from the real time (s); null: its firmware can't tell the time. */
+  clockOffsetSecs: number | null = 0;
+  /** Its noise floor and airtime counters (s); null: firmware too old to report them. */
+  radioStats: { noise: number; tx: number; rx: number } | null = { noise: -112, tx: 0, rx: 0 };
+  /** Adverts the app asked it to send. */
+  adverts = 0;
+  /** How many contacts it can keep. */
+  maxContacts = 100;
+  /** How a repeater or room server answers a login (null: no answer). */
+  loginReply = (password: string): "admin" | "guest" | "fail" | null => (password === "secret" ? "admin" : password === "" ? "guest" : "fail");
+  /** When false, status requests get no answer. */
+  statusAnswers = true;
   private ack = 0x1000;
 
   constructor(public opts: { key: Uint8Array; name: string; lat?: number; lon?: number; contacts?: FakeContact[]; channels?: FakeChannel[];
@@ -146,15 +171,16 @@ export class FakeMeshCore {
 
   /** Queue a message and tell the app there are messages waiting. */
   deliver(m: Queued) { this.queue.push(m); this.push(Uint8Array.of(0x83)); }
-  /** A node advertised: the app learns its full contact (manual-add mode). */
-  advertNew(c: FakeContact) { this.opts.contacts = [...(this.opts.contacts ?? []), c]; this.push(this.contact(0x8a, c)); }
+  /** A node advertised and the radio didn't add it (it adds contacts by hand): the app learns its details. */
+  advertNew(c: FakeContact) { this.push(this.contact(0x8a, c)); }
   /** The radio heard a packet over the air (it logs each one to the app with its signal). */
   hear(raw: Uint8Array, snr = 0, rssi = -80) { this.push(new W().u8(0x88).i8(Math.round(snr * 4)).i8(rssi).bytes(raw).done()); }
   /** A known node advertised again (auto-add mode: only its key). */
   advert(key: Uint8Array) { this.push(new W().u8(0x80).bytes(key).done()); }
 
   private contact(code: number, c: FakeContact) {
-    return new W().u8(code).bytes(c.key).u8(c.type ?? 1).u8(0).i8(-1).bytes(new Uint8Array(64)).cstr(c.name, 32)
+    const path = new Uint8Array(64); path.set(c.outPath ?? []);
+    return new W().u8(code).bytes(c.key).u8(c.type ?? 1).u8(0).i8(c.outPath ? c.outPath.length : -1).bytes(path).cstr(c.name, 32)
       .u32(c.lastAdvert ?? 0).i32(Math.round((c.lat ?? 0) * 1e6)).i32(Math.round((c.lon ?? 0) * 1e6)).u32(0).done();
   }
 
@@ -162,7 +188,7 @@ export class FakeMeshCore {
     const o = this.opts;
     switch (f[0]) {
       case 22: // DeviceQuery -> DeviceInfo
-        return reply(new W().u8(13).i8(8).bytes(new Uint8Array(6)).cstr("1 Dec 2026", 12).str(o.model ?? "Heltec V3").done());
+        return reply(new W().u8(13).i8(8).u8(this.maxContacts / 2).u8(8).bytes(new Uint8Array(4)).cstr("1 Dec 2026", 12).str(o.model ?? "Heltec V3").done());
       case 1: // AppStart -> SelfInfo
         return reply(new W().u8(5).u8(1).u8(22).u8(22).bytes(o.key).i32(Math.round((o.lat ?? 0) * 1e6)).i32(Math.round((o.lon ?? 0) * 1e6))
           .bytes([0, 0, 0]).u8(0).u32(869525).u32(250000).u8(11).u8(5).str(o.name).done());
@@ -182,7 +208,8 @@ export class FakeMeshCore {
         const m = this.queue.shift();
         if (!m) return reply(Uint8Array.of(10));
         const snr = Math.round((m.snr ?? 0) * 4);
-        if (m.kind === "dm") return reply(new W().u8(16).i8(snr).u8(0).u8(0).bytes(m.from.slice(0, 6)).u8(0).u8(m.txtType ?? 0).u32(1).str(m.text).done());
+        if (m.kind === "dm") return reply(new W().u8(16).i8(snr).u8(0).u8(0).bytes(m.from.slice(0, 6)).u8(0).u8(m.txtType ?? (m.author ? 2 : 0)).u32(1)
+          .bytes(m.author ? m.author.slice(0, 4) : []).str(m.text).done());
         return reply(new W().u8(17).i8(snr).u8(0).u8(0).i8(m.channel).u8(0).u8(0).u32(1).str(m.text).done());
       }
       case 2: { // SendTxtMsg: type, attempt, ts(4), prefix(6), text
@@ -196,6 +223,69 @@ export class FakeMeshCore {
       case 3: { // SendChannelTxtMsg: type, channel, ts(4), text
         this.sent.push({ channel: f[2], text: new TextDecoder().decode(f.slice(7)) });
         return reply(Uint8Array.of(0));
+      }
+      case 36: { // SendTracePath: tag(4), auth(4), flags, path
+        const tag = Buffer.from(f.slice(1, 5)).readUInt32LE(0), path = Array.from(f.slice(10));
+        reply(new W().u8(6).i8(0).u32(tag).u32(this.pingEstimate).done());
+        if (!this.pingAnswers) return;
+        const { snrs, last } = this.traceReply(path);
+        setTimeout(() => this.push(new W().u8(0x89).u8(0).u8(path.length).u8(0).u32(tag).u32(0).bytes(path)
+          .bytes(snrs.map((v) => (Math.round(v * 4) + 256) & 0xff)).i8(Math.round(last * 4)).done()), 20);
+        return;
+      }
+      case 52: { // SendPathDiscoveryReq: 0, key(32)
+        const key = f.slice(2, 34);
+        if (!(this.opts.contacts ?? []).some((c) => Buffer.from(c.key).equals(Buffer.from(key)))) return reply(Uint8Array.of(1, 2)); // NotFound
+        reply(new W().u8(6).i8(1).u32(0x5151).u32(this.pingEstimate).done());
+        if (!this.pingAnswers) return;
+        const { out, back } = this.discoveryReply;
+        setTimeout(() => this.push(new W().u8(0x8d).u8(0).bytes(key.slice(0, 6)).u8(out.length).bytes(out).u8(back.length).bytes(back).done()), 20);
+        return;
+      }
+      case 5: // GetDeviceTime -> CurrTime
+        if (this.clockOffsetSecs == null) return reply(Uint8Array.of(1, 1));
+        return reply(new W().u8(9).u32(Math.floor(Date.now() / 1000) + this.clockOffsetSecs).done());
+      case 6: // SetDeviceTime: epoch secs
+        this.clockOffsetSecs = Buffer.from(f.slice(1, 5)).readUInt32LE(0) - Math.floor(Date.now() / 1000);
+        return reply(Uint8Array.of(0));
+      case 7: this.adverts++; return reply(Uint8Array.of(0)); // SendSelfAdvert
+      case 9: { // AddUpdateContact: key(32), type, flags, path len, path(64), name(32), last advert(4), lat(4), lon(4)
+        const b = Buffer.from(f), key = Uint8Array.from(b.subarray(1, 33)), list = (o.contacts ??= []);
+        const raw = b.subarray(100, 132), end = raw.indexOf(0);
+        const c: FakeContact = { key, type: b[33], name: raw.subarray(0, end < 0 ? 32 : end).toString("utf8"),
+          lastAdvert: b.readUInt32LE(132), lat: b.readInt32LE(136) / 1e6, lon: b.readInt32LE(140) / 1e6 };
+        const i = list.findIndex((x) => Buffer.from(x.key).equals(Buffer.from(key)));
+        if (i >= 0) list[i] = c;
+        else if (list.length >= this.maxContacts) return reply(Uint8Array.of(1, 3)); // Err TableFull
+        else list.push(c);
+        return reply(Uint8Array.of(0));
+      }
+      case 26: case 27: { // SendLogin: key(32), password / SendStatusReq: key(32)
+        const key = f.slice(1, 33), prefix = key.slice(0, 6);
+        if (!(o.contacts ?? []).some((c) => Buffer.from(c.key).equals(Buffer.from(key)))) return reply(Uint8Array.of(1, 2)); // NotFound
+        reply(new W().u8(6).i8(0).u32(0x7777).u32(this.pingEstimate).done());
+        if (f[0] === 27) {
+          if (this.statusAnswers) setTimeout(() => this.push(new W().u8(0x87).u8(0).bytes(prefix)
+            .u16(4012).u16(2).u16(-109 & 0xffff).u16(-84 & 0xffff).u32(1200).u32(800).u32(3720).u32(90061)
+            .u32(500).u32(300).u32(900).u32(300).u16(0).u16(26).u16(0).u16(0).u32(5000).done()), 20);
+          return;
+        }
+        const r = this.loginReply(new TextDecoder().decode(f.slice(33)));
+        if (r) setTimeout(() => this.push(r === "fail" ? new W().u8(0x86).u8(0).bytes(prefix).done()
+          : new W().u8(0x85).u8(r === "admin" ? 1 : 0).bytes(prefix).u32(0x7777).u8(r === "admin" ? 3 : 1).done()), 20);
+        return;
+      }
+      case 15: { // RemoveContact: key(32)
+        const key = Buffer.from(f.slice(1, 33)), list = o.contacts ?? [];
+        const i = list.findIndex((x) => Buffer.from(x.key).equals(key));
+        if (i < 0) return reply(Uint8Array.of(1, 2)); // Err NotFound
+        list.splice(i, 1);
+        return reply(Uint8Array.of(0));
+      }
+      case 56: { // GetStats: type (1 = radio)
+        const st = this.radioStats;
+        if (f[1] !== 1 || !st) return reply(Uint8Array.of(1, 1));
+        return reply(new W().u8(24).u8(1).u16(st.noise & 0xffff).i8(-90).i8(20).u32(st.tx).u32(st.rx).done());
       }
       default: return reply(Uint8Array.of(1, 1)); // Err UnsupportedCmd
     }

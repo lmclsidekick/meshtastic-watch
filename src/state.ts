@@ -12,7 +12,7 @@ import "../public/mesh-paths.js"; // defines globalThis.MeshPaths (same path log
 export * from "./drivers/meshtastic-proto.js";
 export { PING_COOLDOWN_MS, PING_TIMEOUT_MS, REFRESH } from "./drivers/meshtastic.js";
 export { NotConnectedError, NotSupportedError, MAX_CHANNEL } from "./drivers/types.js";
-export type { Caps, RadioDriver } from "./drivers/types.js";
+export type { Caps, NodeStatus, RadioDriver } from "./drivers/types.js";
 
 export type NodeState = {
   num: number; name?: string; short?: string; lat?: number; lon?: number; snr?: number;
@@ -21,6 +21,13 @@ export type NodeState = {
   role?: string; hw?: string; channelUtil?: number; airUtilTx?: number;
   /** Altitude in metres, from the node's position. */
   alt?: number;
+  /** The noise floor this radio hears (dBm; MeshCore radios report it). Not saved: it is read again on connect. */
+  noise?: number;
+  /**
+   * MeshCore: whether the node is in the radio's own contact list (false: heard, or a contact once). Not saved: the
+   * contacts are read again on connect. Missing for Meshtastic radios.
+   */
+  contact?: boolean;
 };
 export type Emit = (msg: unknown) => void;
 
@@ -283,6 +290,11 @@ export class MeshState {
       this.touch(msg.from, msg.hops === 0 ? { snr: rxSnr } : {});
       this.alerts?.heard(msg.from);
     }
+    // A relay named exactly (MeshCore: the whole node number) handed the packet to our radio: heard directly
+    if (msg.relay != null && msg.relay > 0xff && msg.relay !== msg.from && msg.relay !== this.myNode && this.nodes.has(msg.relay)) {
+      this.touch(msg.relay, typeof rxSnr === "number" ? { snr: rxSnr } : {});
+      this.alerts?.heard(msg.relay);
+    }
     this.save("packet", (db) => {
       if (msg.repeat && msg.pid) db.countCopy(msg.pid, msg.time - 10 * 60_000);
       else db.addPacket(msg as any);
@@ -332,6 +344,49 @@ export class MeshState {
   refreshNode(num: number) {
     if (!this.driver.refreshNode) throw new NotSupportedError("Refreshing a node");
     this.driver.refreshNode(num);
+  }
+  /**
+   * Add a node to the radio's own contacts, or remove it from there. Progress and the result go to every page:
+   * {type:"contact", num, action:"add"|"remove", state:"sending"|"ok"|"fail", error?}.
+   */
+  /**
+   * Log in to a repeater or room server (MeshCore). The password is only sent to it, never stored. Progress and the
+   * result go to every page: {type:"login", num, state:"sending"|"ok"|"fail", admin?, error?}.
+   */
+  async login(num: number, password: string) {
+    const d = this.driver;
+    if (!d.login) throw new NotSupportedError("Logging in to a node");
+    this.emit({ type: "login", num, state: "sending" });
+    try {
+      const { admin } = await d.login(num, password);
+      this.emit({ type: "login", num, state: "ok", admin });
+    } catch (e) {
+      this.emit({ type: "login", num, state: "fail", error: (e as Error)?.message ?? String(e) });
+    }
+  }
+  /** Ask a repeater or room server for its status: {type:"status", num, state:"sending"|"ok"|"fail", status?, error?}. */
+  async nodeStatus(num: number) {
+    const d = this.driver;
+    if (!d.status) throw new NotSupportedError("Asking a node for its status");
+    this.emit({ type: "status", num, state: "sending" });
+    try {
+      this.emit({ type: "status", num, state: "ok", status: await d.status(num) });
+    } catch (e) {
+      this.emit({ type: "status", num, state: "fail", error: (e as Error)?.message ?? String(e) });
+    }
+  }
+
+  async setInRadio(num: number, on: boolean) {
+    const d = this.driver;
+    if (!d.setInRadio) throw new NotSupportedError("Changing the radio's contacts");
+    const action = on ? "add" : "remove";
+    this.emit({ type: "contact", num, action, state: "sending" });
+    try {
+      await d.setInRadio(num, on);
+      this.emit({ type: "contact", num, action, state: "ok" });
+    } catch (e) {
+      this.emit({ type: "contact", num, action, state: "fail", error: (e as Error)?.message ?? String(e) });
+    }
   }
 
   // ---- stale nodes ----
