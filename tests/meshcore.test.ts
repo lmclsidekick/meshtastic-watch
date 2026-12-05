@@ -351,6 +351,22 @@ describe("a MeshCore radio", () => {
     expect(s.database!.recentLinks(0)).toHaveLength(2);                   // Alice -> us and relay -> us
   });
 
+  it("counts the copies of our own channel message that repeaters pass on", async () => {
+    const pub = new Uint8Array(16).fill(7), heard = () => out.filter((m) => m.type === "textHeard");
+    await mgr.state.sendText("anyone out there?", undefined, 0);
+    await until(() => out.some((m) => m.type === "textStatus"));
+    const id = out.find((m) => m.type === "text" && m.text === "anyone out there?").id;
+    const ours = sealChannelText(pub, "Demo Base: anyone out there?");
+    radio.hear(rawPacket({ type: 5, payload: sealChannelText(pub, "Alice: anyone out there?") })); // someone else's
+    radio.hear(rawPacket({ type: 5, path: [[0x7f]], payload: ours }));                              // passed on by the relay
+    radio.hear(rawPacket({ type: 5, path: [[0x7f], [0x99]], payload: ours }));                      // and again further out
+    await until(() => heard().length === 2);
+    expect(heard()).toEqual([
+      { type: "textHeard", id, copies: 1, by: [RELAY] },
+      { type: "textHeard", id, copies: 2, by: [RELAY] },                                            // 0x99: not a known node
+    ]);
+  });
+
   it("names the sender of a channel packet on one of its channels, and of an advert from a node not in the contacts", async () => {
     const CAR = 0x66778899;
     const s = mgr.state, packets = () => out.filter((m) => m.type === "packet");
