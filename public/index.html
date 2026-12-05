@@ -90,7 +90,7 @@
  #msgtabs button{background:none;border:0;border-bottom:2px solid transparent;color:var(--mut);padding:4px 8px 5px;font:12px system-ui,sans-serif;cursor:pointer;white-space:nowrap}
  #msgtabs button:hover{color:var(--fg)} #msgtabs button.on{color:var(--fg);border-bottom-color:var(--acc)}
  #msgtabs .badge{display:inline-block;min-width:16px;margin-left:5px;padding:0 4px;border-radius:8px;background:var(--acc);color:#0b1016;font-size:10px;font-weight:700;line-height:16px;text-align:center}
- #msgs .row.mine{background:rgba(106,183,255,.06)} #msgs .st{margin-left:6px;font-size:11px;color:var(--mut)} #msgs .st.fail{color:#ff8080}
+ #msgs .row.mine{background:rgba(106,183,255,.06)} #msgs .st{margin-left:6px;font-size:11px;color:var(--mut)} #msgs .st.fail{color:#ff8080} #msgs .st.heard{color:#7fd88f}
  #msgs .who small{color:var(--mut);font-weight:400}
  #msgq{margin-left:auto;width:42%;min-width:90px;background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:6px;padding:2px 8px;font:12px system-ui,sans-serif;text-transform:none;letter-spacing:0}
  #msgs .sr-head{padding:6px 14px;color:var(--mut);font-size:12px;border-bottom:1px solid #26313f} #msgs .row.hit{cursor:pointer} #msgs .row.hit:hover{background:#1e2835}
@@ -531,8 +531,10 @@ const fmtDur=s=>s>=86400?`${Math.floor(s/86400)}d ${Math.floor(s%86400/3600)}h`:
 function statusTiles(st){
   if(!st||st.state==='sending')return '';
   if(st.state==='fail')return `<div class="err">Status: ${esc(st.error)}</div>`;
-  const s=st.status, tiles=[['Battery',`${s.voltage.toFixed(2)} V · ${s.battery}%`],['Uptime',fmtDur(s.uptime)],['Noise',`${s.noise} dBm`],
-    ['Last heard',`${s.rssi} dBm · ${s.snr} dB`],['Packets',`${s.received} in · ${s.sent} out`],['Air time TX',fmtDur(s.airTx)]];
+  // one reading per tile: two in one tile don't fit the card's width and get cut off
+  const s=st.status, tiles=[['Battery',`${s.voltage.toFixed(2)} V · ${s.battery}%`],['Uptime',fmtDur(s.uptime)],['Air time TX',fmtDur(s.airTx)],
+    ['Noise',`${s.noise} dBm`],['Last RSSI',`${s.rssi} dBm`],['Last SNR',`${s.snr} dB`],
+    ['Packets in',String(s.received)],['Packets out',String(s.sent)]];
   return `<div class="tiles">${tiles.map(([k,v])=>`<div><small>${k}</small> <b>${esc(v)}</b></div>`).join(' ')}</div><div class="note">Status at ${hhmm(st.at)}</div>`;
 }
 function loginBlock(n){
@@ -1125,7 +1127,14 @@ function renderMsgTabs(){
 function msgStatus(m){
   if(m.from!==me||!m.status)return '';
   if(m.status==='sending')return '<span class="st" title="Sending">…</span>';
-  if(m.status==='ok')return `<span class="st" title="${m.to===BROADCAST?'Heard by the mesh':'Delivered'}">✓ ${m.to===BROADCAST?'sent':'delivered'}</span>`;
+  if(m.status==='ok'&&m.to!==BROADCAST)return '<span class="st" title="The other node confirmed it">✓ delivered</span>';
+  if(m.status==='ok'&&m.heard){                                  // MeshCore: copies heard from repeaters passing it on
+    const n=m.heard.copies, by=m.heard.by.map(n=>nodes.get(n)?.name||label(n)).join(', ');
+    return `<span class="st heard" title="${esc(`Repeaters passed it on ${n} time${n>1?'s':''}${by?`, heard from ${by}`:''}`)}">✓ heard ${n} repeat${n>1?'s':''}</span>`;
+  }
+  if(m.status==='ok')return radioKind==='meshcore'
+    ? '<span class="st" title="Sent. No repeater has been heard passing it on yet">✓ sent</span>'
+    : '<span class="st" title="Another node was heard passing it on">✓ heard</span>';  // Meshtastic only reports it sent once it was
   return `<span class="st fail" title="${esc(m.error||'')}">✕ ${esc(m.error||'failed')}</span>`;
 }
 // ---- search: looks through every saved message (not just the ones on the page), across all channels ----
@@ -1253,6 +1262,8 @@ function text(m,fromHistory=false){
   renderMsgs();
 }
 function textStatus(s){const m=msgs.find(x=>x.id===s.id&&x.from===me);if(!m)return;m.status=s.ok?'ok':'fail';m.error=s.error;renderMsgs()}
+/** A repeater was heard passing on a channel message we sent (MeshCore). */
+function textHeard(h){const m=msgs.find(x=>x.id===h.id&&x.from===me);if(!m)return;m.heard={copies:h.copies,by:h.by||[]};if(m.status!=='fail')m.status='ok';renderMsgs()}
 function hhmm(t){const d=new Date(t||Date.now()), today=new Date().toDateString()===d.toDateString();
   return (today?'':d.toLocaleDateString([],{month:'short',day:'numeric'})+' ')+d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}
 
@@ -1309,6 +1320,7 @@ function connect(){
     else if(m.type==='error'){status(m.text);if(/radio/i.test(m.text)){picker.err=m.text;renderPicker()}}
     else if(m.type==='channels'){channels=m.channels;renderMsgs();renderComposer();renderAlertCfg()}
     else if(m.type==='textStatus')textStatus(m);
+    else if(m.type==='textHeard')textHeard(m);
     else if(m.type==='packet')traffic(m); else if(m.type==='text')text(m)};
 }
 document.getElementById('chat').onsubmit=()=>{

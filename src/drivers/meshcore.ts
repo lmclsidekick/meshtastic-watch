@@ -222,6 +222,10 @@ export class MeshCoreDriver implements RadioDriver {
   private pendingAcks = new Map<number, { id: number; timer: NodeJS.Timeout }>();
   /** Delivery confirmations that arrived before the radio said which one to expect. */
   private earlyAcks = new Set<number>();
+  /** Our channel messages lately, as they went on air ("Name: text"), until a repeater is heard passing one on. */
+  private sentOnChannel: { id: number; channel: number; line: string; at: number }[] = [];
+  /** Our channel messages that repeaters passed on, by packet fingerprint: how many copies came back, and from whom. */
+  private echoes = new Map<string, { id: number; copies: number; by: Set<number> }>();
   /** Ids for messages this app sends (the page matches delivery updates by id). */
   private nextId = Date.now() % 1_000_000_000;
   private queue: Promise<unknown> = Promise.resolve();
@@ -497,7 +501,9 @@ export class MeshCoreDriver implements RadioDriver {
         break;
       case "GRP_TXT": {
         to = BROADCAST;
-        const name = repeat ? undefined : splitSender(openChannelText(pl, this.channelKeys)?.text ?? "").name;
+        const opened = repeat ? null : openChannelText(pl, this.channelKeys);
+        if (opened) this.ourMessage(pid, opened);
+        const name = opened ? splitSender(opened.text).name : undefined;
         if (name) { from = this.nodeNamed(name); if (!from) fromName = name; }
         break;
       }
@@ -508,6 +514,14 @@ export class MeshCoreDriver implements RadioDriver {
         break;
     }
     const last = p.flood ? p.path.at(-1) : undefined;
+    // A copy of a channel message we sent: a repeater passed it on (our radio doesn't log what it sends itself)
+    const echo = p.type === "GRP_TXT" ? this.echoes.get(pid) : undefined;
+    if (echo) {
+      echo.copies++;
+      const by = last ? this.byPrefix(last) : 0;
+      if (by) echo.by.add(by);
+      s.emit({ type: "textHeard", id: echo.id, copies: echo.copies, by: [...echo.by] });
+    }
     const snr = Number.isFinite(d.lastSnr) ? d.lastSnr : undefined;
     s.recordPacket({ type: "packet", from, to, hops: p.flood ? p.path.length : null, relay: last ? this.byPrefix(last) || null : null,
       mqtt: false, port: p.type, snr, rssi: Number.isFinite(d.lastRssi) ? d.lastRssi : undefined, time: now, pid,
@@ -528,6 +542,17 @@ export class MeshCoreDriver implements RadioDriver {
     if (a.name) { patch.name = a.name; patch.short = shortName(a.name); }
     s.emit({ type: "node", node: s.touch(num, patch) });
     return num;
+  }
+
+  /** A channel packet heard for the first time: if it is a message we sent lately, count the copies of it from now on. */
+  private ourMessage(pid: string, opened: { channel: number; text: string }) {
+    const now = this.state.now();
+    this.sentOnChannel = this.sentOnChannel.filter((m) => now - m.at < this.opts.repeatWindowMs);
+    const i = this.sentOnChannel.findIndex((m) => m.channel === opened.channel && m.line === opened.text);
+    if (i < 0) return;
+    this.echoes.set(pid, { id: this.sentOnChannel[i].id, copies: 0, by: new Set() });
+    this.sentOnChannel.splice(i, 1);
+    if (this.echoes.size > 200) this.echoes.delete(this.echoes.keys().next().value!);
   }
 
   /** The node with this name (this radio included), or 0 when none or several have it. */
@@ -605,7 +630,8 @@ export class MeshCoreDriver implements RadioDriver {
 
   /**
    * Send a text. The message shows right away; {type:"textStatus", id, ok} follows: for a channel once the radio has
-   * sent it, for a direct message once the other node confirms it (or no confirmation came in time).
+   * sent it, for a direct message once the other node confirms it (or no confirmation came in time). For a channel
+   * message, each copy heard from a repeater passing it on adds {type:"textHeard", id, copies, by: [repeaters known]}.
    */
   async sendText(shown: string, to: number | undefined, channel: number, reply?: Reply) {
     const s = this.state, me = s.myNode ?? 0, id = this.nextId++;
@@ -615,6 +641,8 @@ export class MeshCoreDriver implements RadioDriver {
     const link = reply ? { replyTo: reply.mid, ...(reply.reaction ? { reaction: true } : {}) } : {};
     if (to === undefined || to === BROADCAST) {
       s.recordMessage({ from: me, to: BROADCAST, channel, text: shown, ...link }, id);
+      const myName = s.nodes.get(me)?.name; // the radio puts "Name: " before the text
+      if (myName) this.sentOnChannel = [...this.sentOnChannel.slice(-49), { id, channel, line: `${myName}: ${text}`, at: s.now() }];
       this.run("send", () => this.conn.sendChannelTextMessage(channel, text)).then(
         () => s.emit({ type: "textStatus", id, ok: true }),
         (e) => fail(e?.message ?? "The radio refused the message"));
