@@ -2,11 +2,12 @@
 // It doesn't know the radio's protocol: a driver (src/drivers/) turns radio events into the record*/set* calls below,
 // and app actions (send, ping, favorite, refresh) go to that driver. Changes go to the browser via `emit`.
 import type { MeshDevice } from "@meshtastic/core";
-import type { MeshDb } from "./db.js";
+import type { MeshDb, MessageRow } from "./db.js";
 import type { AlertMonitor } from "./alerts.js";
 import { MeshtasticDriver } from "./drivers/meshtastic.js";
-import { NotSupportedError, MAX_CHANNEL, type RadioDriver } from "./drivers/types.js";
+import { NotSupportedError, MAX_CHANNEL, isOneEmoji, type RadioDriver, type Reply } from "./drivers/types.js";
 import "../public/mesh-paths.js"; // defines globalThis.MeshPaths (same path logic as the map)
+const BROADCAST = 0xffffffff;
 
 // Kept here so existing imports keep working
 export * from "./drivers/meshtastic-proto.js";
@@ -72,6 +73,10 @@ export class MeshState {
 
   /** Called when the radio reports its node number (used to pick that radio's history). */
   onMyNode?: (num: number) => void;
+  /** The newest messages by mid, so a reply finds what it answers without reading history. */
+  private recentMsgs = new Map<number, MessageRow>();
+  /** Message ids when there is no history file (negative, so they never match a saved row). */
+  private memMid = 0;
 
   constructor(readonly emit: Emit, private getDevice: () => MeshDevice | undefined, readonly now = () => Date.now(), private db?: MeshDb) {
     this.driver = new MeshtasticDriver(this, getDevice);
@@ -252,12 +257,45 @@ export class MeshState {
     this.emit({ type: "node", node: n });
   }
 
-  /** A text message, received or sent. @param id the radio's packet id, so the page can match a later delivery status */
-  recordMessage(msg: { from: number; to: number; channel: number; text: string; fromName?: string }, id?: number) {
-    const m = { time: this.now(), ...msg };
-    this.save("message", (db) => db.addMessage(m));
+  /**
+   * A text message, received or sent. @param id the id the page matches a later delivery status with.
+   * `pktId`: the radio's packet id; `replyTo`: the mid of the message it answers; `reaction`: an emoji reacting to it.
+   */
+  recordMessage(msg: { from: number; to: number; channel: number; text: string; fromName?: string; pktId?: number; replyTo?: number; reaction?: boolean }, id?: number) {
+    const m: MessageRow = { time: this.now(), ...msg };
+    const q = m.replyTo == null ? undefined : this.message(m.replyTo);
+    if (q) m.quote = { from: q.from, ...(q.fromName != null ? { fromName: q.fromName } : {}), text: q.text };
+    let mid: number | undefined;
+    this.save("message", (db) => { mid = db.addMessage(m); });
+    m.mid = mid ?? -++this.memMid;
+    this.recentMsgs.set(m.mid, m);
+    if (this.recentMsgs.size > 500) this.recentMsgs.delete(this.recentMsgs.keys().next().value!);
     this.emit({ type: "text", ...m, id });
-    this.alerts?.message(m);
+    // A reply or reaction to one of this radio's messages counts as a message to it
+    this.alerts?.message(m, q != null && q.from === this.myNode && m.from !== this.myNode);
+  }
+
+  /** A saved message by its mid. */
+  message(mid: number): MessageRow | undefined {
+    return this.recentMsgs.get(mid) ?? (mid > 0 ? this.db?.message(mid) : undefined);
+  }
+  /** The newest message with this radio packet id (what a Meshtastic reply refers to). */
+  messageByPktId(pktId: number): MessageRow | undefined {
+    for (const m of [...this.recentMsgs.values()].reverse()) if (m.pktId === pktId >>> 0) return m;
+    return this.db?.messageByPktId(pktId);
+  }
+  /** The newest message (not a reaction) in a conversation from a node or a name-only sender, since `since`. */
+  lastMessageBy(who: { from?: number; fromName?: string }, where: { channel: number } | { peer: number }, since: number): MessageRow | undefined {
+    const me = this.myNode ?? 0;
+    const isBy = (m: MessageRow) => (who.from != null ? m.from === who.from : m.fromName === who.fromName);
+    const isIn = (m: MessageRow) => ("peer" in where
+      ? (m.from === where.peer && m.to === me) || (m.from === me && m.to === where.peer)
+      : m.to === BROADCAST && m.channel === where.channel);
+    for (const m of [...this.recentMsgs.values()].reverse()) {
+      if (m.time < since) break;
+      if (!m.reaction && isBy(m) && isIn(m)) return m;
+    }
+    return this.db?.lastMessageBy(who, "peer" in where ? { peer: where.peer, me } : where, since);
   }
 
   /** Device telemetry from a node: history, its node entry, and battery and channel-use alerts. */
@@ -324,10 +362,25 @@ export class MeshState {
     await this.driver.setFavorite(num, fav);
   }
 
-  /** Send a text. Returns once it is queued; the delivery result follows as {type:"textStatus", id, ok, error?}. */
-  async sendText(text: string, to?: number, channel = 0) {
+  /**
+   * Send a text. Returns once it is queued; the delivery result follows as {type:"textStatus", id, ok, error?}.
+   * @param opts.replyTo answer this saved message (by mid): the text goes where it was, to the same channel or person
+   * @param opts.reaction the text is one emoji reacting to that message
+   */
+  async sendText(text: string, to?: number, channel = 0, opts: { replyTo?: number; reaction?: boolean } = {}) {
+    let reply: Reply | undefined;
+    if (opts.replyTo != null) {
+      const o = this.message(opts.replyTo);
+      if (!o) throw new Error("That message is no longer in history");
+      if (opts.reaction && !isOneEmoji(text)) throw new Error("A reaction is one emoji");
+      const me = this.myNode;
+      if (o.to >>> 0 === BROADCAST) { to = undefined; channel = o.channel; }
+      else { to = o.from === me ? o.to : o.from; channel = 0; }
+      const name = o.fromName ?? this.nodes.get(o.from)?.name ?? `!${(o.from >>> 0).toString(16).padStart(8, "0")}`;
+      reply = { mid: o.mid!, ...(o.pktId != null ? { pktId: o.pktId } : {}), name, reaction: !!opts.reaction };
+    } else if (opts.reaction) throw new Error("A reaction needs the message it reacts to");
     if (!Number.isInteger(channel) || channel < 0 || channel > MAX_CHANNEL) throw new Error(`Channel must be 0 to ${MAX_CHANNEL}`);
-    await this.driver.sendText(text, to, channel);
+    await this.driver.sendText(text, to, channel, reply);
   }
 
   /** Ask the radio to send its node list again; optionally clear stale nodes afterwards. */

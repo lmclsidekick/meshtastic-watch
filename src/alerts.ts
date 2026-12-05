@@ -258,12 +258,16 @@ export class AlertMonitor {
     this.raise(num, "battery", `${this.name(num)} battery is low: ${Math.round(pct)}%`);
   }
 
-  /** A text message arrived: direct messages from favorites, and keywords in anyone's messages. */
-  message(m: { from: number; to: number; text: string; channel?: number }) {
+  /**
+   * A text message arrived: direct messages from favorites, and keywords in anyone's messages.
+   * @param answersMe it replies or reacts to one of this radio's messages, so it counts as a message to it
+   */
+  message(m: { from: number; to: number; text: string; channel?: number; reaction?: boolean }, answersMe = false) {
     const me = this.d.myNode();
     const text = m.text.length > 100 ? m.text.slice(0, 99) + "…" : m.text;
-    if (me != null && m.to === me && this.d.node(m.from)?.fav && this.settingsFor(m.from).message) {
-      this.raise(m.from, "message", `Message from ${this.name(m.from)}: ${text}`);
+    if (me != null && (m.to === me || answersMe) && this.d.node(m.from)?.fav && this.settingsFor(m.from).message) {
+      const what = answersMe ? (m.reaction ? `${this.name(m.from)} reacted to your message:` : `Reply from ${this.name(m.from)}:`) : `Message from ${this.name(m.from)}:`;
+      this.raise(m.from, "message", `${what} ${text}`);
       return;                                     // already alerted: no second alert for a keyword in it
     }
     const s = this.radioAlerts;
