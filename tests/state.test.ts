@@ -205,7 +205,7 @@ describe("MeshState", () => {
     it("sends on the chosen channel and reports delivery as a textStatus", async () => {
       dev.sendText = vi.fn(async () => 777) as any;
       await state.sendText("hi", undefined, 2);
-      expect(dev.sendText).toHaveBeenCalledWith("hi", "broadcast", true, 2);
+      expect(dev.sendText).toHaveBeenCalledWith("hi", "broadcast", true, 2, undefined, undefined);
       await Promise.resolve(); await Promise.resolve();
       expect(last("textStatus")).toEqual({ type: "textStatus", id: 777, ok: true });
     });
@@ -215,6 +215,54 @@ describe("MeshState", () => {
       await state.sendText("hi", 42);
       await Promise.resolve(); await Promise.resolve();
       expect(last("textStatus")).toEqual({ type: "textStatus", id: 778, ok: false, error: "No response after retries" });
+    });
+
+    describe("replies and reactions", () => {
+      /** A text packet as the library gives it: the whole packet first, then the message event (which drops the reply fields). */
+      const textPacket = (p: { id: number; from: number; to?: number; channel?: number; text: string; replyId?: number; emoji?: number }) => {
+        const to = p.to ?? 0xffffffff;
+        dev.emit("onMeshPacket", { id: p.id, from: p.from, to, channel: p.channel ?? 0, hopStart: 3, hopLimit: 3,
+          payloadVariant: { case: "decoded", value: { portnum: 1, replyId: p.replyId ?? 0, emoji: p.emoji ?? 0 } } });
+        dev.emit("onMessagePacket", { id: p.id, from: p.from, to, channel: p.channel ?? 0, data: p.text });
+        return [...out].reverse().find((m) => m.type === "text");
+      };
+      beforeEach(() => {
+        dev.emit("onMyNodeInfo", { myNodeNum: 42 });
+        dev.emit("onNodeInfoPacket", { num: 7, user: { longName: "Hill", shortName: "HL" } });
+      });
+
+      it("links a reply or a reaction from the mesh to the message it answers", () => {
+        const orig = textPacket({ id: 500, from: 7, channel: 1, text: "Trail is muddy" });
+        expect(orig).toMatchObject({ pktId: 500, mid: -1 });
+        expect(textPacket({ id: 501, from: 9, channel: 1, text: "thanks", replyId: 500 }))
+          .toMatchObject({ text: "thanks", replyTo: orig.mid, quote: { from: 7, text: "Trail is muddy" } });
+        const r = textPacket({ id: 502, from: 9, channel: 1, text: "👍", replyId: 500, emoji: 1 });
+        expect(r).toMatchObject({ replyTo: orig.mid, reaction: true });
+        const lost = textPacket({ id: 503, from: 9, text: "re: something older", replyId: 12345 });
+        expect(lost).not.toHaveProperty("replyTo");                         // the original isn't saved: kept as a plain message
+        expect(lost).not.toHaveProperty("quote");
+      });
+
+      it("sends a reply where the message was, naming its packet, and a reaction as emoji 1", async () => {
+        const chan = textPacket({ id: 600, from: 7, channel: 3, text: "Who's up?" });
+        const dm = textPacket({ id: 601, from: 7, to: 42, text: "psst" });
+        dev.sendText = vi.fn(async () => 1) as any;
+        await state.sendText("me", undefined, 0, { replyTo: chan.mid });
+        expect(dev.sendText).toHaveBeenLastCalledWith("me", "broadcast", true, 3, 600, undefined);  // its channel, not the one given
+        await state.sendText("❤️", undefined, 0, { replyTo: dm.mid, reaction: true });
+        expect(dev.sendText).toHaveBeenLastCalledWith("❤️", 7, true, 0, 601, 1);                     // a DM goes back to its sender
+        await expect(state.sendText("nice one", undefined, 0, { replyTo: dm.mid, reaction: true })).rejects.toThrow("A reaction is one emoji");
+        await expect(state.sendText("hi", undefined, 0, { replyTo: 99999 })).rejects.toThrow("That message is no longer in history");
+      });
+
+      it("links its own reply, echoed back while it is sent, even to a message with no packet id", async () => {
+        state.recordMessage({ from: 7, to: 0xffffffff, channel: 0, text: "saved before replies were kept" });
+        const old = last("text");
+        dev.sendText = vi.fn(async (text: string) => { textPacket({ id: 700, from: 42, text }); return 700; }) as any;
+        await state.sendText("👋", undefined, 0, { replyTo: old.mid, reaction: true });
+        expect(dev.sendText).toHaveBeenLastCalledWith("👋", "broadcast", true, 0, undefined, undefined); // sent plain on air
+        expect(last("text")).toMatchObject({ from: 42, text: "👋", replyTo: old.mid, reaction: true });
+      });
     });
 
     it("rejects channels outside 0 to 7", async () => {

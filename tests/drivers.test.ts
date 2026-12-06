@@ -6,7 +6,7 @@ import { MeshtasticDriver } from "../src/drivers/meshtastic.js";
 function textOnly(): RadioDriver & { sendText: ReturnType<typeof vi.fn>; detach: ReturnType<typeof vi.fn> } {
   return {
     kind: "meshcore",
-    caps: { traffic: false, neighbors: false, ping: false, favorites: false, refresh: false },
+    caps: { traffic: false, neighbors: false, ping: false, favorites: false, refresh: false, scan: false },
     snapshot: () => ({ extra: 1 }),
     detach: vi.fn(),
     sendText: vi.fn(async () => {}),
@@ -27,7 +27,7 @@ describe("radio drivers", () => {
     const d = textOnly();
     s.useDriver(d);
     await s.sendText("hi", 0x1234, 2);
-    expect(d.sendText).toHaveBeenCalledWith("hi", 0x1234, 2);
+    expect(d.sendText).toHaveBeenCalledWith("hi", 0x1234, 2, undefined);
     await expect(s.sendText("hi", undefined, 9)).rejects.toThrow(/Channel must be/);
     expect(s.snapshot()).toMatchObject({ extra: 1 });
     expect(s.snapshot()).not.toHaveProperty("scanReadyAt");
@@ -67,7 +67,7 @@ describe("radio drivers", () => {
     s.setChannel(0, { role: "primary" });
     s.setPreset("Public");
     expect(s.myNode).toBe(7);
-    expect(out).toContainEqual({ type: "text", time: 1000, from: 9, to: 0xffffffff, channel: 0, text: "hello", id: undefined });
+    expect(out).toContainEqual({ type: "text", time: 1000, from: 9, to: 0xffffffff, channel: 0, text: "hello", mid: -1, id: undefined });
     expect(s.nodes.get(9)).toMatchObject({ battery: 55, voltage: 3.91 });
     expect(s.channels()).toEqual([{ index: 0, role: "primary", named: false, name: "Public" }]);
   });

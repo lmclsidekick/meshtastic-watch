@@ -70,6 +70,24 @@ describe("map page", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("hides the legend down to its title, and remembers that", async () => {
+    page = await bootPage();
+    page.send(snapshot());
+    await page.wait(50);
+    expect(page.$("#legend .lt").getAttribute("aria-expanded")).toBe("true");
+    page.click(page.$("#legend [data-legend]"));
+    expect(text(page.$("#legend"))).toBe("Legend▸");
+    expect(page.$("#legend .dl")).toBeNull();
+    expect(page.window.localStorage.getItem("legendHidden")).toBe("1");
+    page.send({ type: "packet", time: now, from: A, to: BCAST, relay: null, hops: 0, port: "TEXT_MESSAGE_APP", mqtt: false });
+    await page.wait(400);                                                     // counting packets doesn't bring it back
+    expect(text(page.$("#legend"))).toBe("Legend▸");
+    page.click(page.$("#legend [data-legend]"));
+    expect(page.$("#legend .dl")).not.toBeNull();
+    expect(page.window.localStorage.getItem("legendHidden")).toBe("0");
+    expect(page.errors).toEqual([]);
+  });
+
   it("colors links by signal quality when switched, and remembers the choice", async () => {
     page = await bootPage();
     page.send(snapshot());
@@ -537,7 +555,7 @@ describe("message channel tabs", () => {
     expect(rows(page)[0]).toMatch(/You….*dinner at 6/); // "…" = sending
     page.send({ type: "textStatus", id: 901, ok: true });
     await page.wait(20);
-    expect(rows(page)[0]).toContain("✓ sent");
+    expect(rows(page)[0]).toContain("✓ heard");                       // Meshtastic: only "sent" once another node passed it on
     expect(page.$("#msgs .row.mine")).not.toBeNull();
     expect(page.errors).toEqual([]);
   });
@@ -582,6 +600,68 @@ describe("message channel tabs", () => {
     page.$("#txt").value = "hi bravo";
     page.click(page.$("#send"));
     expect(page.sent()).toContainEqual({ type: "send", text: "hi bravo", to: B });
+    expect(page.errors).toEqual([]);
+  });
+
+  it("replies to a message where it was, quotes what a reply answers, and gathers reactions under it", async () => {
+    page = await bootPage();
+    const q = (from: number, txt: string) => ({ from, text: txt });
+    page.send(snapshot({ channels: CH, messages: [
+      msg(A, BCAST, 1, "Trail is muddy", { mid: 10 }),
+      msg(B, BCAST, 1, "how muddy?", { mid: 11, replyTo: 10, quote: q(A, "Trail is muddy") }),
+      msg(B, BCAST, 1, "👍", { mid: 12, replyTo: 10, reaction: true, quote: q(A, "Trail is muddy") }),
+      msg(ME, BCAST, 1, "👍", { mid: 13, replyTo: 10, reaction: true, quote: q(A, "Trail is muddy") }),
+      msg(A, BCAST, 1, "😂", { mid: 14, replyTo: 3, reaction: true, quote: q(ME, "a joke from last week") }),
+      msg(A, ME, 0, "psst", { mid: 20 }),
+    ] }));
+    await page.wait(100);
+    clickTab(page, "ch1");
+    expect(tabs(page)).toEqual(["LongFast", "Family", "Direct"]);                  // reactions aren't unread messages
+    expect(rows(page)).toEqual([
+      expect.stringMatching(/^.*AL reacted 😂 to “a joke from last week”/),           // its message isn't shown: a row of its own
+      expect.stringMatching(/Bravo↩ AL: Trail is muddyhow muddy\?$/),
+      expect.stringMatching(/AL.*Trail is muddy👍 2$/),                              // two reactions, under the message
+    ]);
+    expect(page.$('#msgs .row[data-mid="10"] .rx').title).toBe("Bravo, You");
+    page.click(page.$('#msgs .row[data-mid="11"] .quote'));
+    expect(page.$('#msgs .row[data-mid="10"]').classList.contains("flash")).toBe(true);
+
+    // Reply: a bar says to what; Esc cancels; sending goes with the message's mid
+    page.click(page.$('#msgs [data-reply="10"]'));
+    expect(text(page.$("#replyBar"))).toMatch(/^Replying to AL: Trail is muddy/);
+    expect(page.$("#txt").placeholder).toMatch(/^Reply to AL…/);
+    page.$("#txt").dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(page.$("#replyBar").hidden).toBe(true);
+    expect(page.$("#txt").placeholder).toBe("Message Family…");
+    page.click(page.$('#msgs [data-reply="10"]'));
+    page.$("#txt").value = "very";
+    page.click(page.$("#send"));
+    expect(page.sent().at(-1)).toEqual({ type: "send", text: "very", replyTo: 10 });
+    expect(page.$("#replyBar").hidden).toBe(true);
+
+    // React: pick from a few
+    page.click(page.$('#msgs [data-react="11"]'));
+    expect(page.$$('#msgs .row[data-mid="11"] .picker button').map((b) => text(b))).toEqual(["👍", "❤️", "😂", "😮", "😢", "🙏"]);
+    page.click(page.$('#msgs .picker [data-emoji="❤️"]'));
+    expect(page.sent().at(-1)).toEqual({ type: "send", text: "❤️", replyTo: 11, reaction: true });
+    expect(page.$("#msgs .picker")).toBeNull();
+
+    // A reply to a direct message: switching tabs cancels it; Reply doesn't send anything by itself
+    clickTab(page, "dm");
+    page.click(page.$('#msgs [data-reply="20"]'));
+    clickTab(page, "ch0");
+    expect(page.$("#replyBar").hidden).toBe(true);
+    clickTab(page, "dm");
+    page.click(page.$('#msgs [data-reply="20"]'));
+    expect(page.sent().filter((m) => m.type === "send")).toHaveLength(2);
+    page.$("#txt").value = "what?";
+    page.click(page.$("#send"));
+    expect(page.sent().at(-1)).toEqual({ type: "send", text: "what?", replyTo: 20 });
+    page.send(msg(B, BCAST, 1, "🙏", { mid: 15, replyTo: 11, reaction: true, quote: q(B, "how muddy?") }));
+    page.send(msg(B, BCAST, 1, "🙏", { mid: 15, replyTo: 11, reaction: true, quote: q(B, "how muddy?") })); // shown once
+    await page.wait(20);
+    clickTab(page, "ch1");
+    expect(text(page.$('#msgs .row[data-mid="11"] .rxs'))).toBe("🙏");
     expect(page.errors).toEqual([]);
   });
 
@@ -1095,7 +1175,7 @@ describe("traffic animation", () => {
 
 describe("MeshCore radios", () => {
   const MC = { key: "meshcore:serial:COM5", connection: { kind: "meshcore", mode: "serial", target: "COM5" }, label: "MeshCore USB COM5", nodeNum: ME, name: "Demo Base", history: "data/radios/11111111.db" };
-  const MC_CAPS = { traffic: true, neighbors: false, ping: false, favorites: false, refresh: false };
+  const MC_CAPS = { traffic: true, neighbors: false, ping: true, favorites: false, refresh: false, scan: true };
   const mcApi = (url: URL) => {
     if (url.pathname === "/api/radios") return { body: { current: MC, recent: [
       { kind: "meshcore", mode: "serial", target: "COM5", nodeNum: ME, name: "Demo Base", lastUsed: 2 },
@@ -1110,16 +1190,126 @@ describe("MeshCore radios", () => {
     page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, packets: [], links: [], pings: [], neighbors: [],
       messages: [{ type: "text", time: now - 10e3, from: 0, to: BCAST, channel: 0, text: "anyone on?", fromName: "Stranger" }] }));
     await page.wait(400);
-    expect(page.$("#nScan").style.display).toBe("none");
+    expect(text(page.$("#nScan"))).toBe("Advert");                         // Scan sends this radio's advert
+    expect(page.$("#nScan").title).toMatch(/^Send this radio's advert across the mesh/);
     expect(page.$("#nRefresh").style.display).toBe("");                     // re-reading the contacts works
     expect(page.$("[data-nb]")).toBeNull();                                  // no neighbor reports
     expect(page.$("#legend .dl")).not.toBeNull();
     expect(text(page.$("#msgs .row"))).toContain("Stranger");
     page.click(page.$(`#nodes .row[data-n="${A}"]`));
     await page.wait(50);
-    expect(page.$("#card [data-ping]")).toBeNull();
+    expect(page.$("#card [data-ping]")).not.toBeNull();                    // ping: a trace or path discovery
+    page.click(page.$("#card [data-ping]"));
+    expect(page.sent().at(-1)).toEqual({ type: "ping", num: A });
+    page.send({ type: "ping", num: A, state: "sending", t0: Date.now() });
+    await page.wait(30);
+    expect(page.$("#card button[disabled]")?.textContent).toBe("Pinging…");
+    page.send({ type: "ping", num: A, state: "ok", rtt: 3400, route: [B], routeBack: [B, BCAST], snrTowards: [], snrBack: [] });
+    await page.wait(30);
+    expect(text(page.$("#card .pr.ok"))).toBe("✓ 3.4s round trip · 2 hops there, 3 back");
+    expect(page.$("#card .hop").innerHTML.split("<br>").map((h: string) => h.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim()))
+      .toEqual(["There: You → Bravo → AL", "Back: AL → Bravo → ? → You"]);
+    expect(page.$("#card [data-ping]")?.title ?? page.$("#card button[title*=ping]")?.title).toMatch(/to spare the mesh/);
     expect(page.$("#card [data-refresh]")).toBeNull();
     expect(page.$("#card [data-fav]")).not.toBeNull();                       // favorites stay (kept in the app)
+    expect(page.errors).toEqual([]);
+  });
+
+  it("marks nodes that aren't in the radio's contacts, and adds and removes them", async () => {
+    page = await bootPage({ api: mcApi });
+    const bravo = { num: B, name: "Bravo", short: "BR", lat: 47.2, lon: -122.2, lastHeard: now, contact: false };
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, contactsMax: 100, packets: [], links: [], pings: [], neighbors: [],
+      nodes: [{ num: ME, name: "Me", lat: 47, lon: -122, lastHeard: now }, { num: A, name: "Alpha", short: "AL", lat: 47.1, lon: -122.1, lastHeard: now, contact: true }, bravo] }));
+    await page.wait(400);
+    expect(page.$(`#nodes .row[data-n="${B}"]`).classList.contains("out")).toBe(true);
+    expect(page.$(`#nodes .row[data-n="${A}"]`).classList.contains("out")).toBe(false);
+    expect(page.$(".mk.out")).not.toBeNull();                                // dimmed on the map too
+    expect(text(page.$("#nsum"))).toContain("1 of 100 contacts on the radio");
+    page.click(page.$('#chips [data-f="radio"]')); await page.wait(30);
+    expect(page.$$("#nodes .row").map((r: any) => +r.dataset.n)).toEqual([A]);
+    page.click(page.$('#chips [data-f="all"]')); await page.wait(30);
+    page.click(page.$(`#nodes .row[data-n="${B}"]`)); await page.wait(30);
+    expect(text(page.$("#card"))).toContain("Not in your radio's contacts");
+    page.click(page.$("#card [data-contact]"));
+    expect(page.sent().at(-1)).toEqual({ type: "addContact", num: B });
+    page.send({ type: "contact", num: B, action: "add", state: "sending" }); await page.wait(30);
+    expect(text(page.$("#card .btns"))).toContain("Adding…");
+    page.send({ type: "node", node: { ...bravo, contact: true } });
+    page.send({ type: "contact", num: B, action: "add", state: "ok" }); await page.wait(30);
+    expect(text(page.$("#status"))).toMatch(/Bravo added to your radio's contacts/);
+    expect(text(page.$("#card"))).not.toContain("Not in your radio's contacts");
+    let asked = "";
+    page.window.confirm = (q: string) => { asked = q; return true; };
+    page.click(page.$("#card [data-contact]"));
+    expect(asked).toMatch(/^Remove Bravo from your radio's contacts\?/);
+    expect(page.sent().at(-1)).toEqual({ type: "removeContact", num: B });
+    page.send({ type: "contact", num: B, action: "remove", state: "fail", error: "The radio didn't answer (removing a contact)" });
+    expect(text(page.$("#status"))).toMatch(/Could not remove Bravo: The radio didn't answer/);
+    expect(page.errors).toEqual([]);
+  });
+
+  it("logs in to a room server or repeater from its card, shows its status, and its posts by author", async () => {
+    page = await bootPage({ api: mcApi });
+    const room = { num: B, name: "Trail Room", short: "Trai", role: "ROOM", lat: 47.2, lon: -122.2, lastHeard: now, contact: true };
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: { ...MC_CAPS, login: true }, packets: [], links: [], pings: [], neighbors: [],
+      nodes: [{ num: ME, name: "Me", lat: 47, lon: -122, lastHeard: now }, { num: A, name: "Alpha", short: "AL", lat: 47.1, lon: -122.1, lastHeard: now, role: "COMPANION" }, room],
+      messages: [{ type: "text", time: now - 5e3, from: B, to: ME, channel: 0, text: "Trail is muddy", fromName: "Alpha" }] }));
+    await page.wait(400);
+    page.click(page.$(`#nodes .row[data-n="${A}"]`)); await page.wait(30);
+    expect(page.$("#card [data-login]")).toBeNull();                         // a companion takes no login
+    page.click(page.$(`#nodes .row[data-n="${B}"]`)); await page.wait(30);
+    expect(text(page.$("#card .login"))).toContain("Log in to get its posts");
+    page.$("#card [data-pw]").value = "secret";
+    page.click(page.$("#card [data-login]"));
+    expect(page.sent().at(-1)).toEqual({ type: "login", num: B, password: "secret" });
+    expect(page.$("#card [data-pw]").value).toBe("");                        // not left in the page
+    page.send({ type: "login", num: B, state: "sending" }); await page.wait(30);
+    expect(text(page.$("#card [data-login]"))).toBe("Logging in…");
+    page.send({ type: "login", num: B, state: "fail", error: "Wrong password" }); await page.wait(30);
+    expect(text(page.$("#card .login .err"))).toBe("Wrong password");
+    page.send({ type: "login", num: B, state: "ok", admin: false }); await page.wait(30);
+    expect(text(page.$("#card .login .ok"))).toBe("✓ Logged in as guest");
+    expect(text(page.$("#status"))).toMatch(/Logged in to Trail Room as guest/);
+    page.click(page.$("#card [data-status]"));
+    expect(page.sent().at(-1)).toEqual({ type: "nodeStatus", num: B });
+    page.send({ type: "status", num: B, state: "ok", status: { voltage: 4.012, battery: 79, uptime: 90061, airTx: 3720, noise: -109, rssi: -84, snr: 6.5,
+      received: 1200, sent: 800, receivedFlood: 900, receivedDirect: 300, sentFlood: 500, sentDirect: 300, queue: 2 } });
+    await page.wait(30);
+    expect(text(page.$("#card .login .tiles"))).toBe("Battery 4.01 V · 79% Uptime 1d 1h Air time TX 1h 2m Noise -109 dBm Last RSSI -84 dBm Last SNR 6.5 dB Packets in 1200 Packets out 800");
+    page.click(page.$('#msgtabs [data-mt="dm"]')); await page.wait(30);
+    expect(text(page.$("#msgs .row"))).toContain("Alpha in Trai");                // a room post: its author, in the room
+    page.send({ type: "link", link: { state: "reconnecting", label: "x", attempt: 1, since: now } }); await page.wait(30);
+    expect(page.$("#card [data-login]")).not.toBeNull();                     // the radio forgets logins when it reconnects
+    expect(page.errors).toEqual([]);
+  });
+
+  it("says why a device can't be used, instead of retrying", async () => {
+    page = await bootPage({ api: mcApi });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, packets: [], links: [], pings: [], neighbors: [],
+      link: { state: "failed", label: "MeshCore USB COM5", attempt: 1, since: now, error: "This device sends back what it is sent, like a MeshCore repeater" } }));
+    await page.wait(50);
+    expect(text(page.$("#status"))).toMatch(/^Can't use this radio Demo Base · MeshCore USB COM5\s*This device sends back what it is sent/);
+    expect(page.errors).toEqual([]);
+  });
+
+  it("sends an advert for Scan, and shows this radio's noise floor", async () => {
+    page = await bootPage({ api: mcApi });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, packets: [], links: [], pings: [], neighbors: [],
+      nodes: [{ num: ME, name: "Demo Base", short: "Demo", lastHeard: now, channelUtil: 12.5, airUtilTx: 1.2, noise: -112 }] }));
+    await page.wait(50);
+    page.click(page.$("#nScan"));
+    expect(page.sent().at(-1)).toEqual({ type: "scanNodes" });
+    page.send({ type: "scan", state: "sent", advert: true, readyAt: Date.now() + 10 * 60e3 });
+    expect(text(page.$("#nScan"))).toBe("Sending…");
+    page.send({ type: "scan", state: "done", advert: true, readyAt: Date.now() + 10 * 60e3 });
+    expect(text(page.$("#nScan"))).toBe("Advert 10 min");
+    expect(page.$("#nScan").title).toBe("One advert every 10 minutes (10 minutes to go)");
+    expect(text(page.$("#status"))).toMatch(/Advert sent: nodes that hear it can add you/);
+    page.send({ type: "scan", state: "fail", advert: true, error: "The radio didn't answer (advert)", readyAt: 0 });
+    expect(text(page.$("#nScan"))).toBe("Advert");
+    expect(text(page.$("#status"))).toMatch(/Advert failed: The radio didn't answer/);
+    page.click(page.$(`#nodes .row[data-n="${ME}"]`)); await page.wait(30);
+    expect(text(page.$("#card"))).toMatch(/Channel util\. 12\.5%.*Air time TX 1\.2%.*Noise -112 dBm/);
     expect(page.errors).toEqual([]);
   });
 
@@ -1132,13 +1322,58 @@ describe("MeshCore radios", () => {
     expect(page.$$("#legend .k[data-k]").map((e: any) => e.firstChild.nextSibling.textContent))
       .toEqual(["Messages", "Adverts", "Requests / acks / paths", "Trace", "Other"]);  // no Position or Telemetry
     expect(text(page.$("#feed .row"))).toMatch(/AL → all advert · 0 hops · 6.5 dB/);
+    page.click(page.$(`#nodes .row[data-n="${B}"]`)); await page.wait(30);
+    expect(text(page.$("#card"))).toContain("heard 1h ago");
     page.send({ type: "packet", time: now, from: 0, to: BCAST, relay: B, hops: 2, port: "GRP_TXT", snr: -4, mqtt: false });
     page.send({ type: "packet", time: now, from: 0, to: 0, relay: null, hops: null, port: "ACK", mqtt: false });
     await page.wait(400);                                                     // legend counts update after 250 ms
     const rows = page.$$("#feed .row").map(text);
     expect(rows[0]).toMatch(/^unknown → unknown ack · set route/);
     expect(rows[1]).toMatch(/^unknown → all channel text · 2 hops · via Bravo · -4 dB/); // relay is a whole node number
+    expect(text(page.$("#card"))).toContain("heard now");                    // the relay was heard directly: updated at once
+    expect(text(page.$(`#nodes .row[data-n="${B}"] .ago`))).toBe("now");
     expect(text(page.$('#legend .k[data-k="text"] b'))).toBe("1");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("shows who sent a Traffic packet when it is clicked, looking a name-only sender up in the node search", async () => {
+    page = await bootPage({ api: mcApi });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, links: [], pings: [], neighbors: [], messages: [], packets: [
+      { type: "packet", time: now - 9e3, from: A, to: BCAST, relay: null, hops: 0, port: "ADVERT", mqtt: false },
+      { type: "packet", time: now - 8e3, from: 0, to: BCAST, relay: null, hops: 1, port: "GRP_TXT", mqtt: false, fromName: "Bravo" },
+      { type: "packet", time: now - 7e3, from: 0, to: BCAST, relay: null, hops: 1, port: "GRP_TXT", mqtt: false, fromName: "Car Kit" },
+      { type: "packet", time: now - 6e3, from: 0, to: 0, relay: null, hops: null, port: "ACK", mqtt: false }] }));
+    await page.wait(300);
+    const row = (re: RegExp) => page!.$$("#feed .row").find((r: any) => re.test(text(r)));
+    page.click(row(/AL → all advert/));
+    expect(text(page.$("#card"))).toContain("Alpha");                         // its card opens (and the map goes to it)
+    page.click(row(/Car Kit → all/));
+    expect(page.$("#nfilter").value).toBe("Car Kit");                         // not in the list: searched for by name
+    expect(text(page.$("#status"))).toContain("Car Kit isn't in the node list yet");
+    page.click(row(/Bravo → all/));                                          // a name that is in the list: that node
+    expect(page.$("#nfilter").value).toBe("");
+    expect(text(page.$("#card"))).toContain("Bravo");
+    page.click(row(/unknown → unknown/));
+    expect(text(page.$("#status"))).toContain("The sender of this packet isn’t known");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("shows how many repeats of a MeshCore channel message were heard, and from which repeaters", async () => {
+    page = await bootPage({ api: mcApi });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, links: [], pings: [], neighbors: [], messages: [], packets: [] }));
+    await page.wait(100);
+    page.send({ type: "text", time: Date.now(), from: ME, to: BCAST, channel: 0, text: "anyone out there?", id: 905 });
+    page.send({ type: "textStatus", id: 905, ok: true });
+    await page.wait(20);
+    const mine = () => page!.$("#msgs .row.mine .st");
+    expect(text(mine())).toBe("✓ sent");
+    page.send({ type: "textHeard", id: 905, copies: 1, by: [B] });
+    await page.wait(20);
+    expect(text(mine())).toBe("✓ heard 1 repeat");
+    page.send({ type: "textHeard", id: 905, copies: 3, by: [B, A] });
+    await page.wait(20);
+    expect(text(mine())).toBe("✓ heard 3 repeats");
+    expect(mine().title).toBe("Repeaters passed it on 3 times, heard from Bravo, Alpha");
     expect(page.errors).toEqual([]);
   });
 

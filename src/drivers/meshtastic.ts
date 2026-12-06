@@ -1,7 +1,7 @@
 // The Meshtastic radio driver: turns MeshDevice events into MeshState updates, and app actions into Meshtastic packets.
 import { MeshDevice, Protobuf, Types } from "@meshtastic/core";
 import type { MeshState, NodeState } from "../state.js";
-import { NotConnectedError, MAX_CHANNEL, type Caps, type RadioDriver } from "./types.js";
+import { NotConnectedError, MAX_CHANNEL, type Caps, type RadioDriver, type Reply } from "./types.js";
 import {
   adminU32, FAVORITE_SET, FAVORITE_REMOVE, decodeSnr, routingError, packetMessage, environmentReading,
   roleName, hwName, altitude, presetName, encodeUser, deviceTelemetryRequest, fromRadioDb,
@@ -17,7 +17,7 @@ export const REFRESH = {
 
 export class MeshtasticDriver implements RadioDriver {
   readonly kind = "meshtastic" as const;
-  readonly caps: Caps = { traffic: true, neighbors: true, ping: true, favorites: true, refresh: true };
+  readonly caps: Caps = { traffic: true, neighbors: true, ping: true, favorites: true, refresh: true, scan: true };
   private pings = new Map<number, { t0: number; timer: NodeJS.Timeout }>();
   private lastPing = 0;
   /** This radio's own User (raw protobuf), needed to ask other nodes for theirs. */
@@ -28,6 +28,13 @@ export class MeshtasticDriver implements RadioDriver {
   scanReadyAt = 0;
   private refreshing = new Map<number, { t0: number; timer: NodeJS.Timeout }>();
   private lastRefresh = new Map<number, number>();
+  /**
+   * Reply fields of text packets, by "from:id": the library's message event leaves them out, but the whole packet
+   * comes just before it (replyId: the packet id of the message answered; emoji: it is a reaction).
+   */
+  private textMeta = new Map<string, { replyId?: number; emoji?: number }>();
+  /** The reply being sent: the library echoes our own message back while sendText runs. */
+  private sending?: Reply;
 
   constructor(private state: MeshState, private getDevice: () => MeshDevice | undefined) {}
 
@@ -127,11 +134,24 @@ export class MeshtasticDriver implements RadioDriver {
     });
 
     ev.onMessagePacket.subscribe((p: any) => {
-      if (live()) s.recordMessage({ from: p.from, to: p.to, channel: p.channel ?? 0, text: String(p.data) }, p.id);
+      if (!live()) return;
+      const key = `${p.from >>> 0}:${p.id >>> 0}`, meta = this.textMeta.get(key);
+      this.textMeta.delete(key);
+      const own = p.from === s.myNode ? this.sending : undefined;
+      const replyTo = own?.mid ?? (meta?.replyId ? s.messageByPktId(meta.replyId)?.mid : undefined);
+      const reaction = replyTo != null && (own ? own.reaction : !!meta?.emoji);
+      s.recordMessage({ from: p.from, to: p.to, channel: p.channel ?? 0, text: String(p.data), ...(p.id ? { pktId: p.id >>> 0 } : {}),
+        ...(replyTo != null ? { replyTo } : {}), ...(reaction ? { reaction } : {}) }, p.id);
     });
 
     ev.onMeshPacket.subscribe((p: any) => {
-      if (live()) s.recordPacket(packetMessage(p, s.now()), p.rxSnr);
+      if (!live()) return;
+      const d = p.payloadVariant?.case === "decoded" ? p.payloadVariant.value : undefined;
+      if (d?.portnum === Protobuf.Portnums.PortNum.TEXT_MESSAGE_APP && (d.replyId || d.emoji)) {
+        this.textMeta.set(`${p.from >>> 0}:${p.id >>> 0}`, { replyId: d.replyId >>> 0, emoji: d.emoji });
+        if (this.textMeta.size > 200) this.textMeta.delete(this.textMeta.keys().next().value!);
+      }
+      s.recordPacket(packetMessage(p, s.now()), p.rxSnr);
     });
 
     ev.onNeighborInfoPacket.subscribe((p: any) => {
@@ -218,9 +238,15 @@ export class MeshtasticDriver implements RadioDriver {
    * Send a text. Returns once it is queued; the library echoes it back as a message event (with its packet id),
    * and the delivery result follows as {type:"textStatus", id, ok, error?}.
    */
-  async sendText(text: string, to: number | undefined, channel: number) {
+  async sendText(text: string, to: number | undefined, channel: number, reply?: Reply) {
     const device = this.device();
-    device.sendText(text, to ?? "broadcast", true, channel as any).then(
+    // A reply names the packet it answers (a message saved before replies were kept has no packet id: sent plain,
+    // linked only here). The library echoes the message back before sendText's first await, so `sending` is seen there.
+    this.sending = reply;
+    let sent: Promise<number>;
+    try { sent = device.sendText(text, to ?? "broadcast", true, channel as any, reply?.pktId, reply?.pktId != null && reply.reaction ? 1 : undefined); }
+    finally { this.sending = undefined; }
+    sent.then(
       (id) => this.state.emit({ type: "textStatus", id, ok: true }),
       (e) => this.state.emit({ type: "textStatus", id: e?.id, ok: false, error: routingError(e) }));
   }
