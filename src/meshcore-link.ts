@@ -21,6 +21,19 @@ function newerPush(c: any, frame: ArrayLike<number>) {
 }
 
 /**
+ * Handle one frame from the radio without letting an error escape. meshcore.js reads a frame shorter than it expects
+ * past its end (a RangeError), and this app's own handlers run inside that too. Over Bluetooth the frame comes
+ * straight from noble's native code, where any error stops the whole server ("FATAL ERROR: Offset is outside the
+ * bounds of the DataView"); over USB and WiFi it would be an uncaught exception. Skip the frame and say so instead.
+ */
+export function safely(frame: ArrayLike<number>, handle: () => void) {
+  try { handle(); } catch (e) {
+    const code = frame.length ? `0x${frame[0].toString(16).padStart(2, "0")}` : "empty";
+    console.warn(`[meshcore] skipped a frame from the radio it couldn't read (code ${code}, ${frame.length} bytes): ${(e as Error)?.message ?? e}`);
+  }
+}
+
+/**
  * A device that sends our own command straight back is a MeshCore repeater's or room server's text console (it echoes
  * what is typed), not a companion radio. meshcore.js would read the echo as an unknown reply and wait forever.
  */
@@ -65,7 +78,7 @@ class UsbConnection extends SerialConnection {
     await connected(this);
   }
   async sendToRadioFrame(frame: Uint8Array) { this.lastSent = Uint8Array.from(frame); return super.sendToRadioFrame(frame); }
-  onFrameReceived(frame: Uint8Array) { if (!echoed(this, frame) && !newerPush(this, frame)) super.onFrameReceived(frame); }
+  onFrameReceived(frame: Uint8Array) { safely(frame, () => { if (!echoed(this, frame) && !newerPush(this, frame)) super.onFrameReceived(frame); }); }
   async write(bytes: Uint8Array) { this.port.write(bytes); }
   async close() { await new Promise<void>((r) => { try { this.port?.close(() => r()); } catch { r(); } }); }
 }
@@ -75,7 +88,7 @@ class WifiConnection extends TCPConnection {
   lastSent?: Uint8Array;
   constructor(host: string, port: number) { super(host, port); }
   async sendToRadioFrame(frame: Uint8Array) { this.lastSent = Uint8Array.from(frame); return super.sendToRadioFrame(frame); }
-  onFrameReceived(frame: Uint8Array) { if (!echoed(this, frame) && !newerPush(this, frame)) super.onFrameReceived(frame); }
+  onFrameReceived(frame: Uint8Array) { safely(frame, () => { if (!echoed(this, frame) && !newerPush(this, frame)) super.onFrameReceived(frame); }); }
   async connect() {
     const { Socket } = await import("node:net");
     const socket = new Socket();
@@ -102,7 +115,7 @@ export class BleConnection extends McConnection {
   private closing = false;
   /** @param find for tests: a stand-in for scanning (by default noble finds the radio advertising MeshCore's service) */
   constructor(private target: string, private find?: (target: string) => Promise<any>) { super(); }
-  onFrameReceived(frame: Uint8Array) { if (!newerPush(this, frame)) super.onFrameReceived(frame); }
+  onFrameReceived(frame: Uint8Array) { safely(frame, () => { if (!newerPush(this, frame)) super.onFrameReceived(frame); }); }
   async connect() {
     // noble is loaded only to scan for real, so the tests (which pass `find`) don't need a Bluetooth adapter
     const find = this.find ?? (async (t: string) => (await import("./transport-ble.js")).findPeripheral(MESHCORE_BLE.service, t, 20_000, "MeshCore"));
