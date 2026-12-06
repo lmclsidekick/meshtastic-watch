@@ -555,7 +555,7 @@ describe("message channel tabs", () => {
     expect(rows(page)[0]).toMatch(/You….*dinner at 6/); // "…" = sending
     page.send({ type: "textStatus", id: 901, ok: true });
     await page.wait(20);
-    expect(rows(page)[0]).toContain("✓ sent");
+    expect(rows(page)[0]).toContain("✓ heard");                       // Meshtastic: only "sent" once another node passed it on
     expect(page.$("#msgs .row.mine")).not.toBeNull();
     expect(page.errors).toEqual([]);
   });
@@ -1275,7 +1275,7 @@ describe("MeshCore radios", () => {
     page.send({ type: "status", num: B, state: "ok", status: { voltage: 4.012, battery: 79, uptime: 90061, airTx: 3720, noise: -109, rssi: -84, snr: 6.5,
       received: 1200, sent: 800, receivedFlood: 900, receivedDirect: 300, sentFlood: 500, sentDirect: 300, queue: 2 } });
     await page.wait(30);
-    expect(text(page.$("#card .login .tiles"))).toBe("Battery 4.01 V · 79% Uptime 1d 1h Noise -109 dBm Last heard -84 dBm · 6.5 dB Packets 1200 in · 800 out Air time TX 1h 2m");
+    expect(text(page.$("#card .login .tiles"))).toBe("Battery 4.01 V · 79% Uptime 1d 1h Air time TX 1h 2m Noise -109 dBm Last RSSI -84 dBm Last SNR 6.5 dB Packets in 1200 Packets out 800");
     page.click(page.$('#msgtabs [data-mt="dm"]')); await page.wait(30);
     expect(text(page.$("#msgs .row"))).toContain("Alpha in Trai");                // a room post: its author, in the room
     page.send({ type: "link", link: { state: "reconnecting", label: "x", attempt: 1, since: now } }); await page.wait(30);
@@ -1355,6 +1355,25 @@ describe("MeshCore radios", () => {
     expect(text(page.$("#card"))).toContain("Bravo");
     page.click(row(/unknown → unknown/));
     expect(text(page.$("#status"))).toContain("The sender of this packet isn’t known");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("shows how many repeats of a MeshCore channel message were heard, and from which repeaters", async () => {
+    page = await bootPage({ api: mcApi });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, links: [], pings: [], neighbors: [], messages: [], packets: [] }));
+    await page.wait(100);
+    page.send({ type: "text", time: Date.now(), from: ME, to: BCAST, channel: 0, text: "anyone out there?", id: 905 });
+    page.send({ type: "textStatus", id: 905, ok: true });
+    await page.wait(20);
+    const mine = () => page!.$("#msgs .row.mine .st");
+    expect(text(mine())).toBe("✓ sent");
+    page.send({ type: "textHeard", id: 905, copies: 1, by: [B] });
+    await page.wait(20);
+    expect(text(mine())).toBe("✓ heard 1 repeat");
+    page.send({ type: "textHeard", id: 905, copies: 3, by: [B, A] });
+    await page.wait(20);
+    expect(text(mine())).toBe("✓ heard 3 repeats");
+    expect(mine().title).toBe("Repeaters passed it on 3 times, heard from Bravo, Alpha");
     expect(page.errors).toEqual([]);
   });
 
