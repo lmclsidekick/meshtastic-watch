@@ -351,6 +351,35 @@ describe("a MeshCore radio", () => {
     expect(s.database!.recentLinks(0)).toHaveLength(2);                   // Alice -> us and relay -> us
   });
 
+  it("shows the radio's settings and changes them, reading back what the radio took", async () => {
+    const s = mgr.state, value = (k: string) => s.settings()!.fields.find((f) => f.key === k)?.value;
+    expect(s.snapshot()).toMatchObject({ caps: { settings: true } });
+    expect(value("owner.name")).toBe("Demo Base");
+    expect([value("radio.freq"), value("radio.bw"), value("radio.sf"), value("radio.cr"), value("radio.txPower")]).toEqual([869.525, 250, 11, 5, 22]);
+    expect([value("position.lat"), value("position.lon"), value("contacts.autoAdd")]).toEqual([40.015, -105.27, true]);
+
+    await s.saveSettings({ "owner.name": "Trail Base", "radio.bw": 62.5, "radio.sf": 7, "radio.txPower": 14, "contacts.autoAdd": false });
+    expect(radio.radio).toMatchObject({ freq: 869525, bw: 62500, sf: 7, cr: 5, txPower: 14, manualAdd: 1 });
+    expect([value("owner.name"), value("radio.bw"), value("radio.sf"), value("contacts.autoAdd")]).toEqual(["Trail Base", 62.5, 7, false]);
+    expect(s.nodes.get(ME)).toMatchObject({ name: "Trail Base" });
+    expect(out.filter((m) => m.type === "settingsSaved")).toHaveLength(1);
+    const sets = radio.received.filter((f) => [8, 11, 12, 38].includes(f[0])).map((f) => f[0]);
+    expect(sets).toEqual([8, 11, 12, 38]);                                            // one command per group changed
+
+    await s.saveSettings({ "position.lat": 40.5, "position.lon": -105.5 });
+    expect([radio.opts.lat, radio.opts.lon]).toEqual([40.5, -105.5]);
+    expect(s.nodes.get(ME)).toMatchObject({ lat: 40.5, lon: -105.5 });
+  });
+
+  it("says which setting the radio refused, and shows what it kept", async () => {
+    const s = mgr.state, value = (k: string) => s.settings()!.fields.find((f) => f.key === k)?.value;
+    radio.refuse.add(12);
+    await expect(s.saveSettings({ "owner.name": "Ridge", "radio.txPower": 20 })).rejects.toThrow("The radio refused the TX power");
+    expect([value("owner.name"), value("radio.txPower")]).toEqual(["Ridge", 22]);     // the name went through
+    await expect(s.saveSettings({ "radio.txPower": 40 })).rejects.toThrow("TX power: at most 22");
+    await expect(s.saveSettings({ "radio.bw": 99 })).rejects.toThrow("Bandwidth: not one of the choices");
+  });
+
   it("counts the copies of our own channel message that repeaters pass on", async () => {
     const pub = new Uint8Array(16).fill(7), heard = () => out.filter((m) => m.type === "textHeard");
     await mgr.state.sendText("anyone out there?", undefined, 0);

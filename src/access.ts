@@ -28,6 +28,8 @@ export interface AccessOptions {
 
 const LOOPBACK_NAMES = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 export const isLoopback = (address: string) => LOOPBACK_NAMES.has(address.toLowerCase()) || /^127\./.test(address);
+/** A connection from this computer (its socket's remote address; IPv4 may come as "::ffff:127.0.0.1"). */
+export const fromThisPc = (remoteAddress: string | undefined) => !!remoteAddress && isLoopback(remoteAddress.replace(/^::ffff:/i, ""));
 
 /** "Localhost:3000" -> "localhost", "[::1]:3000" -> "[::1]". */
 export function hostName(hostHeader: string | undefined) {

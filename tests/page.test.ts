@@ -982,6 +982,114 @@ describe("radio picker", () => {
     expect(page.errors).toEqual([]);
   });
 
+  const SETTINGS = { fields: [
+    { key: "owner.shortName", section: "Owner", label: "Short name", type: "text", value: "BASE", maxBytes: 4 },
+    { key: "device.role", section: "Device", label: "Role", type: "select", value: 0, restart: true,
+      options: [{ value: 0, label: "Client" }, { value: 1, label: "Client mute" }] },
+    { key: "lora.hopLimit", section: "LoRa", label: "Hop limit", type: "number", value: 3, min: 1, max: 7, restart: true, help: "How many times others pass it on" },
+    { key: "lora.txEnabled", section: "LoRa", label: "Transmit", type: "bool", value: true },
+  ] };
+  const openSettings = async (p: Page) => { p.click(p.$("#radioBtn")); await p.wait(50); p.click(p.$("#pSettings")); await p.wait(20); };
+  const field = (p: Page, key: string) => p.$(`#radios [data-set="${key}"]`);
+  const change = (p: Page, el: any, v: string | boolean) => {
+    if (typeof v === "boolean") el.checked = v; else el.value = v;
+    el.dispatchEvent(new p.window.Event(el.tagName === "SELECT" || el.type === "checkbox" ? "change" : "input", { bubbles: true }));
+  };
+
+  it("shows the radio's settings, and sends only what was changed", async () => {
+    page = await bootPage({ api: radiosApi });
+    page.send(snapshot({ radio: DD24, caps: { settings: true }, settings: SETTINGS, canEditSettings: true }));
+    await page.wait(100);
+    await openSettings(page);
+    expect(text(page.$("#radios .rp-hd"))).toContain("Radio settings");
+    expect([...page.$$("#radios h4")].map(text)).toEqual(["Owner", "Device", "LoRa"]);
+    expect(text(page.$("#radios"))).toContain("Hop limitmay restart the radio");
+    expect(text(page.$("#radios"))).toContain("How many times others pass it on");
+    expect(field(page, "device.role").value).toBe("0");
+    expect(page.$("#sSave").disabled).toBe(true);                             // nothing changed yet
+
+    change(page, field(page, "lora.hopLimit"), "5");
+    change(page, field(page, "device.role"), "1");
+    change(page, field(page, "lora.txEnabled"), false);
+    change(page, field(page, "owner.shortName"), "BASE");                     // back to what it was: not a change
+    expect(page.$("#sSave").disabled).toBe(false);
+    page.click(page.$("#sSave"));
+    expect(page.sent()).toContainEqual({ type: "saveSettings", settings: { "lora.hopLimit": 5, "device.role": 1, "lora.txEnabled": false } });
+    expect(text(page.$("#sSave"))).toBe("Saving…");
+
+    const saved = { fields: SETTINGS.fields.map((f) => f.key === "lora.hopLimit" ? { ...f, value: 5 } : f.key === "device.role" ? { ...f, value: 1 } : f.key === "lora.txEnabled" ? { ...f, value: false } : f) };
+    page.send({ type: "settings", settings: saved });
+    page.send({ type: "settingsSaved" });
+    await page.wait(20);
+    expect(text(page.$("#radios .saved"))).toBe("Saved. The radio may restart: it reconnects by itself.");
+    expect(field(page, "lora.hopLimit").value).toBe("5");
+    expect(page.$("#sSave").disabled).toBe(true);
+
+    page.click(page.$("#sBack"));                                             // back to the radio
+    expect(page.$("#pDisc")).not.toBeNull();
+    expect(page.errors).toEqual([]);
+  });
+
+  it("puts edits back with Reset, shows why a save failed, and closes with Escape", async () => {
+    page = await bootPage({ api: radiosApi });
+    page.send(snapshot({ radio: DD24, caps: { settings: true }, settings: SETTINGS, canEditSettings: true }));
+    await page.wait(100);
+    await openSettings(page);
+    change(page, field(page, "lora.hopLimit"), "6");
+    page.click(page.$("#sReset"));
+    expect(field(page, "lora.hopLimit").value).toBe("3");
+    expect(page.$("#sSave").disabled).toBe(true);
+
+    change(page, field(page, "owner.shortName"), "TOOLONG");
+    page.click(page.$("#sSave"));
+    page.send({ type: "error", text: "Settings not saved: Short name: at most 4 bytes" });
+    await page.wait(20);
+    expect(text(page.$("#radios .err"))).toBe("Settings not saved: Short name: at most 4 bytes");
+    expect(field(page, "owner.shortName").value).toBe("TOOLONG");                // the edit is kept, to fix it
+    expect(page.$("#sSave").disabled).toBe(false);
+
+    page.$("#radios").dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(page.$("#radios").classList.contains("show")).toBe(false);
+    expect(page.errors).toEqual([]);
+  });
+
+  // Regression: when a radio connects the server sends every page a snapshot, without canEditSettings (that is
+  // per connection); the page took that as "not allowed" and greyed out the whole form on the server's own PC.
+  it("stays editable after the snapshot every page gets when a radio connects", async () => {
+    page = await bootPage({ api: radiosApi });
+    page.send(snapshot({ radio: DD24, caps: { settings: true }, settings: null, canEditSettings: true }));
+    await page.wait(100);
+    page.send(snapshot({ radio: DD24, caps: { settings: true }, settings: SETTINGS }));   // the broadcast one
+    await page.wait(50);
+    await openSettings(page);
+    expect(field(page, "lora.hopLimit").disabled).toBe(false);
+    expect(text(page.$("#radios"))).not.toContain("Settings can only be changed");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("shows settings read-only away from the server's PC, and waits for them when the radio hasn't sent them", async () => {
+    page = await bootPage({ api: radiosApi });
+    page.send(snapshot({ radio: DD24, caps: { settings: true }, settings: SETTINGS, canEditSettings: false }));
+    await page.wait(100);
+    await openSettings(page);
+    expect(field(page, "lora.hopLimit").disabled).toBe(true);
+    expect(page.$("#sSave").disabled).toBe(true);
+    expect(text(page.$("#radios"))).toContain("Settings can only be changed on the PC running Meshtastic Watch.");
+
+    page.send(snapshot({ radio: DD24, caps: { settings: true }, settings: null, canEditSettings: true }));
+    await page.wait(50);
+    expect(text(page.$("#radios"))).toContain("Waiting for the radio’s settings…");
+    page.send({ type: "settings", settings: SETTINGS });
+    await page.wait(20);
+    expect(field(page, "lora.hopLimit").disabled).toBe(false);
+
+    page.click(page.$("#sBack"));
+    page.send(snapshot({ radio: DD24, caps: { settings: false } }));               // a radio without settings: no button
+    await page.wait(50);
+    expect(page.$("#pSettings")).toBeNull();
+    expect(page.errors).toEqual([]);
+  });
+
   // Regression: Windows scans return no name; the page used the placeholder "(no name)" as the connect target,
   // which matches nothing, so unnamed radios could never be connected from the picker.
   it("connects to an unnamed Bluetooth radio by its id, not by the '(no name)' placeholder", async () => {
