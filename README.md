@@ -101,7 +101,8 @@ What you get for a MeshCore radio:
   first four letters of the name. ↻ re-reads the contacts. **Hops** come from the route your radio knows to each
   contact (Direct, or N hops; blank while it has none), so the **Direct** filter works too.
 - **Messages** on its channels and direct messages, in and out. A direct message shows as delivered once the other
-  node confirms it. Channel messages only carry the sender's name, so a sender that isn't in the contacts is shown
+  node confirms it; a channel message counts the repeats of it heard from repeaters passing it on. Channel messages
+  only carry the sender's name, so a sender that isn't in the contacts is shown
   by that name.
 - **This radio's battery** (read every 5 minutes; this also notices a radio that stopped answering), firmware and model.
   On newer firmware also its **channel use** and **air time TX** (from its airtime counters, so the first reading comes
@@ -209,8 +210,10 @@ both directions. Tabs show how many unread messages arrived since you last opene
   - **MeshCore** has no replies on air: like its phone app, a reply starts with `@[Name]`, and a reaction is
     `@[Name] 👍`. An incoming message starting with `@[Name]` is linked to that person's latest message in the same
     conversation (within a day); with none it shows as it came.
-- Your own messages show with their delivery status: **…** sending, **✓ sent** (heard by the mesh) or
-  **✓ delivered** (a DM was acknowledged), or **✕** with the reason.
+- Your own messages show with their delivery status: **…** sending, **✓ heard** (another node was heard passing
+  a channel message on) or **✓ delivered** (a DM was acknowledged), or **✕** with the reason. On MeshCore a channel
+  message shows **✓ sent** once the radio sent it, then **✓ heard 3 repeats** as copies come back from repeaters
+  passing it on (point at it to see which repeaters). The status shows for messages sent while the page is open.
 - Channel names are remembered, so the tabs keep their names while the radio is offline.
 - **Search** (box in the Messages header) looks through every saved message on every channel and in direct messages,
   not just the ones on the page. It matches the text (any case, `%` and `_` are ordinary characters) or the name of
