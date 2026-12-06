@@ -613,6 +613,20 @@ describe("a MeshCore radio over Bluetooth", () => {
     expect(peripheral.rx.writes[0][0]).toBe(22); // frames go as written, without a length header (22 = device query)
   });
 
+  // Regression: a frame shorter than meshcore.js expects made its parser throw inside noble's native callback, which
+  // stopped the whole server ("FATAL ERROR: Offset is outside the bounds of the DataView").
+  it("skips a frame it can't read, and carries on", async () => {
+    const { characteristics } = await peripheral.discoverSomeServicesAndCharacteristicsAsync();
+    const tx = characteristics[1], warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(() => tx.emit("data", Buffer.from([9, 1]))).not.toThrow();      // a "current time" answer cut short
+      expect(warn.mock.calls.flat().join(" ")).toMatch(/^\[meshcore\] skipped a frame from the radio it couldn't read \(code 0x09, 2 bytes\): Offset is outside the bounds of the DataView/);
+    } finally { warn.mockRestore(); }
+    radio.deliver({ kind: "dm", from: fakeKey(ALICE, 0x22), text: "still here" });
+    await until(() => out.some((m) => m.type === "text" && m.text === "still here"));
+    expect(mgr.status.state).toBe("connected");
+  });
+
   it("reconnects when the radio goes out of range", async () => {
     await peripheral.disconnectAsync();
     await until(() => mgr.status.state === "reconnecting");
