@@ -21,6 +21,12 @@ const COOKIE_MAX_AGE_S = 30 * 86_400;
 export interface AccessOptions {
   /** Address the server listens on, e.g. "127.0.0.1" (this computer only) or "0.0.0.0" (the network). */
   bind: string;
+  /**
+   * This computer only, even though the server listens on every address: in a container, whose port is published on
+   * 127.0.0.1 only. Requests must name localhost even with a token, and every page may change the radio's settings
+   * (inside a container no connection comes from 127.0.0.1, and nothing but this computer can reach it).
+   */
+  thisPcOnly?: boolean;
   /** Required to use the page when set. */
   token?: string;
   now?: () => number;
@@ -58,11 +64,12 @@ function cookies(req: IncomingMessage) {
 
 export function createAccess(o: AccessOptions) {
   const now = o.now ?? (() => Date.now());
-  const localOnly = isLoopback(o.bind);
+  const localOnly = !!o.thisPcOnly || isLoopback(o.bind);
   const failures = new Map<string, { count: number; since: number }>();
 
   /** Requests to a this-computer-only server must name it as localhost (see DNS rebinding above). */
-  const hostAllowed = (req: IncomingMessage) => !localOnly || !!o.token || isLoopback(hostName(req.headers.host));
+  const hostAllowed = (req: IncomingMessage) =>
+    o.thisPcOnly ? isLoopback(hostName(req.headers.host)) : !localOnly || !!o.token || isLoopback(hostName(req.headers.host));
 
   const signedIn = (req: IncomingMessage) => {
     if (!o.token) return true;
@@ -104,7 +111,9 @@ export function createAccess(o: AccessOptions) {
       if (hostAllowed(req)) return next();
       res.status(403).type("text").send(
         `This server only answers requests for localhost.\nOpen http://localhost:${req.socket.localPort} instead, ` +
-        `or start it with BIND_ADDRESS and ACCESS_TOKEN to use it from other devices (see the README).`);
+        (o.thisPcOnly
+          ? `or set THIS_PC_ONLY=0 and ACCESS_TOKEN to use it from other devices (see "Docker" in the README).`
+          : `or start it with BIND_ADDRESS and ACCESS_TOKEN to use it from other devices (see the README).`));
     });
     if (!o.token) return;
 

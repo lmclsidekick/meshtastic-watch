@@ -10,6 +10,9 @@ On macOS, allow your terminal (or VS Code) under System Settings > Privacy & Sec
 When asked to pair, enter the PIN shown on the node's screen (default 123456 on nodes without a screen).
 Open http://localhost:3000
 
+On Windows, `run.cmd` does all of this (see [Windows](#windows)). To run it in a container (WiFi and USB radios),
+see [Docker](#docker).
+
 ## Windows
 
 - **Start it** by double-clicking `run.cmd`, or from a terminal: `.\run.cmd` (add `serial COM4`, `ble` or
@@ -83,6 +86,48 @@ open pages reload so nothing from the previous radio stays on screen. The recent
 Upgrading: the old single `data/mesh.db` is moved to its radio's file on first start. Stop the old server first.
 `DB_PATH=/path/to/mesh.db` still forces one shared file for every radio; `DATA_DIR` moves the whole `data/` folder.
 
+## Docker
+
+Meshtastic Watch runs in a container on Linux (including a Raspberry Pi), and on Windows and macOS with Docker
+Desktop. With Docker Compose, from this folder:
+
+    docker compose up -d --build
+
+Then open http://localhost:3000 and pick a radio on the page, or set it in `docker-compose.yml` (`command:`). Use
+`docker compose logs -f` to see what it's doing and `docker compose down` to stop it. Without Compose:
+
+    docker build -t meshtastic-watch .
+    docker run -d --name meshtastic-watch --restart unless-stopped -p 127.0.0.1:3000:3000 \
+      -v meshtastic-watch-data:/data meshtastic-watch tcp 192.168.1.50
+
+- **Radios:**
+  - **WiFi** radios work everywhere. Use the radio's IP address: names like `meshtastic.local` usually don't
+    resolve inside a container.
+  - **USB** radios work on a Linux host. Pass the radio through, e.g. `--device /dev/ttyACM0` (or `devices:` in
+    `docker-compose.yml`), and start with `serial /dev/ttyACM0`. Docker Desktop on Windows and macOS can't pass USB
+    radios through. There, run Meshtastic Watch directly instead, or use the radio over WiFi.
+  - **Bluetooth** doesn't work in a container. Picking it shows an error.
+- **History and settings** (the last radio, recent radios) are kept in the `/data` volume, so they survive restarts
+  and rebuilds. To bring in the history from a copy of Meshtastic Watch run without Docker, start the container
+  without a radio, copy that `data` folder in, hand it to the server's user and restart:
+
+      docker compose cp data/. meshtastic-watch:/data
+      docker compose exec -u root meshtastic-watch chown -R node:node /data
+      docker compose restart
+- **Settings** are environment variables (`environment:` in `docker-compose.yml`, or `-e NAME=value`): the same
+  ones as without Docker, such as [phone alerts](#phone-alerts) and `RETENTION_DAYS`. Test phone alerts with
+  `docker compose exec meshtastic-watch node dist/notify-test.js`.
+- **This computer only.** Inside the container the server has to listen on every address, so the image sets
+  `THIS_PC_ONLY=1`. The server then still answers only pages opened as `localhost`, and pages on this computer can
+  [change the radio's settings](#radio-settings). Always publish the port on 127.0.0.1 (`127.0.0.1:3000:3000`, as
+  above): published on every address, other devices could reach it.
+- **From other devices:** publish the port on every address (`3000:3000`), set `THIS_PC_ONLY=0`, and set an
+  `ACCESS_TOKEN` (see [Access from other devices](#access-from-other-devices)). Inside a container no connection
+  looks like it comes from this computer, so the radio's settings are then read-only on every page. To change them,
+  switch back for a moment. On a Linux host you can avoid this with `network_mode: host`, plus
+  `BIND_ADDRESS: 0.0.0.0`, `THIS_PC_ONLY: "0"` and `ACCESS_TOKEN` (no `ports:`): the server then sees real
+  addresses and behaves just as it does without Docker.
+
 ## Radio settings
 
 **Settings** in the radio panel shows the connected radio's own settings, and changes them without the phone app:
@@ -101,7 +146,7 @@ factor and coding rate (MeshCore), so change those with care.
 
 Anyone who can open the page can **see** the settings, but only a page opened **on the PC running Meshtastic Watch**
 can change them. From a phone or another computer the form is read-only. (Behind a reverse proxy on the same PC,
-every page counts as local: don't use one if others can reach it.)
+every page counts as local: don't use one if others can reach it.) In Docker, see [Docker](#docker).
 
 ## MeshCore radios
 

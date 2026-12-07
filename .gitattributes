@@ -1,2 +1,7 @@
 # Windows batch files need Windows line endings (labels and some commands break with LF)
 *.cmd text eol=crlf
+# Files used inside Linux containers need Linux line endings
+Dockerfile text eol=lf
+*.sh text eol=lf
+docker-compose.yml text eol=lf
+.dockerignore text eol=lf
