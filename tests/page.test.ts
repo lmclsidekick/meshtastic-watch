@@ -1485,6 +1485,52 @@ describe("MeshCore radios", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("shows a MeshCore message's route, and how each copy of our own came back", async () => {
+    page = await bootPage({ api: mcApi });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, links: [], pings: [], neighbors: [], packets: [], messages: [
+      { type: "text", time: now - 90e3, mid: 11, from: A, to: BCAST, channel: 0, text: "over the ridge",
+        path: { hops: 2, route: [{ id: "33", num: B }, { id: "99" }], snr: 5.5 } },
+      { type: "text", time: now - 60e3, mid: 12, from: ME, to: BCAST, channel: 0, text: "saved earlier",
+        path: { copies: [{ route: [{ id: "33", num: B }] }, { route: [{ id: "33", num: B }, { id: "aa", num: A }] }] } },
+    ] }));
+    await page.wait(100);
+    const route = () => page!.$("#msgs .mpath");                                       // (lines are <br>s: no space between)
+    expect(text(page.$("#msgs [data-mid='12'] .st"))).toBe("✓ heard 2 repeats");        // from the saved route, after a reload
+    expect(route()).toBeNull();
+    page.click(page.$("#msgs [data-path='11']"));
+    expect(text(route())).toBe("Alpha → Bravo → ?99 → You2 hops · SNR 5.5 dBShow on map");
+    expect(route().querySelector(".unk").title).toBe("No known repeater, or more than one, has an ID starting 99");
+    page.click(page.$("#msgs [data-pathmap='11']"));                                      // animates it on the map
+    page.click(page.$("#msgs [data-path='11']"));                                         // and closes again
+    expect(route()).toBeNull();
+
+    page.send({ type: "text", time: Date.now(), mid: 13, from: ME, to: BCAST, channel: 0, text: "anyone out there?", id: 905 });
+    await page.wait(20);
+    expect(page.$("#msgs [data-path='13']")).toBeNull();                                   // nothing heard back yet
+    page.send({ type: "messagePath", mid: 13, path: { copies: [{ route: [{ id: "33", num: B }], snr: 4 }] } });
+    await page.wait(20);
+    page.click(page.$("#msgs [data-path='13']"));
+    expect(text(route())).toBe("Heard back 1 time:You → Bravo · SNR 4 dBShow on map");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("shows a Meshtastic message's hops, the node it was heard from, its signal, and MQTT", async () => {
+    page = await bootPage();
+    page.send(snapshot({ messages: [
+      { type: "text", time: now - 90e3, mid: 21, from: B, to: BCAST, channel: 0, text: "far away",
+        path: { hops: 3, relay: { id: "aa", num: A }, snr: -7, rssi: -110 } },
+      { type: "text", time: now - 60e3, mid: 22, from: A, to: BCAST, channel: 0, text: "over the internet", path: { hops: 0, mqtt: true } },
+      { type: "text", time: now - 30e3, mid: 23, from: A, to: BCAST, channel: 0, text: "from before routes were kept" },
+    ] }));
+    await page.wait(100);
+    page.click(page.$("#msgs [data-path='21']"));
+    expect(text(page.$("#msgs .mpath"))).toBe("Bravo → … → Alpha → You (last relay: a best guess)3 hops · SNR -7 dB · RSSI -110 dBmShow on map");
+    page.click(page.$("#msgs [data-path='22']"));
+    expect(text(page.$("#msgs .mpath"))).toBe("Straight from the sender, no repeaters · via MQTT (the internet), not the air");
+    expect(page.$("#msgs [data-path='23']")).toBeNull();                                   // no route saved: no button
+    expect(page.errors).toEqual([]);
+  });
+
   it("lists each MeshCore packet once, counting the copies repeaters pass on, with names the packet gave", async () => {
     page = await bootPage({ api: mcApi });
     page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, links: [], pings: [], neighbors: [], messages: [], packets: [

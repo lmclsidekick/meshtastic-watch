@@ -99,6 +99,9 @@
  #feed .row.hist{opacity:.6}
  #msgs .acts{float:right;margin-right:6px;visibility:hidden} #msgs .row:hover .acts,#msgs .row:focus-within .acts{visibility:visible}
  #msgs .acts button,#msgs .picker button{background:none;border:0;color:var(--mut);cursor:pointer;font-size:13px;padding:0 3px;line-height:1} #msgs .acts button:hover{color:var(--fg)}
+ #msgs .mpath{display:block;margin:3px 0 1px;padding:3px 7px;border-left:2px solid var(--ping);font-size:12px;color:var(--mut)}
+ #msgs .mpath .rt{color:var(--fg)} #msgs .mpath .rt em{font-style:normal;color:var(--mut)} #msgs .mpath .unk{color:var(--mut);cursor:help}
+ #msgs .mpath button{margin-top:3px;font-size:11px} #msgs .acts button.on{color:var(--ping)}
  #msgs .quote{display:block;margin:2px 0 1px;padding:1px 7px;border-left:2px solid #3a4a5c;color:var(--mut);font-size:12px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
  #msgs .quote:hover{color:var(--fg)} #msgs .row.flash{background:rgba(106,183,255,.18);transition:background .3s}
  #msgs .rxs{margin-top:3px} #msgs .rx{display:inline-block;margin-right:4px;padding:0 6px;border-radius:10px;background:#26313f;font-size:12px;line-height:18px}
@@ -1182,18 +1185,65 @@ function renderMsgTabs(){
     return `<button role="tab" data-mt="${t.key}" class="${t.key===msgTab?'on':''}" aria-selected="${t.key===msgTab}">${esc(t.name)}${n?`<span class="badge" aria-label="${n} unread">${n>99?'99+':n}</span>`:''}</button>`}).join('');
 }
 function msgStatus(m){
+  if(m.from===me&&!m.status&&m.path?.copies?.length)return heardTag(m.path.copies.length,[]);  // from history: no live status
   if(m.from!==me||!m.status)return '';
   if(m.status==='sending')return '<span class="st" title="Sending">…</span>';
   if(m.status==='ok'&&m.to!==BROADCAST)return '<span class="st" title="The other node confirmed it">✓ delivered</span>';
-  if(m.status==='ok'&&m.heard){                                  // MeshCore: copies heard from repeaters passing it on
-    const n=m.heard.copies, by=m.heard.by.map(n=>nodes.get(n)?.name||label(n)).join(', ');
-    return `<span class="st heard" title="${esc(`Repeaters passed it on ${n} time${n>1?'s':''}${by?`, heard from ${by}`:''}`)}">✓ heard ${n} repeat${n>1?'s':''}</span>`;
-  }
+  if(m.status==='ok'&&m.heard)return heardTag(m.heard.copies,m.heard.by); // MeshCore: copies heard from repeaters passing it on
   if(m.status==='ok')return radioKind==='meshcore'
     ? '<span class="st" title="Sent. No repeater has been heard passing it on yet">✓ sent</span>'
     : '<span class="st" title="Another node was heard passing it on">✓ heard</span>';  // Meshtastic only reports it sent once it was
   return `<span class="st fail" title="${esc(m.error||'')}">✕ ${esc(m.error||'failed')}</span>`;
 }
+function heardTag(n,byNums){
+  const by=byNums.map(x=>nodes.get(x)?.name||label(x)).join(', ');
+  return `<span class="st heard" title="${esc(`Repeaters passed it on ${n} time${n>1?'s':''}${by?`, heard from ${by}`:''}`)}">✓ heard ${n} repeat${n>1?'s':''}</span>`;
+}
+// ---- a message's route: how it got here (or, for our own MeshCore channel message, how each copy came back) ----
+let pathOpen=null; // the mid of the message whose route is shown
+const fullName=n=>n===me?'You':(nodes.get(n)?.name||label(n));
+/** A repeater named in a route: its name, or "?" and its key start when no known repeater (or several) has it. */
+const hopHtml=h=>h.num!=null?esc(fullName(h.num)):`<span class="unk" title="${esc(`No known repeater, or more than one, has an ID starting ${h.id}`)}">?${esc(h.id)}</span>`;
+const chain=parts=>`<span class="rt">${parts.join(' <em>→</em> ')}</span>`;
+const signal=p=>[p.snr!=null?`SNR ${p.snr} dB`:'',p.rssi!=null?`RSSI ${p.rssi} dBm`:''].filter(Boolean).join(' · ');
+/** The nodes along a message's route, for the map (unknown repeaters as BROADCAST: the line is dashed past them). */
+function routeNodes(m){
+  const p=m.path||{}, hop=h=>h.num??BROADCAST;
+  if(p.mqtt)return [];                                          // over the internet: no route on the map
+  if(m.from===me){const c=(p.copies||[]).reduce((a,b)=>b.route.length>a.route.length?b:a,{route:[]});return [me,...c.route.map(hop)]}
+  const from=m.from||BROADCAST;
+  if(p.route)return [from,...p.route.map(hop),me];
+  if(p.relay?.num!=null&&p.hops>0&&p.relay.num!==m.from)return [from,...(p.hops>1?[BROADCAST]:[]),p.relay.num,me];
+  return [from,me];
+}
+function pathView(m){
+  const p=m.path||{}, lines=[];
+  if(m.from===me){
+    const c=p.copies||[];
+    if(!c.length)lines.push('No repeater has been heard passing it on yet.');
+    else{lines.push(`Heard back ${c.length} time${c.length>1?'s':''}:`);
+      c.forEach(x=>lines.push(chain(['You',...x.route.map(hopHtml)])+(x.snr!=null?` · SNR ${x.snr} dB`:'')))}
+  }else{
+    const who=esc(m.from?fullName(m.from):(m.fromName||'?'));
+    const hops=p.hops==null?(radioKind==='meshcore'?'Came along a known route (the radio doesn’t say how many hops)':'Hop count not known')
+      :p.hops===0?'Straight from the sender, no repeaters':`${p.hops} hop${p.hops>1?'s':''}`;
+    if(p.route?.length)lines.push(chain([who,...p.route.map(hopHtml),'You']));
+    else if(p.relay&&p.hops>0)lines.push(chain([who,...(p.hops>1?['…']:[]),p.relay.num!=null?esc(fullName(p.relay.num)):`<span class="unk" title="No known node, or more than one, has a number ending in ${esc(p.relay.id)}">?${esc(p.relay.id)}</span>`,'You'])+
+      ' <small title="The radio names only the last byte of its number">(last relay: a best guess)</small>');
+    lines.push([hops,signal(p),p.mqtt?'via MQTT (the internet), not the air':''].filter(Boolean).join(' · '));
+  }
+  const onMap=MeshPaths.routeSegments(routeNodes(m),nodes).length;
+  return `<span class="mpath">${lines.join('<br>')}${onMap?`<br><button type="button" class="act" data-pathmap="${m.mid}">Show on map</button>`:''}</span>`;
+}
+function showPathOnMap(mid){
+  const m=msgs.find(x=>x.mid===mid); if(!m)return;
+  const segs=MeshPaths.routeSegments(routeNodes(m),nodes); if(!segs.length)return;
+  const c=getComputedStyle(document.body).getPropertyValue('--ping').trim();
+  const lg=document.getElementById('legend'), roomR=lg&&lg.offsetParent?lg.offsetWidth+40:60; // keep it clear of the legend
+  map.fitBounds(L.latLngBounds(segs.flatMap(s=>[s.a,s.b])),{paddingTopLeft:[60,60],paddingBottomRight:[roomR,100],maxZoom:13});
+  pulse(segs[0].a,c); launch(segs,c);
+}
+function onMessagePath(u){const m=msgs.find(x=>x.mid===u.mid);if(!m)return;m.path=u.path;renderMsgs()}
 // ---- search: looks through every saved message (not just the ones on the page), across all channels ----
 let msgSearch=null, msgSearchTimer=0; // {q, loading, error, results, truncated}
 const markHits=(t,q)=>{const re=new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'gi');let o='',i=0,m;
@@ -1234,11 +1284,13 @@ function renderMsgs(){
     const peer=m.from===me?m.to:m.from, dmAttr=msgTab==='dm'?` data-peer="${peer}" title="Direct message ${esc(label(peer))}"`:'';
     const midAttr=m.mid!=null?` data-mid="${m.mid}"`:'';
     if(m.reaction)return `<div class="row react${m.from===me?' mine':''}"${dmAttr}${midAttr}><time>${hhmm(m.time)}</time><b class="who">${m.from===me?'You':esc(sender(m))}</b> reacted ${esc(m.text)}${m.quote?` to “${esc(clip(m.quote.text,60))}”`:''}${msgStatus(m)}</div>`;
-    const acts=m.mid!=null?`<span class="acts"><button type="button" data-reply="${m.mid}" title="Reply" aria-label="Reply">↩</button><button type="button" data-react="${m.mid}" title="React" aria-label="React">☺</button></span>`:'';
+    const pathBtn=m.path?`<button type="button" data-path="${m.mid}" title="Route: how it got here" aria-label="Route"${pathOpen===m.mid?' class="on"':''}>⤳</button>`:'';
+    const acts=m.mid!=null?`<span class="acts">${pathBtn}<button type="button" data-reply="${m.mid}" title="Reply" aria-label="Reply">↩</button><button type="button" data-react="${m.mid}" title="React" aria-label="React">☺</button></span>`:'';
     const quote=m.quote?`<span class="quote" data-goto="${m.replyTo}" title="Show the message this answers">↩ ${esc(quoteWho(m.quote))}: ${esc(clip(m.quote.text,80))}</span>`:'<br>';
     const chips=rx.has(m.mid)?`<div class="rxs">${reactionChips(rx.get(m.mid))}</div>`:'';
     const picker=reactFor===m.mid?`<span class="picker">${REACTIONS.map(e=>`<button type="button" data-emoji="${e}" data-for="${m.mid}" aria-label="React ${e}">${e}</button>`).join('')}</span>`:'';
-    return `<div class="row${m.from===me?' mine':''}"${dmAttr}${midAttr}><time>${hhmm(m.time)}</time>${acts}<b class="who">${who}</b>${msgStatus(m)}${quote}${esc(m.text)}${chips}${picker}</div>`}).join('');
+    const route=pathOpen===m.mid&&m.path?pathView(m):'';
+    return `<div class="row${m.from===me?' mine':''}"${dmAttr}${midAttr}><time>${hhmm(m.time)}</time>${acts}<b class="who">${who}</b>${msgStatus(m)}${quote}${esc(m.text)}${route}${chips}${picker}</div>`}).join('');
   if(msgTab==='dm')renderComposer();
 }
 // ---- replies and reactions: a reply goes where the message it answers was (its channel, or that person) ----
@@ -1296,9 +1348,11 @@ document.getElementById('msgs').onclick=e=>{
     msgTab=tabOf(m); try{localStorage.setItem('msgTab',msgTab)}catch{}
     $q.value=''; msgSearch=null; markRead(); renderMsgs(); renderComposer(); return;
   }
-  const btn=e.target.closest('[data-reply],[data-react],[data-emoji],[data-goto]');
+  const btn=e.target.closest('[data-reply],[data-react],[data-emoji],[data-goto],[data-path],[data-pathmap]');
   if(btn){
-    if(btn.dataset.reply)startReply(+btn.dataset.reply);
+    if(btn.dataset.path){const mid=+btn.dataset.path;pathOpen=pathOpen===mid?null:mid;renderMsgs()}
+    else if(btn.dataset.pathmap)showPathOnMap(+btn.dataset.pathmap);
+    else if(btn.dataset.reply)startReply(+btn.dataset.reply);
     else if(btn.dataset.react){const mid=+btn.dataset.react;reactFor=reactFor===mid?null:mid;renderMsgs()}
     else if(btn.dataset.emoji)react(+btn.dataset.for,btn.dataset.emoji);
     else gotoMsg(+btn.dataset.goto);
@@ -1381,6 +1435,7 @@ function connect(){
     else if(m.type==='channels'){channels=m.channels;renderMsgs();renderComposer();renderAlertCfg()}
     else if(m.type==='textStatus')textStatus(m);
     else if(m.type==='textHeard')textHeard(m);
+    else if(m.type==='messagePath')onMessagePath(m);
     else if(m.type==='packet')traffic(m); else if(m.type==='text')text(m)};
 }
 document.getElementById('chat').onsubmit=()=>{

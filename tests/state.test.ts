@@ -236,6 +236,20 @@ describe("MeshState", () => {
         dev.emit("onNodeInfoPacket", { num: 7, user: { longName: "Hill", shortName: "HL" } });
       });
 
+      it("keeps how a message got here: hops, the node it was heard from, the signal, and MQTT", () => {
+        const packet = (id: number, from: number, extra: object) => {
+          dev.emit("onMeshPacket", { id, from, to: 0xffffffff, channel: 0, ...extra, payloadVariant: { case: "decoded", value: { portnum: 1 } } });
+          dev.emit("onMessagePacket", { id, from, to: 0xffffffff, channel: 0, data: `text ${id}` });
+          return last("text");
+        };
+        expect(packet(800, 9, { hopStart: 5, hopLimit: 3, relayNode: 7, rxSnr: 6.25, rxRssi: -97 }).path)
+          .toEqual({ hops: 2, relay: { id: "07", num: 7 }, snr: 6.25, rssi: -97 });           // relay byte 7: Hill
+        expect(packet(801, 9, { hopStart: 3, hopLimit: 3, relayNode: 0x5c, viaMqtt: true }).path)
+          .toEqual({ hops: 0, relay: { id: "5c" }, mqtt: true });                             // no known node ends in 5c
+        expect(packet(802, 9, {}).path).toEqual({ hops: null });                             // older firmware: nothing said
+        expect(packet(803, 42, { hopStart: 3, hopLimit: 3 })).not.toHaveProperty("path");    // our own message
+      });
+
       it("links a reply or a reaction from the mesh to the message it answers", () => {
         const orig = textPacket({ id: 500, from: 7, channel: 1, text: "Trail is muddy" });
         expect(orig).toMatchObject({ pktId: 500, mid: -1 });

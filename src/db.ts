@@ -5,9 +5,9 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { NodeState } from "./state.js";
 
-export const SCHEMA_VERSION = 9; // 2: neighbor reports, 3: favorite alerts, 4: environment (sensor) telemetry, 5: node role, hardware, channel use, 6: altitude,
+export const SCHEMA_VERSION = 10; // 2: neighbor reports, 3: favorite alerts, 4: environment (sensor) telemetry, 5: node role, hardware, channel use, 6: altitude,
 // 7: node public keys (MeshCore) and sender names on messages, 8: MeshCore packets: sender name, copies heard, fingerprint,
-// 9: replies and reactions on messages (the radio's packet id, the message answered, a reaction flag)
+// 9: replies and reactions on messages (the radio's packet id, the message answered, a reaction flag), 10: message routes
 export const DEFAULT_RETENTION_DAYS = 7;
 
 export interface PacketRow {
@@ -25,7 +25,24 @@ export interface MessageQuote { from: number; fromName?: string; text: string }
  */
 export interface MessageRow {
   time: number; from: number; to: number; channel: number; text: string; fromName?: string;
-  mid?: number; pktId?: number; replyTo?: number; reaction?: boolean; quote?: MessageQuote;
+  mid?: number; pktId?: number; replyTo?: number; reaction?: boolean; quote?: MessageQuote; path?: MessagePath;
+}
+/**
+ * A repeater on a message's route: the start of its key (hex, as the packet names it), and the node when exactly one
+ * known node matches it (several can share one byte).
+ */
+export interface PathHop { id: string; num?: number }
+/**
+ * How a message got here, as far as the radio can tell.
+ * - hops: how many times it was passed on (MeshCore: null when it came along a known route, which doesn't say).
+ * - route: the repeaters it passed, in order from the sender (MeshCore channel messages, when the radio logged the packet).
+ * - relay: the node our radio heard it from (Meshtastic: from one byte of its number, so a best guess).
+ * - snr, rssi: the signal our radio heard it with; mqtt: it came over the internet, not the air (Meshtastic).
+ * - copies: our own channel message (MeshCore): each copy heard from a repeater passing it on, with its route.
+ */
+export interface MessagePath {
+  hops?: number | null; route?: PathHop[]; relay?: PathHop; snr?: number; rssi?: number; mqtt?: boolean;
+  copies?: { route: PathHop[]; snr?: number }[];
 }
 export interface TelemetryRow {
   time: number; num: number; battery?: number | null; voltage?: number | null;
@@ -64,6 +81,7 @@ const messageFromRow = (r: any): MessageRow => {
   if (r.reply_to != null) m.replyTo = Number(r.reply_to);
   if (r.reaction) m.reaction = true;
   if (r.q_text != null) m.quote = { from: u32(r.q_from), ...(r.q_name != null ? { fromName: r.q_name } : {}), text: r.q_text };
+  if (r.path != null) { try { m.path = JSON.parse(r.path); } catch { /* a damaged route: leave it out */ } }
   return m;
 };
 /** Messages with the message each one answers (q_*), when it is still saved. */
@@ -148,7 +166,7 @@ export class MeshDb {
     }
     const msgCols = new Set((this.db.prepare("PRAGMA table_info(messages)").all() as any[]).map((c) => c.name));
     if (!msgCols.has("from_name")) this.db.exec("ALTER TABLE messages ADD COLUMN from_name TEXT"); // v7
-    for (const [col, type] of [["pkt_id", "INTEGER"], ["reply_to", "INTEGER"], ["reaction", "INTEGER"]]) // v9
+    for (const [col, type] of [["pkt_id", "INTEGER"], ["reply_to", "INTEGER"], ["reaction", "INTEGER"], ["path", "TEXT"]]) // v9, v10
       if (!msgCols.has(col)) this.db.exec(`ALTER TABLE messages ADD COLUMN ${col} ${type}`);
     this.db.exec("CREATE INDEX IF NOT EXISTS messages_pkt ON messages(pkt_id)");
     const pktCols = new Set((this.db.prepare("PRAGMA table_info(packets)").all() as any[]).map((c) => c.name));
@@ -248,10 +266,14 @@ export class MeshDb {
   // ---- messages ----
   /** Saves a message. @returns its row id (the message's `mid`) */
   addMessage(m: MessageRow): number {
-    const r = this.db.prepare("INSERT INTO messages(time, from_num, to_num, channel, text, from_name, pkt_id, reply_to, reaction) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    const r = this.db.prepare("INSERT INTO messages(time, from_num, to_num, channel, text, from_name, pkt_id, reply_to, reaction, path) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .run(m.time, m.from >>> 0, m.to >>> 0, m.channel ?? 0, m.text, m.fromName ?? null,
-        m.pktId == null ? null : m.pktId >>> 0, m.replyTo ?? null, m.reaction ? 1 : null);
+        m.pktId == null ? null : m.pktId >>> 0, m.replyTo ?? null, m.reaction ? 1 : null, m.path ? JSON.stringify(m.path) : null);
     return Number(r.lastInsertRowid);
+  }
+  /** Replaces a saved message's route (our own channel message, as copies of it are heard). */
+  setMessagePath(mid: number, path: MessagePath) {
+    this.db.prepare("UPDATE messages SET path = ? WHERE id = ?").run(JSON.stringify(path), mid);
   }
   /** Newest `limit` messages, returned oldest first. */
   recentMessages(limit = 100): MessageRow[] {
