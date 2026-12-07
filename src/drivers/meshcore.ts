@@ -7,7 +7,7 @@ import { createDecipheriv, createHash, createHmac, randomBytes } from "node:cryp
 import { Constants } from "@liamcottle/meshcore.js";
 import type { MeshState, NodeState, TelemetryReading } from "../state.js";
 import type { MessagePath, PathHop } from "../db.js";
-import { isOneEmoji, checkPatch, type Caps, type NodeStatus, type RadioDriver, type Reply, type RadioSettings, type SettingField } from "./types.js";
+import { isOneEmoji, checkPatch, tooLong, type Caps, type NodeStatus, type RadioDriver, type Reply, type RadioSettings, type SettingField } from "./types.js";
 
 /** A meshcore.js connection (Connection subclass), already connected. */
 export type MeshCoreConnection = any;
@@ -96,6 +96,11 @@ export const regionKey = (name: string) => createHash("sha256").update(`#${name}
 /** Command codes for the region: 54 set it for this connection (v8+), 63 save it on the radio, 64 read the saved one. */
 const SET_FLOOD_SCOPE = 54, SET_DEFAULT_FLOOD_SCOPE = 63, GET_DEFAULT_FLOOD_SCOPE = 64, DEFAULT_FLOOD_SCOPE = 28;
 const ERR_UNSUPPORTED = 1;
+/**
+ * The longest message text, in bytes (firmware MAX_TEXT_LEN). On a channel it includes the "<radio name>: " the radio
+ * puts in front, and the radio silently cuts off the rest; a longer direct message is refused.
+ */
+export const MESHCORE_TEXT_MAX = 160;
 
 /** MeshCore packet payload types (header bits 2-5), named as the firmware names them. */
 const PAYLOAD_TYPES = ["REQ", "RESPONSE", "TXT_MSG", "ACK", "ADVERT", "GRP_TXT", "GRP_DATA", "ANON_REQ", "PATH", "TRACE", "MULTIPART", "CONTROL"];
@@ -219,7 +224,8 @@ type Ping = { t0: number; timer?: NodeJS.Timeout; tag?: number; prefix?: string;
 
 export class MeshCoreDriver implements RadioDriver {
   readonly kind = "meshcore" as const;
-  readonly caps: Caps = { traffic: true, neighbors: false, ping: true, favorites: false, refresh: false, scan: true, login: true, settings: true };
+  readonly caps: Caps = { traffic: true, neighbors: false, ping: true, favorites: false, refresh: false, scan: true, login: true, settings: true,
+    text: { maxBytes: MESHCORE_TEXT_MAX, prefix: true } };
   /** The radio's own details as it last sent them (name, radio settings, position), for the settings form. */
   private self?: any;
   /** Repeaters and room servers logged in to this session (passwords are never kept). */
@@ -721,7 +727,11 @@ export class MeshCoreDriver implements RadioDriver {
     // MeshCore has no reply field on air: like its phone app, a reply starts with "@[Name] " (shown here without it)
     const text = reply ? `@[${reply.name}] ${shown}` : shown;
     const link = reply ? { replyTo: reply.mid, ...(reply.reaction ? { reaction: true } : {}) } : {};
-    if (to === undefined || to === BROADCAST) {
+    const onChannel = to === undefined || to === BROADCAST, radioName = this.self?.name ?? s.nodes.get(me)?.name ?? "";
+    const long = tooLong("MeshCore", Buffer.byteLength(onChannel ? `${radioName}: ${text}` : text, "utf8"), MESHCORE_TEXT_MAX,
+      onChannel ? `, counting "${radioName}: " in front` : "");
+    if (long) throw new Error(long);
+    if (onChannel) {
       const { mid } = s.recordMessage({ from: me, to: BROADCAST, channel, text: shown, ...link }, id);
       const myName = s.nodes.get(me)?.name; // the radio puts "Name: " before the text
       if (myName) this.sentOnChannel = [...this.sentOnChannel.slice(-49), { id, mid, channel, line: `${myName}: ${text}`, at: s.now() }];

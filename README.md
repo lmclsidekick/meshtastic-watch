@@ -222,6 +222,12 @@ The Messages box has a tab for each channel configured on your radio, named like
 primary channel shows its preset, e.g. **LongFast**, when it has no name), plus **Direct** for direct messages in
 both directions. Tabs show how many unread messages arrived since you last opened them.
 
+- **Message size:** radios count a message in bytes (letters and digits 1, accented letters 2, emoji 4). As you
+  type, the box shows the bytes used and the room left, orange near the limit and red over it; the app won't send a
+  message the radio can't. Meshtastic takes 200 bytes. MeshCore takes 160, and on a channel that includes your radio's
+  name and ": " in front (a reply also has "@[Name] "); over that the radio itself would silently cut the end off.
+  Sending several messages quickly is fine (the radio sends them one at a time as airtime allows), but on a busy mesh
+  repeaters may miss some: the box says so, and **⤳** on a message shows which ones they passed on.
 - Typing in a channel tab sends to that channel. Click a node to send it a direct message (the box switches to
   Direct after sending); click the map to cancel.
 - On the **Direct** tab you can reply right away: it goes to the last person you messaged with. Click any message

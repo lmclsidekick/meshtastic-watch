@@ -19,7 +19,18 @@ export type Caps = {
   login?: boolean;
   /** view and change the radio's own settings (name, radio, ...) */
   settings?: boolean;
+  /**
+   * The longest message the radio sends, in UTF-8 bytes. prefix: MeshCore counts "<radio name>: " before channel text,
+   * and "@[<name>] " before a reply, inside the same limit.
+   */
+  text?: { maxBytes: number; prefix?: boolean };
 };
+
+/** "Too long: 12 bytes over MeshCore's 160-byte limit" (or undefined when it fits). */
+export function tooLong(radio: string, bytes: number, max: number, note = "") {
+  const over = bytes - max;
+  return over > 0 ? `Too long: ${over} byte${over === 1 ? "" : "s"} over ${radio}'s ${max}-byte limit${note}` : undefined;
+}
 
 export interface RadioDriver {
   readonly kind: "meshtastic" | "meshcore";

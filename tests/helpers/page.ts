@@ -54,6 +54,7 @@ export async function bootPage(opts: {
   const dom = new JSDOM(html, {
     runScripts: "dangerously", pretendToBeVisual: true, url: "http://localhost:3000/", virtualConsole: vc,
     beforeParse(w: any) {
+      w.TextEncoder = TextEncoder; // every browser has it; jsdom doesn't
       for (const [k, v] of Object.entries(opts.localStorage ?? {})) w.localStorage.setItem(k, v);
       w.SVGSVGElement.prototype.createSVGRect = () => ({}); // Leaflet's SVG support check
       w.HTMLCanvasElement.prototype.getContext = function () {
