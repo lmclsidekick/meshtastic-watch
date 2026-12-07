@@ -199,6 +199,35 @@ describe("switching radios", () => {
     ws.close();
   });
 
+  it("changes the radio's settings only for a page on this PC", async () => {
+    const state = new MeshState(() => {}, () => undefined);
+    const saved: unknown[] = [];
+    state.saveSettings = async (p) => { saved.push(p); };
+    const open = async (thisPc: boolean) => {
+      const w = createWeb({ port: 0, state: () => state, link: () => ({ state: "none", label: "", attempt: 0, since: 0 }), ...(thisPc ? {} : { thisPc: () => false }) });
+      await w.listen();
+      const ws = new WebSocket(`ws://127.0.0.1:${w.port()}`), got: any[] = [];
+      ws.on("message", (d) => got.push(JSON.parse(String(d))));
+      await new Promise((r) => ws.once("open", r));
+      await new Promise((r) => setTimeout(r, 30));
+      return { w, ws, got };
+    };
+    const here = await open(true);
+    expect(here.got[0]).toMatchObject({ type: "snapshot", canEditSettings: true, settings: null });
+    here.ws.send(JSON.stringify({ type: "saveSettings", settings: ["not", "an object"] }));
+    here.ws.send(JSON.stringify({ type: "saveSettings", settings: { "lora.hopLimit": 4 } }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(saved).toEqual([{ "lora.hopLimit": 4 }]);
+
+    const away = await open(false);
+    expect(away.got[0]).toMatchObject({ canEditSettings: false });
+    away.ws.send(JSON.stringify({ type: "saveSettings", settings: { "lora.hopLimit": 7 } }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(saved).toHaveLength(1);
+    expect(away.got.find((m) => m.type === "error")?.text).toBe("Settings not saved: Settings can only be changed on the PC running Meshtastic Watch");
+    for (const c of [here, away]) { c.ws.close(); await c.w.close(); }
+  });
+
   it("saves radio alert settings sent over the WebSocket", async () => {
     const { AlertMonitor } = await import("../src/alerts.js");
     const state = new MeshState(() => {}, () => undefined);

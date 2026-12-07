@@ -1,0 +1,35 @@
+# Meshtastic Watch with Docker Compose. See "Docker" in README.md.
+#   docker compose up -d --build       then open http://localhost:3000
+#   docker compose logs -f             what it's doing
+#   docker compose down                stop it (history stays in the "data" volume)
+services:
+  meshtastic-watch:
+    build: .
+    image: meshtastic-watch
+    restart: unless-stopped
+    # Which radio to connect to. Leave it out to pick one on the page (it remembers the last one).
+    # command: ["tcp", "192.168.1.50"]               # a Meshtastic radio on WiFi
+    # command: ["meshcore", "tcp", "192.168.1.60"]   # a MeshCore radio on WiFi
+    # command: ["serial", "/dev/ttyACM0"]            # a USB radio (Linux host): also uncomment "devices" below
+    # devices:
+    #   - /dev/ttyACM0:/dev/ttyACM0
+    ports:
+      - "127.0.0.1:3000:3000"   # this computer only: keep the 127.0.0.1 (see "Docker" in README.md)
+    volumes:
+      - data:/data
+    environment:
+      TZ: UTC                    # your time zone for the server's log, e.g. America/Los_Angeles
+      # --- Use the page from other devices: ports "3000:3000" above, and both of these
+      # THIS_PC_ONLY: "0"
+      # ACCESS_TOKEN: pick-a-long-random-secret
+      # --- Phone alerts (see "Phone alerts" in README.md)
+      # NOTIFY_NTFY_URL: https://ntfy.sh/pick-a-long-random-topic
+      # NOTIFY_TELEGRAM_TOKEN: ""
+      # NOTIFY_TELEGRAM_CHAT: ""
+      # NOTIFY_WEBHOOK_URL: ""
+      # NOTIFY_KINDS: message,battery,quiet,back,new
+      # --- History
+      # RETENTION_DAYS: "7"
+
+volumes:
+  data:

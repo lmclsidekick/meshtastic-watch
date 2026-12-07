@@ -29,9 +29,13 @@ run("Page script syntax (public/index.html)", () => {
   for (const f of readdirSync("public").filter((f) => f.endsWith(".js"))) sh(`node --check "public/${f}"`);
 });
 
-run("Server bundles (esbuild via tsx)", () => {
+run("Server bundles (as in the Docker image)", () => {
   const dir = mkdtempSync(join(tmpdir(), "mw-build-"));
-  sh(`npx esbuild src/server.ts --bundle --platform=node --format=esm --packages=external --outfile="${join(dir, "server.js")}" --log-level=error`);
+  sh(`node scripts/bundle.mjs "${dir}"`);
+  // Bluetooth's native module must load only when a Bluetooth radio is used (it isn't built in the Docker image)
+  if (/^import[^;]*"@abandonware\/noble"/m.test(readFileSync(join(dir, "server.js"), "utf8"))) {
+    throw new Error("server.js loads @abandonware/noble at startup: keep Bluetooth behind a dynamic import()");
+  }
 });
 
 run("Unit tests (vitest)", () => {

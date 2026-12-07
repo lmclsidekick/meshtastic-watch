@@ -2,11 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 import { RadioManager } from "../src/radios.js";
 import { AppConfig } from "../src/app-config.js";
 import { MeshDb } from "../src/db.js";
 import { connKey, connLabel, validConnection } from "../src/connections.js";
-import { MESHCORE, advertName, batteryPercent, channelKey, numOfKey, openChannelText, parseRxPacket, routeHops, shortName, splitSender } from "../src/drivers/meshcore.js";
+import { MESHCORE, MESHCORE_TEXT_MAX, advertName, batteryPercent, channelKey, numOfKey, openChannelText, parseRxPacket, regionKey, routeHops, shortName, splitSender } from "../src/drivers/meshcore.js";
 import { FakeMeshCore, advertPayload, fakeKey, rawPacket, sealChannelText } from "./helpers/fake-meshcore.js";
 import { BleConnection } from "../src/meshcore-link.js";
 
@@ -118,9 +119,9 @@ describe("a MeshCore radio", () => {
     await until(() => out.filter((m) => m.type === "text").length === 3);
     const texts = out.filter((m) => m.type === "text").map(({ id, time, mid, ...m }) => m);
     expect(texts).toEqual([
-      { type: "text", from: ALICE, to: ME, channel: 0, text: "hi there" },
-      { type: "text", from: ALICE, to: 0xffffffff, channel: 1, text: "trail is clear" },
-      { type: "text", from: 0, to: 0xffffffff, channel: 0, text: "anyone on?", fromName: "Stranger" },
+      { type: "text", from: ALICE, to: ME, channel: 0, text: "hi there", path: { hops: 0, snr: 6.5 } },
+      { type: "text", from: ALICE, to: 0xffffffff, channel: 1, text: "trail is clear", path: { hops: 0, snr: 0 } },
+      { type: "text", from: 0, to: 0xffffffff, channel: 0, text: "anyone on?", fromName: "Stranger", path: { hops: 0, snr: 0 } },
     ]);
     expect(mgr.state.nodes.get(ALICE)!.snr).toBe(6.5);
     await mgr.disconnect(false);
@@ -129,6 +130,18 @@ describe("a MeshCore radio", () => {
     expect(db.searchMessages("strang").map((m) => m.text)).toEqual(["anyone on?"]);
     expect(db.nodeKeys().get(ALICE)).toBe(Buffer.from(fakeKey(ALICE, 0x22)).toString("hex"));
     db.close();
+  });
+
+  it("refuses a message longer than the radio sends, counting the name it puts in front on a channel", async () => {
+    const room = MESHCORE_TEXT_MAX - Buffer.byteLength("Demo Base: ");
+    expect(mgr.state.snapshot()).toMatchObject({ caps: { text: { maxBytes: 160, prefix: true } } });
+    await mgr.state.sendText("x".repeat(room), undefined, 0);                       // exactly fits
+    await expect(mgr.state.sendText("x".repeat(room + 1), undefined, 0))
+      .rejects.toThrow(`Too long: 1 byte over MeshCore's 160-byte limit, counting "Demo Base: " in front`);
+    await expect(mgr.state.sendText("😀".repeat(40) + "!", ALICE, 0)).rejects.toThrow("Too long: 1 byte over MeshCore's 160-byte limit"); // emoji: 4 bytes
+    await mgr.state.sendText("é".repeat(80), ALICE, 0);                              // 160 bytes direct: fits
+    await until(() => radio.sent.length === 2);
+    expect(out.filter((m) => m.type === "text").map((m) => m.text.length)).toEqual([room, 80]); // the refused ones aren't kept
   });
 
   it("sends on a channel and directly, and reports delivery", async () => {
@@ -251,6 +264,26 @@ describe("a MeshCore radio", () => {
     } finally { log.mockRestore(); }
   });
 
+  // Regression: messages stopped arriving while the radio still heard them; if its "messages waiting" signal is lost,
+  // the battery check (every 5 minutes) asks for waiting messages anyway.
+  it("fetches waiting messages the radio didn't announce, with the battery check", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await until(() => !(mgr.state.driver as any).draining);                // the fetch at connect is done
+      radio.queue.push({ kind: "dm", from: fakeKey(ALICE, 0x22), text: "quietly queued" });   // no "waiting" signal
+      await new Promise((r) => setTimeout(r, 100));
+      expect(out.some((m) => m.type === "text" && m.text === "quietly queued")).toBe(false);
+      await (mgr.state.driver as any).pollBattery();
+      await until(() => out.some((m) => m.type === "text" && m.text === "quietly queued"));
+      await until(() => warn.mock.calls.length > 0);
+      expect(warn).toHaveBeenCalledWith("[meshcore] fetched 1 waiting message the radio hadn't announced");
+      warn.mockClear();
+      await (mgr.state.driver as any).pollBattery();                          // nothing waiting: nothing to say
+      await new Promise((r) => setTimeout(r, 100));
+      expect(warn).not.toHaveBeenCalled();
+    } finally { warn.mockRestore(); }
+  });
+
   it("works out this radio's channel use from its airtime counters", async () => {
     const d = mgr.state.driver as any, s = mgr.state;
     d.lastAir.t -= 100_000;                                          // the last poll was 100 s ago...
@@ -351,6 +384,89 @@ describe("a MeshCore radio", () => {
     expect(s.database!.recentLinks(0)).toHaveLength(2);                   // Alice -> us and relay -> us
   });
 
+  it("shows the radio's settings and changes them, reading back what the radio took", async () => {
+    const s = mgr.state, value = (k: string) => s.settings()!.fields.find((f) => f.key === k)?.value;
+    expect(s.snapshot()).toMatchObject({ caps: { settings: true } });
+    expect(value("owner.name")).toBe("Demo Base");
+    expect([value("radio.freq"), value("radio.bw"), value("radio.sf"), value("radio.cr"), value("radio.txPower")]).toEqual([869.525, 250, 11, 5, 22]);
+    expect([value("position.lat"), value("position.lon"), value("contacts.autoAdd")]).toEqual([40.015, -105.27, true]);
+
+    await s.saveSettings({ "owner.name": "Trail Base", "radio.bw": 62.5, "radio.sf": 7, "radio.txPower": 14, "contacts.autoAdd": false });
+    expect(radio.radio).toMatchObject({ freq: 869525, bw: 62500, sf: 7, cr: 5, txPower: 14, manualAdd: 1 });
+    expect([value("owner.name"), value("radio.bw"), value("radio.sf"), value("contacts.autoAdd")]).toEqual(["Trail Base", 62.5, 7, false]);
+    expect(s.nodes.get(ME)).toMatchObject({ name: "Trail Base" });
+    expect(out.filter((m) => m.type === "settingsSaved")).toHaveLength(1);
+    const sets = radio.received.filter((f) => [8, 11, 12, 38].includes(f[0])).map((f) => f[0]);
+    expect(sets).toEqual([8, 11, 12, 38]);                                            // one command per group changed
+
+    await s.saveSettings({ "position.lat": 40.5, "position.lon": -105.5 });
+    expect([radio.opts.lat, radio.opts.lon]).toEqual([40.5, -105.5]);
+    expect(s.nodes.get(ME)).toMatchObject({ lat: 40.5, lon: -105.5 });
+  });
+
+  it("says which setting the radio refused, and shows what it kept", async () => {
+    const s = mgr.state, value = (k: string) => s.settings()!.fields.find((f) => f.key === k)?.value;
+    radio.refuse.add(12);
+    await expect(s.saveSettings({ "owner.name": "Ridge", "radio.txPower": 20 })).rejects.toThrow("The radio refused the TX power");
+    expect([value("owner.name"), value("radio.txPower")]).toEqual(["Ridge", 22]);     // the name went through
+    await expect(s.saveSettings({ "radio.txPower": 40 })).rejects.toThrow("TX power: at most 22");
+    await expect(s.saveSettings({ "radio.bw": 99 })).rejects.toThrow("Bandwidth: not one of the choices");
+  });
+
+  describe("region (flood scope)", () => {
+    const key = (name: string) => Buffer.from(createHash("sha256").update(`#${name}`).digest().subarray(0, 16));
+    const value = () => mgr.state.settings()!.fields.find((f) => f.key === "region.name");
+    const session = () => (radio.scope.session ? Buffer.from(radio.scope.session) : radio.scope.session);
+    const reconnect = async () => {
+      radio.drop();
+      await until(() => mgr.status.state === "reconnecting");
+      await until(() => mgr.status.state === "connected" && value() !== undefined);
+    };
+
+    it("tags messages with the region saved on the radio, and saves a new one there", async () => {
+      expect(regionKey("sea")).toEqual(key("sea"));
+      expect(value()).toMatchObject({ value: "", section: "Region" });           // none saved yet
+      expect(session()).toBeNull();                                               // and any left by the phone app cleared
+
+      await mgr.state.saveSettings({ "region.name": "#sea" });                   // the "#" is optional
+      expect(radio.scope.saved).toEqual({ name: "sea", key: new Uint8Array(key("sea")) });
+      expect(session()).toEqual(key("sea"));
+      expect(value()!.value).toBe("sea");
+
+      radio.scope.session = new Uint8Array(16).fill(9);                         // the phone app set its own, then the radio reconnects
+      await reconnect();
+      expect(value()!.value).toBe("sea");
+      expect(session()).toEqual(key("sea"));
+
+      await mgr.state.saveSettings({ "region.name": "" });                       // blank: none
+      expect(radio.scope.saved).toBeUndefined();
+      expect(session()).toBeNull();
+      await expect(mgr.state.saveSettings({ "region.name": "w wa" })).rejects.toThrow("Region: one name, without spaces");
+    });
+
+    it("keeps the region itself, and sets it on every connect, when the firmware can't save one", async () => {
+      radio.savesRegion = false;
+      await reconnect();
+      expect(value()!.help).toMatch(/sets it each time it connects/);
+      await mgr.state.saveSettings({ "region.name": "w-wa" });
+      expect(radio.scope.saved).toBeUndefined();
+      expect(session()).toEqual(key("w-wa"));
+      expect(mgr.state.database!.getMeta("region")).toBe("w-wa");
+
+      radio.scope.session = undefined;                                           // the radio restarted
+      await reconnect();
+      expect(value()!.value).toBe("w-wa");
+      expect(session()).toEqual(key("w-wa"));
+    });
+
+    it("still connects to firmware without regions", async () => {
+      radio.regions = false;
+      await reconnect();
+      expect(value()!.value).toBe("");
+      expect(mgr.state.nodes.get(ALICE)?.name).toBe("Alice");
+    });
+  });
+
   it("counts the copies of our own channel message that repeaters pass on", async () => {
     const pub = new Uint8Array(16).fill(7), heard = () => out.filter((m) => m.type === "textHeard");
     await mgr.state.sendText("anyone out there?", undefined, 0);
@@ -365,6 +481,24 @@ describe("a MeshCore radio", () => {
       { type: "textHeard", id, copies: 1, by: [RELAY] },
       { type: "textHeard", id, copies: 2, by: [RELAY] },                                            // 0x99: not a known node
     ]);
+    // and the route each copy took, saved with the message
+    const mid = out.find((m) => m.type === "text" && m.text === "anyone out there?").mid;
+    const copies = [{ route: [{ id: "7f", num: RELAY }], snr: 0 }, { route: [{ id: "7f", num: RELAY }, { id: "99" }], snr: 0 }];
+    expect(out.filter((m) => m.type === "messagePath").at(-1)).toEqual({ type: "messagePath", mid, path: { copies } });
+    expect(mgr.state.database!.message(mid)!.path).toEqual({ copies });
+  });
+
+  it("keeps the route a channel message took, from the packet the radio logged as it heard it", async () => {
+    const pub = new Uint8Array(16).fill(7), texts = () => out.filter((m) => m.type === "text");
+    radio.hear(rawPacket({ type: 5, path: [[0x99], [0x7f]], payload: sealChannelText(pub, "Alice: over the ridge") }), 5.5);
+    await until(() => out.some((m) => m.type === "packet"));
+    radio.deliver({ kind: "channel", channel: 0, text: "Alice: over the ridge" });
+    radio.deliver({ kind: "channel", channel: 0, text: "Alice: no packet logged for this one" });
+    await until(() => texts().length === 2);
+    const route = [{ id: "99" }, { id: "7f", num: RELAY }];                 // 0x99: no known repeater; then Ridge Relay
+    expect(texts()[0]).toMatchObject({ text: "over the ridge", path: { hops: 2, route, snr: 5.5 } });
+    expect(texts()[1].path).toEqual({ hops: 0, snr: 0 });                  // only what the message itself says
+    expect(mgr.state.database!.message(texts()[0].mid)!.path).toEqual({ hops: 2, route, snr: 5.5 });
   });
 
   it("names the sender of a channel packet on one of its channels, and of an advert from a node not in the contacts", async () => {
@@ -515,7 +649,7 @@ describe("a MeshCore radio", () => {
       radio.deliver({ kind: "dm", from: ROOM_KEY, author: fakeKey(ME), text: "me, earlier" });
       radio.deliver({ kind: "dm", from: fakeKey(ALICE, 0x22), text: "plain direct message" });
       await until(() => out.filter((m) => m.type === "text").length === 4);
-      expect(out.filter((m) => m.type === "text").map(({ id, time, type, mid, ...m }) => m)).toEqual([
+      expect(out.filter((m) => m.type === "text").map(({ id, time, type, mid, path, ...m }) => m)).toEqual([
         { from: ROOM, to: ME, channel: 0, text: "Trail is muddy", fromName: "Alice" },
         { from: ROOM, to: ME, channel: 0, text: "Who's up?", fromName: "!0fedcba9" },
         { from: ROOM, to: ME, channel: 0, text: "me, earlier", fromName: "You" },
@@ -594,7 +728,7 @@ describe("a MeshCore radio over Bluetooth", () => {
     out = []; found = [];
     peripheral = radio.blePeripheral();
     mgr = new RadioManager({ dataDir: dir, emit: (m) => out.push(m), linkOptions: { baseDelayMs: 50, maxDelayMs: 100 },
-      openMeshCore: (c) => new BleConnection(c.target, async (t) => { found.push(t); return peripheral; }) }, new AppConfig(join(dir, "app.json")));
+      openMeshCore: (c) => new BleConnection(c.target, async (t) => { found.push(t); return peripheral; }, 300) }, new AppConfig(join(dir, "app.json")));
     await mgr.connect({ kind: "meshcore", mode: "ble", target: "MeshCore-Fake" });
     await until(() => mgr.status.state === "connected");
   });
@@ -611,6 +745,38 @@ describe("a MeshCore radio over Bluetooth", () => {
     expect(out.find((m) => m.type === "textStatus")).toMatchObject({ ok: true });
     expect(radio.sent).toEqual([{ to: Buffer.from(fakeKey(ALICE, 0x22).slice(0, 6)).toString("hex"), text: "hi back" }]);
     expect(peripheral.rx.writes[0][0]).toBe(22); // frames go as written, without a length header (22 = device query)
+  });
+
+  // Regression: a frame shorter than meshcore.js expects made its parser throw inside noble's native callback, which
+  // stopped the whole server ("FATAL ERROR: Offset is outside the bounds of the DataView").
+  it("skips a frame it can't read, and carries on", async () => {
+    const { characteristics } = await peripheral.discoverSomeServicesAndCharacteristicsAsync();
+    const tx = characteristics[1], warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(() => tx.emit("data", Buffer.from([9, 1]))).not.toThrow();      // a "current time" answer cut short
+      expect(warn.mock.calls.flat().join(" ")).toMatch(/^\[meshcore\] skipped a frame from the radio it couldn't read \(code 0x09, 2 bytes\): Offset is outside the bounds of the DataView/);
+    } finally { warn.mockRestore(); }
+    radio.deliver({ kind: "dm", from: fakeKey(ALICE, 0x22), text: "still here" });
+    await until(() => out.some((m) => m.type === "text" && m.text === "still here"));
+    expect(mgr.status.state).toBe("connected");
+  });
+
+  // Regression: on Windows a write to a radio it thinks has gone is dropped without an answer ("BLEManager::Write:
+  // device not connected"). Every later write waited behind it, so nothing was sent or fetched, and the app never
+  // reconnected because the radio's own data still arrived.
+  it("reconnects when a Bluetooth write never finishes", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      peripheral.rx.dropWrites = 1;
+      await mgr.state.sendText("anyone?", undefined, 0);
+      await until(() => mgr.status.state !== "connected");
+      await until(() => mgr.status.state === "connected");
+      expect(found.length).toBe(2);
+      expect(warn.mock.calls.flat().join(" ")).toMatch(/\[meshcore\] a Bluetooth write to the radio didn't finish within 0.3s: reconnecting/);
+      expect(out.find((m) => m.type === "textStatus")).toMatchObject({ ok: false });
+      radio.deliver({ kind: "dm", from: fakeKey(ALICE, 0x22), text: "back again" });       // and works after
+      await until(() => out.some((m) => m.type === "text" && m.text === "back again"));
+    } finally { warn.mockRestore(); }
   });
 
   it("reconnects when the radio goes out of range", async () => {

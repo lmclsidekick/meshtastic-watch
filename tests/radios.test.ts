@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { RadioManager, migrateLegacyDb, hexId } from "../src/radios.js";
 import { AppConfig, replaceFile } from "../src/app-config.js";
 import { MeshDb } from "../src/db.js";
-import { connKey, connLabel, parseTcpTarget, validConnection, openSerial, serialErrorText, isLikelyRadioPort, quietOnAbort, isAbort } from "../src/connections.js";
+import { connKey, connLabel, parseTcpTarget, validConnection, openSerial, serialErrorText, isLikelyRadioPort, quietOnAbort, isAbort, listSerialPorts } from "../src/connections.js";
 import { SerialPortMock } from "serialport";
 import { FakeNode } from "./helpers/fake-node.js";
 
@@ -19,6 +19,22 @@ beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "radios-")); });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("connections", () => {
+  it("lists USB radios on Linux even without udevadm (as in a container)", async () => {
+    const noUdev = async () => { throw new Error("spawn udevadm ENOENT"); };
+    expect(await listSerialPorts({ list: noUdev, platform: "linux", devices: () => ["/dev/ttyACM0", "/dev/ttyUSB1"] }))
+      .toEqual([{ path: "/dev/ttyACM0", likely: true }, { path: "/dev/ttyUSB1", likely: true }]);
+    expect(await listSerialPorts({ list: noUdev, platform: "linux", devices: () => [] })).toEqual([]);
+    // udevadm's list wins for ports it knows (with details); ports it missed are added
+    expect(await listSerialPorts({ list: async () => [{ path: "/dev/ttyACM0", manufacturer: "RAK", vendorId: "239a" }, { path: "/dev/ttyS0" }],
+      platform: "linux", devices: () => ["/dev/ttyACM0", "/dev/ttyUSB0"] })).toEqual([
+      { path: "/dev/ttyACM0", manufacturer: "RAK", vendorId: "239a", likely: true },
+      { path: "/dev/ttyUSB0", likely: true },
+      { path: "/dev/ttyS0", likely: false },
+    ]);
+    // elsewhere a failed listing is still an error, and /dev isn't read
+    await expect(listSerialPorts({ list: noUdev, platform: "win32", devices: () => { throw new Error("read /dev"); } })).rejects.toThrow(/udevadm/);
+  });
+
   it("parses WiFi targets with optional port", () => {
     expect(parseTcpTarget("192.168.1.50")).toEqual({ host: "192.168.1.50", port: 4403 });
     expect(parseTcpTarget("node.local:1234")).toEqual({ host: "node.local", port: 1234 });

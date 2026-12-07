@@ -4,13 +4,13 @@ import { request } from "node:http";
 import WebSocket from "ws";
 import { createWeb, type Web } from "../src/web.js";
 import { MeshState } from "../src/state.js";
-import { createAccess, hostName, isLoopback, sessionValue, COOKIE, LOGIN_LIMIT } from "../src/access.js";
+import { createAccess, fromThisPc, hostName, isLoopback, sessionValue, COOKIE, LOGIN_LIMIT } from "../src/access.js";
 
 const TOKEN = "correct horse battery";
 let web: Web | undefined;
 afterEach(async () => { await web?.close(); web = undefined; });
 
-async function start(o: { bind?: string; accessToken?: string; now?: () => number } = {}) {
+async function start(o: { bind?: string; accessToken?: string; thisPcOnly?: boolean; now?: () => number } = {}) {
   const state = new MeshState(() => {}, () => undefined);
   web = createWeb({ port: 0, state: () => state, link: () => ({ state: "none", label: "", attempt: 0, since: 0 }), ...o });
   await web.listen();
@@ -44,6 +44,8 @@ describe("helpers", () => {
   it("knows loopback addresses and host names", () => {
     for (const a of ["127.0.0.1", "localhost", "LOCALHOST", "::1", "[::1]", "127.0.0.2"]) expect(isLoopback(a)).toBe(true);
     for (const a of ["0.0.0.0", "192.168.1.5", "example.com", "::"]) expect(isLoopback(a)).toBe(false);
+    for (const a of ["127.0.0.1", "::1", "::ffff:127.0.0.1", "::FFFF:127.0.0.1"]) expect(fromThisPc(a)).toBe(true);   // socket addresses
+    for (const a of [undefined, "", "192.168.1.5", "::ffff:192.168.1.5", "fe80::1"]) expect(fromThisPc(a)).toBe(false);
     expect(hostName("Localhost:3000")).toBe("localhost");
     expect(hostName("[::1]:3000")).toBe("[::1]");
     expect(hostName(undefined)).toBe("");
@@ -178,6 +180,33 @@ describe("with an access token", () => {
     const cookie = `${COOKIE}=${sessionValue(TOKEN)}`;
     expect((await http(port, "/api/status", { headers: { ...lan, cookie } })).status).toBe(200);
     expect(await wsTry(port, { host: lan.host, origin: `http://${lan.host}`, headers: { cookie } })).toBe("open");
+  });
+});
+
+describe("in a container (THIS_PC_ONLY): listening on every address, answering as this computer only", () => {
+  it("answers only requests that name localhost, even with a token", async () => {
+    for (const accessToken of [undefined, TOKEN]) {
+      const port = await start({ bind: "0.0.0.0", thisPcOnly: true, accessToken });
+      const ok = await http(port, "/api/status", { headers: { host: `localhost:${port}`, authorization: `Bearer ${TOKEN}` } });
+      expect(ok.status).toBe(200);
+      for (const host of [`192.168.1.20:${port}`, `attacker.example:${port}`]) {
+        const r = await http(port, "/api/status", { headers: { host, authorization: `Bearer ${TOKEN}` } });
+        expect(r.status).toBe(403);
+        expect(r.body).toMatch(/THIS_PC_ONLY=0/);
+      }
+      expect(await wsTry(port, { host: "attacker.example", origin: "http://attacker.example" })).toBe(403);
+      await web!.close(); web = undefined;
+    }
+    expect(createAccess({ bind: "0.0.0.0", thisPcOnly: true }).localOnly).toBe(true);
+  });
+
+  it("lets every page change the radio's settings (no connection inside a container comes from 127.0.0.1)", async () => {
+    const port = await start({ bind: "0.0.0.0", thisPcOnly: true });
+    const got = await new Promise<any>((resolve) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}`, { headers: { host: `localhost:${port}` } });
+      ws.once("message", (d) => { resolve(JSON.parse(String(d))); ws.close(); });
+    });
+    expect(got).toMatchObject({ type: "snapshot", canEditSettings: true });
   });
 });
 

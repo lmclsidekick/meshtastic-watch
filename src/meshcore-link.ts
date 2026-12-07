@@ -8,16 +8,30 @@ import type { MeshCoreConnection, MeshCoreDriver } from "./drivers/meshcore.js";
 /**
  * Pushes that meshcore.js (1.15) doesn't know, so it would log "unhandled frame" for each: 0x86 a login was refused,
  * 0x8D the answer to a path discovery, 0x8F a contact was deleted to make room (its 32-byte key follows), 0x90 the
- * contact list is full.
+ * contact list is full. And answers it doesn't know: 28 the radio's saved region (flood scope).
  */
 export const NEWER_PUSHES = { LoginFail: 0x86, PathDiscovery: 0x8d, ContactDeleted: 0x8f, ContactsFull: 0x90 };
-const newer = new Set(Object.values(NEWER_PUSHES));
+export const NEWER_ANSWERS = { DefaultFloodScope: 28 };
+const newer = new Set([...Object.values(NEWER_PUSHES), ...Object.values(NEWER_ANSWERS)]);
 /** Emit one of these as an event named by its code (like meshcore.js does), with the bytes after the code; false if the frame is something else. */
 function newerPush(c: any, frame: ArrayLike<number>) {
   if (!newer.has(frame[0])) return false;
   c.emit("rx", frame);
   c.emit(frame[0], { data: Uint8Array.from(frame).subarray(1) }); // USB and WiFi frames come as plain arrays
   return true;
+}
+
+/**
+ * Handle one frame from the radio without letting an error escape. meshcore.js reads a frame shorter than it expects
+ * past its end (a RangeError), and this app's own handlers run inside that too. Over Bluetooth the frame comes
+ * straight from noble's native code, where any error stops the whole server ("FATAL ERROR: Offset is outside the
+ * bounds of the DataView"); over USB and WiFi it would be an uncaught exception. Skip the frame and say so instead.
+ */
+export function safely(frame: ArrayLike<number>, handle: () => void) {
+  try { handle(); } catch (e) {
+    const code = frame.length ? `0x${frame[0].toString(16).padStart(2, "0")}` : "empty";
+    console.warn(`[meshcore] skipped a frame from the radio it couldn't read (code ${code}, ${frame.length} bytes): ${(e as Error)?.message ?? e}`);
+  }
 }
 
 /**
@@ -65,7 +79,7 @@ class UsbConnection extends SerialConnection {
     await connected(this);
   }
   async sendToRadioFrame(frame: Uint8Array) { this.lastSent = Uint8Array.from(frame); return super.sendToRadioFrame(frame); }
-  onFrameReceived(frame: Uint8Array) { if (!echoed(this, frame) && !newerPush(this, frame)) super.onFrameReceived(frame); }
+  onFrameReceived(frame: Uint8Array) { safely(frame, () => { if (!echoed(this, frame) && !newerPush(this, frame)) super.onFrameReceived(frame); }); }
   async write(bytes: Uint8Array) { this.port.write(bytes); }
   async close() { await new Promise<void>((r) => { try { this.port?.close(() => r()); } catch { r(); } }); }
 }
@@ -75,7 +89,7 @@ class WifiConnection extends TCPConnection {
   lastSent?: Uint8Array;
   constructor(host: string, port: number) { super(host, port); }
   async sendToRadioFrame(frame: Uint8Array) { this.lastSent = Uint8Array.from(frame); return super.sendToRadioFrame(frame); }
-  onFrameReceived(frame: Uint8Array) { if (!echoed(this, frame) && !newerPush(this, frame)) super.onFrameReceived(frame); }
+  onFrameReceived(frame: Uint8Array) { safely(frame, () => { if (!echoed(this, frame) && !newerPush(this, frame)) super.onFrameReceived(frame); }); }
   async connect() {
     const { Socket } = await import("node:net");
     const socket = new Socket();
@@ -100,9 +114,19 @@ export class BleConnection extends McConnection {
   private rx: any;
   private writing: Promise<unknown> = Promise.resolve();
   private closing = false;
-  /** @param find for tests: a stand-in for scanning (by default noble finds the radio advertising MeshCore's service) */
-  constructor(private target: string, private find?: (target: string) => Promise<any>) { super(); }
-  onFrameReceived(frame: Uint8Array) { if (!newerPush(this, frame)) super.onFrameReceived(frame); }
+  private lost = false;
+  /**
+   * @param find for tests: a stand-in for scanning (by default noble finds the radio advertising MeshCore's service)
+   * @param writeTimeoutMs a write that takes longer than this means the link is gone
+   */
+  constructor(private target: string, private find?: (target: string) => Promise<any>, private writeTimeoutMs = 10_000) { super(); }
+  /** Report the link as lost, once (the session then ends and the link reconnects). */
+  private linkLost() {
+    if (this.lost) return;
+    this.lost = true;
+    this.onDisconnected();
+  }
+  onFrameReceived(frame: Uint8Array) { safely(frame, () => { if (!newerPush(this, frame)) super.onFrameReceived(frame); }); }
   async connect() {
     // noble is loaded only to scan for real, so the tests (which pass `find`) don't need a Bluetooth adapter
     const find = this.find ?? (async (t: string) => (await import("./transport-ble.js")).findPeripheral(MESHCORE_BLE.service, t, 20_000, "MeshCore"));
@@ -117,15 +141,28 @@ export class BleConnection extends McConnection {
       throw new Error("This device is missing the MeshCore Bluetooth characteristics (is it running companion radio firmware for Bluetooth?)");
     }
     this.rx = rx;
-    p.once("disconnect", () => this.onDisconnected());
+    p.once("disconnect", () => this.linkLost());
     tx.on("data", (data: Buffer) => this.onFrameReceived(new Uint8Array(data)));
     await tx.subscribeAsync();
     await this.onConnected();
   }
-  /** One write at a time (a second write while one is in progress fails on Bluetooth). */
+  /**
+   * One write at a time (a second write while one is in progress fails on Bluetooth). On Windows, a write to a radio
+   * that Windows thinks has gone ("BLEManager::Write: device not connected") is dropped without an answer, so it
+   * would wait forever, and every later write behind it, while the radio's own data still arrived: nothing sent, no
+   * messages fetched, and no reconnect. So a write has a time limit, and missing it means the link is lost.
+   */
   async sendToRadioFrame(frame: Uint8Array) {
     this.emit("tx", frame);
-    const write = this.writing.then(() => this.rx.writeAsync(Buffer.from(frame), !(this.rx.properties ?? []).includes("write")));
+    const write = this.writing.then(() => new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        console.warn(`[meshcore] a Bluetooth write to the radio didn't finish within ${this.writeTimeoutMs / 1000}s: reconnecting`);
+        reject(new Error("The radio didn't take the command (Bluetooth write timed out)"));
+        this.linkLost();
+      }, this.writeTimeoutMs);
+      Promise.resolve(this.rx.writeAsync(Buffer.from(frame), !(this.rx.properties ?? []).includes("write")))
+        .then(() => resolve(), reject).finally(() => clearTimeout(timer));
+    }));
     this.writing = write.catch(() => {});
     await write;
   }

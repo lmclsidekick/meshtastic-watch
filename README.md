@@ -10,6 +10,9 @@ On macOS, allow your terminal (or VS Code) under System Settings > Privacy & Sec
 When asked to pair, enter the PIN shown on the node's screen (default 123456 on nodes without a screen).
 Open http://localhost:3000
 
+On Windows, `run.cmd` does all of this (see [Windows](#windows)). To run it in a container (WiFi and USB radios),
+see [Docker](#docker).
+
 ## Windows
 
 - **Start it** by double-clicking `run.cmd`, or from a terminal: `.\run.cmd` (add `serial COM4`, `ble` or
@@ -82,6 +85,73 @@ open pages reload so nothing from the previous radio stays on screen. The recent
 
 Upgrading: the old single `data/mesh.db` is moved to its radio's file on first start. Stop the old server first.
 `DB_PATH=/path/to/mesh.db` still forces one shared file for every radio; `DATA_DIR` moves the whole `data/` folder.
+
+## Docker
+
+Meshtastic Watch runs in a container on Linux (including a Raspberry Pi), and on Windows and macOS with Docker
+Desktop. With Docker Compose, from this folder:
+
+    docker compose up -d --build
+
+Then open http://localhost:3000 and pick a radio on the page, or set it in `docker-compose.yml` (`command:`). Use
+`docker compose logs -f` to see what it's doing and `docker compose down` to stop it. Without Compose:
+
+    docker build -t meshtastic-watch .
+    docker run -d --name meshtastic-watch --restart unless-stopped -p 127.0.0.1:3000:3000 \
+      -v meshtastic-watch-data:/data meshtastic-watch tcp 192.168.1.50
+
+- **Radios:**
+  - **WiFi** radios work everywhere. Use the radio's IP address: names like `meshtastic.local` usually don't
+    resolve inside a container.
+  - **USB** radios work on a Linux host. Pass the radio through, e.g. `--device /dev/ttyACM0` (or `devices:` in
+    `docker-compose.yml`), and start with `serial /dev/ttyACM0`. Docker Desktop on Windows and macOS can't pass USB
+    radios through. There, run Meshtastic Watch directly instead, or use the radio over WiFi.
+  - **Bluetooth** doesn't work in a container. Picking it shows an error.
+- **History and settings** (the last radio, recent radios) are kept in the `/data` volume, so they survive restarts
+  and rebuilds. To bring in the history from a copy of Meshtastic Watch run without Docker, start the container
+  without a radio, copy that `data` folder in, hand it to the server's user and restart:
+
+      docker compose cp data/. meshtastic-watch:/data
+      docker compose exec -u root meshtastic-watch chown -R node:node /data
+      docker compose restart
+- **Settings** are environment variables (`environment:` in `docker-compose.yml`, or `-e NAME=value`): the same
+  ones as without Docker, such as [phone alerts](#phone-alerts) and `RETENTION_DAYS`. Test phone alerts with
+  `docker compose exec meshtastic-watch node dist/notify-test.js`.
+- **This computer only.** Inside the container the server has to listen on every address, so the image sets
+  `THIS_PC_ONLY=1`. The server then still answers only pages opened as `localhost`, and pages on this computer can
+  [change the radio's settings](#radio-settings). Always publish the port on 127.0.0.1 (`127.0.0.1:3000:3000`, as
+  above): published on every address, other devices could reach it.
+- **From other devices:** publish the port on every address (`3000:3000`), set `THIS_PC_ONLY=0`, and set an
+  `ACCESS_TOKEN` (see [Access from other devices](#access-from-other-devices)). Inside a container no connection
+  looks like it comes from this computer, so the radio's settings are then read-only on every page. To change them,
+  switch back for a moment. On a Linux host you can avoid this with `network_mode: host`, plus
+  `BIND_ADDRESS: 0.0.0.0`, `THIS_PC_ONLY: "0"` and `ACCESS_TOKEN` (no `ports:`): the server then sees real
+  addresses and behaves just as it does without Docker.
+
+## Radio settings
+
+**Settings** in the radio panel shows the connected radio's own settings, and changes them without the phone app:
+
+- **Meshtastic:** long and short name; role, rebroadcast mode and how often it announces its name; region, preset,
+  hop limit, TX power and whether it transmits at all. Changes go to the radio in one edit, and only the parts that
+  changed. Device and LoRa changes restart the radio; the app reconnects by itself. Picking a preset switches a radio
+  that used custom radio settings back to presets.
+- **MeshCore:** name; frequency, bandwidth, spreading factor, coding rate and TX power; the position it advertises
+  (0 and 0 for none); whether it adds new contacts by itself; and its **region**. Afterwards the app reads back what
+  the radio took, so a refused value shows as it was, with the reason.
+- **MeshCore region (flood scope):** many meshes set their repeaters to pass on only messages tagged with their
+  region, so a message sent without one stops at the first such repeater (often the one right next to you), while
+  the same radio gets through from the MeshCore app, which tags its messages. Set the region the MeshCore app uses
+  (e.g. `sea`, without the `#`) and every message this app sends is tagged with it. Newer firmware keeps it on the
+  radio; with older firmware the app keeps it with the radio's history and sets it each time it connects.
+
+A changed field is highlighted until you **Save** or **Reset**. Fields marked *may restart the radio* do that.
+Every node you talk to needs the same region and preset (Meshtastic) or the same frequency, bandwidth, spreading
+factor and coding rate (MeshCore), so change those with care.
+
+Anyone who can open the page can **see** the settings, but only a page opened **on the PC running Meshtastic Watch**
+can change them. From a phone or another computer the form is read-only. (Behind a reverse proxy on the same PC,
+every page counts as local: don't use one if others can reach it.) In Docker, see [Docker](#docker).
 
 ## MeshCore radios
 
@@ -197,6 +267,12 @@ The Messages box has a tab for each channel configured on your radio, named like
 primary channel shows its preset, e.g. **LongFast**, when it has no name), plus **Direct** for direct messages in
 both directions. Tabs show how many unread messages arrived since you last opened them.
 
+- **Message size:** radios count a message in bytes (letters and digits 1, accented letters 2, emoji 4). As you
+  type, the box shows the bytes used and the room left, orange near the limit and red over it; the app won't send a
+  message the radio can't. Meshtastic takes 200 bytes. MeshCore takes 160, and on a channel that includes your radio's
+  name and ": " in front (a reply also has "@[Name] "); over that the radio itself would silently cut the end off.
+  Sending several messages quickly is fine (the radio sends them one at a time as airtime allows), but on a busy mesh
+  repeaters may miss some: the box says so, and **⤳** on a message shows which ones they passed on.
 - Typing in a channel tab sends to that channel. Click a node to send it a direct message (the box switches to
   Direct after sending); click the map to cancel.
 - On the **Direct** tab you can reply right away: it goes to the last person you messaged with. Click any message
@@ -213,7 +289,17 @@ both directions. Tabs show how many unread messages arrived since you last opene
 - Your own messages show with their delivery status: **…** sending, **✓ heard** (another node was heard passing
   a channel message on) or **✓ delivered** (a DM was acknowledged), or **✕** with the reason. On MeshCore a channel
   message shows **✓ sent** once the radio sent it, then **✓ heard 3 repeats** as copies come back from repeaters
-  passing it on (point at it to see which repeaters). The status shows for messages sent while the page is open.
+  passing it on (point at it to see which repeaters). The status shows for messages sent while the page is open
+  (MeshCore's repeat count also after a reload, from the saved route).
+- **Route:** point at a message and click **⤳** to see how it got here; **Show on map** animates it along the map.
+  Routes are saved with each message received from now on.
+  - **MeshCore channel messages** show the whole route: the sender, each repeater it passed, then you, with the
+    signal it arrived with. A repeater is named by the start of its key, so one that no known repeater (or more than
+    one) matches shows as `?99`. Direct messages show only the number of hops (the radio doesn't log their route).
+  - **Your own MeshCore channel messages** show each copy heard back from repeaters, with the route it took.
+  - **Meshtastic** messages don't carry a route: they show the number of hops, the node your radio heard them from
+    (a best guess: the radio gives only the last byte of its number), the signal, and whether it came over MQTT. For
+    the full route to a node, **Ping** it (a traceroute).
 - Channel names are remembered, so the tabs keep their names while the radio is offline.
 - **Search** (box in the Messages header) looks through every saved message on every channel and in direct messages,
   not just the ones on the page. It matches the text (any case, `%` and `_` are ordinary characters) or the name of

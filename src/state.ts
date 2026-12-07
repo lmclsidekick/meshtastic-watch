@@ -2,7 +2,7 @@
 // It doesn't know the radio's protocol: a driver (src/drivers/) turns radio events into the record*/set* calls below,
 // and app actions (send, ping, favorite, refresh) go to that driver. Changes go to the browser via `emit`.
 import type { MeshDevice } from "@meshtastic/core";
-import type { MeshDb, MessageRow } from "./db.js";
+import type { MeshDb, MessagePath, MessageRow } from "./db.js";
 import type { AlertMonitor } from "./alerts.js";
 import { MeshtasticDriver } from "./drivers/meshtastic.js";
 import { NotSupportedError, MAX_CHANNEL, isOneEmoji, type RadioDriver, type Reply } from "./drivers/types.js";
@@ -163,7 +163,8 @@ export class MeshState {
   /** What a newly opened page needs: nodes plus recent history. */
   snapshot() {
     const base = { me: this.myNode, firmware: this.firmware, nodes: [...this.nodes.values()], channels: this.channels(),
-      staleDays: this.staleDays, kind: this.driver.kind, caps: this.driver.caps, ...this.driver.snapshot?.(), ...this.alerts?.snapshot() };
+      staleDays: this.staleDays, kind: this.driver.kind, caps: this.driver.caps, settings: this.settings(), ...this.driver.snapshot?.(),
+      ...this.alerts?.snapshot() };
     if (!this.db) return base;
     return {
       ...base,
@@ -261,7 +262,7 @@ export class MeshState {
    * A text message, received or sent. @param id the id the page matches a later delivery status with.
    * `pktId`: the radio's packet id; `replyTo`: the mid of the message it answers; `reaction`: an emoji reacting to it.
    */
-  recordMessage(msg: { from: number; to: number; channel: number; text: string; fromName?: string; pktId?: number; replyTo?: number; reaction?: boolean }, id?: number) {
+  recordMessage(msg: { from: number; to: number; channel: number; text: string; fromName?: string; pktId?: number; replyTo?: number; reaction?: boolean; path?: MessagePath }, id?: number): MessageRow {
     const m: MessageRow = { time: this.now(), ...msg };
     const q = m.replyTo == null ? undefined : this.message(m.replyTo);
     if (q) m.quote = { from: q.from, ...(q.fromName != null ? { fromName: q.fromName } : {}), text: q.text };
@@ -273,6 +274,15 @@ export class MeshState {
     this.emit({ type: "text", ...m, id });
     // A reply or reaction to one of this radio's messages counts as a message to it
     this.alerts?.message(m, q != null && q.from === this.myNode && m.from !== this.myNode);
+    return m;
+  }
+
+  /** A message's route changed (copies of our own channel message heard): saved, and sent to the page. */
+  setMessagePath(mid: number, path: MessagePath) {
+    const m = this.recentMsgs.get(mid);
+    if (m) m.path = path;
+    if (mid > 0) this.save("message route", (db) => db.setMessagePath(mid, path));
+    this.emit({ type: "messagePath", mid, path });
   }
 
   /** A saved message by its mid. */
@@ -427,6 +437,19 @@ export class MeshState {
     } catch (e) {
       this.emit({ type: "status", num, state: "fail", error: (e as Error)?.message ?? String(e) });
     }
+  }
+
+  /** The radio's own settings as form fields (null: not sent yet, or this kind of radio has none here). */
+  settings() { return this.driver.settings?.() ?? null; }
+  /**
+   * Change the radio's settings (keys from settings()). Fails with a readable reason; on success every page gets the
+   * new {type:"settings"} from the driver, and {type:"settingsSaved"}.
+   */
+  async saveSettings(patch: Record<string, unknown>) {
+    const d = this.driver;
+    if (!d.saveSettings) throw new NotSupportedError("Changing the radio's settings");
+    await d.saveSettings(patch);
+    this.emit({ type: "settingsSaved" });
   }
 
   async setInRadio(num: number, on: boolean) {

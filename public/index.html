@@ -99,6 +99,9 @@
  #feed .row.hist{opacity:.6}
  #msgs .acts{float:right;margin-right:6px;visibility:hidden} #msgs .row:hover .acts,#msgs .row:focus-within .acts{visibility:visible}
  #msgs .acts button,#msgs .picker button{background:none;border:0;color:var(--mut);cursor:pointer;font-size:13px;padding:0 3px;line-height:1} #msgs .acts button:hover{color:var(--fg)}
+ #msgs .mpath{display:block;margin:3px 0 1px;padding:3px 7px;border-left:2px solid var(--ping);font-size:12px;color:var(--mut)}
+ #msgs .mpath .rt{color:var(--fg)} #msgs .mpath .rt em{font-style:normal;color:var(--mut)} #msgs .mpath .unk{color:var(--mut);cursor:help}
+ #msgs .mpath button{margin-top:3px;font-size:11px} #msgs .acts button.on{color:var(--ping)}
  #msgs .quote{display:block;margin:2px 0 1px;padding:1px 7px;border-left:2px solid #3a4a5c;color:var(--mut);font-size:12px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
  #msgs .quote:hover{color:var(--fg)} #msgs .row.flash{background:rgba(106,183,255,.18);transition:background .3s}
  #msgs .rxs{margin-top:3px} #msgs .rx{display:inline-block;margin-right:4px;padding:0 6px;border-radius:10px;background:#26313f;font-size:12px;line-height:18px}
@@ -115,6 +118,8 @@
  .st-ok .led{background:var(--acc)} .st-warn .led{background:#ffd166;animation:blink 1s infinite} .st-bad .led{animation:blink 1s infinite}
  @keyframes blink{50%{opacity:.3}}
  #chat button:disabled{opacity:.45;cursor:default}
+ #room{align-self:center;color:var(--mut);font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap} #room.warn{color:var(--fair)} #room.over{color:var(--poor);font-weight:600}
+ #pace{padding:0 12px 8px;color:var(--fair);font-size:12px} #pace[hidden]{display:none}
  #radioBtn{margin-left:8px;background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 8px;font:12px system-ui,sans-serif;cursor:pointer;vertical-align:1px}
  #radioBtn:hover{background:#33415a}
  #radios{left:50px;top:46px;width:360px;max-width:calc(100% - 66px);max-height:calc(100% - 140px);overflow:auto;z-index:1001;display:none;background:var(--panel);padding:12px;border:1px solid #2b3848;box-shadow:0 10px 30px rgba(0,0,0,.45)}
@@ -144,6 +149,12 @@
  #radios .note{font-size:12px;color:var(--mut);padding:2px 6px}
  #radios .rp-kind{display:flex;gap:6px;margin:6px 0 2px} #radios .rp-kind button{flex:1;padding:7px;border:1px solid #3a4656;border-radius:8px;background:transparent;color:var(--mut);font:600 12px system-ui,sans-serif;cursor:pointer}
  #radios .rp-kind button.on{border-color:var(--acc);color:var(--acc);background:rgba(103,234,148,.08)}
+ #radios .sf{display:flex;align-items:center;gap:8px;margin:7px 0 0;font-size:13px} #radios .sf>span{flex:1;min-width:0}
+ #radios .sf input[type=text],#radios .sf input[type=number],#radios .sf select{width:140px;background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:6px;padding:4px 6px;font:inherit}
+ #radios .sf input:disabled,#radios .sf select:disabled{opacity:.6} #radios .sf .u{color:var(--mut);font-size:12px;width:30px;flex:none}
+ #radios .sh{color:var(--mut);font-size:11px;margin:2px 0 0;line-height:1.4} #radios .rs{display:block;font-style:normal;color:#ffd166;font-size:10px;margin-top:1px}
+ #radios .sf.ch>span{color:var(--acc)} #radios .saved{color:var(--acc);font-size:12px;margin-top:6px} #radios .s-acts{display:flex;gap:6px;margin-top:12px}
+ #radios .s-acts .act{padding:4px 12px;font-size:13px} #radios .s-acts .act:disabled{opacity:.5;cursor:default}
  #radios details.other summary{cursor:pointer;font-size:12px;color:var(--mut);padding:4px 6px} #radios details.other summary small{opacity:.8} #radios .err{color:#ff8080;font-size:12px;margin-top:6px}
  #legend{right:10px;bottom:76px;line-height:1.7;min-width:170px;max-height:calc(100% - 140px);overflow:auto}
  /* timeline */
@@ -207,7 +218,7 @@
   <div class="pane" id="alerts"><div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you.</div></div></div>
  <h3 id="feedHd">Traffic <span class="n" id="fcount"></span></h3><div class="pane" id="feed"><div class="empty">Waiting for packets…</div></div>
  <h3>Messages <input id="msgq" type="search" placeholder="Search messages…" aria-label="Search saved messages" autocomplete="off" maxlength="100"></h3><div id="msgtabs" role="tablist" aria-label="Channels"></div><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
- <div id="replyBar" hidden></div><form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><button id="send">Send</button></form>
+ <div id="replyBar" hidden></div><form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><span id="room" aria-live="polite"></span><button id="send">Send</button></form><div id="pace" hidden></div>
 </aside>
 <script>
 const BROADCAST=0xffffffff, SEG_MS=900, FADE_MS=1600, MAX_ANIMS=80, LINK_TTL=30*60e3;
@@ -225,7 +236,7 @@ const label=n=>{const x=nodes.get(n);return x?.short||x?.name||hex(n)};
 /** Who sent a message: its node, or the name it came with (MeshCore channel messages from nodes not in the list). */
 const sender=m=>m.fromName||label(m.from);
 // What the connected kind of radio can do (MeshCore radios have no pings, neighbor reports or remote refreshes)
-const ALL_CAPS={traffic:true,neighbors:true,ping:true,favorites:true,refresh:true,scan:true,login:false};
+const ALL_CAPS={traffic:true,neighbors:true,ping:true,favorites:true,refresh:true,scan:true,login:false,settings:false};
 let caps=ALL_CAPS, radioKind='meshtastic';
 function applyCaps(m){
   caps={...ALL_CAPS,...(m.caps||{})}; radioKind=m.kind||'meshtastic';
@@ -632,7 +643,7 @@ function openPicker(){
   fetch('/api/radios').then(r=>r.json()).then(j=>{picker.recent=j.recent||[];renderPicker()}).catch(e=>{picker.err=e.message;renderPicker()});
   if(!picker.serial)loadSerial();
 }
-function closePicker(){$p().classList.remove('show')}
+function closePicker(){$p().classList.remove('show');picker.view=null;setForm.msg='';setForm.err=''}
 function loadSerial(){picker.serial='loading';renderPicker();
   fetch('/api/radios/serial').then(r=>r.json().then(j=>r.ok?j:Promise.reject(new Error(j.error)))).then(j=>{picker.serial=j.ports},e=>{picker.serial=[];picker.err=e.message}).finally(renderPicker)}
 function scanBle(){if(picker.scanning)return;picker.scanning=true;picker.ble=null;renderPicker();
@@ -665,10 +676,55 @@ function radioHeader(){
     <div class="rp-stats">${stat('Power',m?fmtBattery(m.battery):null)}${stat('Firmware',fw?fw[1]:firmware,fw?.[2]?`<em>${esc(fw[2])}</em>`:'')}
       ${stat('Channel util.',m?.channelUtil!=null?m.channelUtil+'%':null)}${stat('Air time TX',m?.airUtilTx!=null?m.airUtilTx+'%':null)}</div>
     ${m?.hw||m?.role?`<div class="rp-hw">${esc([m.hw,m.role].filter(Boolean).join(' · '))}</div>`:''}
-    <div class="rp-acts"><button class="act" id="pDisc">Disconnect</button></div>`;
+    <div class="rp-acts">${caps.settings&&l==='connected'?'<button class="act" id="pSettings">Settings</button>':''}<button class="act" id="pDisc">Disconnect</button></div>`;
 }
+// ---- the radio's own settings (a second view of this panel). Everyone sees them; only the server's PC can change them ----
+let radioSettings=null, canEditSettings=false;
+const setForm={edits:{},saving:false,msg:'',err:'',restart:false};
+const setField=k=>radioSettings?.fields.find(f=>f.key===k);
+function settingsView(){
+  const head=`<div class="rp-hd"><button class="x" id="sBack" title="Back to the radio" aria-label="Back to the radio">‹</button>
+    <div class="rp-t"><b>Radio settings</b> <small>${esc(radioInfo?.name||radioInfo?.label||'')}</small></div> <button class="x" id="pClose" title="Close" aria-label="Close">×</button></div>`;
+  if(!radioSettings)return head+'<div class="note">Waiting for the radio’s settings…</div>';
+  const off=!canEditSettings||setForm.saving?' disabled':'', E=setForm.edits;
+  let html='', section=null;
+  for(const f of radioSettings.fields){
+    if(f.section!==section){section=f.section;html+=`<h4>${esc(section)}</h4>`}
+    const v=f.key in E?E[f.key]:f.value, a=`data-set="${esc(f.key)}" aria-label="${esc(f.label)}"${off}`;
+    const input=f.type==='bool'?`<input type="checkbox" ${a}${v?' checked':''}>`
+      :f.type==='select'?`<select ${a}>${f.options.map(o=>`<option value="${esc(o.value)}"${String(o.value)===String(v)?' selected':''}>${esc(o.label)}</option>`).join('')}</select>`
+      :`<input type="${f.type==='number'?'number':'text'}" ${a} value="${esc(v??'')}"${f.min!=null?` min="${f.min}"`:''}${f.max!=null?` max="${f.max}"`:''}${f.step!=null?` step="${f.step}"`:''}${f.optional?' placeholder="none"':''}>`;
+    html+=`<label class="sf${f.key in E?' ch':''}"><span>${esc(f.label)}${f.restart?'<em class="rs">may restart the radio</em>':''}</span>${input}<span class="u">${esc(f.unit||'')}</span></label>`
+      +(f.help?`<div class="sh">${esc(f.help)}</div>`:'');
+  }
+  const n=Object.keys(E).length;
+  return head+html+`<div class="s-acts"><button class="act" id="sSave"${!n||off?' disabled':''}>${setForm.saving?'Saving…':'Save'}</button><button class="act" id="sReset"${!n||setForm.saving?' disabled':''}>Reset</button></div>`
+    +(canEditSettings?'':'<div class="note">Settings can only be changed on the PC running Meshtastic Watch.</div>')
+    +(setForm.msg?`<div class="saved">${esc(setForm.msg)}</div>`:'')+(setForm.err?`<div class="err">${esc(setForm.err)}</div>`:'');
+}
+/** An input changed: keep it as an edit unless it is back to the radio's value. */
+function settingInput(el){
+  const f=setField(el.dataset.set); if(!f)return;
+  let v=el.type==='checkbox'?el.checked:el.value;
+  if(f.type==='select')v=f.options.find(o=>String(o.value)===v)?.value??v;
+  else if(f.type==='number'&&v!==''&&Number.isFinite(+v))v=+v;
+  if(v===f.value)delete setForm.edits[f.key]; else setForm.edits[f.key]=v;
+  setForm.msg=''; setForm.err='';
+  el.closest('.sf')?.classList.toggle('ch',f.key in setForm.edits);
+  const n=Object.keys(setForm.edits).length;
+  document.getElementById('sSave').disabled=!n||!canEditSettings||setForm.saving; document.getElementById('sReset').disabled=!n||setForm.saving;
+  for(const x of $p().querySelectorAll('.saved,.err'))x.remove();
+}
+function saveSettings(){
+  const E=setForm.edits; if(!Object.keys(E).length||!canEditSettings)return;
+  setForm.saving=true; setForm.msg=''; setForm.err=''; setForm.restart=Object.keys(E).some(k=>setField(k)?.restart);
+  send({type:'saveSettings',settings:{...E}}); renderPicker();
+}
+function onSettings(m){radioSettings=m.settings||null; if(!$p().contains(document.activeElement)||!document.activeElement?.dataset?.set)renderPicker()}
+function onSettingsSaved(){setForm.saving=false;setForm.edits={};setForm.err='';setForm.msg=setForm.restart?'Saved. The radio may restart: it reconnects by itself.':'Saved.';renderPicker()}
 function renderPicker(){
   const el=$p(); if(!el.classList.contains('show'))return;
+  if(picker.view==='settings'){el.innerHTML=settingsView();return}
   const ck=radioInfo?.key, mc=picker.kind==='meshcore', key=(mode,target)=>connKeyOf(picker.kind,mode,target);
   const cur=radioHeader();
   if(picker.addOpen==null)picker.addOpen=!radioInfo?.connection;
@@ -700,11 +756,17 @@ $p().addEventListener('click',e=>{
   if(t.id==='pScan')return scanBle();
   if(t.id==='pUsb')return loadSerial();
   if(t.id==='pDisc'){send({type:'disconnect'});closePicker();return}
+  if(t.id==='pSettings'){picker.view='settings';renderPicker();return}
+  if(t.id==='sBack'){picker.view=null;renderPicker();return}
+  if(t.id==='sSave')return saveSettings();
+  if(t.id==='sReset'){setForm.edits={};setForm.msg='';setForm.err='';renderPicker();return}
   if(t.closest('#pAdd')){picker.addOpen=!picker.addOpen;renderPicker();return}
   const k=t.closest('.rp-kind [data-kind]'); if(k){if(picker.kind!==k.dataset.kind){picker.kind=k.dataset.kind;if(!picker.scanning)picker.ble=null}renderPicker();return}
   const o=t.closest('.opt[data-mode]'); if(o)connectTo(o.dataset.mode,o.dataset.target,o.dataset.kind);
 });
-$p().addEventListener('keydown',e=>{const o=e.target.closest('.opt[data-mode]');if(o&&(e.key==='Enter'||e.key===' ')){e.preventDefault();connectTo(o.dataset.mode,o.dataset.target,o.dataset.kind)}});
+$p().addEventListener('input',e=>{if(e.target.dataset?.set)settingInput(e.target)});
+$p().addEventListener('change',e=>{if(e.target.dataset?.set)settingInput(e.target)});
+$p().addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();closePicker();return}const o=e.target.closest('.opt[data-mode]');if(o&&(e.key==='Enter'||e.key===' ')){e.preventDefault();connectTo(o.dataset.mode,o.dataset.target,o.dataset.kind)}});
 $p().addEventListener('submit',e=>{e.preventDefault();const h=document.getElementById('pHost').value.trim();if(h)connectTo('tcp',h,picker.kind)});
 
 // ---- favorite alerts (raised by the server; settings are stored there too) ----
@@ -1125,18 +1187,65 @@ function renderMsgTabs(){
     return `<button role="tab" data-mt="${t.key}" class="${t.key===msgTab?'on':''}" aria-selected="${t.key===msgTab}">${esc(t.name)}${n?`<span class="badge" aria-label="${n} unread">${n>99?'99+':n}</span>`:''}</button>`}).join('');
 }
 function msgStatus(m){
+  if(m.from===me&&!m.status&&m.path?.copies?.length)return heardTag(m.path.copies.length,[]);  // from history: no live status
   if(m.from!==me||!m.status)return '';
   if(m.status==='sending')return '<span class="st" title="Sending">…</span>';
   if(m.status==='ok'&&m.to!==BROADCAST)return '<span class="st" title="The other node confirmed it">✓ delivered</span>';
-  if(m.status==='ok'&&m.heard){                                  // MeshCore: copies heard from repeaters passing it on
-    const n=m.heard.copies, by=m.heard.by.map(n=>nodes.get(n)?.name||label(n)).join(', ');
-    return `<span class="st heard" title="${esc(`Repeaters passed it on ${n} time${n>1?'s':''}${by?`, heard from ${by}`:''}`)}">✓ heard ${n} repeat${n>1?'s':''}</span>`;
-  }
+  if(m.status==='ok'&&m.heard)return heardTag(m.heard.copies,m.heard.by); // MeshCore: copies heard from repeaters passing it on
   if(m.status==='ok')return radioKind==='meshcore'
     ? '<span class="st" title="Sent. No repeater has been heard passing it on yet">✓ sent</span>'
     : '<span class="st" title="Another node was heard passing it on">✓ heard</span>';  // Meshtastic only reports it sent once it was
   return `<span class="st fail" title="${esc(m.error||'')}">✕ ${esc(m.error||'failed')}</span>`;
 }
+function heardTag(n,byNums){
+  const by=byNums.map(x=>nodes.get(x)?.name||label(x)).join(', ');
+  return `<span class="st heard" title="${esc(`Repeaters passed it on ${n} time${n>1?'s':''}${by?`, heard from ${by}`:''}`)}">✓ heard ${n} repeat${n>1?'s':''}</span>`;
+}
+// ---- a message's route: how it got here (or, for our own MeshCore channel message, how each copy came back) ----
+let pathOpen=null; // the mid of the message whose route is shown
+const fullName=n=>n===me?'You':(nodes.get(n)?.name||label(n));
+/** A repeater named in a route: its name, or "?" and its key start when no known repeater (or several) has it. */
+const hopHtml=h=>h.num!=null?esc(fullName(h.num)):`<span class="unk" title="${esc(`No known repeater, or more than one, has an ID starting ${h.id}`)}">?${esc(h.id)}</span>`;
+const chain=parts=>`<span class="rt">${parts.join(' <em>→</em> ')}</span>`;
+const signal=p=>[p.snr!=null?`SNR ${p.snr} dB`:'',p.rssi!=null?`RSSI ${p.rssi} dBm`:''].filter(Boolean).join(' · ');
+/** The nodes along a message's route, for the map (unknown repeaters as BROADCAST: the line is dashed past them). */
+function routeNodes(m){
+  const p=m.path||{}, hop=h=>h.num??BROADCAST;
+  if(p.mqtt)return [];                                          // over the internet: no route on the map
+  if(m.from===me){const c=(p.copies||[]).reduce((a,b)=>b.route.length>a.route.length?b:a,{route:[]});return [me,...c.route.map(hop)]}
+  const from=m.from||BROADCAST;
+  if(p.route)return [from,...p.route.map(hop),me];
+  if(p.relay?.num!=null&&p.hops>0&&p.relay.num!==m.from)return [from,...(p.hops>1?[BROADCAST]:[]),p.relay.num,me];
+  return [from,me];
+}
+function pathView(m){
+  const p=m.path||{}, lines=[];
+  if(m.from===me){
+    const c=p.copies||[];
+    if(!c.length)lines.push('No repeater has been heard passing it on yet.');
+    else{lines.push(`Heard back ${c.length} time${c.length>1?'s':''}:`);
+      c.forEach(x=>lines.push(chain(['You',...x.route.map(hopHtml)])+(x.snr!=null?` · SNR ${x.snr} dB`:'')))}
+  }else{
+    const who=esc(m.from?fullName(m.from):(m.fromName||'?'));
+    const hops=p.hops==null?(radioKind==='meshcore'?'Came along a known route (the radio doesn’t say how many hops)':'Hop count not known')
+      :p.hops===0?'Straight from the sender, no repeaters':`${p.hops} hop${p.hops>1?'s':''}`;
+    if(p.route?.length)lines.push(chain([who,...p.route.map(hopHtml),'You']));
+    else if(p.relay&&p.hops>0)lines.push(chain([who,...(p.hops>1?['…']:[]),p.relay.num!=null?esc(fullName(p.relay.num)):`<span class="unk" title="No known node, or more than one, has a number ending in ${esc(p.relay.id)}">?${esc(p.relay.id)}</span>`,'You'])+
+      ' <small title="The radio names only the last byte of its number">(last relay: a best guess)</small>');
+    lines.push([hops,signal(p),p.mqtt?'via MQTT (the internet), not the air':''].filter(Boolean).join(' · '));
+  }
+  const onMap=MeshPaths.routeSegments(routeNodes(m),nodes).length;
+  return `<span class="mpath">${lines.join('<br>')}${onMap?`<br><button type="button" class="act" data-pathmap="${m.mid}">Show on map</button>`:''}</span>`;
+}
+function showPathOnMap(mid){
+  const m=msgs.find(x=>x.mid===mid); if(!m)return;
+  const segs=MeshPaths.routeSegments(routeNodes(m),nodes); if(!segs.length)return;
+  const c=getComputedStyle(document.body).getPropertyValue('--ping').trim();
+  const lg=document.getElementById('legend'), roomR=lg&&lg.offsetParent?lg.offsetWidth+40:60; // keep it clear of the legend
+  map.fitBounds(L.latLngBounds(segs.flatMap(s=>[s.a,s.b])),{paddingTopLeft:[60,60],paddingBottomRight:[roomR,100],maxZoom:13});
+  pulse(segs[0].a,c); launch(segs,c);
+}
+function onMessagePath(u){const m=msgs.find(x=>x.mid===u.mid);if(!m)return;m.path=u.path;renderMsgs()}
 // ---- search: looks through every saved message (not just the ones on the page), across all channels ----
 let msgSearch=null, msgSearchTimer=0; // {q, loading, error, results, truncated}
 const markHits=(t,q)=>{const re=new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'gi');let o='',i=0,m;
@@ -1177,11 +1286,13 @@ function renderMsgs(){
     const peer=m.from===me?m.to:m.from, dmAttr=msgTab==='dm'?` data-peer="${peer}" title="Direct message ${esc(label(peer))}"`:'';
     const midAttr=m.mid!=null?` data-mid="${m.mid}"`:'';
     if(m.reaction)return `<div class="row react${m.from===me?' mine':''}"${dmAttr}${midAttr}><time>${hhmm(m.time)}</time><b class="who">${m.from===me?'You':esc(sender(m))}</b> reacted ${esc(m.text)}${m.quote?` to “${esc(clip(m.quote.text,60))}”`:''}${msgStatus(m)}</div>`;
-    const acts=m.mid!=null?`<span class="acts"><button type="button" data-reply="${m.mid}" title="Reply" aria-label="Reply">↩</button><button type="button" data-react="${m.mid}" title="React" aria-label="React">☺</button></span>`:'';
+    const pathBtn=m.path?`<button type="button" data-path="${m.mid}" title="Route: how it got here" aria-label="Route"${pathOpen===m.mid?' class="on"':''}>⤳</button>`:'';
+    const acts=m.mid!=null?`<span class="acts">${pathBtn}<button type="button" data-reply="${m.mid}" title="Reply" aria-label="Reply">↩</button><button type="button" data-react="${m.mid}" title="React" aria-label="React">☺</button></span>`:'';
     const quote=m.quote?`<span class="quote" data-goto="${m.replyTo}" title="Show the message this answers">↩ ${esc(quoteWho(m.quote))}: ${esc(clip(m.quote.text,80))}</span>`:'<br>';
     const chips=rx.has(m.mid)?`<div class="rxs">${reactionChips(rx.get(m.mid))}</div>`:'';
     const picker=reactFor===m.mid?`<span class="picker">${REACTIONS.map(e=>`<button type="button" data-emoji="${e}" data-for="${m.mid}" aria-label="React ${e}">${e}</button>`).join('')}</span>`:'';
-    return `<div class="row${m.from===me?' mine':''}"${dmAttr}${midAttr}><time>${hhmm(m.time)}</time>${acts}<b class="who">${who}</b>${msgStatus(m)}${quote}${esc(m.text)}${chips}${picker}</div>`}).join('');
+    const route=pathOpen===m.mid&&m.path?pathView(m):'';
+    return `<div class="row${m.from===me?' mine':''}"${dmAttr}${midAttr}><time>${hhmm(m.time)}</time>${acts}<b class="who">${who}</b>${msgStatus(m)}${quote}${esc(m.text)}${route}${chips}${picker}</div>`}).join('');
   if(msgTab==='dm')renderComposer();
 }
 // ---- replies and reactions: a reply goes where the message it answers was (its channel, or that person) ----
@@ -1231,6 +1342,39 @@ function renderComposer(){
   else t.placeholder=`Message ${tab?tab.name:'channel'}…`;
   b.disabled=!radioUp||(msgTab==='dm'&&dm==null&&!replyingTo);
   document.querySelectorAll('#msgs .row[data-peer]').forEach(r=>r.classList.toggle('to',+r.dataset.peer===dm));
+  renderRoom();
+}
+// ---- message size: the radio has a limit in bytes (emoji take 4, accented letters 2), counted as you type ----
+const utf8Len=s=>new TextEncoder().encode(s).length;
+/** Bytes this message may have, after what MeshCore puts in front of it (radio name on a channel, "@[Name] " on a reply). */
+function textRoom(){
+  const t=caps.text; if(!t)return null;
+  let room=t.maxBytes;
+  if(t.prefix){
+    const onChannel=replyingTo?tabOf(replyingTo)!=='dm':dmTarget()==null;
+    if(onChannel)room-=utf8Len(`${nodes.get(me)?.name||''}: `);
+    if(replyingTo){const r=replyingTo;room-=utf8Len(`@[${r.fromName??nodes.get(r.from)?.name??'!'+(r.from>>>0).toString(16).padStart(8,'0')}] `)}
+  }
+  return Math.max(0,room);
+}
+function renderRoom(){
+  const el=document.getElementById('room'), b=document.getElementById('send'), room=textRoom(), used=utf8Len(document.getElementById('txt').value);
+  const show=room!=null&&used>0, over=show&&used>room;
+  el.textContent=show?`${used} / ${room}`:'';
+  el.className=over?'over':show&&used>=room*0.9?'warn':'';
+  el.title=!show?'':over?`Too long: ${used-room} byte${used-room===1?'':'s'} over. The radio can't send it.`:`${room-used} bytes left (emoji take 4, accented letters 2)`;
+  if(over)b.disabled=true;
+  else if(b.dataset.over){delete b.dataset.over;renderComposer();return}
+  if(over)b.dataset.over='1';
+}
+document.getElementById('txt').addEventListener('input',renderRoom);
+/** Several messages in a short time: a busy mesh may miss some (the radio sends them one by one, as airtime allows). */
+const sentAt=[]; let paceTimer;
+function notePace(){
+  const now=Date.now(); sentAt.push(now); while(sentAt.length&&now-sentAt[0]>30e3)sentAt.shift();
+  const el=document.getElementById('pace'); if(sentAt.length<3)return;
+  el.textContent='Sending quickly: your radio sends them one at a time as airtime allows, and on a busy mesh repeaters may miss some. ⤳ on a message shows which ones they passed on.';
+  el.hidden=false; clearTimeout(paceTimer); paceTimer=setTimeout(()=>{el.hidden=true},20e3);
 }
 document.getElementById('msgs').onclick=e=>{
   const hit=e.target.closest('.row[data-hit]');
@@ -1239,9 +1383,11 @@ document.getElementById('msgs').onclick=e=>{
     msgTab=tabOf(m); try{localStorage.setItem('msgTab',msgTab)}catch{}
     $q.value=''; msgSearch=null; markRead(); renderMsgs(); renderComposer(); return;
   }
-  const btn=e.target.closest('[data-reply],[data-react],[data-emoji],[data-goto]');
+  const btn=e.target.closest('[data-reply],[data-react],[data-emoji],[data-goto],[data-path],[data-pathmap]');
   if(btn){
-    if(btn.dataset.reply)startReply(+btn.dataset.reply);
+    if(btn.dataset.path){const mid=+btn.dataset.path;pathOpen=pathOpen===mid?null:mid;renderMsgs()}
+    else if(btn.dataset.pathmap)showPathOnMap(+btn.dataset.pathmap);
+    else if(btn.dataset.reply)startReply(+btn.dataset.reply);
     else if(btn.dataset.react){const mid=+btn.dataset.react;reactFor=reactFor===mid?null:mid;renderMsgs()}
     else if(btn.dataset.emoji)react(+btn.dataset.for,btn.dataset.emoji);
     else gotoMsg(+btn.dataset.goto);
@@ -1295,7 +1441,7 @@ function connect(){
   const ws=sock=new WebSocket('ws://'+location.host);
   ws.onopen=renderStatus; ws.onclose=()=>{renderStatus();checkSignedIn();setTimeout(connect,2000)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);
-    if(m.type==='snapshot'){if(m.radio&&onRadio(m.radio))return;applyCaps(m);if(TL.mode==='history')leaveHistory();loadAlerts(m);if('firmware' in m)firmware=m.firmware??null;if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);if('staleDays' in m)staleDays=m.staleDays;if('scanReadyAt' in m)scanReadyAt=m.scanReadyAt||0;contactsMax=m.contactsMax??null;contactBusy.clear();logins.clear();nodeStatus.clear();(m.logins||[]).forEach(l=>logins.set(l.num,{state:'ok',admin:l.admin}));renderRefreshBtns();linkStatus=m.link||null;renderStatus();loadHistory(m)}
+    if(m.type==='snapshot'){if(m.radio&&onRadio(m.radio))return;applyCaps(m);if(TL.mode==='history')leaveHistory();loadAlerts(m);if('firmware' in m)firmware=m.firmware??null;if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);if('staleDays' in m)staleDays=m.staleDays;if('scanReadyAt' in m)scanReadyAt=m.scanReadyAt||0;contactsMax=m.contactsMax??null;contactBusy.clear();logins.clear();nodeStatus.clear();(m.logins||[]).forEach(l=>logins.set(l.num,{state:'ok',admin:l.admin}));renderRefreshBtns();linkStatus=m.link||null;radioSettings=m.settings||null;if('canEditSettings' in m)canEditSettings=!!m.canEditSettings;setForm.edits={};setForm.saving=false;renderStatus();renderPicker();loadHistory(m)}
     else if(m.type==='link'){linkStatus=m.link;if(m.link?.state!=='connected'&&logins.size){logins.clear();if(selected!=null)renderCard()}renderStatus();renderPicker()}
     else if(m.type==='firmware'){firmware=m.firmware;renderPicker()}
     else if(m.type==='me')setMe(m.num);
@@ -1317,24 +1463,29 @@ function connect(){
     else if(m.type==='alertSettings'){alertSettings.set(m.num,m.settings);if(selected===m.num)renderCard()}
     else if(m.type==='alertsSeen'){alertList=alertList.filter(a=>!(a.id<=m.upTo));renderAlerts()}
     else if(m.type==='neighbors'){setNeighborReport(m);if(selected===m.reporter||m.neighbors.some(v=>v.num===selected))renderCard()}
+    else if(m.type==='settings')onSettings(m);
+    else if(m.type==='settingsSaved')onSettingsSaved();
+    else if(m.type==='error'&&/^Settings not saved/.test(m.text)){setForm.saving=false;setForm.err=m.text;renderPicker()}
     else if(m.type==='error'){status(m.text);if(/radio/i.test(m.text)){picker.err=m.text;renderPicker()}}
     else if(m.type==='channels'){channels=m.channels;renderMsgs();renderComposer();renderAlertCfg()}
     else if(m.type==='textStatus')textStatus(m);
     else if(m.type==='textHeard')textHeard(m);
+    else if(m.type==='messagePath')onMessagePath(m);
     else if(m.type==='packet')traffic(m); else if(m.type==='text')text(m)};
 }
 document.getElementById('chat').onsubmit=()=>{
   const t=document.getElementById('txt'); if(!t.value)return false;
   if(document.getElementById('send').disabled)return false;
+  notePace();
   if(replyingTo){ // it goes where the message it answers was
-    const r=replyingTo, k=tabOf(r); send({type:'send',text:t.value,replyTo:r.mid}); replyingTo=null; t.value='';
+    const r=replyingTo, k=tabOf(r); send({type:'send',text:t.value,replyTo:r.mid}); replyingTo=null; t.value=''; renderRoom();
     if(k!==msgTab){msgTab=k;try{localStorage.setItem('msgTab',k)}catch{}}
     renderMsgs(); renderComposer(); return false;
   }
   const dm=dmTarget();
   if(dm!=null){send({type:'send',text:t.value,to:dm});if(msgTab!=='dm'){msgTab='dm';try{localStorage.setItem('msgTab','dm')}catch{}renderMsgs()}}
   else{const tab=msgTabs().find(x=>x.key===msgTab);if(!tab||msgTab==='dm')return false;send({type:'send',text:t.value,channel:tab.index})}
-  t.value=''; return false};
+  t.value=''; renderRoom(); return false};
 document.getElementById('send').onclick=()=>document.getElementById('chat').onsubmit();
 connect(); setInterval(renderNodes,30000);
 renderTimeline(); loadBars(); renderAlerts(); renderMsgs(); renderComposer(); setInterval(()=>{if(TL.mode==='live')loadBars()},5*60e3);
