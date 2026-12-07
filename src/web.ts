@@ -48,12 +48,14 @@ export function createWeb(opts: {
   bind?: string;
   /** When set, the page, API and WebSocket need it (see access.ts). */
   accessToken?: string;
+  /** This computer only while listening on every address (a container): see access.ts. */
+  thisPcOnly?: boolean;
   /** Whether a connection comes from the PC running this (can change the radio's settings); for tests. */
   thisPc?: (remoteAddress: string | undefined) => boolean;
 }): Web {
   const now = opts.now ?? (() => Date.now());
   const bind = opts.bind ?? "127.0.0.1";
-  const access = createAccess({ bind, token: opts.accessToken, now });
+  const access = createAccess({ bind, token: opts.accessToken, thisPcOnly: opts.thisPcOnly, now });
   const app = express();
   app.disable("x-powered-by");
   access.install(app); // before the page and the API
@@ -181,7 +183,7 @@ export function createWeb(opts: {
   wss.on("connection", (ws, req) => {
     const reply = (msg: unknown) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(msg));
     // The radio's settings can only be changed from the PC running this (anyone signed in can see them)
-    const canEditSettings = (opts.thisPc ?? fromThisPc)(req.socket.remoteAddress);
+    const canEditSettings = (opts.thisPc ?? (opts.thisPcOnly ? () => true : fromThisPc))(req.socket.remoteAddress);
     reply({ type: "snapshot", ...opts.state().snapshot(), link: opts.link(), radio: opts.radios?.info(), canEditSettings });
     ws.on("message", async (raw) => {
       let m: any;
