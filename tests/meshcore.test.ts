@@ -251,6 +251,26 @@ describe("a MeshCore radio", () => {
     } finally { log.mockRestore(); }
   });
 
+  // Regression: messages stopped arriving while the radio still heard them; if its "messages waiting" signal is lost,
+  // the battery check (every 5 minutes) asks for waiting messages anyway.
+  it("fetches waiting messages the radio didn't announce, with the battery check", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await until(() => !(mgr.state.driver as any).draining);                // the fetch at connect is done
+      radio.queue.push({ kind: "dm", from: fakeKey(ALICE, 0x22), text: "quietly queued" });   // no "waiting" signal
+      await new Promise((r) => setTimeout(r, 100));
+      expect(out.some((m) => m.type === "text" && m.text === "quietly queued")).toBe(false);
+      await (mgr.state.driver as any).pollBattery();
+      await until(() => out.some((m) => m.type === "text" && m.text === "quietly queued"));
+      await until(() => warn.mock.calls.length > 0);
+      expect(warn).toHaveBeenCalledWith("[meshcore] fetched 1 waiting message the radio hadn't announced");
+      warn.mockClear();
+      await (mgr.state.driver as any).pollBattery();                          // nothing waiting: nothing to say
+      await new Promise((r) => setTimeout(r, 100));
+      expect(warn).not.toHaveBeenCalled();
+    } finally { warn.mockRestore(); }
+  });
+
   it("works out this radio's channel use from its airtime counters", async () => {
     const d = mgr.state.driver as any, s = mgr.state;
     d.lastAir.t -= 100_000;                                          // the last poll was 100 s ago...
@@ -594,7 +614,7 @@ describe("a MeshCore radio over Bluetooth", () => {
     out = []; found = [];
     peripheral = radio.blePeripheral();
     mgr = new RadioManager({ dataDir: dir, emit: (m) => out.push(m), linkOptions: { baseDelayMs: 50, maxDelayMs: 100 },
-      openMeshCore: (c) => new BleConnection(c.target, async (t) => { found.push(t); return peripheral; }) }, new AppConfig(join(dir, "app.json")));
+      openMeshCore: (c) => new BleConnection(c.target, async (t) => { found.push(t); return peripheral; }, 300) }, new AppConfig(join(dir, "app.json")));
     await mgr.connect({ kind: "meshcore", mode: "ble", target: "MeshCore-Fake" });
     await until(() => mgr.status.state === "connected");
   });
@@ -625,6 +645,24 @@ describe("a MeshCore radio over Bluetooth", () => {
     radio.deliver({ kind: "dm", from: fakeKey(ALICE, 0x22), text: "still here" });
     await until(() => out.some((m) => m.type === "text" && m.text === "still here"));
     expect(mgr.status.state).toBe("connected");
+  });
+
+  // Regression: on Windows a write to a radio it thinks has gone is dropped without an answer ("BLEManager::Write:
+  // device not connected"). Every later write waited behind it, so nothing was sent or fetched, and the app never
+  // reconnected because the radio's own data still arrived.
+  it("reconnects when a Bluetooth write never finishes", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      peripheral.rx.dropWrites = 1;
+      await mgr.state.sendText("anyone?", undefined, 0);
+      await until(() => mgr.status.state !== "connected");
+      await until(() => mgr.status.state === "connected");
+      expect(found.length).toBe(2);
+      expect(warn.mock.calls.flat().join(" ")).toMatch(/\[meshcore\] a Bluetooth write to the radio didn't finish within 0.3s: reconnecting/);
+      expect(out.find((m) => m.type === "textStatus")).toMatchObject({ ok: false });
+      radio.deliver({ kind: "dm", from: fakeKey(ALICE, 0x22), text: "back again" });       // and works after
+      await until(() => out.some((m) => m.type === "text" && m.text === "back again"));
+    } finally { warn.mockRestore(); }
   });
 
   it("reconnects when the radio goes out of range", async () => {

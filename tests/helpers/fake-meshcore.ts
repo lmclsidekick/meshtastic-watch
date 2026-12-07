@@ -151,7 +151,10 @@ export class FakeMeshCore {
     let busy = false;
     const rx = {
       uuid: RX, properties: ["write"], writes,
+      /** Swallow this many writes without ever answering, like Windows does with "device not connected" */
+      dropWrites: 0,
       writeAsync: async (buf: Buffer) => {
+        if (rx.dropWrites > 0) { rx.dropWrites--; return new Promise(() => {}); }
         if (busy) throw new Error("GATT operation already in progress");
         busy = true; await new Promise((r) => setTimeout(r, 2)); busy = false;
         writes.push(buf);

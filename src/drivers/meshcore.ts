@@ -229,8 +229,10 @@ export class MeshCoreDriver implements RadioDriver {
   /** Ids for messages this app sends (the page matches delivery updates by id). */
   private nextId = Date.now() % 1_000_000_000;
   private queue: Promise<unknown> = Promise.resolve();
-  private draining?: Promise<void>;
+  private draining?: Promise<number>;
   private drainAgain = false;
+  /** When the radio last said messages are waiting. */
+  private announcedAt = 0;
   private contactsTimer?: NodeJS.Timeout;
   private pollTimer?: NodeJS.Timeout;
   private missedPolls = 0;
@@ -284,7 +286,7 @@ export class MeshCoreDriver implements RadioDriver {
 
   private listen() {
     const c = this.conn, P = Constants.PushCodes;
-    c.on(P.MsgWaiting, () => { if (!this.stopped) void this.drain(); });
+    c.on(P.MsgWaiting, () => { if (!this.stopped) { this.announcedAt = this.state.now(); void this.drain(); } });
     // A node the radio heard but didn't add (it is set to add contacts by hand): shown, not in its contacts
     c.on(P.NewAdvert, (contact: any) => { if (!this.stopped) this.fromRadio(contact, true, false); });
     c.on(P.Advert, (a: any) => { if (!this.stopped) this.heard(a.publicKey); });
@@ -425,6 +427,13 @@ export class MeshCoreDriver implements RadioDriver {
     try {
       const r = await this.run("battery", () => this.conn.getBatteryVoltage());
       this.missedPolls = 0;
+      // Ask for waiting messages anyway, in case the radio's "messages waiting" signal was lost on the way
+      if (!this.draining) {
+        const asked = s.now();
+        void this.drain().then((n) => {
+          if (n && this.announcedAt < asked) console.warn(`[meshcore] fetched ${n} waiting message${n === 1 ? "" : "s"} the radio hadn't announced`);
+        });
+      }
       const mv = Number(r?.batteryMilliVolts), reading: TelemetryReading = mv > 0 ? { voltage: mv / 1000, battery: batteryPercent(mv) } : {};
       const stats = await this.radioStats();
       Object.assign(reading, stats.reading);
@@ -564,20 +573,26 @@ export class MeshCoreDriver implements RadioDriver {
   // ---- messages ----
 
   /** Fetch every waiting message (the radio says "messages waiting"; the app asks for them one at a time). */
-  private drain(): Promise<void> {
+  private drain(): Promise<number> {
     if (this.draining) { this.drainAgain = true; return this.draining; }
+    let got = 0;
     this.draining = (async () => {
       do {
         this.drainAgain = false;
         for (;;) {
-          if (this.stopped) return;
+          if (this.stopped) return got;
           let m: any;
-          try { m = await this.run("waiting messages", () => this.conn.syncNextMessage()); } catch { return; }
+          try { m = await this.run("waiting messages", () => this.conn.syncNextMessage()); } catch (e) {
+            console.warn(`[meshcore] couldn't fetch waiting messages from the radio: ${(e as Error)?.message ?? e}`);
+            return got;
+          }
           if (!m) break;
+          got++;
           if (m.contactMessage) this.directMessage(m.contactMessage);
           else if (m.channelMessage) this.channelMessage(m.channelMessage);
         }
       } while (this.drainAgain);
+      return got;
     })().finally(() => { this.draining = undefined; });
     return this.draining;
   }

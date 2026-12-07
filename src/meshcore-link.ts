@@ -113,8 +113,18 @@ export class BleConnection extends McConnection {
   private rx: any;
   private writing: Promise<unknown> = Promise.resolve();
   private closing = false;
-  /** @param find for tests: a stand-in for scanning (by default noble finds the radio advertising MeshCore's service) */
-  constructor(private target: string, private find?: (target: string) => Promise<any>) { super(); }
+  private lost = false;
+  /**
+   * @param find for tests: a stand-in for scanning (by default noble finds the radio advertising MeshCore's service)
+   * @param writeTimeoutMs a write that takes longer than this means the link is gone
+   */
+  constructor(private target: string, private find?: (target: string) => Promise<any>, private writeTimeoutMs = 10_000) { super(); }
+  /** Report the link as lost, once (the session then ends and the link reconnects). */
+  private linkLost() {
+    if (this.lost) return;
+    this.lost = true;
+    this.onDisconnected();
+  }
   onFrameReceived(frame: Uint8Array) { safely(frame, () => { if (!newerPush(this, frame)) super.onFrameReceived(frame); }); }
   async connect() {
     // noble is loaded only to scan for real, so the tests (which pass `find`) don't need a Bluetooth adapter
@@ -130,15 +140,28 @@ export class BleConnection extends McConnection {
       throw new Error("This device is missing the MeshCore Bluetooth characteristics (is it running companion radio firmware for Bluetooth?)");
     }
     this.rx = rx;
-    p.once("disconnect", () => this.onDisconnected());
+    p.once("disconnect", () => this.linkLost());
     tx.on("data", (data: Buffer) => this.onFrameReceived(new Uint8Array(data)));
     await tx.subscribeAsync();
     await this.onConnected();
   }
-  /** One write at a time (a second write while one is in progress fails on Bluetooth). */
+  /**
+   * One write at a time (a second write while one is in progress fails on Bluetooth). On Windows, a write to a radio
+   * that Windows thinks has gone ("BLEManager::Write: device not connected") is dropped without an answer, so it
+   * would wait forever, and every later write behind it, while the radio's own data still arrived: nothing sent, no
+   * messages fetched, and no reconnect. So a write has a time limit, and missing it means the link is lost.
+   */
   async sendToRadioFrame(frame: Uint8Array) {
     this.emit("tx", frame);
-    const write = this.writing.then(() => this.rx.writeAsync(Buffer.from(frame), !(this.rx.properties ?? []).includes("write")));
+    const write = this.writing.then(() => new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        console.warn(`[meshcore] a Bluetooth write to the radio didn't finish within ${this.writeTimeoutMs / 1000}s: reconnecting`);
+        reject(new Error("The radio didn't take the command (Bluetooth write timed out)"));
+        this.linkLost();
+      }, this.writeTimeoutMs);
+      Promise.resolve(this.rx.writeAsync(Buffer.from(frame), !(this.rx.properties ?? []).includes("write")))
+        .then(() => resolve(), reject).finally(() => clearTimeout(timer));
+    }));
     this.writing = write.catch(() => {});
     await write;
   }
