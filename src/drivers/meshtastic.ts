@@ -1,10 +1,11 @@
 // The Meshtastic radio driver: turns MeshDevice events into MeshState updates, and app actions into Meshtastic packets.
 import { MeshDevice, Protobuf, Types } from "@meshtastic/core";
 import type { MeshState, NodeState } from "../state.js";
+import type { MessagePath } from "../db.js";
 import { NotConnectedError, MAX_CHANNEL, type Caps, type RadioDriver, type Reply } from "./types.js";
 import {
   adminU32, FAVORITE_SET, FAVORITE_REMOVE, decodeSnr, routingError, packetMessage, environmentReading,
-  roleName, hwName, altitude, presetName, encodeUser, deviceTelemetryRequest, fromRadioDb,
+  roleName, hwName, altitude, presetName, encodeUser, deviceTelemetryRequest, fromRadioDb, packetHops,
 } from "./meshtastic-proto.js";
 
 export const PING_COOLDOWN_MS = 30_000, PING_TIMEOUT_MS = 60_000;
@@ -32,7 +33,8 @@ export class MeshtasticDriver implements RadioDriver {
    * Reply fields of text packets, by "from:id": the library's message event leaves them out, but the whole packet
    * comes just before it (replyId: the packet id of the message answered; emoji: it is a reaction).
    */
-  private textMeta = new Map<string, { replyId?: number; emoji?: number }>();
+  /** What a text's packet said that the decoded message doesn't: what it answers, and how it got here. */
+  private textMeta = new Map<string, { replyId?: number; emoji?: number; path?: MessagePath }>();
   /** The reply being sent: the library echoes our own message back while sendText runs. */
   private sending?: Reply;
 
@@ -141,14 +143,15 @@ export class MeshtasticDriver implements RadioDriver {
       const replyTo = own?.mid ?? (meta?.replyId ? s.messageByPktId(meta.replyId)?.mid : undefined);
       const reaction = replyTo != null && (own ? own.reaction : !!meta?.emoji);
       s.recordMessage({ from: p.from, to: p.to, channel: p.channel ?? 0, text: String(p.data), ...(p.id ? { pktId: p.id >>> 0 } : {}),
-        ...(replyTo != null ? { replyTo } : {}), ...(reaction ? { reaction } : {}) }, p.id);
+        ...(replyTo != null ? { replyTo } : {}), ...(reaction ? { reaction } : {}), ...(meta?.path ? { path: meta.path } : {}) }, p.id);
     });
 
     ev.onMeshPacket.subscribe((p: any) => {
       if (!live()) return;
       const d = p.payloadVariant?.case === "decoded" ? p.payloadVariant.value : undefined;
-      if (d?.portnum === Protobuf.Portnums.PortNum.TEXT_MESSAGE_APP && (d.replyId || d.emoji)) {
-        this.textMeta.set(`${p.from >>> 0}:${p.id >>> 0}`, { replyId: d.replyId >>> 0, emoji: d.emoji });
+      if (d?.portnum === Protobuf.Portnums.PortNum.TEXT_MESSAGE_APP && (d.replyId || d.emoji || p.from !== s.myNode)) {
+        this.textMeta.set(`${p.from >>> 0}:${p.id >>> 0}`, { replyId: d.replyId >>> 0, emoji: d.emoji,
+          ...(p.from !== s.myNode ? { path: this.arrived(p) } : {}) });
         if (this.textMeta.size > 200) this.textMeta.delete(this.textMeta.keys().next().value!);
       }
       s.recordPacket(packetMessage(p, s.now()), p.rxSnr);
@@ -201,6 +204,22 @@ export class MeshtasticDriver implements RadioDriver {
   // ---- actions ----
 
   /** @param record store it in history (only for pings that were actually sent) */
+  /**
+   * How a text got here: hops (hop start minus hops left), the node our radio heard it from (firmware 2.6+ names only the
+   * last byte of its number: the node when exactly one known node ends with it), the signal, and whether it came over MQTT.
+   */
+  private arrived(p: any): MessagePath {
+    const hops = packetHops(p), relay = Number(p.relayNode) & 0xff, path: MessagePath = { hops };
+    if (relay) {
+      const match = [...this.state.nodes.keys()].filter((n) => (n & 0xff) === relay && n !== this.state.myNode);
+      path.relay = { id: relay.toString(16).padStart(2, "0"), ...(match.length === 1 ? { num: match[0] } : {}) };
+    }
+    if (typeof p.rxSnr === "number" && p.rxSnr !== 0) path.snr = p.rxSnr;
+    if (typeof p.rxRssi === "number" && p.rxRssi !== 0) path.rssi = p.rxRssi;
+    if (p.viaMqtt) path.mqtt = true;
+    return path;
+  }
+
   private failPing(num: number, error: string, record = false) {
     if (record) this.state.save("ping", (db) => db.addPing({ time: this.state.now(), num, ok: false, error }));
     this.state.emit({ type: "ping", num, state: "fail", error });

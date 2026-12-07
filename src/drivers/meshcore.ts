@@ -6,6 +6,7 @@
 import { createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
 import { Constants } from "@liamcottle/meshcore.js";
 import type { MeshState, NodeState, TelemetryReading } from "../state.js";
+import type { MessagePath, PathHop } from "../db.js";
 import { isOneEmoji, type Caps, type NodeStatus, type RadioDriver, type Reply } from "./types.js";
 
 /** A meshcore.js connection (Connection subclass), already connected. */
@@ -55,6 +56,16 @@ export function splitMention(text: string): { name?: string; text: string } {
 }
 /** How long back an "@[Name]" reply looks for the message it answers. */
 const MENTION_WINDOW_MS = 24 * 3600_000;
+/** A channel message's logged packet still gives its route if the radio hands the message over within this. */
+const HEARD_TEXT_MS = 10 * 60_000;
+/**
+ * What a received message itself says about its way here: hops (path length; 0xFF when it came along a known route,
+ * which doesn't say how many), and the signal (newer firmware).
+ */
+function arrived(m: { pathLen?: number; snr?: number | null }): MessagePath {
+  const len = Number(m.pathLen), snr = typeof m.snr === "number" && Number.isFinite(m.snr) ? m.snr : undefined;
+  return { hops: !Number.isInteger(len) || len === 0xff ? null : len & 63, ...(snr != null ? { snr } : {}) };
+}
 export function splitSender(text: string): { name?: string; text: string } {
   const m = text.match(/^([^:\n]{1,40}): ([\s\S]*)$/);
   return m ? { name: m[1], text: m[2] } : { text };
@@ -223,9 +234,11 @@ export class MeshCoreDriver implements RadioDriver {
   /** Delivery confirmations that arrived before the radio said which one to expect. */
   private earlyAcks = new Set<number>();
   /** Our channel messages lately, as they went on air ("Name: text"), until a repeater is heard passing one on. */
-  private sentOnChannel: { id: number; channel: number; line: string; at: number }[] = [];
-  /** Our channel messages that repeaters passed on, by packet fingerprint: how many copies came back, and from whom. */
-  private echoes = new Map<string, { id: number; copies: number; by: Set<number> }>();
+  private sentOnChannel: { id: number; mid?: number; channel: number; line: string; at: number }[] = [];
+  /** Our channel messages that repeaters passed on, by packet fingerprint: how many copies came back, from whom, and their routes. */
+  private echoes = new Map<string, { id: number; mid?: number; copies: number; by: Set<number>; routes: { route: PathHop[]; snr?: number }[] }>();
+  /** Others' channel messages heard lately ("channel\nName: text"), with their route, until the radio hands the message over. */
+  private heardTexts = new Map<string, { path: MessagePath; at: number }>();
   /** Ids for messages this app sends (the page matches delivery updates by id). */
   private nextId = Date.now() % 1_000_000_000;
   private queue: Promise<unknown> = Promise.resolve();
@@ -502,7 +515,11 @@ export class MeshCoreDriver implements RadioDriver {
       case "GRP_TXT": {
         to = BROADCAST;
         const opened = repeat ? null : openChannelText(pl, this.channelKeys);
-        if (opened) this.ourMessage(pid, opened);
+        if (opened) {
+          const lastSnr = Number.isFinite(d.lastSnr) ? d.lastSnr : undefined;
+          const route = p.path.map((h) => this.hop(h));
+          this.ourMessage(pid, opened, { hops: route.length, route, ...(lastSnr != null ? { snr: lastSnr } : {}) });
+        }
         const name = opened ? splitSender(opened.text).name : undefined;
         if (name) { from = this.nodeNamed(name); if (!from) fromName = name; }
         break;
@@ -521,6 +538,9 @@ export class MeshCoreDriver implements RadioDriver {
       const by = last ? this.byPrefix(last) : 0;
       if (by) echo.by.add(by);
       s.emit({ type: "textHeard", id: echo.id, copies: echo.copies, by: [...echo.by] });
+      // the route this copy took: from us, through each repeater that passed it on
+      echo.routes.push({ route: p.path.map((h) => this.hop(h)), ...(Number.isFinite(d.lastSnr) ? { snr: d.lastSnr } : {}) });
+      if (echo.mid != null) s.setMessagePath(echo.mid, { copies: echo.routes });
     }
     const snr = Number.isFinite(d.lastSnr) ? d.lastSnr : undefined;
     s.recordPacket({ type: "packet", from, to, hops: p.flood ? p.path.length : null, relay: last ? this.byPrefix(last) || null : null,
@@ -544,15 +564,33 @@ export class MeshCoreDriver implements RadioDriver {
     return num;
   }
 
-  /** A channel packet heard for the first time: if it is a message we sent lately, count the copies of it from now on. */
-  private ourMessage(pid: string, opened: { channel: number; text: string }) {
+  /**
+   * A channel packet heard for the first time: if it is a message we sent lately, count the copies of it from now on
+   * (true). Otherwise keep its route for when the radio hands the message over.
+   */
+  private ourMessage(pid: string, opened: { channel: number; text: string }, path: MessagePath): boolean {
     const now = this.state.now();
     this.sentOnChannel = this.sentOnChannel.filter((m) => now - m.at < this.opts.repeatWindowMs);
     const i = this.sentOnChannel.findIndex((m) => m.channel === opened.channel && m.line === opened.text);
-    if (i < 0) return;
-    this.echoes.set(pid, { id: this.sentOnChannel[i].id, copies: 0, by: new Set() });
+    if (i < 0) {
+      this.heardTexts.set(`${opened.channel}\n${opened.text}`, { path, at: now });
+      if (this.heardTexts.size > 200) this.heardTexts.delete(this.heardTexts.keys().next().value!);
+      return false;
+    }
+    const sent = this.sentOnChannel[i];
+    this.echoes.set(pid, { id: sent.id, mid: sent.mid, copies: 0, by: new Set(), routes: [] });
     this.sentOnChannel.splice(i, 1);
     if (this.echoes.size > 200) this.echoes.delete(this.echoes.keys().next().value!);
+    return true;
+  }
+
+  /** A repeater named in a packet's path: a repeater or room server with that key start, else any one node with it. */
+  private hop(prefix: Uint8Array): PathHop {
+    const id = keyHex(prefix), n = Math.min(prefix.length, 4), shift = 32 - 8 * n;
+    const want = numOfKey([...Array.from(prefix).slice(0, n), 0, 0, 0, 0]) >>> shift;
+    const relays = [...this.state.nodes.values()].filter((x) => x.num >>> shift === want && (x.role === "REPEATER" || x.role === "ROOM"));
+    const num = relays.length === 1 ? relays[0].num : relays.length ? 0 : this.byPrefix(prefix);
+    return num ? { id, num } : { id };
   }
 
   /** The node with this name (this radio included), or 0 when none or several have it. */
@@ -593,10 +631,10 @@ export class MeshCoreDriver implements RadioDriver {
     if (post && keyHex(post.from) === keyHex(Uint8Array.from(m.pubKeyPrefix))) {
       const author = numOfKey(post.author), who = s.nodes.get(author);
       const fromName = author === s.myNode ? "You" : who?.name ?? `!${author.toString(16).padStart(8, "0")}`;
-      s.recordMessage({ from, to: s.myNode ?? 0, channel: 0, fromName, ...this.mention(post.text, { peer: from }) });
+      s.recordMessage({ from, to: s.myNode ?? 0, channel: 0, fromName, ...this.mention(post.text, { peer: from }), path: arrived(m) });
       return;
     }
-    s.recordMessage({ from, to: s.myNode ?? 0, channel: 0, ...this.mention(String(m.text), { peer: from }) });
+    s.recordMessage({ from, to: s.myNode ?? 0, channel: 0, ...this.mention(String(m.text), { peer: from }), path: arrived(m) });
   }
 
   /**
@@ -625,7 +663,11 @@ export class MeshCoreDriver implements RadioDriver {
     const from = matches.length === 1 ? matches[0].num : 0;
     if (from) { s.emit({ type: "node", node: s.touch(from) }); s.alerts?.heard(from); }
     const channel = Number(m.channelIdx) || 0;
-    s.recordMessage({ from, to: BROADCAST, channel, ...(from ? {} : name ? { fromName: name } : {}), ...this.mention(text, { channel }) });
+    // Its route, from the packet the radio logged as it heard it (the message itself says only how many hops)
+    const key = `${channel}\n${String(m.text)}`, heard = this.heardTexts.get(key);
+    this.heardTexts.delete(key);
+    const path = heard && s.now() - heard.at < HEARD_TEXT_MS ? heard.path : arrived(m);
+    s.recordMessage({ from, to: BROADCAST, channel, ...(from ? {} : name ? { fromName: name } : {}), ...this.mention(text, { channel }), path });
   }
 
   /**
@@ -640,9 +682,9 @@ export class MeshCoreDriver implements RadioDriver {
     const text = reply ? `@[${reply.name}] ${shown}` : shown;
     const link = reply ? { replyTo: reply.mid, ...(reply.reaction ? { reaction: true } : {}) } : {};
     if (to === undefined || to === BROADCAST) {
-      s.recordMessage({ from: me, to: BROADCAST, channel, text: shown, ...link }, id);
+      const { mid } = s.recordMessage({ from: me, to: BROADCAST, channel, text: shown, ...link }, id);
       const myName = s.nodes.get(me)?.name; // the radio puts "Name: " before the text
-      if (myName) this.sentOnChannel = [...this.sentOnChannel.slice(-49), { id, channel, line: `${myName}: ${text}`, at: s.now() }];
+      if (myName) this.sentOnChannel = [...this.sentOnChannel.slice(-49), { id, mid, channel, line: `${myName}: ${text}`, at: s.now() }];
       this.run("send", () => this.conn.sendChannelTextMessage(channel, text)).then(
         () => s.emit({ type: "textStatus", id, ok: true }),
         (e) => fail(e?.message ?? "The radio refused the message"));

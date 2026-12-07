@@ -213,7 +213,17 @@ both directions. Tabs show how many unread messages arrived since you last opene
 - Your own messages show with their delivery status: **…** sending, **✓ heard** (another node was heard passing
   a channel message on) or **✓ delivered** (a DM was acknowledged), or **✕** with the reason. On MeshCore a channel
   message shows **✓ sent** once the radio sent it, then **✓ heard 3 repeats** as copies come back from repeaters
-  passing it on (point at it to see which repeaters). The status shows for messages sent while the page is open.
+  passing it on (point at it to see which repeaters). The status shows for messages sent while the page is open
+  (MeshCore's repeat count also after a reload, from the saved route).
+- **Route:** point at a message and click **⤳** to see how it got here; **Show on map** animates it along the map.
+  Routes are saved with each message received from now on.
+  - **MeshCore channel messages** show the whole route: the sender, each repeater it passed, then you, with the
+    signal it arrived with. A repeater is named by the start of its key, so one that no known repeater (or more than
+    one) matches shows as `?99`. Direct messages show only the number of hops (the radio doesn't log their route).
+  - **Your own MeshCore channel messages** show each copy heard back from repeaters, with the route it took.
+  - **Meshtastic** messages don't carry a route: they show the number of hops, the node your radio heard them from
+    (a best guess: the radio gives only the last byte of its number), the signal, and whether it came over MQTT. For
+    the full route to a node, **Ping** it (a traceroute).
 - Channel names are remembered, so the tabs keep their names while the radio is offline.
 - **Search** (box in the Messages header) looks through every saved message on every channel and in direct messages,
   not just the ones on the page. It matches the text (any case, `%` and `_` are ordinary characters) or the name of

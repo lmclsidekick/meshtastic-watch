@@ -118,9 +118,9 @@ describe("a MeshCore radio", () => {
     await until(() => out.filter((m) => m.type === "text").length === 3);
     const texts = out.filter((m) => m.type === "text").map(({ id, time, mid, ...m }) => m);
     expect(texts).toEqual([
-      { type: "text", from: ALICE, to: ME, channel: 0, text: "hi there" },
-      { type: "text", from: ALICE, to: 0xffffffff, channel: 1, text: "trail is clear" },
-      { type: "text", from: 0, to: 0xffffffff, channel: 0, text: "anyone on?", fromName: "Stranger" },
+      { type: "text", from: ALICE, to: ME, channel: 0, text: "hi there", path: { hops: 0, snr: 6.5 } },
+      { type: "text", from: ALICE, to: 0xffffffff, channel: 1, text: "trail is clear", path: { hops: 0, snr: 0 } },
+      { type: "text", from: 0, to: 0xffffffff, channel: 0, text: "anyone on?", fromName: "Stranger", path: { hops: 0, snr: 0 } },
     ]);
     expect(mgr.state.nodes.get(ALICE)!.snr).toBe(6.5);
     await mgr.disconnect(false);
@@ -365,6 +365,24 @@ describe("a MeshCore radio", () => {
       { type: "textHeard", id, copies: 1, by: [RELAY] },
       { type: "textHeard", id, copies: 2, by: [RELAY] },                                            // 0x99: not a known node
     ]);
+    // and the route each copy took, saved with the message
+    const mid = out.find((m) => m.type === "text" && m.text === "anyone out there?").mid;
+    const copies = [{ route: [{ id: "7f", num: RELAY }], snr: 0 }, { route: [{ id: "7f", num: RELAY }, { id: "99" }], snr: 0 }];
+    expect(out.filter((m) => m.type === "messagePath").at(-1)).toEqual({ type: "messagePath", mid, path: { copies } });
+    expect(mgr.state.database!.message(mid)!.path).toEqual({ copies });
+  });
+
+  it("keeps the route a channel message took, from the packet the radio logged as it heard it", async () => {
+    const pub = new Uint8Array(16).fill(7), texts = () => out.filter((m) => m.type === "text");
+    radio.hear(rawPacket({ type: 5, path: [[0x99], [0x7f]], payload: sealChannelText(pub, "Alice: over the ridge") }), 5.5);
+    await until(() => out.some((m) => m.type === "packet"));
+    radio.deliver({ kind: "channel", channel: 0, text: "Alice: over the ridge" });
+    radio.deliver({ kind: "channel", channel: 0, text: "Alice: no packet logged for this one" });
+    await until(() => texts().length === 2);
+    const route = [{ id: "99" }, { id: "7f", num: RELAY }];                 // 0x99: no known repeater; then Ridge Relay
+    expect(texts()[0]).toMatchObject({ text: "over the ridge", path: { hops: 2, route, snr: 5.5 } });
+    expect(texts()[1].path).toEqual({ hops: 0, snr: 0 });                  // only what the message itself says
+    expect(mgr.state.database!.message(texts()[0].mid)!.path).toEqual({ hops: 2, route, snr: 5.5 });
   });
 
   it("names the sender of a channel packet on one of its channels, and of an advert from a node not in the contacts", async () => {
@@ -515,7 +533,7 @@ describe("a MeshCore radio", () => {
       radio.deliver({ kind: "dm", from: ROOM_KEY, author: fakeKey(ME), text: "me, earlier" });
       radio.deliver({ kind: "dm", from: fakeKey(ALICE, 0x22), text: "plain direct message" });
       await until(() => out.filter((m) => m.type === "text").length === 4);
-      expect(out.filter((m) => m.type === "text").map(({ id, time, type, mid, ...m }) => m)).toEqual([
+      expect(out.filter((m) => m.type === "text").map(({ id, time, type, mid, path, ...m }) => m)).toEqual([
         { from: ROOM, to: ME, channel: 0, text: "Trail is muddy", fromName: "Alice" },
         { from: ROOM, to: ME, channel: 0, text: "Who's up?", fromName: "!0fedcba9" },
         { from: ROOM, to: ME, channel: 0, text: "me, earlier", fromName: "You" },
