@@ -6,7 +6,7 @@
 import { createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
 import { Constants } from "@liamcottle/meshcore.js";
 import type { MeshState, NodeState, TelemetryReading } from "../state.js";
-import { isOneEmoji, type Caps, type NodeStatus, type RadioDriver, type Reply } from "./types.js";
+import { isOneEmoji, checkPatch, type Caps, type NodeStatus, type RadioDriver, type Reply, type RadioSettings, type SettingField } from "./types.js";
 
 /** A meshcore.js connection (Connection subclass), already connected. */
 export type MeshCoreConnection = any;
@@ -189,11 +189,18 @@ function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
     .finally(() => clearTimeout(t));
 }
 
+/** The bandwidths (kHz) LoRa radios offer. */
+const BANDWIDTHS = [7.8, 10.4, 15.6, 20.8, 31.25, 41.7, 62.5, 125, 250, 500];
+/** A list of choices that includes the radio's current value. */
+const withCurrent = (list: number[], v: number) => (list.includes(v) ? list : [...list, v].sort((a, b) => a - b));
+
 type Ping = { t0: number; timer?: NodeJS.Timeout; tag?: number; prefix?: string; route: number[] };
 
 export class MeshCoreDriver implements RadioDriver {
   readonly kind = "meshcore" as const;
-  readonly caps: Caps = { traffic: true, neighbors: false, ping: true, favorites: false, refresh: false, scan: true, login: true };
+  readonly caps: Caps = { traffic: true, neighbors: false, ping: true, favorites: false, refresh: false, scan: true, login: true, settings: true };
+  /** The radio's own details as it last sent them (name, radio settings, position), for the settings form. */
+  private self?: any;
   /** Repeaters and room servers logged in to this session (passwords are never kept). */
   private logins = new Map<number, { admin: boolean }>();
   /** Answers awaited from nodes (logins, status requests), by kind and the node's 6-byte key prefix. */
@@ -259,13 +266,14 @@ export class MeshCoreDriver implements RadioDriver {
   async start() {
     const c = this.conn, s = this.state;
     this.listen();
-    const self = await this.run("its own details", () => c.getSelfInfo());
+    const self = this.self = await this.run("its own details", () => c.getSelfInfo());
     const me = numOfKey(self.publicKey);
     s.setMyNode(me); // switches to this radio's history
     for (const [num, hex] of s.database?.nodeKeys() ?? []) this.keys.set(num, keyBytes(hex));
     this.rememberKey(me, self.publicKey);
     s.emit({ type: "node", node: s.touch(me, { name: self.name || undefined, short: shortName(self.name), role: "COMPANION",
       ...position(self.advLat, self.advLon) }) });
+    s.emit({ type: "settings", settings: this.settings() });
     try {
       const info = await this.run("device info", () => c.deviceQuery(Constants.SupportedCompanionProtocolVersion));
       if (info?.firmware_build_date) s.setFirmware(`v${info.firmwareVer} ${info.firmware_build_date}`.trim());
@@ -922,6 +930,61 @@ export class MeshCoreDriver implements RadioDriver {
       s.flush();
       s.emit({ type: "nodesRefresh", state: "done", nodes: s.nodes.size, added, removed: removed.length });
     }, (e) => s.emit({ type: "nodesRefresh", state: "fail", error: e?.message ?? String(e) }));
+  }
+
+  // ---- settings ----
+
+  /** Name, radio, the position it advertises, and whether it adds contacts by itself, as form fields. */
+  settings(): RadioSettings | null {
+    const x = this.self;
+    if (!x) return null;
+    const restart = true, fields: SettingField[] = [
+      { key: "owner.name", section: "Owner", label: "Name", type: "text", value: x.name ?? "", maxBytes: 31, help: "Sent in its adverts and before its channel messages" },
+      { key: "radio.freq", section: "Radio", label: "Frequency", type: "number", value: x.radioFreq / 1000, min: 150, max: 2500, step: 0.001, unit: "MHz", restart },
+      { key: "radio.bw", section: "Radio", label: "Bandwidth", type: "select", value: x.radioBw / 1000, unit: "kHz", restart,
+        options: withCurrent(BANDWIDTHS, x.radioBw / 1000).map((v) => ({ value: v, label: String(v) })) },
+      { key: "radio.sf", section: "Radio", label: "Spreading factor", type: "number", value: x.radioSf, min: 5, max: 12, restart },
+      { key: "radio.cr", section: "Radio", label: "Coding rate", type: "number", value: x.radioCr, min: 5, max: 8, restart,
+        help: "Every node you talk to needs the same frequency, bandwidth, spreading factor and coding rate" },
+      { key: "radio.txPower", section: "Radio", label: "TX power", type: "number", value: x.txPower, min: 1, max: Math.max(1, x.maxTxPower || 30), unit: "dBm" },
+      { key: "position.lat", section: "Position it advertises", label: "Latitude", type: "number", value: x.advLat / 1e6, min: -90, max: 90, step: 0.000001 },
+      { key: "position.lon", section: "Position it advertises", label: "Longitude", type: "number", value: x.advLon / 1e6, min: -180, max: 180, step: 0.000001,
+        help: "0 and 0: it shares no position" },
+      { key: "contacts.autoAdd", section: "Contacts", label: "Add new contacts automatically", type: "bool", value: !x.manualAddContacts,
+        help: "Off: nodes heard advertising show here, and you add the ones you want from their card" },
+    ];
+    return { fields };
+  }
+
+  /** Change settings: each changed group is one command; afterwards the radio's details are read back. */
+  async saveSettings(patch: Record<string, unknown>) {
+    const now = this.settings(), c = this.conn, s = this.state;
+    if (!now || this.stopped) throw new Error("Radio is not connected right now");
+    const p = checkPatch(now.fields, patch);
+    const val = (k: string) => (k in p ? p[k] : now.fields.find((f) => f.key === k)!.value) as number;
+    const has = (...keys: string[]) => keys.some((k) => k in p);
+    const step = async (what: string, fn: () => Promise<unknown>) => {
+      try { await this.run(what, fn); } catch (e) {
+        const why = (e as Error)?.message;
+        throw new Error(why ? `The radio refused ${what}: ${why}` : `The radio refused ${what}`);
+      }
+    };
+    try {
+      if (has("owner.name")) await step("the name", () => c.setAdvertName(p["owner.name"]));
+      if (has("radio.freq", "radio.bw", "radio.sf", "radio.cr"))
+        await step("the radio settings", () => c.setRadioParams(Math.round(val("radio.freq") * 1000), Math.round(val("radio.bw") * 1000), val("radio.sf"), val("radio.cr")));
+      if (has("radio.txPower")) await step("the TX power", () => c.setTxPower(val("radio.txPower")));
+      if (has("position.lat", "position.lon"))
+        await step("the position", () => c.setAdvertLatLong(Math.round(val("position.lat") * 1e6), Math.round(val("position.lon") * 1e6)));
+      if (has("contacts.autoAdd")) await step("the contacts setting", () => c.setOtherParams(p["contacts.autoAdd"] ? 0 : 1));
+    } finally {
+      // What the radio took, even when one part was refused
+      try {
+        const self = this.self = await this.run("its own details", () => c.getSelfInfo());
+        if (s.myNode != null) s.emit({ type: "node", node: s.touch(s.myNode, { name: self.name || undefined, short: shortName(self.name), ...position(self.advLat, self.advLon) }) });
+        s.emit({ type: "settings", settings: this.settings() });
+      } catch { /* the radio went away: it is read again on reconnect */ }
+    }
   }
 
   detach() {

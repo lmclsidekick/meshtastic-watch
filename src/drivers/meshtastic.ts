@@ -1,7 +1,8 @@
 // The Meshtastic radio driver: turns MeshDevice events into MeshState updates, and app actions into Meshtastic packets.
 import { MeshDevice, Protobuf, Types } from "@meshtastic/core";
+import { create } from "@bufbuild/protobuf";
 import type { MeshState, NodeState } from "../state.js";
-import { NotConnectedError, MAX_CHANNEL, type Caps, type RadioDriver, type Reply } from "./types.js";
+import { NotConnectedError, MAX_CHANNEL, checkPatch, type Caps, type RadioDriver, type Reply, type RadioSettings, type SettingField } from "./types.js";
 import {
   adminU32, FAVORITE_SET, FAVORITE_REMOVE, decodeSnr, routingError, packetMessage, environmentReading,
   roleName, hwName, altitude, presetName, encodeUser, deviceTelemetryRequest, fromRadioDb,
@@ -17,7 +18,9 @@ export const REFRESH = {
 
 export class MeshtasticDriver implements RadioDriver {
   readonly kind = "meshtastic" as const;
-  readonly caps: Caps = { traffic: true, neighbors: true, ping: true, favorites: true, refresh: true, scan: true };
+  readonly caps: Caps = { traffic: true, neighbors: true, ping: true, favorites: true, refresh: true, scan: true, settings: true };
+  /** The radio's device and LoRa config as it sent them while connecting (raw protobuf), for the settings form. */
+  private cfg: { device?: any; lora?: any } = {};
   private pings = new Map<number, { t0: number; timer: NodeJS.Timeout }>();
   private lastPing = 0;
   /** This radio's own User (raw protobuf), needed to ask other nodes for theirs. */
@@ -77,14 +80,18 @@ export class MeshtasticDriver implements RadioDriver {
     });
 
     ev.onConfigPacket.subscribe((cfg: any) => {
-      if (!live() || cfg?.payloadVariant?.case !== "lora") return;
-      const lora = cfg.payloadVariant.value ?? {};
+      if (!live()) return;
+      const kind = cfg?.payloadVariant?.case;
+      if (kind === "device") { this.cfg.device = cfg.payloadVariant.value ?? {}; this.settingsChanged(); }
+      if (kind !== "lora") return;
+      const lora = this.cfg.lora = cfg.payloadVariant.value ?? {};
       s.setPreset(lora.usePreset === false ? "Custom" : presetName(lora.modemPreset ?? 0));
+      this.settingsChanged();
     });
 
     ev.onNodeInfoPacket.subscribe((p: any) => {
       if (!live()) return;
-      if (p.num === s.myNode && p.user) this.myUser = p.user;
+      if (p.num === s.myNode && p.user) { this.myUser = p.user; this.settingsChanged(); }
       const n = s.touch(p.num, {
         name: p.user?.longName, short: p.user?.shortName, snr: p.snr, fav: !!p.isFavorite, hopsAway: p.hopsAway,
         // the radio's own "last heard", not app start time (unless this app heard it more recently)
@@ -109,7 +116,7 @@ export class MeshtasticDriver implements RadioDriver {
     ev.onUserPacket?.subscribe((p: any) => {
       if (!live() || fromRadioDb(p)) return; // stored users already came with onNodeInfoPacket
       const u = p.data ?? {};
-      if (p.from === s.myNode) this.myUser = u;
+      if (p.from === s.myNode) { this.myUser = u; this.settingsChanged(); }
       const patch: Partial<NodeState> = {};
       if (u.longName) patch.name = u.longName;
       if (u.shortName) patch.short = u.shortName;
@@ -182,6 +189,7 @@ export class MeshtasticDriver implements RadioDriver {
 
   detach() {
     const s = this.state;
+    this.cfg = {};
     for (const [num, p] of this.pings) { clearTimeout(p.timer); this.failPing(num, "Radio disconnected before the reply arrived", true); }
     this.pings.clear();
     for (const [num, r] of this.refreshing) { clearTimeout(r.timer); s.emit({ type: "nodeRefresh", num, state: "fail", error: "Radio disconnected before the reply arrived" }); }
@@ -283,6 +291,84 @@ export class MeshtasticDriver implements RadioDriver {
     s.emit({ type: "nodesRefresh", state: "done", nodes: s.nodes.size, added, removed: removed.length });
   }
 
+  // ---- settings ----
+
+  private settingsChanged() { const st = this.settings(); if (st) this.state.emit({ type: "settings", settings: st }); }
+
+  /** Owner, device and LoRa settings as form fields; null until the radio has sent its LoRa config. */
+  settings(): RadioSettings | null {
+    const d = this.cfg.device, l = this.cfg.lora, u = this.myUser as any;
+    if (!l) return null;
+    const C = Protobuf.Config, fields: SettingField[] = [];
+    if (u) fields.push(
+      { key: "owner.longName", section: "Owner", label: "Long name", type: "text", value: u.longName ?? "", maxBytes: 39 },
+      { key: "owner.shortName", section: "Owner", label: "Short name", type: "text", value: u.shortName ?? "", maxBytes: 4, help: "Shown on the map and in other nodes' lists" });
+    if (d) fields.push(
+      { key: "device.role", section: "Device", label: "Role", type: "select", value: d.role ?? 0, restart: true,
+        options: enumOptions(C.Config_DeviceConfig_Role, d.role ?? 0, ["ROUTER_CLIENT"], words),
+        help: "Client suits most radios. Router and repeater roles are for well-placed nodes that relay for others" },
+      { key: "device.rebroadcastMode", section: "Device", label: "Rebroadcast", type: "select", value: d.rebroadcastMode ?? 0, restart: true,
+        options: enumOptions(C.Config_DeviceConfig_RebroadcastMode, d.rebroadcastMode ?? 0, [], words) },
+      { key: "device.nodeInfoBroadcastSecs", section: "Device", label: "Node info every", type: "number", value: d.nodeInfoBroadcastSecs ?? 0,
+        min: 0, max: 7 * 86400, unit: "s", help: "How often it announces its name. 0: the default (3 hours); at least 3600" });
+    fields.push(
+      { key: "lora.region", section: "LoRa", label: "Region", type: "select", value: l.region ?? 0, restart: true,
+        options: enumOptions(C.Config_LoRaConfig_RegionCode, l.region ?? 0, ["UNSET"], (k) => k.replace(/_/g, " ")),
+        help: "Must match your country's rules" },
+      { key: "lora.modemPreset", section: "LoRa", label: "Preset", type: "select", value: l.modemPreset ?? 0, restart: true,
+        options: enumOptions(C.Config_LoRaConfig_ModemPreset, l.modemPreset ?? 0, [], (k) => presetName(C.Config_LoRaConfig_ModemPreset[k as any] as any) ?? k),
+        help: l.usePreset === false ? "This radio uses custom radio settings: picking a preset switches it back to presets" : "Every node in a mesh must use the same preset" },
+      { key: "lora.hopLimit", section: "LoRa", label: "Hop limit", type: "number", value: l.hopLimit ?? 3, min: 1, max: 7, restart: true,
+        help: "How many times other nodes pass your messages on" },
+      { key: "lora.txPower", section: "LoRa", label: "TX power", type: "number", value: l.txPower ?? 0, min: 0, max: 30, unit: "dBm", restart: true,
+        help: "0: the most the radio's region allows" },
+      { key: "lora.txEnabled", section: "LoRa", label: "Transmit", type: "bool", value: l.txEnabled !== false, restart: true,
+        help: "Off: the radio only listens" });
+    return { fields };
+  }
+
+  /**
+   * Change owner, device and LoRa settings: only the parts that changed go to the radio, in one edit (it applies them
+   * together, and restarts for device and LoRa changes; the link reconnects on its own).
+   */
+  async saveSettings(patch: Record<string, unknown>) {
+    const device = this.device(), s = this.state, now = this.settings();
+    if (!now) throw new Error("The radio hasn't sent its settings yet; try again in a moment");
+    const p = checkPatch(now.fields, patch);
+    const part = (prefix: string) => Object.fromEntries(Object.entries(p).filter(([k]) => k.startsWith(prefix + ".")).map(([k, v]) => [k.slice(prefix.length + 1), v]));
+    const owner = part("owner"), dev = part("device"), lora = part("lora");
+    if (dev.nodeInfoBroadcastSecs != null && dev.nodeInfoBroadcastSecs !== 0 && (dev.nodeInfoBroadcastSecs as number) < 3600)
+      throw new Error("Node info every: 0 (the default) or at least 3600 s");
+    if (lora.modemPreset != null) lora.usePreset = true;
+    const user = Object.keys(owner).length ? create(Protobuf.Mesh.UserSchema, { ...(this.myUser as any), ...owner }) : undefined;
+    const config = (kind: "device" | "lora", change: Record<string, unknown>) =>
+      Object.keys(change).length ? create(Protobuf.Config.ConfigSchema, { payloadVariant: { case: kind, value: { ...this.cfg[kind], ...change } } } as any) : undefined;
+    const devCfg = config("device", dev), loraCfg = config("lora", lora);
+    const d = device as any;
+    try {
+      await d.beginEditSettings();
+      if (user) await device.setOwner(user);
+      if (devCfg) await device.setConfig(devCfg);
+      if (loraCfg) await device.setConfig(loraCfg);
+    } catch (e) {
+      throw new Error(routingError(e));
+    }
+    try { await device.commitEditSettings(); } catch (e) {
+      // It may have applied them and restarted before saying so
+      throw new Error(`${routingError(e)}. The radio may have restarted with the new settings: check them once it reconnects`);
+    }
+    if (user) {
+      this.myUser = user;
+      if (s.myNode != null) s.emit({ type: "node", node: s.touch(s.myNode, { name: user.longName, short: user.shortName }) });
+    }
+    if (devCfg) this.cfg.device = devCfg.payloadVariant.value;
+    if (loraCfg) {
+      const l = this.cfg.lora = loraCfg.payloadVariant.value as any;
+      s.setPreset(l.usePreset === false ? "Custom" : presetName(l.modemPreset ?? 0));
+    }
+    this.settingsChanged();
+  }
+
   /** This radio's own User, needed for NodeInfo requests (an empty one would wipe our name and key on other nodes). */
   private ownUser() {
     if (!this.myUser) throw new Error("This radio hasn't sent its own details yet; try again in a moment");
@@ -358,4 +444,15 @@ export class MeshtasticDriver implements RadioDriver {
     clearTimeout(r.timer); this.refreshing.delete(num);
     this.state.emit({ type: "nodeRefresh", num, state: "ok", time: this.state.now() });
   }
+}
+
+/** "CLIENT_MUTE" -> "Client mute". */
+const words = (k: string) => k.charAt(0) + k.slice(1).toLowerCase().replace(/_/g, " ");
+/**
+ * A protobuf enum's values as choices, without the ones listed as hidden (deprecated or unset) unless the radio has
+ * one of them now.
+ */
+function enumOptions(e: Record<string, string | number>, current: number, hidden: string[], label: (key: string) => string) {
+  return Object.entries(e).filter(([k, v]) => typeof v === "number" && (!hidden.includes(k) || v === current))
+    .map(([k, v]) => ({ value: v as number, label: label(k) }));
 }
