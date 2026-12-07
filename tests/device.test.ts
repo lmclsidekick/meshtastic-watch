@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TransportNode } from "@meshtastic/transport-node";
 import { SerialPortMock } from "serialport";
-import { RadioLink, backoffMs, type LinkStatus } from "../src/device.js";
+import { RadioLink, backoffMs, setupId, type LinkStatus } from "../src/device.js";
+import { varint } from "../src/drivers/meshtastic-proto.js";
 import { openSerial } from "../src/connections.js";
 import { FakeNode } from "./helpers/fake-node.js";
 
@@ -40,6 +41,18 @@ async function startNode(opts = {}) {
   link = new RadioLink(() => TransportNode.create("127.0.0.1", port), `tcp test:${port}`, FAST);
   return { node, link, port };
 }
+
+describe("setupId", () => {
+  it("never picks an id the library would read as the start of a new frame", () => {
+    expect(varint(24980).slice(0, 2)).toEqual([0x94, 0xc3]);  // the bytes that made setup stall
+    const ids = [24980, 24980, 7];
+    expect(setupId(() => ids.shift()!)).toBe(7);
+    for (let i = 0; i < 2000; i++) {
+      const b = varint(setupId());
+      expect(b.some((x, j) => x === 0x94 && b[j + 1] === 0xc3)).toBe(false);
+    }
+  });
+});
 
 describe("RadioLink", () => {
   // Regression: on a real USB radio MeshDevice.disconnect() hangs in toDevice.close() and never reaches
