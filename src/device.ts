@@ -2,7 +2,9 @@
 // Opens a transport (TCP, serial or Bluetooth), wraps it in a MeshDevice, waits until the node
 // reports DeviceConfigured, and reconnects with backoff whenever the link drops or setup stalls.
 import { EventEmitter } from "node:events";
+import { randomInt } from "node:crypto";
 import { MeshDevice, Types } from "@meshtastic/core";
+import { varint } from "./drivers/meshtastic-proto.js";
 
 /** failed: gave up, because trying again can't help (e.g. the device isn't a radio this app can use); `error` says why */
 export type LinkState = "none" | "connecting" | "configuring" | "connected" | "reconnecting" | "stopped" | "failed";
@@ -28,6 +30,18 @@ export const DEFAULT_LINK_OPTIONS: LinkOptions = {
 /** Wait before retry number `attempt` (1-based): 2s, 4s, 8s, ... capped at maxDelayMs. */
 export function backoffMs(attempt: number, baseDelayMs = DEFAULT_LINK_OPTIONS.baseDelayMs, maxDelayMs = DEFAULT_LINK_OPTIONS.maxDelayMs) {
   return Math.min(maxDelayMs, baseDelayMs * 2 ** Math.max(0, attempt - 1));
+}
+
+/**
+ * A random id for the setup request. The radio echoes it back in its "setup done" frame, and @meshtastic/core
+ * throws away any frame whose contents include its frame-start marker (0x94 0xC3). An id that encodes to those
+ * bytes (about 1 in 5,000) would stall setup until configTimeoutMs, so pick one that can't.
+ */
+export function setupId(rand = () => randomInt(1, 1_000_000_000)) {
+  for (;;) {
+    const id = rand(), b = varint(id);
+    if (!b.some((x, i) => x === 0x94 && b[i + 1] === 0xc3)) return id;
+  }
 }
 
 /** A connection error that trying again can't fix: the link stops instead of reconnecting. */
@@ -126,7 +140,7 @@ export class RadioLink extends ReconnectingLink {
       transport = await withTimeout(this.open(), this.opts.connectTimeoutMs, "Timed out connecting to the radio");
       if (this.stopped) { await transport.disconnect().catch(() => {}); return { configured, reason: "stopped" }; }
 
-      device = new MeshDevice(transport);
+      device = new MeshDevice(transport, setupId());
       this.device = device;
       const ended = new Promise<string>((resolve) => {
         this.endSession = resolve;
