@@ -87,6 +87,16 @@ function fmtSkew(secs: number) {
   return `${n} ${secs < 0 ? "behind" : "ahead"}`;
 }
 
+/**
+ * A region (flood scope): repeaters can be set to pass on only flood messages tagged with their region's code, so
+ * an untagged message stops at the first such repeater. The tag is made from a 16-byte key: the start of
+ * SHA-256("#<region>"), as the MeshCore app and firmware make it. Names are kept without the "#".
+ */
+export const regionKey = (name: string) => createHash("sha256").update(`#${name}`).digest().subarray(0, 16);
+/** Command codes for the region: 54 set it for this connection (v8+), 63 save it on the radio, 64 read the saved one. */
+const SET_FLOOD_SCOPE = 54, SET_DEFAULT_FLOOD_SCOPE = 63, GET_DEFAULT_FLOOD_SCOPE = 64, DEFAULT_FLOOD_SCOPE = 28;
+const ERR_UNSUPPORTED = 1;
+
 /** MeshCore packet payload types (header bits 2-5), named as the firmware names them. */
 const PAYLOAD_TYPES = ["REQ", "RESPONSE", "TXT_MSG", "ACK", "ADVERT", "GRP_TXT", "GRP_DATA", "ANON_REQ", "PATH", "TRACE", "MULTIPART", "CONTROL"];
 
@@ -225,6 +235,12 @@ export class MeshCoreDriver implements RadioDriver {
   private statsOff = false;
   /** The nodes in the radio's own contact list. */
   private contacts = new Set<number>();
+  /**
+   * The region its flood messages are tagged with ("" for none; undefined until read). regionSaved: the radio keeps
+   * it (newer firmware); otherwise this app keeps it with the radio's history and sets it on every connect.
+   */
+  private region?: string;
+  private regionSaved = false;
   /** How many contacts the radio can keep (newer firmware says). */
   contactsMax?: number;
   /** The route the radio knows to each contact (repeater key prefixes); missing: none known, the radio floods. */
@@ -296,6 +312,7 @@ export class MeshCoreDriver implements RadioDriver {
       const max = Number(info?.reserved?.[0]) * 2; // the firmware sends its contact capacity halved, to fit a byte
       if (max > 0) { this.contactsMax = max; s.emit({ type: "contactsMax", max }); }
     } catch { /* older firmware: no device info */ }
+    await this.loadRegion();
     await this.syncClock();
     await this.loadChannels();
     await this.loadContacts();
@@ -797,6 +814,55 @@ export class MeshCoreDriver implements RadioDriver {
     });
   }
 
+  // ---- region (flood scope) ----
+
+  /** The region saved on the radio: its name, "" for none, or undefined when its firmware can't keep one. */
+  private async savedRegion(): Promise<string | undefined> {
+    try {
+      const r = await this.sendExpecting(Uint8Array.of(GET_DEFAULT_FLOOD_SCOPE), DEFAULT_FLOOD_SCOPE);
+      const d: Uint8Array = r?.data ?? new Uint8Array();
+      const end = d.subarray(0, 31).indexOf(0);
+      return Buffer.from(d.subarray(0, end < 0 ? Math.min(31, d.length) : end)).toString("utf8").replace(/^#/, "");
+    } catch (e) {
+      if ((e as any)?.code === ERR_UNSUPPORTED) return undefined;
+      throw e;
+    }
+  }
+
+  /**
+   * Tag this connection's flood messages with the region ("" clears it). Also replaces a region the phone app may
+   * have set on the radio for its own connection, which would otherwise carry on until the radio restarts.
+   */
+  private useRegion(name: string) {
+    return this.sendExpecting(Uint8Array.from([SET_FLOOD_SCOPE, 0, ...(name ? regionKey(name) : [])]), Constants.ResponseCodes.Ok);
+  }
+
+  /** On connect: read the saved region (or the one this app keeps for older firmware) and use it. */
+  private async loadRegion() {
+    const s = this.state;
+    try {
+      const saved = await this.run("its region", () => this.savedRegion());
+      this.regionSaved = saved !== undefined;
+      this.region = saved ?? s.database?.getMeta("region") ?? "";
+      s.emit({ type: "settings", settings: this.settings() });
+      await this.run("its region", () => this.useRegion(this.region!));
+    } catch (e) {
+      // firmware before regions (v8): there is nothing to set
+      if ((e as any)?.code !== ERR_UNSUPPORTED) console.warn(`[meshcore] couldn't set the radio's region: ${(e as Error)?.message ?? e}`);
+    }
+  }
+
+  /** Save the region (on the radio when it can keep one, else with its history) and use it now. Inside run(). */
+  private async saveRegion(name: string) {
+    if (this.regionSaved) {
+      const frame = name ? Uint8Array.from([SET_DEFAULT_FLOOD_SCOPE, ...Buffer.concat([Buffer.from(name, "utf8"), Buffer.alloc(31)]).subarray(0, 31), ...regionKey(name)])
+        : Uint8Array.of(SET_DEFAULT_FLOOD_SCOPE);
+      await this.sendExpecting(frame, Constants.ResponseCodes.Ok);
+    } else this.state.database?.setMeta("region", name);
+    await this.useRegion(name);
+    this.region = name;
+  }
+
   /** A trace came back: the signal each hop heard it with, and ours for the last hop. */
   private traceAnswer(d: { tag: number; pathSnrs: Uint8Array; lastSnr: number }) {
     for (const [num, p] of this.pings) {
@@ -1010,6 +1076,10 @@ export class MeshCoreDriver implements RadioDriver {
       { key: "contacts.autoAdd", section: "Contacts", label: "Add new contacts automatically", type: "bool", value: !x.manualAddContacts,
         help: "Off: nodes heard advertising show here, and you add the ones you want from their card" },
     ];
+    if (this.region !== undefined) fields.push({ key: "region.name", section: "Region", label: "Region", type: "text", value: this.region, maxBytes: 30, optional: true,
+      help: "The region your messages are tagged with, e.g. sea (as in the MeshCore app). Repeaters set to pass on only " +
+        "their region's messages drop untagged ones. Blank: none." +
+        (this.regionSaved ? "" : " This radio's firmware can't keep it, so the app sets it each time it connects.") });
     return { fields };
   }
 
@@ -1034,10 +1104,16 @@ export class MeshCoreDriver implements RadioDriver {
       if (has("position.lat", "position.lon"))
         await step("the position", () => c.setAdvertLatLong(Math.round(val("position.lat") * 1e6), Math.round(val("position.lon") * 1e6)));
       if (has("contacts.autoAdd")) await step("the contacts setting", () => c.setOtherParams(p["contacts.autoAdd"] ? 0 : 1));
+      if (has("region.name")) {
+        const name = String(p["region.name"]).trim().replace(/^#/, "");
+        if (/[\s#]/.test(name)) throw new Error("Region: one name, without spaces (e.g. sea)");
+        await step("the region", () => this.saveRegion(name));
+      }
     } finally {
       // What the radio took, even when one part was refused
       try {
         const self = this.self = await this.run("its own details", () => c.getSelfInfo());
+        if (has("region.name") && this.regionSaved) this.region = (await this.run("its region", () => this.savedRegion())) ?? this.region;
         if (s.myNode != null) s.emit({ type: "node", node: s.touch(s.myNode, { name: self.name || undefined, short: shortName(self.name), ...position(self.advLat, self.advLon) }) });
         s.emit({ type: "settings", settings: this.settings() });
       } catch { /* the radio went away: it is read again on reconnect */ }

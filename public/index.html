@@ -691,7 +691,7 @@ function settingsView(){
     const v=f.key in E?E[f.key]:f.value, a=`data-set="${esc(f.key)}" aria-label="${esc(f.label)}"${off}`;
     const input=f.type==='bool'?`<input type="checkbox" ${a}${v?' checked':''}>`
       :f.type==='select'?`<select ${a}>${f.options.map(o=>`<option value="${esc(o.value)}"${String(o.value)===String(v)?' selected':''}>${esc(o.label)}</option>`).join('')}</select>`
-      :`<input type="${f.type==='number'?'number':'text'}" ${a} value="${esc(v??'')}"${f.min!=null?` min="${f.min}"`:''}${f.max!=null?` max="${f.max}"`:''}${f.step!=null?` step="${f.step}"`:''}>`;
+      :`<input type="${f.type==='number'?'number':'text'}" ${a} value="${esc(v??'')}"${f.min!=null?` min="${f.min}"`:''}${f.max!=null?` max="${f.max}"`:''}${f.step!=null?` step="${f.step}"`:''}${f.optional?' placeholder="none"':''}>`;
     html+=`<label class="sf${f.key in E?' ch':''}"><span>${esc(f.label)}${f.restart?'<em class="rs">may restart the radio</em>':''}</span>${input}<span class="u">${esc(f.unit||'')}</span></label>`
       +(f.help?`<div class="sh">${esc(f.help)}</div>`:'');
   }
