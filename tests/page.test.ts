@@ -560,6 +560,46 @@ describe("message channel tabs", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("counts the bytes left as you type, and won't send a message the radio can't", async () => {
+    page = await bootPage();
+    page.send(snapshot({ channels: CH, kind: "meshcore", caps: { traffic: true, text: { maxBytes: 160, prefix: true } } }));
+    await page.wait(100);
+    const type = (v: string) => { page!.$("#txt").value = v; page!.$("#txt").dispatchEvent(new page!.window.Event("input")); };
+    const room = page.$("#room");
+    expect(room.textContent).toBe("");                                   // nothing typed
+    type("hi 😀");                                                       // emoji: 4 bytes
+    expect(room.textContent).toBe("7 / 156");                            // 160 minus "Me: "
+    type("x".repeat(150));
+    expect(room.className).toBe("warn");
+    type("x".repeat(157));
+    expect(room.className).toBe("over");
+    expect(room.title).toMatch(/^Too long: 1 byte over/);
+    expect(page.$("#send").disabled).toBe(true);
+    page.click(page.$("#send"));
+    expect(page.sent().filter((m: any) => m.type === "send")).toEqual([]);
+    type("x".repeat(156));
+    expect(page.$("#send").disabled).toBe(false);
+
+    page.click(page.$('#nodes .row[data-n="' + A + '"]'));               // a direct message: no name in front
+    type("hello");
+    expect(room.textContent).toBe("5 / 160");
+    page.click(page.$("#send"));
+    expect(room.textContent).toBe("");                                   // cleared with the box
+    expect(page.errors).toEqual([]);
+  });
+
+  it("notes that a busy mesh may miss some when several go out quickly", async () => {
+    page = await bootPage();
+    page.send(snapshot({ channels: CH }));
+    await page.wait(100);
+    for (const t of ["one", "two"]) { page.$("#txt").value = t; page.click(page.$("#send")); }
+    expect(page.$("#pace").hidden).toBe(true);
+    page.$("#txt").value = "three"; page.click(page.$("#send"));
+    expect(page.$("#pace").hidden).toBe(false);
+    expect(page.$("#pace").textContent).toMatch(/one at a time as airtime allows/);
+    expect(page.errors).toEqual([]);
+  });
+
   it("sends a direct message to the selected node, switches to Direct, and shows failures", async () => {
     page = await bootPage();
     page.send(snapshot({ channels: CH }));

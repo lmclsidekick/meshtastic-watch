@@ -118,6 +118,8 @@
  .st-ok .led{background:var(--acc)} .st-warn .led{background:#ffd166;animation:blink 1s infinite} .st-bad .led{animation:blink 1s infinite}
  @keyframes blink{50%{opacity:.3}}
  #chat button:disabled{opacity:.45;cursor:default}
+ #room{align-self:center;color:var(--mut);font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap} #room.warn{color:var(--fair)} #room.over{color:var(--poor);font-weight:600}
+ #pace{padding:0 12px 8px;color:var(--fair);font-size:12px} #pace[hidden]{display:none}
  #radioBtn{margin-left:8px;background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 8px;font:12px system-ui,sans-serif;cursor:pointer;vertical-align:1px}
  #radioBtn:hover{background:#33415a}
  #radios{left:50px;top:46px;width:360px;max-width:calc(100% - 66px);max-height:calc(100% - 140px);overflow:auto;z-index:1001;display:none;background:var(--panel);padding:12px;border:1px solid #2b3848;box-shadow:0 10px 30px rgba(0,0,0,.45)}
@@ -216,7 +218,7 @@
   <div class="pane" id="alerts"><div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you.</div></div></div>
  <h3 id="feedHd">Traffic <span class="n" id="fcount"></span></h3><div class="pane" id="feed"><div class="empty">Waiting for packets…</div></div>
  <h3>Messages <input id="msgq" type="search" placeholder="Search messages…" aria-label="Search saved messages" autocomplete="off" maxlength="100"></h3><div id="msgtabs" role="tablist" aria-label="Channels"></div><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
- <div id="replyBar" hidden></div><form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><button id="send">Send</button></form>
+ <div id="replyBar" hidden></div><form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><span id="room" aria-live="polite"></span><button id="send">Send</button></form><div id="pace" hidden></div>
 </aside>
 <script>
 const BROADCAST=0xffffffff, SEG_MS=900, FADE_MS=1600, MAX_ANIMS=80, LINK_TTL=30*60e3;
@@ -1340,6 +1342,39 @@ function renderComposer(){
   else t.placeholder=`Message ${tab?tab.name:'channel'}…`;
   b.disabled=!radioUp||(msgTab==='dm'&&dm==null&&!replyingTo);
   document.querySelectorAll('#msgs .row[data-peer]').forEach(r=>r.classList.toggle('to',+r.dataset.peer===dm));
+  renderRoom();
+}
+// ---- message size: the radio has a limit in bytes (emoji take 4, accented letters 2), counted as you type ----
+const utf8Len=s=>new TextEncoder().encode(s).length;
+/** Bytes this message may have, after what MeshCore puts in front of it (radio name on a channel, "@[Name] " on a reply). */
+function textRoom(){
+  const t=caps.text; if(!t)return null;
+  let room=t.maxBytes;
+  if(t.prefix){
+    const onChannel=replyingTo?tabOf(replyingTo)!=='dm':dmTarget()==null;
+    if(onChannel)room-=utf8Len(`${nodes.get(me)?.name||''}: `);
+    if(replyingTo){const r=replyingTo;room-=utf8Len(`@[${r.fromName??nodes.get(r.from)?.name??'!'+(r.from>>>0).toString(16).padStart(8,'0')}] `)}
+  }
+  return Math.max(0,room);
+}
+function renderRoom(){
+  const el=document.getElementById('room'), b=document.getElementById('send'), room=textRoom(), used=utf8Len(document.getElementById('txt').value);
+  const show=room!=null&&used>0, over=show&&used>room;
+  el.textContent=show?`${used} / ${room}`:'';
+  el.className=over?'over':show&&used>=room*0.9?'warn':'';
+  el.title=!show?'':over?`Too long: ${used-room} byte${used-room===1?'':'s'} over. The radio can't send it.`:`${room-used} bytes left (emoji take 4, accented letters 2)`;
+  if(over)b.disabled=true;
+  else if(b.dataset.over){delete b.dataset.over;renderComposer();return}
+  if(over)b.dataset.over='1';
+}
+document.getElementById('txt').addEventListener('input',renderRoom);
+/** Several messages in a short time: a busy mesh may miss some (the radio sends them one by one, as airtime allows). */
+const sentAt=[]; let paceTimer;
+function notePace(){
+  const now=Date.now(); sentAt.push(now); while(sentAt.length&&now-sentAt[0]>30e3)sentAt.shift();
+  const el=document.getElementById('pace'); if(sentAt.length<3)return;
+  el.textContent='Sending quickly: your radio sends them one at a time as airtime allows, and on a busy mesh repeaters may miss some. ⤳ on a message shows which ones they passed on.';
+  el.hidden=false; clearTimeout(paceTimer); paceTimer=setTimeout(()=>{el.hidden=true},20e3);
 }
 document.getElementById('msgs').onclick=e=>{
   const hit=e.target.closest('.row[data-hit]');
@@ -1441,15 +1476,16 @@ function connect(){
 document.getElementById('chat').onsubmit=()=>{
   const t=document.getElementById('txt'); if(!t.value)return false;
   if(document.getElementById('send').disabled)return false;
+  notePace();
   if(replyingTo){ // it goes where the message it answers was
-    const r=replyingTo, k=tabOf(r); send({type:'send',text:t.value,replyTo:r.mid}); replyingTo=null; t.value='';
+    const r=replyingTo, k=tabOf(r); send({type:'send',text:t.value,replyTo:r.mid}); replyingTo=null; t.value=''; renderRoom();
     if(k!==msgTab){msgTab=k;try{localStorage.setItem('msgTab',k)}catch{}}
     renderMsgs(); renderComposer(); return false;
   }
   const dm=dmTarget();
   if(dm!=null){send({type:'send',text:t.value,to:dm});if(msgTab!=='dm'){msgTab='dm';try{localStorage.setItem('msgTab','dm')}catch{}renderMsgs()}}
   else{const tab=msgTabs().find(x=>x.key===msgTab);if(!tab||msgTab==='dm')return false;send({type:'send',text:t.value,channel:tab.index})}
-  t.value=''; return false};
+  t.value=''; renderRoom(); return false};
 document.getElementById('send').onclick=()=>document.getElementById('chat').onsubmit();
 connect(); setInterval(renderNodes,30000);
 renderTimeline(); loadBars(); renderAlerts(); renderMsgs(); renderComposer(); setInterval(()=>{if(TL.mode==='live')loadBars()},5*60e3);

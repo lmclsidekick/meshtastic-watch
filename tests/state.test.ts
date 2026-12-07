@@ -215,6 +215,14 @@ describe("MeshState", () => {
       expect(last("textStatus")).toEqual({ type: "textStatus", id: 777, ok: true });
     });
 
+    it("refuses a message longer than 200 bytes, before it reaches the radio", async () => {
+      dev.sendText = vi.fn(async () => 779) as any;
+      await state.sendText("é".repeat(100), undefined, 0);                          // 200 bytes: fits
+      await expect(state.sendText("é".repeat(100) + "!", undefined, 0)).rejects.toThrow("Too long: 1 byte over Meshtastic's 200-byte limit");
+      expect(dev.sendText).toHaveBeenCalledTimes(1);
+      expect(state.snapshot()).toMatchObject({ caps: { text: { maxBytes: 200 } } });
+    });
+
     it("reports a failed delivery with a readable reason", async () => {
       dev.sendText = vi.fn(() => Promise.reject({ id: 778, error: Protobuf.Mesh.Routing_Error.MAX_RETRANSMIT })) as any;
       await state.sendText("hi", 42);

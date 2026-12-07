@@ -3,13 +3,15 @@ import { MeshDevice, Protobuf, Types } from "@meshtastic/core";
 import { create } from "@bufbuild/protobuf";
 import type { MeshState, NodeState } from "../state.js";
 import type { MessagePath } from "../db.js";
-import { NotConnectedError, MAX_CHANNEL, checkPatch, type Caps, type RadioDriver, type Reply, type RadioSettings, type SettingField } from "./types.js";
+import { NotConnectedError, MAX_CHANNEL, checkPatch, tooLong, type Caps, type RadioDriver, type Reply, type RadioSettings, type SettingField } from "./types.js";
 import {
   adminU32, FAVORITE_SET, FAVORITE_REMOVE, decodeSnr, routingError, packetMessage, environmentReading,
   roleName, hwName, altitude, presetName, encodeUser, deviceTelemetryRequest, fromRadioDb, packetHops,
 } from "./meshtastic-proto.js";
 
 export const PING_COOLDOWN_MS = 30_000, PING_TIMEOUT_MS = 60_000;
+/** The longest message text, in bytes: what the Meshtastic apps allow (a packet carries up to 233 bytes of data). */
+export const MESHTASTIC_TEXT_MAX = 200;
 /** Refreshing: the radio's node list (no airtime), a scan of the mesh, and one node. */
 export const REFRESH = {
   resyncTimeoutMs: 120_000,
@@ -19,7 +21,8 @@ export const REFRESH = {
 
 export class MeshtasticDriver implements RadioDriver {
   readonly kind = "meshtastic" as const;
-  readonly caps: Caps = { traffic: true, neighbors: true, ping: true, favorites: true, refresh: true, scan: true, settings: true };
+  readonly caps: Caps = { traffic: true, neighbors: true, ping: true, favorites: true, refresh: true, scan: true, settings: true,
+    text: { maxBytes: MESHTASTIC_TEXT_MAX } };
   /** The radio's device and LoRa config as it sent them while connecting (raw protobuf), for the settings form. */
   private cfg: { device?: any; lora?: any } = {};
   private pings = new Map<number, { t0: number; timer: NodeJS.Timeout }>();
@@ -266,6 +269,8 @@ export class MeshtasticDriver implements RadioDriver {
    * and the delivery result follows as {type:"textStatus", id, ok, error?}.
    */
   async sendText(text: string, to: number | undefined, channel: number, reply?: Reply) {
+    const long = tooLong("Meshtastic", Buffer.byteLength(text, "utf8"), MESHTASTIC_TEXT_MAX);
+    if (long) throw new Error(long);
     const device = this.device();
     // A reply names the packet it answers (a message saved before replies were kept has no packet id: sent plain,
     // linked only here). The library echoes the message back before sendText's first await, so `sending` is seen there.

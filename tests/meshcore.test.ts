@@ -7,7 +7,7 @@ import { RadioManager } from "../src/radios.js";
 import { AppConfig } from "../src/app-config.js";
 import { MeshDb } from "../src/db.js";
 import { connKey, connLabel, validConnection } from "../src/connections.js";
-import { MESHCORE, advertName, batteryPercent, channelKey, numOfKey, openChannelText, parseRxPacket, regionKey, routeHops, shortName, splitSender } from "../src/drivers/meshcore.js";
+import { MESHCORE, MESHCORE_TEXT_MAX, advertName, batteryPercent, channelKey, numOfKey, openChannelText, parseRxPacket, regionKey, routeHops, shortName, splitSender } from "../src/drivers/meshcore.js";
 import { FakeMeshCore, advertPayload, fakeKey, rawPacket, sealChannelText } from "./helpers/fake-meshcore.js";
 import { BleConnection } from "../src/meshcore-link.js";
 
@@ -130,6 +130,18 @@ describe("a MeshCore radio", () => {
     expect(db.searchMessages("strang").map((m) => m.text)).toEqual(["anyone on?"]);
     expect(db.nodeKeys().get(ALICE)).toBe(Buffer.from(fakeKey(ALICE, 0x22)).toString("hex"));
     db.close();
+  });
+
+  it("refuses a message longer than the radio sends, counting the name it puts in front on a channel", async () => {
+    const room = MESHCORE_TEXT_MAX - Buffer.byteLength("Demo Base: ");
+    expect(mgr.state.snapshot()).toMatchObject({ caps: { text: { maxBytes: 160, prefix: true } } });
+    await mgr.state.sendText("x".repeat(room), undefined, 0);                       // exactly fits
+    await expect(mgr.state.sendText("x".repeat(room + 1), undefined, 0))
+      .rejects.toThrow(`Too long: 1 byte over MeshCore's 160-byte limit, counting "Demo Base: " in front`);
+    await expect(mgr.state.sendText("😀".repeat(40) + "!", ALICE, 0)).rejects.toThrow("Too long: 1 byte over MeshCore's 160-byte limit"); // emoji: 4 bytes
+    await mgr.state.sendText("é".repeat(80), ALICE, 0);                              // 160 bytes direct: fits
+    await until(() => radio.sent.length === 2);
+    expect(out.filter((m) => m.type === "text").map((m) => m.text.length)).toEqual([room, 80]); // the refused ones aren't kept
   });
 
   it("sends on a channel and directly, and reports delivery", async () => {
