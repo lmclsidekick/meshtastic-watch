@@ -19,3 +19,10 @@ jobs:
       # packages run `npx only-allow pnpm` on install, which can collide ("Text file busy") and fail CI.
       - run: npm ci --ignore-scripts
       - run: npm run check
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Builds the image, starts it and checks the page, USB, Bluetooth's error, settings and the data volume
+      - run: sh scripts/docker-smoke.sh

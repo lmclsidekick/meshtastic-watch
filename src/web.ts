@@ -12,7 +12,7 @@ import type { LinkStatus } from "./device.js";
 import type { MeshDb } from "./db.js";
 import { validConnection, type Connection } from "./connections.js";
 import type { RecentRadio } from "./app-config.js";
-import { createAccess } from "./access.js";
+import { createAccess, fromThisPc } from "./access.js";
 
 /** Switching radios from the page. */
 export interface RadioControl {
@@ -48,10 +48,14 @@ export function createWeb(opts: {
   bind?: string;
   /** When set, the page, API and WebSocket need it (see access.ts). */
   accessToken?: string;
+  /** This computer only while listening on every address (a container): see access.ts. */
+  thisPcOnly?: boolean;
+  /** Whether a connection comes from the PC running this (can change the radio's settings); for tests. */
+  thisPc?: (remoteAddress: string | undefined) => boolean;
 }): Web {
   const now = opts.now ?? (() => Date.now());
   const bind = opts.bind ?? "127.0.0.1";
-  const access = createAccess({ bind, token: opts.accessToken, now });
+  const access = createAccess({ bind, token: opts.accessToken, thisPcOnly: opts.thisPcOnly, now });
   const app = express();
   app.disable("x-powered-by");
   access.install(app); // before the page and the API
@@ -176,9 +180,11 @@ export function createWeb(opts: {
     wss.clients.forEach((c) => c.readyState === WebSocket.OPEN && c.send(s));
   };
 
-  wss.on("connection", (ws) => {
+  wss.on("connection", (ws, req) => {
     const reply = (msg: unknown) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(msg));
-    reply({ type: "snapshot", ...opts.state().snapshot(), link: opts.link(), radio: opts.radios?.info() });
+    // The radio's settings can only be changed from the PC running this (anyone signed in can see them)
+    const canEditSettings = (opts.thisPc ?? (opts.thisPcOnly ? () => true : fromThisPc))(req.socket.remoteAddress);
+    reply({ type: "snapshot", ...opts.state().snapshot(), link: opts.link(), radio: opts.radios?.info(), canEditSettings });
     ws.on("message", async (raw) => {
       let m: any;
       try { m = JSON.parse(raw.toString()); } catch { return; }
@@ -224,10 +230,14 @@ export function createWeb(opts: {
         } else if (m.type === "disconnect") {
           await opts.radios?.disconnect();
         } else if (m.type === "snapshot") {
-          reply({ type: "snapshot", ...state.snapshot(), link: opts.link(), radio: opts.radios?.info() }); // the page returning to Live
+          reply({ type: "snapshot", ...state.snapshot(), link: opts.link(), radio: opts.radios?.info(), canEditSettings }); // the page returning to Live
+        } else if (m.type === "saveSettings" && m.settings && typeof m.settings === "object" && !Array.isArray(m.settings)) {
+          if (!canEditSettings) throw new Error("Settings can only be changed on the PC running Meshtastic Watch");
+          await state.saveSettings(m.settings);
         }
       } catch (e) {
         const what = m.type === "favorite" ? "Could not update favorite" : m.type === "send" ? "Message not sent"
+          : m.type === "saveSettings" ? "Settings not saved"
           : m.type === "alertSettings" || m.type === "radioAlerts" ? "Could not save alert settings" : m.type === "connect" ? "Could not switch radio"
           : m.type === "refreshNodes" || m.type === "refreshNode" ? "Could not refresh" : m.type === "scanNodes" ? "Could not scan"
           : m.type === "staleDays" ? "Could not save the setting"

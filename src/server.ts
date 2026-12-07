@@ -20,6 +20,8 @@ const DB_PATH = process.env.DB_PATH; // optional: one database for every radio
 // (not HOST: some shells set HOST to the computer's name, which would quietly expose the server).
 const BIND = process.env.BIND_ADDRESS?.trim() || "127.0.0.1";
 const ACCESS_TOKEN = process.env.ACCESS_TOKEN?.trim() || undefined;
+// In a container: listen on every address there, but answer as this computer only (the port is published on 127.0.0.1)
+const THIS_PC_ONLY = /^(1|true|yes|on)$/i.test(process.env.THIS_PC_ONLY?.trim() ?? "");
 if (ACCESS_TOKEN && ACCESS_TOKEN.length < MIN_TOKEN_LENGTH) {
   console.error(`ACCESS_TOKEN must be at least ${MIN_TOKEN_LENGTH} characters (a long random one is best).`);
   process.exit(1);
@@ -58,7 +60,7 @@ if (notifier.enabled) console.log(`Phone alerts: ${describeNotify(notifyConfigFr
 
 let manager: RadioManager;
 const web = createWeb({
-  port: PORT, bind: BIND, accessToken: ACCESS_TOKEN,
+  port: PORT, bind: BIND, accessToken: ACCESS_TOKEN, thisPcOnly: THIS_PC_ONLY,
   state: () => manager.state, link: () => manager.status, db: () => manager.db, history: () => manager.db?.stats(),
   radios: {
     info: () => manager.info(),
@@ -81,7 +83,10 @@ try {
   process.exit(1);
 }
 console.log(`Open http://localhost:${PORT}`);
-if (isLoopback(BIND)) {
+if (THIS_PC_ONLY && !isLoopback(BIND)) {
+  console.log(`Only this computer can open it${ACCESS_TOKEN ? " (sign in with ACCESS_TOKEN)" : ""}: publish the port on 127.0.0.1 only ` +
+    `(e.g. -p 127.0.0.1:${PORT}:${PORT}). To use it from other devices, see "Docker" in the README.`);
+} else if (isLoopback(BIND)) {
   console.log(`Only this computer can open it${ACCESS_TOKEN ? " (sign in with ACCESS_TOKEN)" : ""}. To use it from other devices, see "Access from other devices" in the README.`);
 } else {
   const lan = BIND === "0.0.0.0" || BIND === "::"

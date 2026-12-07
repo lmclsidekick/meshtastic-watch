@@ -6,7 +6,8 @@
 import { createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
 import { Constants } from "@liamcottle/meshcore.js";
 import type { MeshState, NodeState, TelemetryReading } from "../state.js";
-import { isOneEmoji, type Caps, type NodeStatus, type RadioDriver, type Reply } from "./types.js";
+import type { MessagePath, PathHop } from "../db.js";
+import { isOneEmoji, checkPatch, tooLong, type Caps, type NodeStatus, type RadioDriver, type Reply, type RadioSettings, type SettingField } from "./types.js";
 
 /** A meshcore.js connection (Connection subclass), already connected. */
 export type MeshCoreConnection = any;
@@ -55,6 +56,16 @@ export function splitMention(text: string): { name?: string; text: string } {
 }
 /** How long back an "@[Name]" reply looks for the message it answers. */
 const MENTION_WINDOW_MS = 24 * 3600_000;
+/** A channel message's logged packet still gives its route if the radio hands the message over within this. */
+const HEARD_TEXT_MS = 10 * 60_000;
+/**
+ * What a received message itself says about its way here: hops (path length; 0xFF when it came along a known route,
+ * which doesn't say how many), and the signal (newer firmware).
+ */
+function arrived(m: { pathLen?: number; snr?: number | null }): MessagePath {
+  const len = Number(m.pathLen), snr = typeof m.snr === "number" && Number.isFinite(m.snr) ? m.snr : undefined;
+  return { hops: !Number.isInteger(len) || len === 0xff ? null : len & 63, ...(snr != null ? { snr } : {}) };
+}
 export function splitSender(text: string): { name?: string; text: string } {
   const m = text.match(/^([^:\n]{1,40}): ([\s\S]*)$/);
   return m ? { name: m[1], text: m[2] } : { text };
@@ -75,6 +86,21 @@ function fmtSkew(secs: number) {
   const a = Math.abs(secs), n = a >= 86_400 ? `${Math.round(a / 86_400)} days` : a >= 3600 ? `${Math.round(a / 3600)} h` : `${Math.round(a / 60)} min`;
   return `${n} ${secs < 0 ? "behind" : "ahead"}`;
 }
+
+/**
+ * A region (flood scope): repeaters can be set to pass on only flood messages tagged with their region's code, so
+ * an untagged message stops at the first such repeater. The tag is made from a 16-byte key: the start of
+ * SHA-256("#<region>"), as the MeshCore app and firmware make it. Names are kept without the "#".
+ */
+export const regionKey = (name: string) => createHash("sha256").update(`#${name}`).digest().subarray(0, 16);
+/** Command codes for the region: 54 set it for this connection (v8+), 63 save it on the radio, 64 read the saved one. */
+const SET_FLOOD_SCOPE = 54, SET_DEFAULT_FLOOD_SCOPE = 63, GET_DEFAULT_FLOOD_SCOPE = 64, DEFAULT_FLOOD_SCOPE = 28;
+const ERR_UNSUPPORTED = 1;
+/**
+ * The longest message text, in bytes (firmware MAX_TEXT_LEN). On a channel it includes the "<radio name>: " the radio
+ * puts in front, and the radio silently cuts off the rest; a longer direct message is refused.
+ */
+export const MESHCORE_TEXT_MAX = 160;
 
 /** MeshCore packet payload types (header bits 2-5), named as the firmware names them. */
 const PAYLOAD_TYPES = ["REQ", "RESPONSE", "TXT_MSG", "ACK", "ADVERT", "GRP_TXT", "GRP_DATA", "ANON_REQ", "PATH", "TRACE", "MULTIPART", "CONTROL"];
@@ -189,11 +215,19 @@ function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
     .finally(() => clearTimeout(t));
 }
 
+/** The bandwidths (kHz) LoRa radios offer. */
+const BANDWIDTHS = [7.8, 10.4, 15.6, 20.8, 31.25, 41.7, 62.5, 125, 250, 500];
+/** A list of choices that includes the radio's current value. */
+const withCurrent = (list: number[], v: number) => (list.includes(v) ? list : [...list, v].sort((a, b) => a - b));
+
 type Ping = { t0: number; timer?: NodeJS.Timeout; tag?: number; prefix?: string; route: number[] };
 
 export class MeshCoreDriver implements RadioDriver {
   readonly kind = "meshcore" as const;
-  readonly caps: Caps = { traffic: true, neighbors: false, ping: true, favorites: false, refresh: false, scan: true, login: true };
+  readonly caps: Caps = { traffic: true, neighbors: false, ping: true, favorites: false, refresh: false, scan: true, login: true, settings: true,
+    text: { maxBytes: MESHCORE_TEXT_MAX, prefix: true } };
+  /** The radio's own details as it last sent them (name, radio settings, position), for the settings form. */
+  private self?: any;
   /** Repeaters and room servers logged in to this session (passwords are never kept). */
   private logins = new Map<number, { admin: boolean }>();
   /** Answers awaited from nodes (logins, status requests), by kind and the node's 6-byte key prefix. */
@@ -207,6 +241,12 @@ export class MeshCoreDriver implements RadioDriver {
   private statsOff = false;
   /** The nodes in the radio's own contact list. */
   private contacts = new Set<number>();
+  /**
+   * The region its flood messages are tagged with ("" for none; undefined until read). regionSaved: the radio keeps
+   * it (newer firmware); otherwise this app keeps it with the radio's history and sets it on every connect.
+   */
+  private region?: string;
+  private regionSaved = false;
   /** How many contacts the radio can keep (newer firmware says). */
   contactsMax?: number;
   /** The route the radio knows to each contact (repeater key prefixes); missing: none known, the radio floods. */
@@ -223,14 +263,18 @@ export class MeshCoreDriver implements RadioDriver {
   /** Delivery confirmations that arrived before the radio said which one to expect. */
   private earlyAcks = new Set<number>();
   /** Our channel messages lately, as they went on air ("Name: text"), until a repeater is heard passing one on. */
-  private sentOnChannel: { id: number; channel: number; line: string; at: number }[] = [];
-  /** Our channel messages that repeaters passed on, by packet fingerprint: how many copies came back, and from whom. */
-  private echoes = new Map<string, { id: number; copies: number; by: Set<number> }>();
+  private sentOnChannel: { id: number; mid?: number; channel: number; line: string; at: number }[] = [];
+  /** Our channel messages that repeaters passed on, by packet fingerprint: how many copies came back, from whom, and their routes. */
+  private echoes = new Map<string, { id: number; mid?: number; copies: number; by: Set<number>; routes: { route: PathHop[]; snr?: number }[] }>();
+  /** Others' channel messages heard lately ("channel\nName: text"), with their route, until the radio hands the message over. */
+  private heardTexts = new Map<string, { path: MessagePath; at: number }>();
   /** Ids for messages this app sends (the page matches delivery updates by id). */
   private nextId = Date.now() % 1_000_000_000;
   private queue: Promise<unknown> = Promise.resolve();
-  private draining?: Promise<void>;
+  private draining?: Promise<number>;
   private drainAgain = false;
+  /** When the radio last said messages are waiting. */
+  private announcedAt = 0;
   private contactsTimer?: NodeJS.Timeout;
   private pollTimer?: NodeJS.Timeout;
   private missedPolls = 0;
@@ -259,13 +303,14 @@ export class MeshCoreDriver implements RadioDriver {
   async start() {
     const c = this.conn, s = this.state;
     this.listen();
-    const self = await this.run("its own details", () => c.getSelfInfo());
+    const self = this.self = await this.run("its own details", () => c.getSelfInfo());
     const me = numOfKey(self.publicKey);
     s.setMyNode(me); // switches to this radio's history
     for (const [num, hex] of s.database?.nodeKeys() ?? []) this.keys.set(num, keyBytes(hex));
     this.rememberKey(me, self.publicKey);
     s.emit({ type: "node", node: s.touch(me, { name: self.name || undefined, short: shortName(self.name), role: "COMPANION",
       ...position(self.advLat, self.advLon) }) });
+    s.emit({ type: "settings", settings: this.settings() });
     try {
       const info = await this.run("device info", () => c.deviceQuery(Constants.SupportedCompanionProtocolVersion));
       if (info?.firmware_build_date) s.setFirmware(`v${info.firmwareVer} ${info.firmware_build_date}`.trim());
@@ -273,6 +318,7 @@ export class MeshCoreDriver implements RadioDriver {
       const max = Number(info?.reserved?.[0]) * 2; // the firmware sends its contact capacity halved, to fit a byte
       if (max > 0) { this.contactsMax = max; s.emit({ type: "contactsMax", max }); }
     } catch { /* older firmware: no device info */ }
+    await this.loadRegion();
     await this.syncClock();
     await this.loadChannels();
     await this.loadContacts();
@@ -284,7 +330,7 @@ export class MeshCoreDriver implements RadioDriver {
 
   private listen() {
     const c = this.conn, P = Constants.PushCodes;
-    c.on(P.MsgWaiting, () => { if (!this.stopped) void this.drain(); });
+    c.on(P.MsgWaiting, () => { if (!this.stopped) { this.announcedAt = this.state.now(); void this.drain(); } });
     // A node the radio heard but didn't add (it is set to add contacts by hand): shown, not in its contacts
     c.on(P.NewAdvert, (contact: any) => { if (!this.stopped) this.fromRadio(contact, true, false); });
     c.on(P.Advert, (a: any) => { if (!this.stopped) this.heard(a.publicKey); });
@@ -425,6 +471,13 @@ export class MeshCoreDriver implements RadioDriver {
     try {
       const r = await this.run("battery", () => this.conn.getBatteryVoltage());
       this.missedPolls = 0;
+      // Ask for waiting messages anyway, in case the radio's "messages waiting" signal was lost on the way
+      if (!this.draining) {
+        const asked = s.now();
+        void this.drain().then((n) => {
+          if (n && this.announcedAt < asked) console.warn(`[meshcore] fetched ${n} waiting message${n === 1 ? "" : "s"} the radio hadn't announced`);
+        });
+      }
       const mv = Number(r?.batteryMilliVolts), reading: TelemetryReading = mv > 0 ? { voltage: mv / 1000, battery: batteryPercent(mv) } : {};
       const stats = await this.radioStats();
       Object.assign(reading, stats.reading);
@@ -502,7 +555,11 @@ export class MeshCoreDriver implements RadioDriver {
       case "GRP_TXT": {
         to = BROADCAST;
         const opened = repeat ? null : openChannelText(pl, this.channelKeys);
-        if (opened) this.ourMessage(pid, opened);
+        if (opened) {
+          const lastSnr = Number.isFinite(d.lastSnr) ? d.lastSnr : undefined;
+          const route = p.path.map((h) => this.hop(h));
+          this.ourMessage(pid, opened, { hops: route.length, route, ...(lastSnr != null ? { snr: lastSnr } : {}) });
+        }
         const name = opened ? splitSender(opened.text).name : undefined;
         if (name) { from = this.nodeNamed(name); if (!from) fromName = name; }
         break;
@@ -521,6 +578,9 @@ export class MeshCoreDriver implements RadioDriver {
       const by = last ? this.byPrefix(last) : 0;
       if (by) echo.by.add(by);
       s.emit({ type: "textHeard", id: echo.id, copies: echo.copies, by: [...echo.by] });
+      // the route this copy took: from us, through each repeater that passed it on
+      echo.routes.push({ route: p.path.map((h) => this.hop(h)), ...(Number.isFinite(d.lastSnr) ? { snr: d.lastSnr } : {}) });
+      if (echo.mid != null) s.setMessagePath(echo.mid, { copies: echo.routes });
     }
     const snr = Number.isFinite(d.lastSnr) ? d.lastSnr : undefined;
     s.recordPacket({ type: "packet", from, to, hops: p.flood ? p.path.length : null, relay: last ? this.byPrefix(last) || null : null,
@@ -544,15 +604,33 @@ export class MeshCoreDriver implements RadioDriver {
     return num;
   }
 
-  /** A channel packet heard for the first time: if it is a message we sent lately, count the copies of it from now on. */
-  private ourMessage(pid: string, opened: { channel: number; text: string }) {
+  /**
+   * A channel packet heard for the first time: if it is a message we sent lately, count the copies of it from now on
+   * (true). Otherwise keep its route for when the radio hands the message over.
+   */
+  private ourMessage(pid: string, opened: { channel: number; text: string }, path: MessagePath): boolean {
     const now = this.state.now();
     this.sentOnChannel = this.sentOnChannel.filter((m) => now - m.at < this.opts.repeatWindowMs);
     const i = this.sentOnChannel.findIndex((m) => m.channel === opened.channel && m.line === opened.text);
-    if (i < 0) return;
-    this.echoes.set(pid, { id: this.sentOnChannel[i].id, copies: 0, by: new Set() });
+    if (i < 0) {
+      this.heardTexts.set(`${opened.channel}\n${opened.text}`, { path, at: now });
+      if (this.heardTexts.size > 200) this.heardTexts.delete(this.heardTexts.keys().next().value!);
+      return false;
+    }
+    const sent = this.sentOnChannel[i];
+    this.echoes.set(pid, { id: sent.id, mid: sent.mid, copies: 0, by: new Set(), routes: [] });
     this.sentOnChannel.splice(i, 1);
     if (this.echoes.size > 200) this.echoes.delete(this.echoes.keys().next().value!);
+    return true;
+  }
+
+  /** A repeater named in a packet's path: a repeater or room server with that key start, else any one node with it. */
+  private hop(prefix: Uint8Array): PathHop {
+    const id = keyHex(prefix), n = Math.min(prefix.length, 4), shift = 32 - 8 * n;
+    const want = numOfKey([...Array.from(prefix).slice(0, n), 0, 0, 0, 0]) >>> shift;
+    const relays = [...this.state.nodes.values()].filter((x) => x.num >>> shift === want && (x.role === "REPEATER" || x.role === "ROOM"));
+    const num = relays.length === 1 ? relays[0].num : relays.length ? 0 : this.byPrefix(prefix);
+    return num ? { id, num } : { id };
   }
 
   /** The node with this name (this radio included), or 0 when none or several have it. */
@@ -564,20 +642,26 @@ export class MeshCoreDriver implements RadioDriver {
   // ---- messages ----
 
   /** Fetch every waiting message (the radio says "messages waiting"; the app asks for them one at a time). */
-  private drain(): Promise<void> {
+  private drain(): Promise<number> {
     if (this.draining) { this.drainAgain = true; return this.draining; }
+    let got = 0;
     this.draining = (async () => {
       do {
         this.drainAgain = false;
         for (;;) {
-          if (this.stopped) return;
+          if (this.stopped) return got;
           let m: any;
-          try { m = await this.run("waiting messages", () => this.conn.syncNextMessage()); } catch { return; }
+          try { m = await this.run("waiting messages", () => this.conn.syncNextMessage()); } catch (e) {
+            console.warn(`[meshcore] couldn't fetch waiting messages from the radio: ${(e as Error)?.message ?? e}`);
+            return got;
+          }
           if (!m) break;
+          got++;
           if (m.contactMessage) this.directMessage(m.contactMessage);
           else if (m.channelMessage) this.channelMessage(m.channelMessage);
         }
       } while (this.drainAgain);
+      return got;
     })().finally(() => { this.draining = undefined; });
     return this.draining;
   }
@@ -593,10 +677,10 @@ export class MeshCoreDriver implements RadioDriver {
     if (post && keyHex(post.from) === keyHex(Uint8Array.from(m.pubKeyPrefix))) {
       const author = numOfKey(post.author), who = s.nodes.get(author);
       const fromName = author === s.myNode ? "You" : who?.name ?? `!${author.toString(16).padStart(8, "0")}`;
-      s.recordMessage({ from, to: s.myNode ?? 0, channel: 0, fromName, ...this.mention(post.text, { peer: from }) });
+      s.recordMessage({ from, to: s.myNode ?? 0, channel: 0, fromName, ...this.mention(post.text, { peer: from }), path: arrived(m) });
       return;
     }
-    s.recordMessage({ from, to: s.myNode ?? 0, channel: 0, ...this.mention(String(m.text), { peer: from }) });
+    s.recordMessage({ from, to: s.myNode ?? 0, channel: 0, ...this.mention(String(m.text), { peer: from }), path: arrived(m) });
   }
 
   /**
@@ -625,7 +709,11 @@ export class MeshCoreDriver implements RadioDriver {
     const from = matches.length === 1 ? matches[0].num : 0;
     if (from) { s.emit({ type: "node", node: s.touch(from) }); s.alerts?.heard(from); }
     const channel = Number(m.channelIdx) || 0;
-    s.recordMessage({ from, to: BROADCAST, channel, ...(from ? {} : name ? { fromName: name } : {}), ...this.mention(text, { channel }) });
+    // Its route, from the packet the radio logged as it heard it (the message itself says only how many hops)
+    const key = `${channel}\n${String(m.text)}`, heard = this.heardTexts.get(key);
+    this.heardTexts.delete(key);
+    const path = heard && s.now() - heard.at < HEARD_TEXT_MS ? heard.path : arrived(m);
+    s.recordMessage({ from, to: BROADCAST, channel, ...(from ? {} : name ? { fromName: name } : {}), ...this.mention(text, { channel }), path });
   }
 
   /**
@@ -639,10 +727,14 @@ export class MeshCoreDriver implements RadioDriver {
     // MeshCore has no reply field on air: like its phone app, a reply starts with "@[Name] " (shown here without it)
     const text = reply ? `@[${reply.name}] ${shown}` : shown;
     const link = reply ? { replyTo: reply.mid, ...(reply.reaction ? { reaction: true } : {}) } : {};
-    if (to === undefined || to === BROADCAST) {
-      s.recordMessage({ from: me, to: BROADCAST, channel, text: shown, ...link }, id);
+    const onChannel = to === undefined || to === BROADCAST, radioName = this.self?.name ?? s.nodes.get(me)?.name ?? "";
+    const long = tooLong("MeshCore", Buffer.byteLength(onChannel ? `${radioName}: ${text}` : text, "utf8"), MESHCORE_TEXT_MAX,
+      onChannel ? `, counting "${radioName}: " in front` : "");
+    if (long) throw new Error(long);
+    if (onChannel) {
+      const { mid } = s.recordMessage({ from: me, to: BROADCAST, channel, text: shown, ...link }, id);
       const myName = s.nodes.get(me)?.name; // the radio puts "Name: " before the text
-      if (myName) this.sentOnChannel = [...this.sentOnChannel.slice(-49), { id, channel, line: `${myName}: ${text}`, at: s.now() }];
+      if (myName) this.sentOnChannel = [...this.sentOnChannel.slice(-49), { id, mid, channel, line: `${myName}: ${text}`, at: s.now() }];
       this.run("send", () => this.conn.sendChannelTextMessage(channel, text)).then(
         () => s.emit({ type: "textStatus", id, ok: true }),
         (e) => fail(e?.message ?? "The radio refused the message"));
@@ -730,6 +822,55 @@ export class MeshCoreDriver implements RadioDriver {
       c.once(code, onDone); c.once(R.Err, onErr);
       Promise.resolve(c.sendToRadioFrame(frame)).catch((e: unknown) => { c.off(code, onDone); c.off(R.Err, onErr); reject(e); });
     });
+  }
+
+  // ---- region (flood scope) ----
+
+  /** The region saved on the radio: its name, "" for none, or undefined when its firmware can't keep one. */
+  private async savedRegion(): Promise<string | undefined> {
+    try {
+      const r = await this.sendExpecting(Uint8Array.of(GET_DEFAULT_FLOOD_SCOPE), DEFAULT_FLOOD_SCOPE);
+      const d: Uint8Array = r?.data ?? new Uint8Array();
+      const end = d.subarray(0, 31).indexOf(0);
+      return Buffer.from(d.subarray(0, end < 0 ? Math.min(31, d.length) : end)).toString("utf8").replace(/^#/, "");
+    } catch (e) {
+      if ((e as any)?.code === ERR_UNSUPPORTED) return undefined;
+      throw e;
+    }
+  }
+
+  /**
+   * Tag this connection's flood messages with the region ("" clears it). Also replaces a region the phone app may
+   * have set on the radio for its own connection, which would otherwise carry on until the radio restarts.
+   */
+  private useRegion(name: string) {
+    return this.sendExpecting(Uint8Array.from([SET_FLOOD_SCOPE, 0, ...(name ? regionKey(name) : [])]), Constants.ResponseCodes.Ok);
+  }
+
+  /** On connect: read the saved region (or the one this app keeps for older firmware) and use it. */
+  private async loadRegion() {
+    const s = this.state;
+    try {
+      const saved = await this.run("its region", () => this.savedRegion());
+      this.regionSaved = saved !== undefined;
+      this.region = saved ?? s.database?.getMeta("region") ?? "";
+      s.emit({ type: "settings", settings: this.settings() });
+      await this.run("its region", () => this.useRegion(this.region!));
+    } catch (e) {
+      // firmware before regions (v8): there is nothing to set
+      if ((e as any)?.code !== ERR_UNSUPPORTED) console.warn(`[meshcore] couldn't set the radio's region: ${(e as Error)?.message ?? e}`);
+    }
+  }
+
+  /** Save the region (on the radio when it can keep one, else with its history) and use it now. Inside run(). */
+  private async saveRegion(name: string) {
+    if (this.regionSaved) {
+      const frame = name ? Uint8Array.from([SET_DEFAULT_FLOOD_SCOPE, ...Buffer.concat([Buffer.from(name, "utf8"), Buffer.alloc(31)]).subarray(0, 31), ...regionKey(name)])
+        : Uint8Array.of(SET_DEFAULT_FLOOD_SCOPE);
+      await this.sendExpecting(frame, Constants.ResponseCodes.Ok);
+    } else this.state.database?.setMeta("region", name);
+    await this.useRegion(name);
+    this.region = name;
   }
 
   /** A trace came back: the signal each hop heard it with, and ours for the last hop. */
@@ -922,6 +1063,71 @@ export class MeshCoreDriver implements RadioDriver {
       s.flush();
       s.emit({ type: "nodesRefresh", state: "done", nodes: s.nodes.size, added, removed: removed.length });
     }, (e) => s.emit({ type: "nodesRefresh", state: "fail", error: e?.message ?? String(e) }));
+  }
+
+  // ---- settings ----
+
+  /** Name, radio, the position it advertises, and whether it adds contacts by itself, as form fields. */
+  settings(): RadioSettings | null {
+    const x = this.self;
+    if (!x) return null;
+    const restart = true, fields: SettingField[] = [
+      { key: "owner.name", section: "Owner", label: "Name", type: "text", value: x.name ?? "", maxBytes: 31, help: "Sent in its adverts and before its channel messages" },
+      { key: "radio.freq", section: "Radio", label: "Frequency", type: "number", value: x.radioFreq / 1000, min: 150, max: 2500, step: 0.001, unit: "MHz", restart },
+      { key: "radio.bw", section: "Radio", label: "Bandwidth", type: "select", value: x.radioBw / 1000, unit: "kHz", restart,
+        options: withCurrent(BANDWIDTHS, x.radioBw / 1000).map((v) => ({ value: v, label: String(v) })) },
+      { key: "radio.sf", section: "Radio", label: "Spreading factor", type: "number", value: x.radioSf, min: 5, max: 12, restart },
+      { key: "radio.cr", section: "Radio", label: "Coding rate", type: "number", value: x.radioCr, min: 5, max: 8, restart,
+        help: "Every node you talk to needs the same frequency, bandwidth, spreading factor and coding rate" },
+      { key: "radio.txPower", section: "Radio", label: "TX power", type: "number", value: x.txPower, min: 1, max: Math.max(1, x.maxTxPower || 30), unit: "dBm" },
+      { key: "position.lat", section: "Position it advertises", label: "Latitude", type: "number", value: x.advLat / 1e6, min: -90, max: 90, step: 0.000001 },
+      { key: "position.lon", section: "Position it advertises", label: "Longitude", type: "number", value: x.advLon / 1e6, min: -180, max: 180, step: 0.000001,
+        help: "0 and 0: it shares no position" },
+      { key: "contacts.autoAdd", section: "Contacts", label: "Add new contacts automatically", type: "bool", value: !x.manualAddContacts,
+        help: "Off: nodes heard advertising show here, and you add the ones you want from their card" },
+    ];
+    if (this.region !== undefined) fields.push({ key: "region.name", section: "Region", label: "Region", type: "text", value: this.region, maxBytes: 30, optional: true,
+      help: "The region your messages are tagged with, e.g. sea (as in the MeshCore app). Repeaters set to pass on only " +
+        "their region's messages drop untagged ones. Blank: none." +
+        (this.regionSaved ? "" : " This radio's firmware can't keep it, so the app sets it each time it connects.") });
+    return { fields };
+  }
+
+  /** Change settings: each changed group is one command; afterwards the radio's details are read back. */
+  async saveSettings(patch: Record<string, unknown>) {
+    const now = this.settings(), c = this.conn, s = this.state;
+    if (!now || this.stopped) throw new Error("Radio is not connected right now");
+    const p = checkPatch(now.fields, patch);
+    const val = (k: string) => (k in p ? p[k] : now.fields.find((f) => f.key === k)!.value) as number;
+    const has = (...keys: string[]) => keys.some((k) => k in p);
+    const step = async (what: string, fn: () => Promise<unknown>) => {
+      try { await this.run(what, fn); } catch (e) {
+        const why = (e as Error)?.message;
+        throw new Error(why ? `The radio refused ${what}: ${why}` : `The radio refused ${what}`);
+      }
+    };
+    try {
+      if (has("owner.name")) await step("the name", () => c.setAdvertName(p["owner.name"]));
+      if (has("radio.freq", "radio.bw", "radio.sf", "radio.cr"))
+        await step("the radio settings", () => c.setRadioParams(Math.round(val("radio.freq") * 1000), Math.round(val("radio.bw") * 1000), val("radio.sf"), val("radio.cr")));
+      if (has("radio.txPower")) await step("the TX power", () => c.setTxPower(val("radio.txPower")));
+      if (has("position.lat", "position.lon"))
+        await step("the position", () => c.setAdvertLatLong(Math.round(val("position.lat") * 1e6), Math.round(val("position.lon") * 1e6)));
+      if (has("contacts.autoAdd")) await step("the contacts setting", () => c.setOtherParams(p["contacts.autoAdd"] ? 0 : 1));
+      if (has("region.name")) {
+        const name = String(p["region.name"]).trim().replace(/^#/, "");
+        if (/[\s#]/.test(name)) throw new Error("Region: one name, without spaces (e.g. sea)");
+        await step("the region", () => this.saveRegion(name));
+      }
+    } finally {
+      // What the radio took, even when one part was refused
+      try {
+        const self = this.self = await this.run("its own details", () => c.getSelfInfo());
+        if (has("region.name") && this.regionSaved) this.region = (await this.run("its region", () => this.savedRegion())) ?? this.region;
+        if (s.myNode != null) s.emit({ type: "node", node: s.touch(s.myNode, { name: self.name || undefined, short: shortName(self.name), ...position(self.advLat, self.advLon) }) });
+        s.emit({ type: "settings", settings: this.settings() });
+      } catch { /* the radio went away: it is read again on reconnect */ }
+    }
   }
 
   detach() {

@@ -560,6 +560,46 @@ describe("message channel tabs", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("counts the bytes left as you type, and won't send a message the radio can't", async () => {
+    page = await bootPage();
+    page.send(snapshot({ channels: CH, kind: "meshcore", caps: { traffic: true, text: { maxBytes: 160, prefix: true } } }));
+    await page.wait(100);
+    const type = (v: string) => { page!.$("#txt").value = v; page!.$("#txt").dispatchEvent(new page!.window.Event("input")); };
+    const room = page.$("#room");
+    expect(room.textContent).toBe("");                                   // nothing typed
+    type("hi 😀");                                                       // emoji: 4 bytes
+    expect(room.textContent).toBe("7 / 156");                            // 160 minus "Me: "
+    type("x".repeat(150));
+    expect(room.className).toBe("warn");
+    type("x".repeat(157));
+    expect(room.className).toBe("over");
+    expect(room.title).toMatch(/^Too long: 1 byte over/);
+    expect(page.$("#send").disabled).toBe(true);
+    page.click(page.$("#send"));
+    expect(page.sent().filter((m: any) => m.type === "send")).toEqual([]);
+    type("x".repeat(156));
+    expect(page.$("#send").disabled).toBe(false);
+
+    page.click(page.$('#nodes .row[data-n="' + A + '"]'));               // a direct message: no name in front
+    type("hello");
+    expect(room.textContent).toBe("5 / 160");
+    page.click(page.$("#send"));
+    expect(room.textContent).toBe("");                                   // cleared with the box
+    expect(page.errors).toEqual([]);
+  });
+
+  it("notes that a busy mesh may miss some when several go out quickly", async () => {
+    page = await bootPage();
+    page.send(snapshot({ channels: CH }));
+    await page.wait(100);
+    for (const t of ["one", "two"]) { page.$("#txt").value = t; page.click(page.$("#send")); }
+    expect(page.$("#pace").hidden).toBe(true);
+    page.$("#txt").value = "three"; page.click(page.$("#send"));
+    expect(page.$("#pace").hidden).toBe(false);
+    expect(page.$("#pace").textContent).toMatch(/one at a time as airtime allows/);
+    expect(page.errors).toEqual([]);
+  });
+
   it("sends a direct message to the selected node, switches to Direct, and shows failures", async () => {
     page = await bootPage();
     page.send(snapshot({ channels: CH }));
@@ -982,6 +1022,114 @@ describe("radio picker", () => {
     expect(page.errors).toEqual([]);
   });
 
+  const SETTINGS = { fields: [
+    { key: "owner.shortName", section: "Owner", label: "Short name", type: "text", value: "BASE", maxBytes: 4 },
+    { key: "device.role", section: "Device", label: "Role", type: "select", value: 0, restart: true,
+      options: [{ value: 0, label: "Client" }, { value: 1, label: "Client mute" }] },
+    { key: "lora.hopLimit", section: "LoRa", label: "Hop limit", type: "number", value: 3, min: 1, max: 7, restart: true, help: "How many times others pass it on" },
+    { key: "lora.txEnabled", section: "LoRa", label: "Transmit", type: "bool", value: true },
+  ] };
+  const openSettings = async (p: Page) => { p.click(p.$("#radioBtn")); await p.wait(50); p.click(p.$("#pSettings")); await p.wait(20); };
+  const field = (p: Page, key: string) => p.$(`#radios [data-set="${key}"]`);
+  const change = (p: Page, el: any, v: string | boolean) => {
+    if (typeof v === "boolean") el.checked = v; else el.value = v;
+    el.dispatchEvent(new p.window.Event(el.tagName === "SELECT" || el.type === "checkbox" ? "change" : "input", { bubbles: true }));
+  };
+
+  it("shows the radio's settings, and sends only what was changed", async () => {
+    page = await bootPage({ api: radiosApi });
+    page.send(snapshot({ radio: DD24, caps: { settings: true }, settings: SETTINGS, canEditSettings: true }));
+    await page.wait(100);
+    await openSettings(page);
+    expect(text(page.$("#radios .rp-hd"))).toContain("Radio settings");
+    expect([...page.$$("#radios h4")].map(text)).toEqual(["Owner", "Device", "LoRa"]);
+    expect(text(page.$("#radios"))).toContain("Hop limitmay restart the radio");
+    expect(text(page.$("#radios"))).toContain("How many times others pass it on");
+    expect(field(page, "device.role").value).toBe("0");
+    expect(page.$("#sSave").disabled).toBe(true);                             // nothing changed yet
+
+    change(page, field(page, "lora.hopLimit"), "5");
+    change(page, field(page, "device.role"), "1");
+    change(page, field(page, "lora.txEnabled"), false);
+    change(page, field(page, "owner.shortName"), "BASE");                     // back to what it was: not a change
+    expect(page.$("#sSave").disabled).toBe(false);
+    page.click(page.$("#sSave"));
+    expect(page.sent()).toContainEqual({ type: "saveSettings", settings: { "lora.hopLimit": 5, "device.role": 1, "lora.txEnabled": false } });
+    expect(text(page.$("#sSave"))).toBe("Saving…");
+
+    const saved = { fields: SETTINGS.fields.map((f) => f.key === "lora.hopLimit" ? { ...f, value: 5 } : f.key === "device.role" ? { ...f, value: 1 } : f.key === "lora.txEnabled" ? { ...f, value: false } : f) };
+    page.send({ type: "settings", settings: saved });
+    page.send({ type: "settingsSaved" });
+    await page.wait(20);
+    expect(text(page.$("#radios .saved"))).toBe("Saved. The radio may restart: it reconnects by itself.");
+    expect(field(page, "lora.hopLimit").value).toBe("5");
+    expect(page.$("#sSave").disabled).toBe(true);
+
+    page.click(page.$("#sBack"));                                             // back to the radio
+    expect(page.$("#pDisc")).not.toBeNull();
+    expect(page.errors).toEqual([]);
+  });
+
+  it("puts edits back with Reset, shows why a save failed, and closes with Escape", async () => {
+    page = await bootPage({ api: radiosApi });
+    page.send(snapshot({ radio: DD24, caps: { settings: true }, settings: SETTINGS, canEditSettings: true }));
+    await page.wait(100);
+    await openSettings(page);
+    change(page, field(page, "lora.hopLimit"), "6");
+    page.click(page.$("#sReset"));
+    expect(field(page, "lora.hopLimit").value).toBe("3");
+    expect(page.$("#sSave").disabled).toBe(true);
+
+    change(page, field(page, "owner.shortName"), "TOOLONG");
+    page.click(page.$("#sSave"));
+    page.send({ type: "error", text: "Settings not saved: Short name: at most 4 bytes" });
+    await page.wait(20);
+    expect(text(page.$("#radios .err"))).toBe("Settings not saved: Short name: at most 4 bytes");
+    expect(field(page, "owner.shortName").value).toBe("TOOLONG");                // the edit is kept, to fix it
+    expect(page.$("#sSave").disabled).toBe(false);
+
+    page.$("#radios").dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(page.$("#radios").classList.contains("show")).toBe(false);
+    expect(page.errors).toEqual([]);
+  });
+
+  // Regression: when a radio connects the server sends every page a snapshot, without canEditSettings (that is
+  // per connection); the page took that as "not allowed" and greyed out the whole form on the server's own PC.
+  it("stays editable after the snapshot every page gets when a radio connects", async () => {
+    page = await bootPage({ api: radiosApi });
+    page.send(snapshot({ radio: DD24, caps: { settings: true }, settings: null, canEditSettings: true }));
+    await page.wait(100);
+    page.send(snapshot({ radio: DD24, caps: { settings: true }, settings: SETTINGS }));   // the broadcast one
+    await page.wait(50);
+    await openSettings(page);
+    expect(field(page, "lora.hopLimit").disabled).toBe(false);
+    expect(text(page.$("#radios"))).not.toContain("Settings can only be changed");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("shows settings read-only away from the server's PC, and waits for them when the radio hasn't sent them", async () => {
+    page = await bootPage({ api: radiosApi });
+    page.send(snapshot({ radio: DD24, caps: { settings: true }, settings: SETTINGS, canEditSettings: false }));
+    await page.wait(100);
+    await openSettings(page);
+    expect(field(page, "lora.hopLimit").disabled).toBe(true);
+    expect(page.$("#sSave").disabled).toBe(true);
+    expect(text(page.$("#radios"))).toContain("Settings can only be changed on the PC running Meshtastic Watch.");
+
+    page.send(snapshot({ radio: DD24, caps: { settings: true }, settings: null, canEditSettings: true }));
+    await page.wait(50);
+    expect(text(page.$("#radios"))).toContain("Waiting for the radio’s settings…");
+    page.send({ type: "settings", settings: SETTINGS });
+    await page.wait(20);
+    expect(field(page, "lora.hopLimit").disabled).toBe(false);
+
+    page.click(page.$("#sBack"));
+    page.send(snapshot({ radio: DD24, caps: { settings: false } }));               // a radio without settings: no button
+    await page.wait(50);
+    expect(page.$("#pSettings")).toBeNull();
+    expect(page.errors).toEqual([]);
+  });
+
   // Regression: Windows scans return no name; the page used the placeholder "(no name)" as the connect target,
   // which matches nothing, so unnamed radios could never be connected from the picker.
   it("connects to an unnamed Bluetooth radio by its id, not by the '(no name)' placeholder", async () => {
@@ -1374,6 +1522,52 @@ describe("MeshCore radios", () => {
     await page.wait(20);
     expect(text(mine())).toBe("✓ heard 3 repeats");
     expect(mine().title).toBe("Repeaters passed it on 3 times, heard from Bravo, Alpha");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("shows a MeshCore message's route, and how each copy of our own came back", async () => {
+    page = await bootPage({ api: mcApi });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, links: [], pings: [], neighbors: [], packets: [], messages: [
+      { type: "text", time: now - 90e3, mid: 11, from: A, to: BCAST, channel: 0, text: "over the ridge",
+        path: { hops: 2, route: [{ id: "33", num: B }, { id: "99" }], snr: 5.5 } },
+      { type: "text", time: now - 60e3, mid: 12, from: ME, to: BCAST, channel: 0, text: "saved earlier",
+        path: { copies: [{ route: [{ id: "33", num: B }] }, { route: [{ id: "33", num: B }, { id: "aa", num: A }] }] } },
+    ] }));
+    await page.wait(100);
+    const route = () => page!.$("#msgs .mpath");                                       // (lines are <br>s: no space between)
+    expect(text(page.$("#msgs [data-mid='12'] .st"))).toBe("✓ heard 2 repeats");        // from the saved route, after a reload
+    expect(route()).toBeNull();
+    page.click(page.$("#msgs [data-path='11']"));
+    expect(text(route())).toBe("Alpha → Bravo → ?99 → You2 hops · SNR 5.5 dBShow on map");
+    expect(route().querySelector(".unk").title).toBe("No known repeater, or more than one, has an ID starting 99");
+    page.click(page.$("#msgs [data-pathmap='11']"));                                      // animates it on the map
+    page.click(page.$("#msgs [data-path='11']"));                                         // and closes again
+    expect(route()).toBeNull();
+
+    page.send({ type: "text", time: Date.now(), mid: 13, from: ME, to: BCAST, channel: 0, text: "anyone out there?", id: 905 });
+    await page.wait(20);
+    expect(page.$("#msgs [data-path='13']")).toBeNull();                                   // nothing heard back yet
+    page.send({ type: "messagePath", mid: 13, path: { copies: [{ route: [{ id: "33", num: B }], snr: 4 }] } });
+    await page.wait(20);
+    page.click(page.$("#msgs [data-path='13']"));
+    expect(text(route())).toBe("Heard back 1 time:You → Bravo · SNR 4 dBShow on map");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("shows a Meshtastic message's hops, the node it was heard from, its signal, and MQTT", async () => {
+    page = await bootPage();
+    page.send(snapshot({ messages: [
+      { type: "text", time: now - 90e3, mid: 21, from: B, to: BCAST, channel: 0, text: "far away",
+        path: { hops: 3, relay: { id: "aa", num: A }, snr: -7, rssi: -110 } },
+      { type: "text", time: now - 60e3, mid: 22, from: A, to: BCAST, channel: 0, text: "over the internet", path: { hops: 0, mqtt: true } },
+      { type: "text", time: now - 30e3, mid: 23, from: A, to: BCAST, channel: 0, text: "from before routes were kept" },
+    ] }));
+    await page.wait(100);
+    page.click(page.$("#msgs [data-path='21']"));
+    expect(text(page.$("#msgs .mpath"))).toBe("Bravo → … → Alpha → You (last relay: a best guess)3 hops · SNR -7 dB · RSSI -110 dBmShow on map");
+    page.click(page.$("#msgs [data-path='22']"));
+    expect(text(page.$("#msgs .mpath"))).toBe("Straight from the sender, no repeaters · via MQTT (the internet), not the air");
+    expect(page.$("#msgs [data-path='23']")).toBeNull();                                   // no route saved: no button
     expect(page.errors).toEqual([]);
   });
 

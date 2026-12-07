@@ -98,6 +98,17 @@ export class FakeMeshCore {
   /** When false, status requests get no answer. */
   statusAnswers = true;
   private ack = 0x1000;
+  /** The radio's own settings (as in its SelfInfo), changed by the app's set commands. */
+  radio = { txPower: 22, maxTxPower: 22, freq: 869525, bw: 250000, sf: 11, cr: 5, manualAdd: 0 };
+  /** Set commands (by code) the radio answers with an error. */
+  refuse = new Set<number>();
+  /**
+   * Regions (flood scope): saved, the one kept on the radio (newer firmware); session, the key set for this
+   * connection (undefined: never set, null: cleared). Older firmware: no 63/64 (savesRegion false), or none at all.
+   */
+  scope: { saved?: { name: string; key: Uint8Array }; session?: Uint8Array | null } = {};
+  savesRegion = true;
+  regions = true;
 
   constructor(public opts: { key: Uint8Array; name: string; lat?: number; lon?: number; contacts?: FakeContact[]; channels?: FakeChannel[];
     model?: string } ) {
@@ -151,7 +162,10 @@ export class FakeMeshCore {
     let busy = false;
     const rx = {
       uuid: RX, properties: ["write"], writes,
+      /** Swallow this many writes without ever answering, like Windows does with "device not connected" */
+      dropWrites: 0,
       writeAsync: async (buf: Buffer) => {
+        if (rx.dropWrites > 0) { rx.dropWrites--; return new Promise(() => {}); }
         if (busy) throw new Error("GATT operation already in progress");
         busy = true; await new Promise((r) => setTimeout(r, 2)); busy = false;
         writes.push(buf);
@@ -190,8 +204,38 @@ export class FakeMeshCore {
       case 22: // DeviceQuery -> DeviceInfo
         return reply(new W().u8(13).i8(8).u8(this.maxContacts / 2).u8(8).bytes(new Uint8Array(4)).cstr("1 Dec 2026", 12).str(o.model ?? "Heltec V3").done());
       case 1: // AppStart -> SelfInfo
-        return reply(new W().u8(5).u8(1).u8(22).u8(22).bytes(o.key).i32(Math.round((o.lat ?? 0) * 1e6)).i32(Math.round((o.lon ?? 0) * 1e6))
-          .bytes([0, 0, 0]).u8(0).u32(869525).u32(250000).u8(11).u8(5).str(o.name).done());
+      {
+        const r = this.radio;
+        return reply(new W().u8(5).u8(1).u8(r.txPower).u8(r.maxTxPower).bytes(o.key).i32(Math.round((o.lat ?? 0) * 1e6)).i32(Math.round((o.lon ?? 0) * 1e6))
+          .bytes([0, 0, 0]).u8(r.manualAdd).u32(r.freq).u32(r.bw).u8(r.sf).u8(r.cr).str(o.name).done());
+      }
+      case 8: case 11: case 12: case 14: case 38: { // SetAdvertName, SetRadioParams, SetTxPower, SetAdvertLatLon, SetOtherParams
+        if (this.refuse.has(f[0])) return reply(Uint8Array.of(1));
+        const b = Buffer.from(f), r = this.radio;
+        if (f[0] === 8) o.name = b.subarray(1).toString("utf8");
+        if (f[0] === 11) Object.assign(r, { freq: b.readUInt32LE(1), bw: b.readUInt32LE(5), sf: b[9], cr: b[10] });
+        if (f[0] === 12) r.txPower = b[1];
+        if (f[0] === 14) { o.lat = b.readInt32LE(1) / 1e6; o.lon = b.readInt32LE(5) / 1e6; }
+        if (f[0] === 38) r.manualAdd = b[1];
+        return reply(Uint8Array.of(0));
+      }
+      case 54: // SetFloodScopeKey: 0, key(16) or nothing to clear
+        if (!this.regions || f[1] !== 0) return reply(Uint8Array.of(1, 1));
+        this.scope.session = f.length >= 18 ? f.slice(2, 18) : null;
+        return reply(Uint8Array.of(0));
+      case 63: { // SetDefaultFloodScope: name(31, NUL-padded), key(16); shorter: clear
+        if (!this.regions || !this.savesRegion) return reply(Uint8Array.of(1, 1));
+        if (f.length < 48) { this.scope.saved = undefined; return reply(Uint8Array.of(0)); }
+        const name = Buffer.from(f.subarray(1, 32)).toString("utf8").replace(/\0.*$/s, "");
+        if (!name || name.length >= 31) return reply(Uint8Array.of(1, 6));
+        this.scope.saved = { name, key: f.slice(32, 48) };
+        return reply(Uint8Array.of(0));
+      }
+      case 64: { // GetDefaultFloodScope -> 28, name(31), key(16) or just 28
+        if (!this.regions || !this.savesRegion) return reply(Uint8Array.of(1, 1));
+        const s = this.scope.saved;
+        return reply(s ? new W().u8(28).cstr(s.name, 31).bytes(s.key).done() : Uint8Array.of(28));
+      }
       case 4: { // GetContacts
         const list = o.contacts ?? [];
         reply(new W().u8(2).u32(list.length).done());
