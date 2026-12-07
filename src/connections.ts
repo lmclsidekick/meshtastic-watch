@@ -2,6 +2,7 @@
 // Transports are loaded only when used: Bluetooth (noble) and USB (serialport) have native parts that may be
 // missing (e.g. a machine without Bluetooth support), and a WiFi-only setup shouldn't need them.
 import type { Types } from "@meshtastic/core";
+import { readdirSync } from "node:fs";
 
 export const MODES = ["ble", "serial", "tcp"] as const;
 export type Mode = (typeof MODES)[number];
@@ -129,10 +130,26 @@ export function isLikelyRadioPort(p: { path: string; vendorId?: string }) {
   return /usbmodem|usbserial|wchusbserial|SLAB_USBtoUART|ttyACM|ttyUSB|cu\.usb|^COM\d+$/i.test(p.path) || !!p.vendorId;
 }
 
-/** USB serial ports on this machine, likely radios first. */
-export async function listSerialPorts() {
-  const { SerialPort } = await import("serialport");
-  return (await SerialPort.list())
+type SerialInfo = { path: string; manufacturer?: string; vendorId?: string };
+const linuxUsbSerial = () => readdirSync("/dev").filter((n) => /^tty(ACM|USB)\d+$/.test(n)).map((n) => `/dev/${n}`);
+
+/**
+ * USB serial ports on this machine, likely radios first. On Linux, serialport lists ports with `udevadm`, which a
+ * container usually lacks (and its udev database misses devices passed in with --device), so /dev/ttyACM* and
+ * /dev/ttyUSB* are added from /dev, and a failed listing only counts when nothing is found there either.
+ */
+export async function listSerialPorts(deps: { list?: () => Promise<SerialInfo[]>; platform?: string; devices?: () => string[] } = {}) {
+  const list = deps.list ?? (async () => (await import("serialport")).SerialPort.list());
+  const linux = (deps.platform ?? process.platform) === "linux";
+  let ports: SerialInfo[] = [];
+  try { ports = await list(); }
+  catch (e) { if (!linux) throw e; }
+  if (linux) {
+    let extra: string[] = [];
+    try { extra = (deps.devices ?? linuxUsbSerial)(); } catch { /* no /dev to read */ }
+    for (const path of extra) if (!ports.some((p) => p.path === path)) ports.push({ path });
+  }
+  return ports
     .map((p) => ({ path: p.path, manufacturer: p.manufacturer, vendorId: p.vendorId, likely: isLikelyRadioPort(p) }))
     .sort((a, b) => Number(b.likely) - Number(a.likely) || a.path.localeCompare(b.path));
 }
