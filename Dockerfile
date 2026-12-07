@@ -11,6 +11,8 @@ RUN npm ci --ignore-scripts
 COPY tsconfig.json ./
 COPY scripts ./scripts
 COPY src ./src
+# (the server shares the map's path code: src/state.ts imports public/mesh-paths.js)
+COPY public ./public
 RUN node scripts/bundle.mjs dist
 
 # 2) The image: only what runs
