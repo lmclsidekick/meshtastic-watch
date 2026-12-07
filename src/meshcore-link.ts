@@ -8,10 +8,11 @@ import type { MeshCoreConnection, MeshCoreDriver } from "./drivers/meshcore.js";
 /**
  * Pushes that meshcore.js (1.15) doesn't know, so it would log "unhandled frame" for each: 0x86 a login was refused,
  * 0x8D the answer to a path discovery, 0x8F a contact was deleted to make room (its 32-byte key follows), 0x90 the
- * contact list is full.
+ * contact list is full. And answers it doesn't know: 28 the radio's saved region (flood scope).
  */
 export const NEWER_PUSHES = { LoginFail: 0x86, PathDiscovery: 0x8d, ContactDeleted: 0x8f, ContactsFull: 0x90 };
-const newer = new Set(Object.values(NEWER_PUSHES));
+export const NEWER_ANSWERS = { DefaultFloodScope: 28 };
+const newer = new Set([...Object.values(NEWER_PUSHES), ...Object.values(NEWER_ANSWERS)]);
 /** Emit one of these as an event named by its code (like meshcore.js does), with the bytes after the code; false if the frame is something else. */
 function newerPush(c: any, frame: ArrayLike<number>) {
   if (!newer.has(frame[0])) return false;

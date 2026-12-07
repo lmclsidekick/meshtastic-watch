@@ -62,6 +62,8 @@ export type SettingField = {
   min?: number; max?: number; step?: number;
   /** longest text the radio takes, in UTF-8 bytes */
   maxBytes?: number;
+  /** text that may be left blank (meaning none) */
+  optional?: boolean;
   unit?: string; help?: string;
   /** changing it restarts the radio (or retunes it) */
   restart?: boolean;
@@ -85,7 +87,7 @@ export function checkPatch(fields: SettingField[], patch: Record<string, unknown
     } else if (f.type === "text") {
       if (typeof v !== "string") throw new Error(`${f.label}: text expected`);
       v = v.trim();
-      if (!v) throw new Error(`${f.label}: can't be empty`);
+      if (!v && !f.optional) throw new Error(`${f.label}: can't be empty`);
       if (f.maxBytes && Buffer.byteLength(v as string, "utf8") > f.maxBytes) throw new Error(`${f.label}: at most ${f.maxBytes} bytes`);
     } else {
       const n = typeof v === "string" && v.trim() !== "" ? Number(v) : v;

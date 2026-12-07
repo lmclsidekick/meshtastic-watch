@@ -2,11 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 import { RadioManager } from "../src/radios.js";
 import { AppConfig } from "../src/app-config.js";
 import { MeshDb } from "../src/db.js";
 import { connKey, connLabel, validConnection } from "../src/connections.js";
-import { MESHCORE, advertName, batteryPercent, channelKey, numOfKey, openChannelText, parseRxPacket, routeHops, shortName, splitSender } from "../src/drivers/meshcore.js";
+import { MESHCORE, advertName, batteryPercent, channelKey, numOfKey, openChannelText, parseRxPacket, regionKey, routeHops, shortName, splitSender } from "../src/drivers/meshcore.js";
 import { FakeMeshCore, advertPayload, fakeKey, rawPacket, sealChannelText } from "./helpers/fake-meshcore.js";
 import { BleConnection } from "../src/meshcore-link.js";
 
@@ -398,6 +399,60 @@ describe("a MeshCore radio", () => {
     expect([value("owner.name"), value("radio.txPower")]).toEqual(["Ridge", 22]);     // the name went through
     await expect(s.saveSettings({ "radio.txPower": 40 })).rejects.toThrow("TX power: at most 22");
     await expect(s.saveSettings({ "radio.bw": 99 })).rejects.toThrow("Bandwidth: not one of the choices");
+  });
+
+  describe("region (flood scope)", () => {
+    const key = (name: string) => Buffer.from(createHash("sha256").update(`#${name}`).digest().subarray(0, 16));
+    const value = () => mgr.state.settings()!.fields.find((f) => f.key === "region.name");
+    const session = () => (radio.scope.session ? Buffer.from(radio.scope.session) : radio.scope.session);
+    const reconnect = async () => {
+      radio.drop();
+      await until(() => mgr.status.state === "reconnecting");
+      await until(() => mgr.status.state === "connected" && value() !== undefined);
+    };
+
+    it("tags messages with the region saved on the radio, and saves a new one there", async () => {
+      expect(regionKey("sea")).toEqual(key("sea"));
+      expect(value()).toMatchObject({ value: "", section: "Region" });           // none saved yet
+      expect(session()).toBeNull();                                               // and any left by the phone app cleared
+
+      await mgr.state.saveSettings({ "region.name": "#sea" });                   // the "#" is optional
+      expect(radio.scope.saved).toEqual({ name: "sea", key: new Uint8Array(key("sea")) });
+      expect(session()).toEqual(key("sea"));
+      expect(value()!.value).toBe("sea");
+
+      radio.scope.session = new Uint8Array(16).fill(9);                         // the phone app set its own, then the radio reconnects
+      await reconnect();
+      expect(value()!.value).toBe("sea");
+      expect(session()).toEqual(key("sea"));
+
+      await mgr.state.saveSettings({ "region.name": "" });                       // blank: none
+      expect(radio.scope.saved).toBeUndefined();
+      expect(session()).toBeNull();
+      await expect(mgr.state.saveSettings({ "region.name": "w wa" })).rejects.toThrow("Region: one name, without spaces");
+    });
+
+    it("keeps the region itself, and sets it on every connect, when the firmware can't save one", async () => {
+      radio.savesRegion = false;
+      await reconnect();
+      expect(value()!.help).toMatch(/sets it each time it connects/);
+      await mgr.state.saveSettings({ "region.name": "w-wa" });
+      expect(radio.scope.saved).toBeUndefined();
+      expect(session()).toEqual(key("w-wa"));
+      expect(mgr.state.database!.getMeta("region")).toBe("w-wa");
+
+      radio.scope.session = undefined;                                           // the radio restarted
+      await reconnect();
+      expect(value()!.value).toBe("w-wa");
+      expect(session()).toEqual(key("w-wa"));
+    });
+
+    it("still connects to firmware without regions", async () => {
+      radio.regions = false;
+      await reconnect();
+      expect(value()!.value).toBe("");
+      expect(mgr.state.nodes.get(ALICE)?.name).toBe("Alice");
+    });
   });
 
   it("counts the copies of our own channel message that repeaters pass on", async () => {

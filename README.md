@@ -137,8 +137,13 @@ Then open http://localhost:3000 and pick a radio on the page, or set it in `dock
   changed. Device and LoRa changes restart the radio; the app reconnects by itself. Picking a preset switches a radio
   that used custom radio settings back to presets.
 - **MeshCore:** name; frequency, bandwidth, spreading factor, coding rate and TX power; the position it advertises
-  (0 and 0 for none); and whether it adds new contacts by itself. Afterwards the app reads back what the radio took,
-  so a refused value shows as it was, with the reason.
+  (0 and 0 for none); whether it adds new contacts by itself; and its **region**. Afterwards the app reads back what
+  the radio took, so a refused value shows as it was, with the reason.
+- **MeshCore region (flood scope):** many meshes set their repeaters to pass on only messages tagged with their
+  region, so a message sent without one stops at the first such repeater (often the one right next to you), while
+  the same radio gets through from the MeshCore app, which tags its messages. Set the region the MeshCore app uses
+  (e.g. `sea`, without the `#`) and every message this app sends is tagged with it. Newer firmware keeps it on the
+  radio; with older firmware the app keeps it with the radio's history and sets it each time it connects.
 
 A changed field is highlighted until you **Save** or **Reset**. Fields marked *may restart the radio* do that.
 Every node you talk to needs the same region and preset (Meshtastic) or the same frequency, bandwidth, spreading
