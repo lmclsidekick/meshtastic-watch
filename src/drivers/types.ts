@@ -17,6 +17,8 @@ export type Caps = {
   scan: boolean;
   /** log in to repeaters and room servers, and ask them for their status (MeshCore) */
   login?: boolean;
+  /** view and change the radio's own settings (name, radio, ...) */
+  settings?: boolean;
 };
 
 export interface RadioDriver {
@@ -43,6 +45,65 @@ export interface RadioDriver {
   login?(num: number, password: string): Promise<{ admin: boolean }>;
   /** Ask a repeater or room server (logged in to) for its status. */
   status?(num: number): Promise<NodeStatus>;
+  /** The radio's own settings as form fields; null until the radio has sent them. */
+  settings?(): RadioSettings | null;
+  /** Change some of them: keys from settings(), checked with checkPatch. Resolves once the radio took them. */
+  saveSettings?(patch: Record<string, unknown>): Promise<void>;
+}
+
+/** One of the radio's settings, described for the page's form (so the page knows nothing about either radio kind). */
+export type SettingField = {
+  key: string; label: string;
+  /** heading it is listed under, in order of first appearance */
+  section: string;
+  type: "text" | "number" | "select" | "bool";
+  value: string | number | boolean | null;
+  options?: { value: string | number; label: string }[];
+  min?: number; max?: number; step?: number;
+  /** longest text the radio takes, in UTF-8 bytes */
+  maxBytes?: number;
+  unit?: string; help?: string;
+  /** changing it restarts the radio (or retunes it) */
+  restart?: boolean;
+};
+export type RadioSettings = { fields: SettingField[] };
+
+/**
+ * Check a change against the fields it names: each key must be one of them, with a value of the right kind and within
+ * its limits. Returns the patch with numbers as numbers. Throws a readable error ("Short name: at most 4 bytes").
+ */
+export function checkPatch(fields: SettingField[], patch: Record<string, unknown>): Record<string, string | number | boolean> {
+  const out: Record<string, string | number | boolean> = {};
+  const keys = Object.keys(patch);
+  if (!keys.length) throw new Error("Nothing to change");
+  for (const key of keys) {
+    const f = fields.find((x) => x.key === key);
+    if (!f) throw new Error(`Unknown setting: ${key}`);
+    let v = patch[key];
+    if (f.type === "bool") {
+      if (typeof v !== "boolean") throw new Error(`${f.label}: on or off`);
+    } else if (f.type === "text") {
+      if (typeof v !== "string") throw new Error(`${f.label}: text expected`);
+      v = v.trim();
+      if (!v) throw new Error(`${f.label}: can't be empty`);
+      if (f.maxBytes && Buffer.byteLength(v as string, "utf8") > f.maxBytes) throw new Error(`${f.label}: at most ${f.maxBytes} bytes`);
+    } else {
+      const n = typeof v === "string" && v.trim() !== "" ? Number(v) : v;
+      if (f.type === "select") {
+        const opt = f.options?.find((o) => o.value === v || o.value === n);
+        if (!opt) throw new Error(`${f.label}: not one of the choices`);
+        v = opt.value;
+      } else {
+        if (typeof n !== "number" || !Number.isFinite(n)) throw new Error(`${f.label}: a number expected`);
+        if (f.min != null && n < f.min) throw new Error(`${f.label}: at least ${f.min}`);
+        if (f.max != null && n > f.max) throw new Error(`${f.label}: at most ${f.max}`);
+        if ((f.step ?? 1) === 1 && !Number.isInteger(n)) throw new Error(`${f.label}: a whole number expected`);
+        v = n;
+      }
+    }
+    out[key] = v as string | number | boolean;
+  }
+  return out;
 }
 
 /** A MeshCore repeater's or room server's status. */

@@ -83,6 +83,26 @@ open pages reload so nothing from the previous radio stays on screen. The recent
 Upgrading: the old single `data/mesh.db` is moved to its radio's file on first start. Stop the old server first.
 `DB_PATH=/path/to/mesh.db` still forces one shared file for every radio; `DATA_DIR` moves the whole `data/` folder.
 
+## Radio settings
+
+**Settings** in the radio panel shows the connected radio's own settings, and changes them without the phone app:
+
+- **Meshtastic:** long and short name; role, rebroadcast mode and how often it announces its name; region, preset,
+  hop limit, TX power and whether it transmits at all. Changes go to the radio in one edit, and only the parts that
+  changed. Device and LoRa changes restart the radio; the app reconnects by itself. Picking a preset switches a radio
+  that used custom radio settings back to presets.
+- **MeshCore:** name; frequency, bandwidth, spreading factor, coding rate and TX power; the position it advertises
+  (0 and 0 for none); and whether it adds new contacts by itself. Afterwards the app reads back what the radio took,
+  so a refused value shows as it was, with the reason.
+
+A changed field is highlighted until you **Save** or **Reset**. Fields marked *may restart the radio* do that.
+Every node you talk to needs the same region and preset (Meshtastic) or the same frequency, bandwidth, spreading
+factor and coding rate (MeshCore), so change those with care.
+
+Anyone who can open the page can **see** the settings, but only a page opened **on the PC running Meshtastic Watch**
+can change them. From a phone or another computer the form is read-only. (Behind a reverse proxy on the same PC,
+every page counts as local: don't use one if others can reach it.)
+
 ## MeshCore radios
 
 The app also works with radios running **MeshCore companion** firmware, over **Bluetooth**, **USB** or **WiFi**

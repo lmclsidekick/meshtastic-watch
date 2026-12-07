@@ -4,7 +4,7 @@ import { request } from "node:http";
 import WebSocket from "ws";
 import { createWeb, type Web } from "../src/web.js";
 import { MeshState } from "../src/state.js";
-import { createAccess, hostName, isLoopback, sessionValue, COOKIE, LOGIN_LIMIT } from "../src/access.js";
+import { createAccess, fromThisPc, hostName, isLoopback, sessionValue, COOKIE, LOGIN_LIMIT } from "../src/access.js";
 
 const TOKEN = "correct horse battery";
 let web: Web | undefined;
@@ -44,6 +44,8 @@ describe("helpers", () => {
   it("knows loopback addresses and host names", () => {
     for (const a of ["127.0.0.1", "localhost", "LOCALHOST", "::1", "[::1]", "127.0.0.2"]) expect(isLoopback(a)).toBe(true);
     for (const a of ["0.0.0.0", "192.168.1.5", "example.com", "::"]) expect(isLoopback(a)).toBe(false);
+    for (const a of ["127.0.0.1", "::1", "::ffff:127.0.0.1", "::FFFF:127.0.0.1"]) expect(fromThisPc(a)).toBe(true);   // socket addresses
+    for (const a of [undefined, "", "192.168.1.5", "::ffff:192.168.1.5", "fe80::1"]) expect(fromThisPc(a)).toBe(false);
     expect(hostName("Localhost:3000")).toBe("localhost");
     expect(hostName("[::1]:3000")).toBe("[::1]");
     expect(hostName(undefined)).toBe("");

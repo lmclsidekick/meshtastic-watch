@@ -163,7 +163,8 @@ export class MeshState {
   /** What a newly opened page needs: nodes plus recent history. */
   snapshot() {
     const base = { me: this.myNode, firmware: this.firmware, nodes: [...this.nodes.values()], channels: this.channels(),
-      staleDays: this.staleDays, kind: this.driver.kind, caps: this.driver.caps, ...this.driver.snapshot?.(), ...this.alerts?.snapshot() };
+      staleDays: this.staleDays, kind: this.driver.kind, caps: this.driver.caps, settings: this.settings(), ...this.driver.snapshot?.(),
+      ...this.alerts?.snapshot() };
     if (!this.db) return base;
     return {
       ...base,
@@ -436,6 +437,19 @@ export class MeshState {
     } catch (e) {
       this.emit({ type: "status", num, state: "fail", error: (e as Error)?.message ?? String(e) });
     }
+  }
+
+  /** The radio's own settings as form fields (null: not sent yet, or this kind of radio has none here). */
+  settings() { return this.driver.settings?.() ?? null; }
+  /**
+   * Change the radio's settings (keys from settings()). Fails with a readable reason; on success every page gets the
+   * new {type:"settings"} from the driver, and {type:"settingsSaved"}.
+   */
+  async saveSettings(patch: Record<string, unknown>) {
+    const d = this.driver;
+    if (!d.saveSettings) throw new NotSupportedError("Changing the radio's settings");
+    await d.saveSettings(patch);
+    this.emit({ type: "settingsSaved" });
   }
 
   async setInRadio(num: number, on: boolean) {

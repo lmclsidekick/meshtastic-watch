@@ -5,7 +5,7 @@ import {
   FAVORITE_SET, FAVORITE_REMOVE, PING_COOLDOWN_MS, PING_TIMEOUT_MS, REFRESH, encodeUser, deviceTelemetryRequest,
 } from "../src/state.js";
 import { Types } from "@meshtastic/core";
-import { fromBinary } from "@bufbuild/protobuf";
+import { fromBinary, toBinary } from "@bufbuild/protobuf";
 import { MeshDb } from "../src/db.js";
 
 const hex = (u: Uint8Array) => Buffer.from(u).toString("hex");
@@ -78,6 +78,11 @@ function fakeDevice() {
     sendText: vi.fn(async () => 1),
     configure: vi.fn(() => new Promise<number>(() => {})),
     requestPosition: vi.fn(async () => 1),
+    calls: [] as string[],
+    beginEditSettings: vi.fn(async function (this: any) { this.calls.push("begin"); return 1; }),
+    setOwner: vi.fn(async function (this: any) { this.calls.push("owner"); return 1; }),
+    setConfig: vi.fn(async function (this: any, c: any) { this.calls.push(c.payloadVariant.case); return 1; }),
+    commitEditSettings: vi.fn(async function (this: any) { this.calls.push("commit"); return 1; }),
   };
 }
 
@@ -287,6 +292,71 @@ describe("MeshState", () => {
     it("includes the packet id on messages so the page can match the delivery status", () => {
       dev.emit("onMessagePacket", { id: 777, from: 1, to: 0xffffffff, channel: 2, data: "hi" });
       expect(last("text")).toMatchObject({ id: 777, channel: 2, text: "hi" });
+    });
+  });
+
+  describe("radio settings", () => {
+    const R = Protobuf.Config.Config_DeviceConfig_Role, REG = Protobuf.Config.Config_LoRaConfig_RegionCode;
+    const connect = () => {
+      dev.emit("onMyNodeInfo", { myNodeNum: 42 });
+      dev.emit("onNodeInfoPacket", { num: 42, user: { id: "!0000002a", longName: "Base Camp", shortName: "BASE", hwModel: 43 } });
+      dev.emit("onConfigPacket", { payloadVariant: { case: "device", value: { role: R.CLIENT, rebroadcastMode: 0, nodeInfoBroadcastSecs: 10800 } } });
+      dev.emit("onConfigPacket", { payloadVariant: { case: "lora", value: { usePreset: true, modemPreset: 0, region: REG.US, hopLimit: 3, txEnabled: true, txPower: 0, channelNum: 20 } } });
+    };
+    const value = (key: string) => state.settings()!.fields.find((f) => f.key === key)?.value;
+
+    it("shows nothing until the radio sent its LoRa config, then owner, device and LoRa fields", () => {
+      expect(state.snapshot().settings).toBeNull();
+      connect();
+      const st = state.snapshot().settings as any;
+      expect(st.fields.map((f: any) => f.key)).toEqual(["owner.longName", "owner.shortName", "device.role", "device.rebroadcastMode",
+        "device.nodeInfoBroadcastSecs", "lora.region", "lora.modemPreset", "lora.hopLimit", "lora.txPower", "lora.txEnabled"]);
+      expect(value("owner.shortName")).toBe("BASE");
+      expect(value("lora.region")).toBe(REG.US);
+      const role = st.fields.find((f: any) => f.key === "device.role");
+      expect(role.options).toContainEqual({ value: R.CLIENT_MUTE, label: "Client mute" });
+      expect(role.options.some((o: any) => o.value === R.ROUTER_CLIENT)).toBe(false);   // deprecated: not offered
+      expect(st.fields.find((f: any) => f.key === "lora.modemPreset").options[0]).toEqual({ value: 0, label: "LongFast" });
+      expect(last("settings").settings.fields).toHaveLength(10);
+    });
+
+    it("sends only the parts that changed, in one edit, keeping the rest of each part as the radio has it", async () => {
+      connect();
+      await state.saveSettings({ "owner.shortName": "BC", "lora.hopLimit": 5 });
+      expect(dev.calls).toEqual(["begin", "owner", "lora", "commit"]);
+      const owner: any = (dev.setOwner.mock.calls[0] as any[])[0];
+      expect(owner).toMatchObject({ id: "!0000002a", longName: "Base Camp", shortName: "BC", hwModel: 43 });
+      const lora: any = (dev.setConfig.mock.calls[0] as any[])[0];
+      expect(lora.payloadVariant.value).toMatchObject({ hopLimit: 5, region: REG.US, channelNum: 20, usePreset: true });
+      // what goes to the radio encodes, and reads back the same
+      const bytes = toBinary(Protobuf.Config.ConfigSchema, lora);
+      expect(fromBinary(Protobuf.Config.ConfigSchema, bytes).payloadVariant.value).toMatchObject({ hopLimit: 5, channelNum: 20 });
+      expect(value("lora.hopLimit")).toBe(5);
+      expect(state.nodes.get(42)).toMatchObject({ short: "BC" });
+      expect(last("settingsSaved")).toBeDefined();
+    });
+
+    it("turns presets back on when a preset is picked", async () => {
+      connect();
+      dev.emit("onConfigPacket", { payloadVariant: { case: "lora", value: { usePreset: false, modemPreset: 0, region: REG.US, hopLimit: 3 } } });
+      await state.saveSettings({ "lora.modemPreset": 4 });
+      expect((dev.setConfig.mock.calls[0] as any[])[0].payloadVariant.value).toMatchObject({ usePreset: true, modemPreset: 4 });
+    });
+
+    it("refuses bad values with a readable reason, sending nothing", async () => {
+      connect();
+      await expect(state.saveSettings({ "owner.shortName": "ABCDE" })).rejects.toThrow("Short name: at most 4 bytes");
+      await expect(state.saveSettings({ "lora.hopLimit": 9 })).rejects.toThrow("Hop limit: at most 7");
+      await expect(state.saveSettings({ "lora.region": 999 })).rejects.toThrow("Region: not one of the choices");
+      await expect(state.saveSettings({ "device.nodeInfoBroadcastSecs": 60 })).rejects.toThrow("0 (the default) or at least 3600");
+      await expect(state.saveSettings({ "lora.channelNum": 1 })).rejects.toThrow("Unknown setting");
+      expect(dev.calls).toEqual([]);
+    });
+
+    it("says the radio may have restarted when it doesn't confirm the change", async () => {
+      connect();
+      dev.commitEditSettings.mockRejectedValueOnce({ id: 1, error: Protobuf.Mesh.Routing_Error.TIMEOUT });
+      await expect(state.saveSettings({ "lora.hopLimit": 4 })).rejects.toThrow(/No response\. The radio may have restarted/);
     });
   });
 

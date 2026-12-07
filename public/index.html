@@ -147,6 +147,12 @@
  #radios .note{font-size:12px;color:var(--mut);padding:2px 6px}
  #radios .rp-kind{display:flex;gap:6px;margin:6px 0 2px} #radios .rp-kind button{flex:1;padding:7px;border:1px solid #3a4656;border-radius:8px;background:transparent;color:var(--mut);font:600 12px system-ui,sans-serif;cursor:pointer}
  #radios .rp-kind button.on{border-color:var(--acc);color:var(--acc);background:rgba(103,234,148,.08)}
+ #radios .sf{display:flex;align-items:center;gap:8px;margin:7px 0 0;font-size:13px} #radios .sf>span{flex:1;min-width:0}
+ #radios .sf input[type=text],#radios .sf input[type=number],#radios .sf select{width:140px;background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:6px;padding:4px 6px;font:inherit}
+ #radios .sf input:disabled,#radios .sf select:disabled{opacity:.6} #radios .sf .u{color:var(--mut);font-size:12px;width:30px;flex:none}
+ #radios .sh{color:var(--mut);font-size:11px;margin:2px 0 0;line-height:1.4} #radios .rs{display:block;font-style:normal;color:#ffd166;font-size:10px;margin-top:1px}
+ #radios .sf.ch>span{color:var(--acc)} #radios .saved{color:var(--acc);font-size:12px;margin-top:6px} #radios .s-acts{display:flex;gap:6px;margin-top:12px}
+ #radios .s-acts .act{padding:4px 12px;font-size:13px} #radios .s-acts .act:disabled{opacity:.5;cursor:default}
  #radios details.other summary{cursor:pointer;font-size:12px;color:var(--mut);padding:4px 6px} #radios details.other summary small{opacity:.8} #radios .err{color:#ff8080;font-size:12px;margin-top:6px}
  #legend{right:10px;bottom:76px;line-height:1.7;min-width:170px;max-height:calc(100% - 140px);overflow:auto}
  /* timeline */
@@ -228,7 +234,7 @@ const label=n=>{const x=nodes.get(n);return x?.short||x?.name||hex(n)};
 /** Who sent a message: its node, or the name it came with (MeshCore channel messages from nodes not in the list). */
 const sender=m=>m.fromName||label(m.from);
 // What the connected kind of radio can do (MeshCore radios have no pings, neighbor reports or remote refreshes)
-const ALL_CAPS={traffic:true,neighbors:true,ping:true,favorites:true,refresh:true,scan:true,login:false};
+const ALL_CAPS={traffic:true,neighbors:true,ping:true,favorites:true,refresh:true,scan:true,login:false,settings:false};
 let caps=ALL_CAPS, radioKind='meshtastic';
 function applyCaps(m){
   caps={...ALL_CAPS,...(m.caps||{})}; radioKind=m.kind||'meshtastic';
@@ -635,7 +641,7 @@ function openPicker(){
   fetch('/api/radios').then(r=>r.json()).then(j=>{picker.recent=j.recent||[];renderPicker()}).catch(e=>{picker.err=e.message;renderPicker()});
   if(!picker.serial)loadSerial();
 }
-function closePicker(){$p().classList.remove('show')}
+function closePicker(){$p().classList.remove('show');picker.view=null;setForm.msg='';setForm.err=''}
 function loadSerial(){picker.serial='loading';renderPicker();
   fetch('/api/radios/serial').then(r=>r.json().then(j=>r.ok?j:Promise.reject(new Error(j.error)))).then(j=>{picker.serial=j.ports},e=>{picker.serial=[];picker.err=e.message}).finally(renderPicker)}
 function scanBle(){if(picker.scanning)return;picker.scanning=true;picker.ble=null;renderPicker();
@@ -668,10 +674,55 @@ function radioHeader(){
     <div class="rp-stats">${stat('Power',m?fmtBattery(m.battery):null)}${stat('Firmware',fw?fw[1]:firmware,fw?.[2]?`<em>${esc(fw[2])}</em>`:'')}
       ${stat('Channel util.',m?.channelUtil!=null?m.channelUtil+'%':null)}${stat('Air time TX',m?.airUtilTx!=null?m.airUtilTx+'%':null)}</div>
     ${m?.hw||m?.role?`<div class="rp-hw">${esc([m.hw,m.role].filter(Boolean).join(' · '))}</div>`:''}
-    <div class="rp-acts"><button class="act" id="pDisc">Disconnect</button></div>`;
+    <div class="rp-acts">${caps.settings&&l==='connected'?'<button class="act" id="pSettings">Settings</button>':''}<button class="act" id="pDisc">Disconnect</button></div>`;
 }
+// ---- the radio's own settings (a second view of this panel). Everyone sees them; only the server's PC can change them ----
+let radioSettings=null, canEditSettings=false;
+const setForm={edits:{},saving:false,msg:'',err:'',restart:false};
+const setField=k=>radioSettings?.fields.find(f=>f.key===k);
+function settingsView(){
+  const head=`<div class="rp-hd"><button class="x" id="sBack" title="Back to the radio" aria-label="Back to the radio">‹</button>
+    <div class="rp-t"><b>Radio settings</b> <small>${esc(radioInfo?.name||radioInfo?.label||'')}</small></div> <button class="x" id="pClose" title="Close" aria-label="Close">×</button></div>`;
+  if(!radioSettings)return head+'<div class="note">Waiting for the radio’s settings…</div>';
+  const off=!canEditSettings||setForm.saving?' disabled':'', E=setForm.edits;
+  let html='', section=null;
+  for(const f of radioSettings.fields){
+    if(f.section!==section){section=f.section;html+=`<h4>${esc(section)}</h4>`}
+    const v=f.key in E?E[f.key]:f.value, a=`data-set="${esc(f.key)}" aria-label="${esc(f.label)}"${off}`;
+    const input=f.type==='bool'?`<input type="checkbox" ${a}${v?' checked':''}>`
+      :f.type==='select'?`<select ${a}>${f.options.map(o=>`<option value="${esc(o.value)}"${String(o.value)===String(v)?' selected':''}>${esc(o.label)}</option>`).join('')}</select>`
+      :`<input type="${f.type==='number'?'number':'text'}" ${a} value="${esc(v??'')}"${f.min!=null?` min="${f.min}"`:''}${f.max!=null?` max="${f.max}"`:''}${f.step!=null?` step="${f.step}"`:''}>`;
+    html+=`<label class="sf${f.key in E?' ch':''}"><span>${esc(f.label)}${f.restart?'<em class="rs">may restart the radio</em>':''}</span>${input}<span class="u">${esc(f.unit||'')}</span></label>`
+      +(f.help?`<div class="sh">${esc(f.help)}</div>`:'');
+  }
+  const n=Object.keys(E).length;
+  return head+html+`<div class="s-acts"><button class="act" id="sSave"${!n||off?' disabled':''}>${setForm.saving?'Saving…':'Save'}</button><button class="act" id="sReset"${!n||setForm.saving?' disabled':''}>Reset</button></div>`
+    +(canEditSettings?'':'<div class="note">Settings can only be changed on the PC running Meshtastic Watch.</div>')
+    +(setForm.msg?`<div class="saved">${esc(setForm.msg)}</div>`:'')+(setForm.err?`<div class="err">${esc(setForm.err)}</div>`:'');
+}
+/** An input changed: keep it as an edit unless it is back to the radio's value. */
+function settingInput(el){
+  const f=setField(el.dataset.set); if(!f)return;
+  let v=el.type==='checkbox'?el.checked:el.value;
+  if(f.type==='select')v=f.options.find(o=>String(o.value)===v)?.value??v;
+  else if(f.type==='number'&&v!==''&&Number.isFinite(+v))v=+v;
+  if(v===f.value)delete setForm.edits[f.key]; else setForm.edits[f.key]=v;
+  setForm.msg=''; setForm.err='';
+  el.closest('.sf')?.classList.toggle('ch',f.key in setForm.edits);
+  const n=Object.keys(setForm.edits).length;
+  document.getElementById('sSave').disabled=!n||!canEditSettings||setForm.saving; document.getElementById('sReset').disabled=!n||setForm.saving;
+  for(const x of $p().querySelectorAll('.saved,.err'))x.remove();
+}
+function saveSettings(){
+  const E=setForm.edits; if(!Object.keys(E).length||!canEditSettings)return;
+  setForm.saving=true; setForm.msg=''; setForm.err=''; setForm.restart=Object.keys(E).some(k=>setField(k)?.restart);
+  send({type:'saveSettings',settings:{...E}}); renderPicker();
+}
+function onSettings(m){radioSettings=m.settings||null; if(!$p().contains(document.activeElement)||!document.activeElement?.dataset?.set)renderPicker()}
+function onSettingsSaved(){setForm.saving=false;setForm.edits={};setForm.err='';setForm.msg=setForm.restart?'Saved. The radio may restart: it reconnects by itself.':'Saved.';renderPicker()}
 function renderPicker(){
   const el=$p(); if(!el.classList.contains('show'))return;
+  if(picker.view==='settings'){el.innerHTML=settingsView();return}
   const ck=radioInfo?.key, mc=picker.kind==='meshcore', key=(mode,target)=>connKeyOf(picker.kind,mode,target);
   const cur=radioHeader();
   if(picker.addOpen==null)picker.addOpen=!radioInfo?.connection;
@@ -703,11 +754,17 @@ $p().addEventListener('click',e=>{
   if(t.id==='pScan')return scanBle();
   if(t.id==='pUsb')return loadSerial();
   if(t.id==='pDisc'){send({type:'disconnect'});closePicker();return}
+  if(t.id==='pSettings'){picker.view='settings';renderPicker();return}
+  if(t.id==='sBack'){picker.view=null;renderPicker();return}
+  if(t.id==='sSave')return saveSettings();
+  if(t.id==='sReset'){setForm.edits={};setForm.msg='';setForm.err='';renderPicker();return}
   if(t.closest('#pAdd')){picker.addOpen=!picker.addOpen;renderPicker();return}
   const k=t.closest('.rp-kind [data-kind]'); if(k){if(picker.kind!==k.dataset.kind){picker.kind=k.dataset.kind;if(!picker.scanning)picker.ble=null}renderPicker();return}
   const o=t.closest('.opt[data-mode]'); if(o)connectTo(o.dataset.mode,o.dataset.target,o.dataset.kind);
 });
-$p().addEventListener('keydown',e=>{const o=e.target.closest('.opt[data-mode]');if(o&&(e.key==='Enter'||e.key===' ')){e.preventDefault();connectTo(o.dataset.mode,o.dataset.target,o.dataset.kind)}});
+$p().addEventListener('input',e=>{if(e.target.dataset?.set)settingInput(e.target)});
+$p().addEventListener('change',e=>{if(e.target.dataset?.set)settingInput(e.target)});
+$p().addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();closePicker();return}const o=e.target.closest('.opt[data-mode]');if(o&&(e.key==='Enter'||e.key===' ')){e.preventDefault();connectTo(o.dataset.mode,o.dataset.target,o.dataset.kind)}});
 $p().addEventListener('submit',e=>{e.preventDefault();const h=document.getElementById('pHost').value.trim();if(h)connectTo('tcp',h,picker.kind)});
 
 // ---- favorite alerts (raised by the server; settings are stored there too) ----
@@ -1349,7 +1406,7 @@ function connect(){
   const ws=sock=new WebSocket('ws://'+location.host);
   ws.onopen=renderStatus; ws.onclose=()=>{renderStatus();checkSignedIn();setTimeout(connect,2000)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);
-    if(m.type==='snapshot'){if(m.radio&&onRadio(m.radio))return;applyCaps(m);if(TL.mode==='history')leaveHistory();loadAlerts(m);if('firmware' in m)firmware=m.firmware??null;if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);if('staleDays' in m)staleDays=m.staleDays;if('scanReadyAt' in m)scanReadyAt=m.scanReadyAt||0;contactsMax=m.contactsMax??null;contactBusy.clear();logins.clear();nodeStatus.clear();(m.logins||[]).forEach(l=>logins.set(l.num,{state:'ok',admin:l.admin}));renderRefreshBtns();linkStatus=m.link||null;renderStatus();loadHistory(m)}
+    if(m.type==='snapshot'){if(m.radio&&onRadio(m.radio))return;applyCaps(m);if(TL.mode==='history')leaveHistory();loadAlerts(m);if('firmware' in m)firmware=m.firmware??null;if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);if('staleDays' in m)staleDays=m.staleDays;if('scanReadyAt' in m)scanReadyAt=m.scanReadyAt||0;contactsMax=m.contactsMax??null;contactBusy.clear();logins.clear();nodeStatus.clear();(m.logins||[]).forEach(l=>logins.set(l.num,{state:'ok',admin:l.admin}));renderRefreshBtns();linkStatus=m.link||null;radioSettings=m.settings||null;if('canEditSettings' in m)canEditSettings=!!m.canEditSettings;setForm.edits={};setForm.saving=false;renderStatus();renderPicker();loadHistory(m)}
     else if(m.type==='link'){linkStatus=m.link;if(m.link?.state!=='connected'&&logins.size){logins.clear();if(selected!=null)renderCard()}renderStatus();renderPicker()}
     else if(m.type==='firmware'){firmware=m.firmware;renderPicker()}
     else if(m.type==='me')setMe(m.num);
@@ -1371,6 +1428,9 @@ function connect(){
     else if(m.type==='alertSettings'){alertSettings.set(m.num,m.settings);if(selected===m.num)renderCard()}
     else if(m.type==='alertsSeen'){alertList=alertList.filter(a=>!(a.id<=m.upTo));renderAlerts()}
     else if(m.type==='neighbors'){setNeighborReport(m);if(selected===m.reporter||m.neighbors.some(v=>v.num===selected))renderCard()}
+    else if(m.type==='settings')onSettings(m);
+    else if(m.type==='settingsSaved')onSettingsSaved();
+    else if(m.type==='error'&&/^Settings not saved/.test(m.text)){setForm.saving=false;setForm.err=m.text;renderPicker()}
     else if(m.type==='error'){status(m.text);if(/radio/i.test(m.text)){picker.err=m.text;renderPicker()}}
     else if(m.type==='channels'){channels=m.channels;renderMsgs();renderComposer();renderAlertCfg()}
     else if(m.type==='textStatus')textStatus(m);
