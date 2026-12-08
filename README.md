@@ -204,10 +204,14 @@ What you get for a MeshCore radio:
 - **Alerts and phone alerts** as for Meshtastic: new nodes, quiet and back, low battery for this radio, messages,
   keywords, link down. Favorites are kept in the app (MeshCore radios don't store them).
 - **Ping** on the node card. MeshCore has no ping, so it uses what the firmware offers, and shows the round trip and
-  the route there and back like a Meshtastic ping. A **repeater or room server** gets a trace: out along the route your
-  radio knows to it (or straight to it, if none) and back the same way, with the signal at each hop; they forward it
-  without a login. A **companion or sensor** gets a path discovery: it answers with the route there and the route its
-  answer took back (no signal readings), but only if its owner lets it share basic telemetry. One ping every 30 s.
+  the route there and back like a Meshtastic ping. A **repeater or room server** gets a trace: out along a route to
+  it and back the same way, with the signal at each hop; they forward it without a login. A trace can't flood, so it
+  needs a route: the one your radio knows, else the way the repeater's own advert last reached your radio (the app
+  learns these as adverts arrive, keeps them with the radio's history, and shows the hop count in the node list).
+  With neither, it can only reach a repeater in direct range; repeaters advertise every few hours, so try again
+  later. A **companion or sensor** gets a path discovery: it answers with the route there and the route its answer
+  took back (no signal readings), but only if its owner lets it share basic telemetry. Its request floods the mesh,
+  so the app waits at least 30 s for the answer. One ping every 30 s.
 - **Traffic**: every packet the radio hears, in the Traffic list, the legend counts and the heard links on the map.
   Each MeshCore packet type has its own color, and the legend says what each one is (advert, channel or direct
   message, request, response, ack, path, trace, anonymous request, group data, multipart, control, raw custom).
