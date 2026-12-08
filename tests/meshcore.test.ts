@@ -64,7 +64,7 @@ describe("MeshCore helpers", () => {
     const pub = new Uint8Array(16).fill(7), other = new Uint8Array(16).fill(9);
     const keys = [channelKey(0, other), channelKey(1, pub)];
     expect(openChannelText(sealChannelText(pub, "Alice: hi there, this is longer than one block"), keys))
-      .toEqual({ channel: 1, text: "Alice: hi there, this is longer than one block" });
+      .toEqual({ channel: 1, text: "Alice: hi there, this is longer than one block", ts: 0x40302010 });
     expect(openChannelText(sealChannelText(new Uint8Array(16).fill(5), "Eve: hi"), keys)).toBeNull();   // not our channel
     const bad = sealChannelText(pub, "Alice: hi"); bad[2] ^= 1;
     expect(openChannelText(bad, keys)).toBeNull();                                                    // MAC doesn't match
@@ -525,6 +525,23 @@ describe("a MeshCore radio", () => {
     const copies = [{ route: [{ id: "7f", num: RELAY }], snr: 0 }, { route: [{ id: "7f", num: RELAY }, { id: "99" }], snr: 0 }];
     expect(out.filter((m) => m.type === "messagePath").at(-1)).toEqual({ type: "messagePath", mid, path: { copies } });
     expect(mgr.state.database!.message(mid)!.path).toEqual({ copies });
+  });
+
+  it("counts a resend's copies on the resend, not on the first one with the same words", async () => {
+    const pub = new Uint8Array(16).fill(7), heard = () => out.filter((m) => m.type === "textHeard");
+    const sent = async () => { const n = out.filter((m) => m.type === "textStatus").length; await mgr.state.sendText("long one", undefined, 0); await until(() => out.filter((m) => m.type === "textStatus").length > n); };
+    await sent();
+    const first = out.filter((m) => m.type === "text" && m.text === "long one").at(-1).id;
+    await new Promise((r) => setTimeout(r, 2100));                                                 // sent again a little later
+    await sent();
+    const second = out.filter((m) => m.type === "text" && m.text === "long one").at(-1).id;
+    const now = Math.floor(Date.now() / 1000);
+    radio.hear(rawPacket({ type: 5, path: [[0x7f]], payload: sealChannelText(pub, "Demo Base: long one", now) }));
+    await until(() => heard().length === 1);
+    expect(heard()[0]).toMatchObject({ id: second, copies: 1 });                                  // the resend got through
+    radio.hear(rawPacket({ type: 5, path: [[0x7f]], payload: sealChannelText(pub, "Demo Base: long one", now - 2) }));
+    await until(() => heard().length === 2);
+    expect(heard()[1]).toMatchObject({ id: first, copies: 1 });                                   // and the first one, late
   });
 
   it("keeps the route a channel message took, from the packet the radio logged as it heard it", async () => {
