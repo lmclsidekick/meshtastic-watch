@@ -597,7 +597,7 @@ describe("a MeshCore radio", () => {
     const FAR = 0x9a0b0c0d, pings = () => out.filter((m) => m.type === "ping");
     const saved = { ...MESHCORE };
     beforeEach(async () => {
-      MESHCORE.pingCooldownMs = 0; MESHCORE.pingGraceMs = 150;
+      MESHCORE.pingCooldownMs = 0; MESHCORE.pingGraceMs = 150; MESHCORE.pingFloodMinWaitMs = 0;
       // a repeater two hops out, reached through Ridge Relay; and Ridge Relay itself in direct range
       radio.opts.contacts = radio.opts.contacts!.map((c) => (numOfKey(c.key) === RELAY ? { ...c, outPath: [] } : c));
       radio.opts.contacts.push({ key: fakeKey(FAR, 0x66), name: "Far Peak", type: 2, outPath: [0x7f] });
@@ -646,6 +646,58 @@ describe("a MeshCore radio", () => {
       await until(() => pings().filter((p) => p.state === "fail").length === 2);
       expect(pings().at(-1).error).toMatch(/route the radio knows to it may no longer work/);
       expect(mgr.state.database!.latestPings().map((p) => p.ok)).toEqual([false, false]);
+    });
+
+    it("traces a repeater the radio knows no route to along the way its advert came in", async () => {
+      const HILL = 0x5e0b0c0d;
+      radio.opts.contacts!.push({ key: fakeKey(HILL, 0x67), name: "Hilltop", type: 2 }); // no route on the radio
+      mgr.state.refreshNodes(false);
+      await until(() => mgr.state.nodes.has(HILL));
+      // its advert: from Hilltop through 0x99 (unknown), then Ridge Relay, then to us; a longer copy right after
+      radio.hear(rawPacket({ type: 4, path: [[0x99], [0x7f]], payload: advertPayload(fakeKey(HILL, 0x67), "Hilltop", { type: 2 }) }));
+      radio.hear(rawPacket({ type: 4, path: [[0x42], [0x99], [0x7f]], payload: advertPayload(fakeKey(HILL, 0x67), "Hilltop", { type: 2 }) }));
+      await until(() => mgr.state.nodes.get(HILL)!.hopsAway === 2);
+      mgr.state.ping(HILL);
+      await until(() => pings().some((p) => p.state === "ok"));
+      const trace = radio.received.find((f) => f[0] === 36)!;
+      expect(Array.from(trace.slice(10))).toEqual([0x7f, 0x99, 0x5e, 0x99, 0x7f]); // there and back the same way
+      expect(pings().at(-1)).toMatchObject({ num: HILL, state: "ok", route: [RELAY, 0xffffffff] });
+      // kept with the radio's history, for after a restart
+      expect(JSON.parse(mgr.state.database!.getMeta("advertRoutes")!)[HILL]).toMatchObject({ hops: ["7f", "99"] });
+    });
+
+    it("says why a repeater ping went no further than direct range", async () => {
+      const LOST = 0x5f0b0c0d;
+      radio.opts.contacts!.push({ key: fakeKey(LOST, 0x68), name: "Lost Peak", type: 2 });
+      mgr.state.refreshNodes(false);
+      await until(() => mgr.state.nodes.has(LOST));
+      radio.pingAnswers = false;
+      mgr.state.ping(LOST);
+      await until(() => pings().some((p) => p.state === "fail"));
+      expect(Array.from(radio.received.find((f) => f[0] === 36)!.slice(10))).toEqual([0x5f]);
+      expect(pings().at(-1).error).toMatch(/knows no route to it and hasn't heard its advert/);
+      expect(pings().at(-1)).toMatchObject({ route: [], routeBack: [], hops: [] }); // it was sent straight to it
+    });
+
+    it("tells the page the route a trace that got no answer was sent along, and saves it", async () => {
+      radio.pingAnswers = false;
+      mgr.state.ping(FAR);                                                      // the radio's route: through Ridge Relay
+      await until(() => pings().some((p) => p.state === "fail"));
+      expect(pings().at(-1)).toMatchObject({ num: FAR, state: "fail", route: [RELAY], routeBack: [RELAY], hops: ["7f"] });
+      expect(mgr.state.database!.latestPings().at(-1)).toMatchObject({ num: FAR, ok: false, route: [RELAY], routeBack: [RELAY] });
+      mgr.state.ping(ALICE);                                                    // a path discovery has no route to show
+      await until(() => pings().filter((p) => p.state === "fail").length === 2);
+      expect(pings().at(-1).route).toBeUndefined();
+    });
+
+    it("gives a path discovery time to cross a large mesh", async () => {
+      MESHCORE.pingFloodMinWaitMs = 1000;
+      radio.pingAnswers = false;
+      const t0 = Date.now();
+      mgr.state.ping(ALICE);
+      await until(() => pings().some((p) => p.state === "fail"));
+      expect(Date.now() - t0).toBeGreaterThanOrEqual(950);
+      expect(pings().at(-1).error).toMatch(/^No answer within 1s/);
     });
 
     it("refuses this radio, unknown nodes and pings too close together", async () => {

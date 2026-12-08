@@ -72,6 +72,7 @@
  .act{background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 8px;font:12px system-ui,sans-serif;cursor:pointer;flex:none}
  .act:hover:not(:disabled){background:#33415a} .act:disabled{opacity:.5;cursor:default}
  .sub2{display:flex;align-items:center;gap:6px;margin-top:2px} .sub2 .sub{margin:0;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .hop.tried{opacity:.75} .hop.tried em{font-style:normal}
  .pr{font-size:12px;margin-top:2px} .pr.ok{color:var(--ping)} .pr.fail{color:#ff8080} .pr.wait{color:var(--mut)}
  #card{left:50px;top:46px;width:300px;max-width:calc(100% - 66px);display:none} #card.show{display:block}
  #card .hd{display:flex;align-items:center;gap:6px} #card .hd b{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -569,6 +570,19 @@ function pingLine(num){const p=pings.get(num); if(!p)return '';
   return `<div class="pr ok">✓ ${(p.rtt/1000).toFixed(1)}s round trip · ${p.route.length+1} hop${p.route.length?'s':''} there, ${p.routeBack.length+1} back</div>`}
 function routeText(path,snrs){ // path: [start,...relays,end], snrs[i]=SNR heard at path[i+1]
   return path.map((n,i)=>`<span>${esc(n===BROADCAST?'?':n===me?'You':label(n))}</span>${i<path.length-1?` <em>→${snrs[i]!=null?` ${snrs[i]} dB`:''}</em> `:''}`).join('')}
+/** The route a failed MeshCore trace was sent along: names, or "?" plus the key byte for a repeater not known by name. */
+function triedText(p,num){
+  const path=[me,...p.route,num];
+  return path.map((n,i)=>`<span>${esc(n===me?'You':n===BROADCAST?'?'+(p.hops?.[i-1]||''):label(n))}</span>`).join(' <em>→</em> ')}
+// The selected node's failed trace on the map: a faint dashed line along the route it was sent (not where it stopped)
+const triedLayer=L.layerGroup().addTo(map);
+function drawTried(){
+  triedLayer.clearLayers();
+  const p=pings.get(selected); if(p?.state!=='fail'||!p.route)return;
+  const c=getComputedStyle(document.body).getPropertyValue('--poor').trim()||'#f87171';
+  MeshPaths.routeSegments([me,...p.route,selected],nodes).forEach(sg=>
+    L.polyline([sg.a,sg.b],{color:c,weight:2,opacity:.7,dashArray:'4 6',interactive:false}).addTo(triedLayer));
+}
 function onPing(m){
   const prev=pings.get(m.num);
   if(m.state==='sending'){pingReadyAt=Date.now()+COOLDOWN;pings.set(m.num,{state:'sending',t0:Date.now()})}
@@ -726,11 +740,13 @@ function neighborLine(num){
 // ---- node card on the map ----
 function renderCard(){
   const el=document.getElementById('card'), n=nodes.get(selected);
+  drawTried();
   if(!n){el.classList.remove('show');return}
   if(el.contains(document.activeElement)&&document.activeElement.matches('input[type=number],input[type=password]'))return; // don't interrupt typing
   const p=pings.get(n.num);
   let route='';
   if(p?.state==='ok')route=`<div class="hop">There: ${routeText([me,...p.route,n.num],p.snrTowards)}<br>Back: ${routeText([n.num,...p.routeBack,me],p.snrBack)}</div>`;
+  else if(p?.state==='fail'&&p.route)route=`<div class="hop tried" title="The trace got no answer, so where it stopped isn't known">Tried: ${triedText(p,n.num)}, and back the same way</div>`;
   const isMe=n.num===me, device=[n.role,n.hw].filter(Boolean).join(' · ');
   const heard=isMe?'This radio':`heard ${ago(n.lastHeard)}${n.lastHeard&&ago(n.lastHeard)!=='now'?' ago':''}`;
   el.innerHTML=`<div class="hd">${badge(n.num,n.short,{fav:n.fav})}${isMe?'':`<button class="star${n.fav?' on':''}" data-fav="${n.num}">${n.fav?'★':'☆'}</button>`}<b>${esc(n.name||hex(n.num))}</b><button class="x" onclick="clearDm()" title="Close">×</button></div>
@@ -1595,7 +1611,7 @@ function loadHistory(m){
   (m.packets||[]).forEach(p=>traffic(p,true));
   if(!Object.keys(lastRead).length){const now=Date.now();for(const t of ['dm',...Array.from({length:8},(_,i)=>'ch'+i)])lastRead[t]=now} // first visit: history counts as read
   (m.messages||[]).forEach(x=>text(x,true)); renderMsgs();
-  (m.pings||[]).forEach(p=>pings.set(p.num,p.ok?{state:'ok',rtt:p.rtt,route:p.route||[],routeBack:p.routeBack||[],snrTowards:p.snrTowards||[],snrBack:p.snrBack||[],at:p.time}:{state:'fail',error:p.error,at:p.time}));
+  (m.pings||[]).forEach(p=>pings.set(p.num,p.ok?{state:'ok',rtt:p.rtt,route:p.route||[],routeBack:p.routeBack||[],snrTowards:p.snrTowards||[],snrBack:p.snrBack||[],at:p.time}:{state:'fail',error:p.error,at:p.time,...(p.route?{route:p.route,routeBack:p.routeBack||[]}:{})}));
   if(!feed.children.length)feed.innerHTML='<div class="empty">Waiting for packets…</div>';
   renderLegendCounts(); renderNodes(); renderCard();
 }
