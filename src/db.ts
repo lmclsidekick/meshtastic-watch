@@ -5,10 +5,10 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { NodeState } from "./state.js";
 
-export const SCHEMA_VERSION = 11; // 2: neighbor reports, 3: favorite alerts, 4: environment (sensor) telemetry, 5: node role, hardware, channel use, 6: altitude,
+export const SCHEMA_VERSION = 12; // 2: neighbor reports, 3: favorite alerts, 4: environment (sensor) telemetry, 5: node role, hardware, channel use, 6: altitude,
 // 7: node public keys (MeshCore) and sender names on messages, 8: MeshCore packets: sender name, copies heard, fingerprint,
 // 9: replies and reactions on messages (the radio's packet id, the message answered, a reaction flag), 10: message routes,
-// 11: MeshCore packet routes (the repeaters a flooded packet passed)
+// 11: MeshCore packet routes (the repeaters a flooded packet passed), 12: MeshCore packet regions
 export const DEFAULT_RETENTION_DAYS = 7;
 
 export interface PacketRow {
@@ -18,6 +18,8 @@ export interface PacketRow {
   fromName?: string; pid?: string; heard?: number;
   /** MeshCore, flooded packets: the repeaters it passed, oldest first (0: one that couldn't be told apart) */
   route?: number[];
+  /** MeshCore: the region the packet is tagged with ("": a region not known here) */
+  region?: string;
 }
 /** The message a reply answers, as shown above the reply. */
 export interface MessageQuote { from: number; fromName?: string; text: string }
@@ -173,7 +175,7 @@ export class MeshDb {
       if (!msgCols.has(col)) this.db.exec(`ALTER TABLE messages ADD COLUMN ${col} ${type}`);
     this.db.exec("CREATE INDEX IF NOT EXISTS messages_pkt ON messages(pkt_id)");
     const pktCols = new Set((this.db.prepare("PRAGMA table_info(packets)").all() as any[]).map((c) => c.name));
-    for (const [col, type] of [["from_name", "TEXT"], ["pid", "TEXT"], ["heard", "INTEGER"], ["route", "TEXT"]]) // v8, v11
+    for (const [col, type] of [["from_name", "TEXT"], ["pid", "TEXT"], ["heard", "INTEGER"], ["route", "TEXT"], ["region", "TEXT"]]) // v8, v11, v12
       if (!pktCols.has(col)) this.db.exec(`ALTER TABLE packets ADD COLUMN ${col} ${type}`);
     this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   }
@@ -230,9 +232,9 @@ export class MeshDb {
 
   // ---- packets ----
   addPacket(p: PacketRow) {
-    this.db.prepare("INSERT INTO packets(time, from_num, to_num, relay, hops, port, snr, rssi, mqtt, from_name, pid, heard, route) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    this.db.prepare("INSERT INTO packets(time, from_num, to_num, relay, hops, port, snr, rssi, mqtt, from_name, pid, heard, route, region) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .run(p.time, p.from >>> 0, p.to >>> 0, p.relay, p.hops, p.port, p.snr ?? null, p.rssi ?? null, p.mqtt ? 1 : 0,
-        p.fromName ?? null, p.pid ?? null, p.pid ? 1 : null, p.route?.length ? JSON.stringify(p.route.map((n) => n >>> 0)) : null);
+        p.fromName ?? null, p.pid ?? null, p.pid ? 1 : null, p.route?.length ? JSON.stringify(p.route.map((n) => n >>> 0)) : null, p.region ?? null);
   }
   /** Another copy of a packet already saved (a MeshCore repeater passing it on): counted on the newest one with that fingerprint since `since`. */
   countCopy(pid: string, since: number) {
@@ -514,7 +516,7 @@ function packetFromRow(r: any): PacketRow {
   return { id: Number(r.id), time: Number(r.time), from: u32(r.from_num), to: u32(r.to_num), relay: num(r.relay), hops: num(r.hops),
     port: r.port, snr: num(r.snr), rssi: num(r.rssi), mqtt: !!r.mqtt,
     ...(r.from_name != null ? { fromName: r.from_name } : {}), ...(r.pid != null ? { pid: r.pid, heard: Number(r.heard ?? 1) } : {}),
-    ...routeFromRow(r.route) };
+    ...routeFromRow(r.route), ...(typeof r.region === "string" ? { region: r.region } : {}) };
 }
 /** A saved packet route, or nothing when there is none or it can't be read. */
 function routeFromRow(v: unknown): { route?: number[] } {

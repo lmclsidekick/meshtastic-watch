@@ -22,10 +22,10 @@ export function fakeKey(num: number, fill = 0x11) {
  * A MeshCore packet as it goes over the air: header (route + payload type), transport codes for routes 0 and 3, the
  * path (repeater key prefixes of `hashSize` bytes) and the payload.
  */
-export function rawPacket(o: { type: number; route?: number; path?: number[][]; hashSize?: number; payload?: ArrayLike<number> }) {
-  const route = o.route ?? 1, path = o.path ?? [], size = o.hashSize ?? 1;
+export function rawPacket(o: { type: number; route?: number; path?: number[][]; hashSize?: number; payload?: ArrayLike<number>; scope?: number }) {
+  const route = o.route ?? (o.scope != null ? 0 : 1), path = o.path ?? [], size = o.hashSize ?? 1;
   const out = [(o.type << 2) | route];
-  if (route === 0 || route === 3) out.push(0x12, 0x34, 0x56, 0x78);
+  if (route === 0 || route === 3) out.push(...(o.scope != null ? [o.scope & 0xff, o.scope >> 8, 0, 0] : [0x12, 0x34, 0x56, 0x78]));
   out.push(((size - 1) << 6) | path.length);
   for (const h of path) out.push(...h.slice(0, size));
   out.push(...Array.from(o.payload ?? []));
