@@ -136,7 +136,9 @@
  @keyframes blink{50%{opacity:.3}}
  #chat button:disabled{opacity:.45;cursor:default}
  #room{align-self:center;color:var(--mut);font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap} #room.warn{color:var(--fair)} #room.over{color:var(--poor);font-weight:600}
- #pace{padding:0 12px 8px;color:var(--fair);font-size:12px} #pace[hidden]{display:none}
+ #pace,#longNote{padding:0 12px 8px;color:var(--fair);font-size:12px} #pace[hidden],#longNote[hidden]{display:none} #longNote{color:var(--mut)}
+ #msgs .st.unheard{color:var(--fair)} #msgs button.resend{margin-left:6px;background:#26313f;color:var(--fg);border:0;border-radius:4px;padding:0 7px;font:11px system-ui,sans-serif;cursor:pointer}
+ #msgs button.resend:hover{background:#334155}
  #radioBtn{margin-left:8px;background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 8px;font:12px system-ui,sans-serif;cursor:pointer;vertical-align:1px}
  #radioBtn:hover{background:#33415a}
  #radios{left:50px;top:46px;width:360px;max-width:calc(100% - 66px);max-height:calc(100% - 140px);overflow:auto;z-index:1001;display:none;background:var(--panel);padding:12px;border:1px solid #2b3848;box-shadow:0 10px 30px rgba(0,0,0,.45)}
@@ -242,7 +244,7 @@
   <div class="pane" id="alerts"><div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you.</div></div></section>
  <section id="trafficBox" class="sec" data-sec="traffic"><h3 id="feedHd"><button class="fold" data-fold="traffic" aria-expanded="true"><b>▾</b>Traffic</button> <span class="n" id="fcount"></span></h3><div class="pane" id="feed"><div class="empty">Waiting for packets…</div></div></section>
  <section id="msgBox" class="sec" data-sec="messages"><h3><button class="fold" data-fold="messages" aria-expanded="true"><b>▾</b>Messages</button> <span id="mcount" title="Unread messages"></span><input id="msgq" type="search" placeholder="Search messages…" aria-label="Search saved messages" autocomplete="off" maxlength="100"></h3><div id="msgtabs" role="tablist" aria-label="Channels"></div><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
- <div id="replyBar" hidden></div><form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><span id="room" aria-live="polite"></span><button id="send">Send</button></form><div id="pace" hidden></div></section>
+ <div id="replyBar" hidden></div><form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><span id="room" aria-live="polite"></span><button id="send">Send</button></form><div id="pace" hidden></div><div id="longNote" hidden></div></section>
 </aside>
 <script>
 const BROADCAST=0xffffffff, SEG_MS=900, FADE_MS=1600, MAX_ANIMS=80, LINK_TTL=30*60e3;
@@ -1337,6 +1339,9 @@ function msgStatus(m){
   if(m.status==='sending')return '<span class="st" title="Sending">…</span>';
   if(m.status==='ok'&&m.to!==BROADCAST)return '<span class="st" title="The other node confirmed it">✓ delivered</span>';
   if(m.status==='ok'&&m.heard)return heardTag(m.heard.copies,m.heard.by); // MeshCore: copies heard from repeaters passing it on
+  if(m.status==='ok'&&radioKind==='meshcore'&&m.to===BROADCAST&&m.okAt&&Date.now()-m.okAt>=UNHEARD_MS)
+    return '<span class="st unheard" title="Your radio sent it, but no repeater was heard passing it on. On a busy mesh it may have been lost: send it again">⚠ not heard by a repeater</span>'+
+      (m.resent?'<span class="st">· sent again</span>':`<button type="button" class="resend" data-resend="${m.id}" title="Send the same words again">Resend</button>`);
   if(m.status==='ok')return radioKind==='meshcore'
     ? '<span class="st" title="Sent. No repeater has been heard passing it on yet">✓ sent</span>'
     : '<span class="st" title="Another node was heard passing it on">✓ heard</span>';  // Meshtastic only reports it sent once it was
@@ -1508,10 +1513,15 @@ function renderRoom(){
   el.textContent=show?`${used} / ${room}`:'';
   el.className=over?'over':show&&used>=room*0.9?'warn':'';
   el.title=!show?'':over?`Too long: ${used-room} byte${used-room===1?'':'s'} over. The radio can't send it.`:`${room-used} bytes left (emoji take 4, accented letters 2)`;
+  const note=document.getElementById('longNote'), long=show&&!over&&used>LONG_BYTES;
+  note.hidden=!long;
+  if(long)note.textContent=`Long message (${used} bytes): it stays on the air longer, so on a busy mesh it reaches less far. Under about ${LONG_BYTES} bytes, or two shorter messages, gets further.`;
   if(over)b.disabled=true;
   else if(b.dataset.over){delete b.dataset.over;renderComposer();return}
   if(over)b.dataset.over='1';
 }
+/** Past this many bytes a message gets the "long message" note (it takes several times the airtime of a short one). */
+const LONG_BYTES=80;
 document.getElementById('txt').addEventListener('input',renderRoom);
 /** Several messages in a short time: a busy mesh may miss some (the radio sends them one by one, as airtime allows). */
 const sentAt=[]; let paceTimer;
@@ -1528,9 +1538,10 @@ document.getElementById('msgs').onclick=e=>{
     msgTab=tabOf(m); try{localStorage.setItem('msgTab',msgTab)}catch{}
     $q.value=''; msgSearch=null; markRead(); renderMsgs(); renderComposer(); return;
   }
-  const btn=e.target.closest('[data-reply],[data-react],[data-emoji],[data-goto],[data-path],[data-pathmap]');
+  const btn=e.target.closest('[data-reply],[data-react],[data-emoji],[data-goto],[data-path],[data-pathmap],[data-resend]');
   if(btn){
-    if(btn.dataset.path){const mid=+btn.dataset.path;pathOpen=pathOpen===mid?null:mid;renderMsgs()}
+    if(btn.dataset.resend)resend(+btn.dataset.resend);
+    else if(btn.dataset.path){const mid=+btn.dataset.path;pathOpen=pathOpen===mid?null:mid;renderMsgs()}
     else if(btn.dataset.pathmap)showPathOnMap(+btn.dataset.pathmap);
     else if(btn.dataset.reply)startReply(+btn.dataset.reply);
     else if(btn.dataset.react){const mid=+btn.dataset.react;reactFor=reactFor===mid?null:mid;renderMsgs()}
@@ -1552,7 +1563,20 @@ function text(m,fromHistory=false){
   if(tabOf(msg)===msgTab)markRead();
   renderMsgs();
 }
-function textStatus(s){const m=msgs.find(x=>x.id===s.id&&x.from===me);if(!m)return;m.status=s.ok?'ok':'fail';m.error=s.error;renderMsgs()}
+function textStatus(s){const m=msgs.find(x=>x.id===s.id&&x.from===me);if(!m)return;m.status=s.ok?'ok':'fail';m.error=s.error;
+  // A MeshCore channel message is "sent" once it went out; whether a repeater passed it on shows a little later
+  if(s.ok&&radioKind==='meshcore'&&m.to===BROADCAST&&!m.heard){m.okAt=Date.now();setTimeout(()=>{if(!m.heard)renderMsgs()},UNHEARD_MS+50)}
+  renderMsgs()}
+/** How long after it went out a channel message with no repeater heard passing it on counts as not heard. */
+const UNHEARD_MS=10e3;
+/** Send one of our channel messages again (a busy mesh lost it): a new message, with the same words. */
+function resend(id){
+  const m=msgs.find(x=>x.id===id&&x.from===me); if(!m||m.resent)return;
+  if(linkStatus?.state!=='connected'){status('The radio is not connected');return}
+  m.resent=true; notePace();
+  send(m.replyTo!=null?{type:'send',text:m.text,replyTo:m.replyTo,...(m.reaction?{reaction:true}:{})}:{type:'send',text:m.text,channel:m.channel||0});
+  renderMsgs();
+}
 /** A repeater was heard passing on a channel message we sent (MeshCore). */
 function textHeard(h){const m=msgs.find(x=>x.id===h.id&&x.from===me);if(!m)return;m.heard={copies:h.copies,by:h.by||[]};if(m.status!=='fail')m.status='ok';renderMsgs()}
 function hhmm(t){const d=new Date(t||Date.now()), today=new Date().toDateString()===d.toDateString();

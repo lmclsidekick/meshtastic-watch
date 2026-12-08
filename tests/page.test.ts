@@ -569,10 +569,15 @@ describe("message channel tabs", () => {
     expect(room.textContent).toBe("");                                   // nothing typed
     type("hi 😀");                                                       // emoji: 4 bytes
     expect(room.textContent).toBe("7 / 156");                            // 160 minus "Me: "
+    expect(page.$("#longNote").hidden).toBe(true);
+    type("x".repeat(81));
+    expect(page.$("#longNote").hidden).toBe(false);                     // long: a note that it reaches less far
+    expect(text(page.$("#longNote"))).toMatch(/^Long message \(81 bytes\): .*Under about 80 bytes/);
     type("x".repeat(150));
     expect(room.className).toBe("warn");
     type("x".repeat(157));
     expect(room.className).toBe("over");
+    expect(page.$("#longNote").hidden).toBe(true);                      // too long says so itself
     expect(room.title).toMatch(/^Too long: 1 byte over/);
     expect(page.$("#send").disabled).toBe(true);
     page.click(page.$("#send"));
@@ -1658,6 +1663,51 @@ describe("MeshCore radios", () => {
     await page.wait(20);
     expect(text(mine())).toBe("✓ heard 3 repeats");
     expect(mine().title).toBe("Repeaters passed it on 3 times, heard from Bravo, Alpha");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("says when no repeater passed a MeshCore channel message on, and sends it again", async () => {
+    page = await bootPage({ api: mcApi });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, links: [], pings: [], neighbors: [], messages: [], packets: [] }));
+    await page.wait(100);
+    page.send({ type: "text", time: Date.now(), from: ME, to: BCAST, channel: 1, text: "a long one that got lost", id: 906 });
+    page.send({ type: "text", time: Date.now(), from: ME, to: BCAST, channel: 1, text: "a short one", id: 907 });
+    page.send({ type: "textStatus", id: 906, ok: true });
+    page.send({ type: "textStatus", id: 907, ok: true });
+    await page.wait(20);
+    const row = (t: string) => page!.$$("#msgs .row.mine").find((r: any) => text(r).includes(t));
+    expect(text(row("got lost").querySelector(".st"))).toBe("✓ sent");              // not yet: repeaters take a moment
+    page.send({ type: "textHeard", id: 907, copies: 1, by: [B] });
+    page.window.eval("msgs.forEach(m => { if (m.okAt) m.okAt -= 11e3 }); renderMsgs()"); // 10 s later
+    await page.wait(20);
+    expect(text(row("got lost"))).toContain("⚠ not heard by a repeater");
+    expect(text(row("short one"))).toContain("✓ heard 1 repeat");                     // heard: no Resend
+    expect(row("short one").querySelector("[data-resend]")).toBeNull();
+    page.click(row("got lost").querySelector("[data-resend]"));
+    expect(page.sent().filter((m: any) => m.type === "send")).toEqual([{ type: "send", text: "a long one that got lost", channel: 1 }]);
+    await page.wait(20);
+    expect(row("got lost").querySelector("[data-resend]")).toBeNull();                // once
+    expect(text(row("got lost"))).toContain("· sent again");
+    page.send({ type: "textHeard", id: 906, copies: 1, by: [B] });                     // heard after all
+    await page.wait(20);
+    expect(text(row("got lost").querySelector(".st"))).toBe("✓ heard 1 repeat");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("resends a reply as a reply, and never offers Resend for direct messages or Meshtastic", async () => {
+    page = await bootPage({ api: mcApi });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, links: [], pings: [], neighbors: [], packets: [], messages: [
+      { type: "text", mid: 40, time: now - 60e3, from: A, to: BCAST, channel: 0, text: "who's out?" }] }));
+    await page.wait(100);
+    page.send({ type: "text", time: Date.now(), from: ME, to: BCAST, channel: 0, text: "me", id: 908, replyTo: 40, quote: { from: A, text: "who's out?" } });
+    page.send({ type: "text", time: Date.now(), from: ME, to: A, channel: 0, text: "dm", id: 909 });
+    page.send({ type: "textStatus", id: 908, ok: true });
+    page.send({ type: "textStatus", id: 909, ok: true });
+    page.window.eval("msgs.forEach(m => { if (m.okAt) m.okAt -= 11e3 }); renderMsgs()");
+    await page.wait(20);
+    page.click(page.$("#msgs [data-resend]"));
+    expect(page.sent().filter((m: any) => m.type === "send")).toEqual([{ type: "send", text: "me", replyTo: 40 }]);
+    expect(page.window.eval("msgs.find(m => m.id === 909).okAt")).toBeUndefined();   // a direct message has its own delivery check
     expect(page.errors).toEqual([]);
   });
 

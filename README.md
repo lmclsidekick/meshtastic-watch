@@ -296,6 +296,9 @@ both directions. Tabs show how many unread messages arrived since you last opene
   name and ": " in front (a reply also has "@[Name] "); over that the radio itself would silently cut the end off.
   Sending several messages quickly is fine (the radio sends them one at a time as airtime allows), but on a busy mesh
   repeaters may miss some: the box says so, and **⤳** on a message shows which ones they passed on.
+  Past about 80 bytes the box also notes that the message is long. A long message stays on the air several times as
+  long as a short one, so on a busy mesh it is more likely to collide with other traffic or be lost on a weak link,
+  and it reaches less far. Under about 80 bytes, or two shorter messages, gets further.
 - Typing in a channel tab sends to that channel. Click a node to send it a direct message (the box switches to
   Direct after sending); click the map to cancel.
 - On the **Direct** tab you can reply right away: it goes to the last person you messaged with. Click any message
@@ -314,6 +317,11 @@ both directions. Tabs show how many unread messages arrived since you last opene
   message shows **✓ sent** once the radio sent it, then **✓ heard 3 repeats** as copies come back from repeaters
   passing it on (point at it to see which repeaters). The status shows for messages sent while the page is open
   (MeshCore's repeat count also after a reload, from the saved route).
+- **Resend (MeshCore channels):** when no repeater has been heard passing a channel message on 10 seconds after it
+  went out, it shows **⚠ not heard by a repeater** and a **Resend** button. Resend sends the same words again as a new
+  message (a reply stays a reply), and the first one then shows "sent again". Copies heard later still count on the
+  right one: each carries the time it was sent. Direct messages don't need it: the radio retries them itself and
+  they show delivered or failed.
 - **Route:** point at a message and click **⤳** to see how it got here; **Show on map** animates it along the map.
   Routes are saved with each message received from now on.
   - **MeshCore channel messages** show the whole route: the sender, each repeater it passed, then you, with the

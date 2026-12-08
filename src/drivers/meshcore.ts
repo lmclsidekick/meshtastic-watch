@@ -151,7 +151,7 @@ export const channelKey = (index: number, secret: ArrayLike<number>): ChannelKey
  * then AES-128 (ECB) of timestamp (4), flags (1) and "Name: text". The MAC (HMAC-SHA256 over the ciphertext, keyed with
  * the secret padded to 32 bytes) shows which channel key fits. Null when none does.
  */
-export function openChannelText(payload: Uint8Array, keys: ChannelKey[]): { channel: number; text: string } | null {
+export function openChannelText(payload: Uint8Array, keys: ChannelKey[]): { channel: number; text: string; ts: number } | null {
   const ct = payload.subarray(3);
   if (!ct.length || ct.length % 16) return null;
   for (const k of keys) {
@@ -161,9 +161,10 @@ export function openChannelText(payload: Uint8Array, keys: ChannelKey[]): { chan
     if (mac[0] !== payload[1] || mac[1] !== payload[2]) continue;
     const d = createDecipheriv("aes-128-ecb", k.secret, null);
     d.setAutoPadding(false);
-    const plain = Buffer.concat([d.update(ct), d.final()]).subarray(5);
+    const all = Buffer.concat([d.update(ct), d.final()]), plain = all.subarray(5);
     const end = plain.indexOf(0);
-    return { channel: k.index, text: plain.subarray(0, end < 0 ? plain.length : end).toString("utf8") };
+    // ts: when the sender sent it (seconds), as its radio put it in front of the text
+    return { channel: k.index, text: plain.subarray(0, end < 0 ? plain.length : end).toString("utf8"), ts: all.readUInt32LE(0) };
   }
   return null;
 }
@@ -633,10 +634,15 @@ export class MeshCoreDriver implements RadioDriver {
    * A channel packet heard for the first time: if it is a message we sent lately, count the copies of it from now on
    * (true). Otherwise keep its route for when the radio hands the message over.
    */
-  private ourMessage(pid: string, opened: { channel: number; text: string }, path: MessagePath): boolean {
+  private ourMessage(pid: string, opened: { channel: number; text: string; ts: number }, path: MessagePath): boolean {
     const now = this.state.now();
     this.sentOnChannel = this.sentOnChannel.filter((m) => now - m.at < this.opts.repeatWindowMs);
-    const i = this.sentOnChannel.findIndex((m) => m.channel === opened.channel && m.line === opened.text);
+    // The same words sent again (a resend): the copy is of the one sent closest to the time it carries
+    let i = -1;
+    this.sentOnChannel.forEach((m, k) => {
+      if (m.channel !== opened.channel || m.line !== opened.text) return;
+      if (i < 0 || Math.abs(m.at / 1000 - opened.ts) < Math.abs(this.sentOnChannel[i].at / 1000 - opened.ts)) i = k;
+    });
     if (i < 0) {
       this.heardTexts.set(`${opened.channel}\n${opened.text}`, { path, at: now });
       if (this.heardTexts.size > 200) this.heardTexts.delete(this.heardTexts.keys().next().value!);

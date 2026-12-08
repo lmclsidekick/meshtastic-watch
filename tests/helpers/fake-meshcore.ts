@@ -33,8 +33,9 @@ export function rawPacket(o: { type: number; route?: number; path?: number[][]; 
 }
 
 /** A channel message's payload as a radio sends it on the channel with this 16-byte secret: "Name: text", encrypted. */
-export function sealChannelText(secret: Uint8Array, nameAndText: string) {
-  const plain = Buffer.concat([Buffer.from([0x10, 0x20, 0x30, 0x40, 0]), Buffer.from(nameAndText, "utf8")]);
+export function sealChannelText(secret: Uint8Array, nameAndText: string, ts = 0x40302010) {
+  const head = Buffer.alloc(5); head.writeUInt32LE(ts >>> 0, 0);
+  const plain = Buffer.concat([head, Buffer.from(nameAndText, "utf8")]);
   const padded = Buffer.alloc(Math.ceil(plain.length / 16) * 16); plain.copy(padded);
   const c = createCipheriv("aes-128-ecb", Buffer.from(secret), null); c.setAutoPadding(false);
   const ct = Buffer.concat([c.update(padded), c.final()]);
