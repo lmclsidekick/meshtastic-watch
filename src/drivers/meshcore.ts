@@ -110,15 +110,33 @@ const PAYLOAD_TYPES = ["REQ", "RESPONSE", "TXT_MSG", "ACK", "ADVERT", "GRP_TXT",
  * `path` lists the repeaters it passed, oldest first) or sent along a set route (then `path` is the rest of the route),
  * and the payload. Each path entry is the first 1-3 bytes of that repeater's public key. Null when it can't be read.
  */
-export function parseRxPacket(raw: Uint8Array): { type: string; flood: boolean; path: Uint8Array[]; payload: Uint8Array } | null {
+export function parseRxPacket(raw: Uint8Array): { type: string; typeNum: number; flood: boolean; path: Uint8Array[]; payload: Uint8Array; scope?: number } | null {
   if (raw.length < 2) return null;
   const header = raw[0], route = header & 3, t = (header >> 2) & 0x0f;
   let i = route === 0 || route === 3 ? 5 : 1; // routes 0 and 3 carry two 2-byte transport codes first
   if (i >= raw.length) return null;
+  // The first transport code is the region (flood scope) code, little-endian; 0 means none
+  const scope = i === 5 ? raw[1] | (raw[2] << 8) : 0;
   const pathLen = raw[i++], size = (pathLen >> 6) + 1, count = pathLen & 63;
   if (size > 3 || i + count * size > raw.length) return null;
   const path = Array.from({ length: count }, (_, k) => raw.subarray(i + k * size, i + (k + 1) * size));
-  return { type: t === 15 ? "RAW_CUSTOM" : PAYLOAD_TYPES[t] ?? `TYPE_${t}`, flood: route <= 1, path, payload: raw.subarray(i + count * size) };
+  return { type: t === 15 ? "RAW_CUSTOM" : PAYLOAD_TYPES[t] ?? `TYPE_${t}`, typeNum: t, flood: route <= 1, path, payload: raw.subarray(i + count * size),
+    ...(scope ? { scope } : {}) };
+}
+
+/**
+ * The region code a packet tagged with this region carries (firmware TransportKey::calcTransportCode): the first two
+ * bytes of HMAC-SHA256(region key, payload type, payload), little-endian, with 0 and 0xFFFF kept free.
+ */
+export function regionCode(key: Uint8Array, typeNum: number, payload: Uint8Array): number {
+  const d = createHmac("sha256", key).update(Uint8Array.of(typeNum)).update(payload).digest();
+  const code = d[0] | (d[1] << 8);
+  return code === 0 ? 1 : code === 0xffff ? 0xfffe : code;
+}
+
+/** Region names as typed in the settings ("#sea, pnw wa"): without "#", one each, in order. */
+export function regionNames(text: string): string[] {
+  return [...new Set(text.split(/[\s,]+/).map((n) => n.replace(/^#+/, "")).filter(Boolean))];
 }
 
 /** A channel key as packets use it: the 16-byte secret, and the 1-byte hash a packet names its channel by. */
@@ -268,6 +286,9 @@ export class MeshCoreDriver implements RadioDriver {
   private echoes = new Map<string, { id: number; mid?: number; copies: number; by: Set<number>; routes: { route: PathHop[]; snr?: number }[] }>();
   /** Others' channel messages heard lately ("channel\nName: text"), with their route, until the radio hands the message over. */
   private heardTexts = new Map<string, { path: MessagePath; at: number }>();
+  /** Region names to recognize on packets heard (besides the radio's own region), and their keys by name. */
+  private regionLabels?: string[];
+  private regionKeys = new Map<string, Uint8Array>();
   /** Ids for messages this app sends (the page matches delivery updates by id). */
   private nextId = Date.now() % 1_000_000_000;
   private queue: Promise<unknown> = Promise.resolve();
@@ -585,8 +606,9 @@ export class MeshCoreDriver implements RadioDriver {
     const snr = Number.isFinite(d.lastSnr) ? d.lastSnr : undefined;
     // A flooded packet names every repeater it passed, oldest first (0: one that can't be told apart), for the map
     const route = p.flood && p.path.length ? p.path.map((h) => this.hop(h).num ?? 0) : undefined;
+    const region = p.scope ? this.regionOf(p.scope, p.typeNum, pl) : undefined;
     s.recordPacket({ type: "packet", from, to, hops: p.flood ? p.path.length : null, relay: last ? this.byPrefix(last) || null : null,
-      ...(route ? { route } : {}),
+      ...(route ? { route } : {}), ...(region != null ? { region } : {}),
       mqtt: false, port: p.type, snr, rssi: Number.isFinite(d.lastRssi) ? d.lastRssi : undefined, time: now, pid,
       ...(repeat ? { repeat: true } : {}), ...(fromName ? { fromName } : {}) }, snr);
   }
@@ -828,6 +850,23 @@ export class MeshCoreDriver implements RadioDriver {
   }
 
   // ---- region (flood scope) ----
+
+  /** The region names this app looks for on packets heard: the radio's own region, then the ones listed in the settings. */
+  private knownRegions(): string[] {
+    this.regionLabels ??= regionNames(this.state.database?.getMeta("regionLabels") ?? "");
+    return [...new Set([this.region, ...this.regionLabels].filter((n): n is string => !!n))];
+  }
+
+  /** Which known region a packet's region code is for: its name, or "" when it is tagged with a region not known here. */
+  private regionOf(code: number, typeNum: number, payload: Uint8Array): string {
+    for (const name of this.knownRegions()) {
+      let key = this.regionKeys.get(name);
+      if (!key) { key = regionKey(name); this.regionKeys.set(name, key); }
+      if (regionCode(key, typeNum, payload) === code) return name;
+    }
+    return "";
+  }
+
 
   /** The region saved on the radio: its name, "" for none, or undefined when its firmware can't keep one. */
   private async savedRegion(): Promise<string | undefined> {
@@ -1093,7 +1132,15 @@ export class MeshCoreDriver implements RadioDriver {
       help: "The region your messages are tagged with, e.g. sea (as in the MeshCore app). Repeaters set to pass on only " +
         "their region's messages drop untagged ones. Blank: none." +
         (this.regionSaved ? "" : " This radio's firmware can't keep it, so the app sets it each time it connects.") });
+    fields.push({ key: "region.labels", section: "Region", label: "Regions to recognize", type: "text", value: this.regionLabelsText(), maxBytes: 200,
+      optional: true, help: "Region names to show on Traffic packets tagged with them, separated by spaces or commas, e.g. west pnw wa sea. " +
+        "Your own region is always recognized. A packet tagged with a region not listed shows as ?. Kept by this app, not on the radio." });
     return { fields };
+  }
+
+  private regionLabelsText() {
+    this.regionLabels ??= regionNames(this.state.database?.getMeta("regionLabels") ?? "");
+    return this.regionLabels.join(" ");
   }
 
   /** Change settings: each changed group is one command; afterwards the radio's details are read back. */
@@ -1121,6 +1168,10 @@ export class MeshCoreDriver implements RadioDriver {
         const name = String(p["region.name"]).trim().replace(/^#/, "");
         if (/[\s#]/.test(name)) throw new Error("Region: one name, without spaces (e.g. sea)");
         await step("the region", () => this.saveRegion(name));
+      }
+      if (has("region.labels")) {
+        this.regionLabels = regionNames(String(p["region.labels"]));
+        this.state.database?.setMeta("regionLabels", this.regionLabels.join(" "));
       }
     } finally {
       // What the radio took, even when one part was refused

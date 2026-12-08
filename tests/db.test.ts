@@ -147,7 +147,7 @@ describe("MeshDb", () => {
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
-  it("keeps a MeshCore packet's route; upgrades a version 10 file", () => {
+  it("keeps a MeshCore packet's route and region; upgrades a version 10 file", () => {
     db.addPacket({ time: 100, from: 7, to: 0xffffffff, relay: 0x7f000001, hops: 3, port: "GRP_TXT", mqtt: false, route: [0x9a000001, 0, 0x7f000001] });
     db.addPacket({ time: 110, from: 7, to: 0xffffffff, relay: null, hops: 0, port: "ADVERT", mqtt: false, route: [] });
     db.db.exec("INSERT INTO packets(time, from_num, to_num, hops, port, route) VALUES(120, 7, 8, 1, 'ADVERT', 'not json'), (130, 7, 8, 1, 'ADVERT', '[-1]')");
@@ -162,12 +162,14 @@ describe("MeshDb", () => {
     try {
       const old = new MeshDb(file);
       old.addPacket({ time: 5, from: 7, to: 8, relay: null, hops: 0, port: "ADVERT", mqtt: false });
-      old.db.exec("ALTER TABLE packets DROP COLUMN route; PRAGMA user_version = 10");
+      old.db.exec("ALTER TABLE packets DROP COLUMN route; ALTER TABLE packets DROP COLUMN region; PRAGMA user_version = 10");
       old.close();
       const upgraded = new MeshDb(file);
       expect(Number((upgraded.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(SCHEMA_VERSION);
-      upgraded.addPacket({ time: 6, from: 7, to: 8, relay: null, hops: 1, port: "ADVERT", mqtt: false, route: [9] });
-      expect(upgraded.recentPackets().map((p) => p.route)).toEqual([undefined, [9]]);
+      upgraded.addPacket({ time: 6, from: 7, to: 8, relay: null, hops: 1, port: "ADVERT", mqtt: false, route: [9], region: "sea" });
+      upgraded.addPacket({ time: 7, from: 7, to: 8, relay: null, hops: 1, port: "ADVERT", mqtt: false, region: "" });
+      expect(upgraded.recentPackets().map((p) => p.route)).toEqual([undefined, [9], undefined]);
+      expect(upgraded.recentPackets().map((p) => p.region)).toEqual([undefined, "sea", ""]);  // "": a region not known here
       upgraded.close();
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });

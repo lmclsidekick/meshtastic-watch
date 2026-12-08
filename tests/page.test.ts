@@ -1406,6 +1406,28 @@ describe("traffic animation", () => {
   });
 });
 
+describe("traffic rows", () => {
+  it("shows a packet's region, how long ago it was heard, and Meshtastic's own packet types", async () => {
+    page = await bootPage();
+    page.send(snapshot({ packets: [] }));
+    await page.wait(200);
+    expect(page.$$("#legend .k[data-k] .tn").map((e: any) => e.firstChild.textContent))
+      .toEqual(["Messages", "Position", "Node info", "Telemetry", "Routing / acks", "Traceroute / neighbors", "Encrypted / other"]);
+    page.send({ type: "packet", time: Date.now() - 75e3, from: A, to: BCAST, relay: null, hops: 1, port: "ADVERT", mqtt: false, region: "sea" });
+    page.send({ type: "packet", time: Date.now() - 5e3, from: A, to: BCAST, relay: null, hops: 1, port: "ADVERT", mqtt: false, region: "" });
+    page.send({ type: "packet", time: Date.now(), from: B, to: BCAST, relay: null, hops: 0, port: "POSITION_APP", mqtt: false });
+    await page.wait(50);
+    const rows = page.$$("#feed .row");
+    expect(text(rows[0])).toMatch(/^\d+s ago⌖ position 0→ Bravo → all$/);
+    expect(rows[0].querySelector(".rg")).toBeNull();                              // not tagged with a region
+    expect(text(rows[1].querySelector(".rg"))).toBe("?");
+    expect(rows[1].querySelector(".rg").title).toMatch(/isn't in your list/);
+    expect(text(rows[2].querySelector(".rg"))).toBe("sea");
+    expect(text(rows[2].querySelector("time"))).toBe("1m ago");
+    expect(page.errors).toEqual([]);
+  });
+});
+
 describe("packet routes", () => {
   const C = 0x444444cc;
   const routed = () => snapshot({ packets: [], links: [], nodes: [...snapshot().nodes, { num: C, name: "Charlie", lat: 47.3, lon: -122.3, lastHeard: now }] });
@@ -1579,20 +1601,22 @@ describe("MeshCore radios", () => {
       { type: "packet", time: now - 60e3, from: A, to: BCAST, relay: null, hops: 0, port: "ADVERT", snr: 6.5, mqtt: false }] }));
     await page.wait(300);
     expect(page.$("#feedHd").style.display).toBe("");
-    expect(page.$$("#legend .k[data-k]").map((e: any) => e.firstChild.nextSibling.textContent))
-      .toEqual(["Messages", "Adverts", "Requests / acks / paths", "Trace", "Other"]);  // no Position or Telemetry
-    expect(text(page.$("#feed .row"))).toMatch(/AL → all advert · 0 hops · 6.5 dB/);
+    expect(page.$$("#legend .k[data-k] .tn").map((e: any) => e.firstChild.textContent))   // every MeshCore packet type, no Position or Telemetry
+      .toEqual(["Advert", "Channel msg", "Direct msg", "Request", "Response", "Ack", "Path", "Trace", "Anon request", "Group data", "Multipart", "Control", "Raw custom", "Other"]);
+    expect(text(page.$('#legend .k[data-k="mc_chan"] .d'))).toBe("A message on a channel");
+    expect(text(page.$("#feed .row"))).toMatch(/⦿ advert 0→ AL → all · 6.5 dB$/);
     page.click(page.$(`#nodes .row[data-n="${B}"]`)); await page.wait(30);
     expect(text(page.$("#card"))).toContain("heard 1h ago");
     page.send({ type: "packet", time: now, from: 0, to: BCAST, relay: B, hops: 2, port: "GRP_TXT", snr: -4, mqtt: false });
     page.send({ type: "packet", time: now, from: 0, to: 0, relay: null, hops: null, port: "ACK", mqtt: false });
     await page.wait(400);                                                     // legend counts update after 250 ms
     const rows = page.$$("#feed .row").map(text);
-    expect(rows[0]).toMatch(/^unknown → unknown ack · set route/);
-    expect(rows[1]).toMatch(/^unknown → all channel text · 2 hops · via Bravo · -4 dB/); // relay is a whole node number
+    expect(rows[0]).toMatch(/^\d+s ago✓ ack rt→ unknown → unknown$/);         // along a set route: no hop count
+    expect(rows[1]).toMatch(/# channel text 2→ unknown → all · via Bravo · -4 dB$/); // relay is a whole node number
+    expect(page.$("#feed .row .ty").style.color).toBe("rgb(154, 165, 177)");   // each type its own color
     expect(text(page.$("#card"))).toContain("heard now");                    // the relay was heard directly: updated at once
     expect(text(page.$(`#nodes .row[data-n="${B}"] .ago`))).toBe("now");
-    expect(text(page.$('#legend .k[data-k="text"] b'))).toBe("1");
+    expect(text(page.$('#legend .k[data-k="mc_chan"] b'))).toBe("1");
     expect(page.errors).toEqual([]);
   });
 
@@ -1605,7 +1629,7 @@ describe("MeshCore radios", () => {
       { type: "packet", time: now - 6e3, from: 0, to: 0, relay: null, hops: null, port: "ACK", mqtt: false }] }));
     await page.wait(300);
     const row = (re: RegExp) => page!.$$("#feed .row").find((r: any) => re.test(text(r)));
-    page.click(row(/AL → all advert/));
+    page.click(row(/advert 0→ AL → all/));
     expect(text(page.$("#card"))).toContain("Alpha");                         // its card opens (and the map goes to it)
     page.click(row(/Car Kit → all/));
     expect(page.$("#nfilter").value).toBe("Car Kit");                         // not in the list: searched for by name
@@ -1688,7 +1712,8 @@ describe("MeshCore radios", () => {
     page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, links: [], pings: [], neighbors: [], messages: [], packets: [
       { type: "packet", time: now - 60e3, from: 0, to: BCAST, relay: null, hops: 0, port: "ADVERT", mqtt: false, fromName: "Car Kit", pid: "a1", heard: 4 }] }));
     await page.wait(300);
-    expect(text(page.$("#feed .row"))).toMatch(/^.*Car Kit → all advert · 0 hops · heard 4×$/);
+    expect(text(page.$("#feed .row"))).toMatch(/advert 0→ 👁 4 Car Kit → all$/);
+    expect(page.$("#feed .row .heard").title).toBe("Heard 4 times: repeaters passed it on");
     page.send({ type: "packet", time: now, from: 0, to: BCAST, relay: null, hops: 0, port: "GRP_TXT", mqtt: false, fromName: "Passing Through", pid: "b2" });
     page.send({ type: "packet", time: now, from: 0, to: BCAST, relay: B, hops: 1, port: "GRP_TXT", mqtt: false, pid: "b2", repeat: true });
     page.send({ type: "packet", time: now, from: 0, to: BCAST, relay: A, hops: 2, port: "GRP_TXT", mqtt: false, pid: "b2", repeat: true });
@@ -1696,10 +1721,10 @@ describe("MeshCore radios", () => {
     await page.wait(400);
     const rows = page.$$("#feed .row").map(text);
     expect(rows).toHaveLength(2);
-    expect(rows[0]).toMatch(/^Passing Through → all channel text · 0 hops · heard 3×$/);
-    expect(rows[1]).toMatch(/Car Kit → all advert · 0 hops · heard 5×$/);
+    expect(rows[0]).toMatch(/channel text 0→ 👁 3 Passing Through → all$/);
+    expect(rows[1]).toMatch(/advert 0→ 👁 5 Car Kit → all$/);
     expect(text(page.$("#fcount"))).toBe("2");
-    expect(text(page.$('#legend .k[data-k="text"] b'))).toBe("1");          // copies aren't counted again
+    expect(text(page.$('#legend .k[data-k="mc_chan"] b'))).toBe("1");       // copies aren't counted again
     expect(page.errors).toEqual([]);
   });
 

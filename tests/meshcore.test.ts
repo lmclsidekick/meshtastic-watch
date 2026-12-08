@@ -2,12 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { RadioManager } from "../src/radios.js";
 import { AppConfig } from "../src/app-config.js";
 import { MeshDb } from "../src/db.js";
 import { connKey, connLabel, validConnection } from "../src/connections.js";
-import { MESHCORE, MESHCORE_TEXT_MAX, advertName, batteryPercent, channelKey, numOfKey, openChannelText, parseRxPacket, regionKey, routeHops, shortName, splitSender } from "../src/drivers/meshcore.js";
+import { MESHCORE, MESHCORE_TEXT_MAX, advertName, batteryPercent, channelKey, numOfKey, openChannelText, parseRxPacket, regionCode, regionKey, regionNames, routeHops, shortName, splitSender } from "../src/drivers/meshcore.js";
 import { FakeMeshCore, advertPayload, fakeKey, rawPacket, sealChannelText } from "./helpers/fake-meshcore.js";
 import { BleConnection } from "../src/meshcore-link.js";
 
@@ -35,7 +35,10 @@ describe("MeshCore helpers", () => {
   });
   it("reads the header of a packet heard over the air", () => {
     expect(parseRxPacket(rawPacket({ type: 4, path: [[0x7f], [0x2c]], payload: [9, 9] }))).toEqual(
-      { type: "ADVERT", flood: true, path: [Uint8Array.of(0x7f), Uint8Array.of(0x2c)], payload: Uint8Array.of(9, 9) });
+      { type: "ADVERT", typeNum: 4, flood: true, path: [Uint8Array.of(0x7f), Uint8Array.of(0x2c)], payload: Uint8Array.of(9, 9) });
+    // a region code (the first transport code, little-endian)
+    expect(parseRxPacket(rawPacket({ type: 5, scope: 0xbeef, payload: [1] }))).toMatchObject({ type: "GRP_TXT", typeNum: 5, flood: true, scope: 0xbeef });
+    expect(parseRxPacket(rawPacket({ type: 5, payload: [1] }))).not.toHaveProperty("scope");
     // transport codes (route 0) and 2-byte path hashes
     expect(parseRxPacket(rawPacket({ type: 5, route: 0, hashSize: 2, path: [[0x7f, 0x00]], payload: [1] }))).toMatchObject(
       { type: "GRP_TXT", flood: true, path: [Uint8Array.of(0x7f, 0x00)], payload: Uint8Array.of(1) });
@@ -44,6 +47,18 @@ describe("MeshCore helpers", () => {
     expect(parseRxPacket(Uint8Array.of(0x05))).toBeNull();                       // too short
     expect(parseRxPacket(Uint8Array.of(0x05, 0x03, 0x7f))).toBeNull();           // path runs past the end
     expect(parseRxPacket(Uint8Array.of(0x05, 0xc1, 1, 2, 3, 4))).toBeNull();     // reserved hash size
+  });
+  it("works out a packet's region code as the firmware does", () => {
+    // HMAC-SHA256 keyed with the region key, over the payload type then the payload; the first two bytes, little-endian
+    const key = regionKey("sea"), payload = Uint8Array.of(1, 2, 3);
+    const d = createHmac("sha256", key).update(Uint8Array.of(5, 1, 2, 3)).digest();
+    expect(regionCode(key, 5, payload)).toBe(d.readUInt16LE(0));
+    expect(regionCode(key, 6, payload)).not.toBe(regionCode(key, 5, payload));   // the type counts
+    expect(regionCode(regionKey("pnw"), 5, payload)).not.toBe(regionCode(key, 5, payload));
+  });
+  it("reads a list of region names", () => {
+    expect(regionNames("#sea, pnw  wa,,w-wa sea")).toEqual(["sea", "pnw", "wa", "w-wa"]);
+    expect(regionNames("  ")).toEqual([]);
   });
   it("reads a channel packet with the right channel key, and the name in an advert", () => {
     const pub = new Uint8Array(16).fill(7), other = new Uint8Array(16).fill(9);
@@ -460,6 +475,27 @@ describe("a MeshCore radio", () => {
       await reconnect();
       expect(value()!.value).toBe("w-wa");
       expect(session()).toEqual(key("w-wa"));
+    });
+
+    it("names the region a heard packet is tagged with: its own, ones listed in the settings, or not known", async () => {
+      const packets = () => out.filter((m) => m.type === "packet");
+      const tagged = (name: string, payload: number[]) => rawPacket({ type: 4, scope: regionCode(regionKey(name), 4, Uint8Array.from(payload)), payload });
+      await mgr.state.saveSettings({ "region.name": "sea" });
+      expect(mgr.state.settings()!.fields.find((f) => f.key === "region.labels")).toMatchObject({ value: "", section: "Region", optional: true });
+      radio.hear(tagged("sea", [1, 1]));                                          // the radio's own region
+      radio.hear(tagged("pnw", [2, 2]));                                          // not listed yet
+      radio.hear(rawPacket({ type: 4, payload: [3, 3] }));                       // not tagged
+      await until(() => packets().length === 3);
+      expect(packets().map((p) => p.region)).toEqual(["sea", "", undefined]);
+
+      await mgr.state.saveSettings({ "region.labels": "#pnw, wa" });
+      expect(mgr.state.settings()!.fields.find((f) => f.key === "region.labels")!.value).toBe("pnw wa");
+      expect(mgr.state.database!.getMeta("regionLabels")).toBe("pnw wa");      // kept with this radio's history
+      radio.hear(tagged("pnw", [4, 4]));
+      radio.hear(tagged("wa", [5, 5]));
+      await until(() => packets().length === 5);
+      expect(packets().slice(3).map((p) => p.region)).toEqual(["pnw", "wa"]);
+      expect(mgr.state.database!.recentPackets().map((p) => p.region)).toEqual(["sea", "", undefined, "pnw", "wa"]);
     });
 
     it("still connects to firmware without regions", async () => {

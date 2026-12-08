@@ -159,6 +159,11 @@ Then open http://localhost:3000 and pick a radio on the page, or set it in `dock
   the same radio gets through from the MeshCore app, which tags its messages. Set the region the MeshCore app uses
   (e.g. `sea`, without the `#`) and every message this app sends is tagged with it. Newer firmware keeps it on the
   radio; with older firmware the app keeps it with the radio's history and sets it each time it connects.
+- **MeshCore regions to recognize:** list the region names used around you (e.g. `west pnw wa sea`, separated by
+  spaces or commas). Traffic rows for packets tagged with one of them show its name (**SEA**, **PNW**...). A packet
+  tagged with a region that isn't listed shows **?**. Your own region is always recognized. A packet only carries a
+  code worked out from the region name, so a region can't be named unless it is listed. The list is kept with the
+  radio's history, not on the radio.
 
 A changed field is highlighted until you **Save** or **Reset**. Fields marked *may restart the radio* do that.
 Every node you talk to needs the same region and preset (Meshtastic) or the same frequency, bandwidth, spreading
@@ -203,13 +208,16 @@ What you get for a MeshCore radio:
   radio knows to it (or straight to it, if none) and back the same way, with the signal at each hop; they forward it
   without a login. A **companion or sensor** gets a path discovery: it answers with the route there and the route its
   answer took back (no signal readings), but only if its owner lets it share basic telemetry. One ping every 30 s.
-- **Traffic**: every packet the radio hears, with its type (direct or channel text, advert, ack, path, request,
-  trace...), signal and hops, in the Traffic list, the legend counts and the heard links on the map. Repeaters pass
-  each packet on, so the radio often hears it many times: it is listed once, with **heard N×**, and every repeater it
-  came through still shows as a heard link. Who sent it: adverts carry the sender's key (and name); channel messages
+- **Traffic**: every packet the radio hears, in the Traffic list, the legend counts and the heard links on the map.
+  Each MeshCore packet type has its own color, and the legend says what each one is (advert, channel or direct
+  message, request, response, ack, path, trace, anonymous request, group data, multipart, control, raw custom).
+  A Traffic row shows, on one line: the type, the hops (**3→**; **rt→** when it came along a set route), the region it
+  is tagged with, **👁 N** when it was heard N times, who sent it and to whom, and how long ago (**12s ago**). Point at
+  a row's names to see all of it, with the relay and signal. Repeaters pass each packet on, so the radio often hears
+  it many times: it is listed once, with the 👁 count, and every repeater it came through still shows as a heard link. Who sent it: adverts carry the sender's key (and name); channel messages
   on your radio's channels are opened to read the sender's name; direct messages, requests and paths name nodes only
   by the first byte of their key, used when exactly one known node matches. Otherwise the sender is "unknown" (acks
-  never say). A packet sent along a set route (not flooded) shows "set route" instead of hops.
+  never say).
 - **Click a Traffic row** to see who sent it: its card opens and the map zooms to it. A sender known only by the name
   in its message (not in your node list yet) is looked up in the node search instead.
 

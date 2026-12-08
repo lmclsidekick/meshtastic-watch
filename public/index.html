@@ -107,7 +107,13 @@
  #msgs .sr-head{padding:6px 14px;color:var(--mut);font-size:12px;border-bottom:1px solid #26313f} #msgs .row.hit{cursor:pointer} #msgs .row.hit:hover{background:#1e2835}
  #msgs .where{margin-left:6px;font-size:10px;font-weight:600;padding:0 5px;border-radius:4px;background:#26313f;color:var(--fg);text-transform:uppercase;letter-spacing:.04em} #msgs mark{background:rgba(255,200,74,.3);color:inherit;border-radius:2px}
  #msgs .row[data-peer]{cursor:pointer} #msgs .row[data-peer]:hover{background:#1e2835} #msgs .row.to{box-shadow:inset 3px 0 var(--chart)}
- #feed .row.hist{opacity:.6}
+ #feed .row.hist{opacity:.6} #feed .row{display:flex;align-items:baseline;gap:6px;padding:4px 12px;font-size:13px;line-height:1.55;white-space:nowrap}
+ #feed .row time{order:9;margin-left:auto;padding-left:6px;float:none;font-size:11px} #feed .wh{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+ #feed .ty{flex:none;min-width:98px;font:600 11px ui-monospace,Consolas,monospace;text-transform:uppercase;letter-spacing:.02em}
+ #feed .hp{flex:none;min-width:22px;color:var(--mut);font:11px ui-monospace,Consolas,monospace}
+ #feed .heard{flex:none;color:#c4a8ff;font-size:12px} #feed .heard:empty{display:none}
+ #feed .rg{flex:none;padding:0 5px;text-transform:uppercase;border-radius:4px;background:#2a3f66;color:#dbe7ff;font:700 10px ui-monospace,Consolas,monospace;letter-spacing:.04em;vertical-align:1px}
+ #feed .rg.unk{background:#3a2f22;color:#ffcf8a}
  #msgs .acts{float:right;margin-right:6px;visibility:hidden} #msgs .row:hover .acts,#msgs .row:focus-within .acts{visibility:visible}
  #msgs .acts button,#msgs .picker button{background:none;border:0;color:var(--mut);cursor:pointer;font-size:13px;padding:0 3px;line-height:1} #msgs .acts button:hover{color:var(--fg)}
  #msgs .mpath{display:block;margin:3px 0 1px;padding:3px 7px;border-left:2px solid var(--ping);font-size:12px;color:var(--mut)}
@@ -194,7 +200,8 @@
  #legend .lt:hover{color:var(--fg)} #legend .lt b{margin-left:auto;font-weight:400}
  #legend.folded{min-width:0} #legend.folded .lt{padding:0}
  #legend .k.off{opacity:.35} #legend .k b{margin-left:auto;font-weight:500;color:var(--mut);font-variant-numeric:tabular-nums}
- #legend i{width:18px;height:3px;border-radius:2px;display:inline-block}
+ #legend i{width:18px;height:3px;border-radius:2px;display:inline-block;flex:none}
+ #legend .tn{display:block;min-width:0} #legend .k .d{display:block;max-width:230px;color:var(--mut);font-size:11px;line-height:1.25;margin-bottom:2px} #legend .k.desc{align-items:flex-start} #legend .k.desc i{margin-top:9px}
  #legend .ctl{display:flex;gap:10px;border-top:1px solid #2b3848;margin-top:5px;padding-top:5px;color:var(--mut)}
  #legend label{cursor:pointer} #legend select{background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:4px;font:12px system-ui,sans-serif;padding:1px 2px}
  /* the neighbor SVG sits above the links canvas: let the mouse through except on its own lines */
@@ -265,24 +272,46 @@ const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',
 const pos=n=>{const x=nodes.get(n);return x?.lat!=null?[x.lat,x.lon]:null};
 
 // ---- packet types ----
-// ports: Meshtastic port names; mc: MeshCore payload types (a type without them isn't listed for a MeshCore radio)
+// Meshtastic packets, grouped by port (the port names each group covers)
 const TYPES={
-  text:{name:'Messages',color:'#ff6bcb',ports:['TEXT_MESSAGE_APP','TEXT_MESSAGE_COMPRESSED_APP','REPLY_APP'],mc:['TXT_MSG','GRP_TXT']},
+  text:{name:'Messages',color:'#ff6bcb',ports:['TEXT_MESSAGE_APP','TEXT_MESSAGE_COMPRESSED_APP','REPLY_APP']},
   position:{name:'Position',color:'#6ab7ff',ports:['POSITION_APP','WAYPOINT_APP','MAP_REPORT_APP']},
-  nodeinfo:{name:'Node info',mcName:'Adverts',color:'#b48cff',ports:['NODEINFO_APP'],mc:['ADVERT']},
+  nodeinfo:{name:'Node info',color:'#b48cff',ports:['NODEINFO_APP']},
   telemetry:{name:'Telemetry',color:'#ffd166',ports:['TELEMETRY_APP']},
-  routing:{name:'Routing / acks',mcName:'Requests / acks / paths',color:'#9aa5b1',ports:['ROUTING_APP','ADMIN_APP'],mc:['ACK','PATH','REQ','RESPONSE','ANON_REQ','CONTROL']},
-  trace:{name:'Traceroute / neighbors',mcName:'Trace',color:'#ff8c42',ports:['TRACEROUTE_APP','NEIGHBORINFO_APP'],mc:['TRACE']},
-  encrypted:{name:'Encrypted / other',mcName:'Other',color:'#ff5c5c',ports:['ENCRYPTED'],mc:[]},
+  routing:{name:'Routing / acks',color:'#9aa5b1',ports:['ROUTING_APP','ADMIN_APP']},
+  trace:{name:'Traceroute / neighbors',color:'#ff8c42',ports:['TRACEROUTE_APP','NEIGHBORINFO_APP']},
+  encrypted:{name:'Encrypted / other',color:'#ff5c5c',ports:['ENCRYPTED']},
 };
-const typeOf=port=>Object.keys(TYPES).find(k=>TYPES[k].ports.includes(port)||TYPES[k].mc?.includes(port))||'encrypted';
+// A MeshCore radio hears every packet type, so each gets its own color and a line saying what it is
+const MC_TYPES={
+  mc_advert:{name:'Advert',icon:'⦿',color:'#4ade80',mc:['ADVERT'],desc:'A node announcing its name, key and position'},
+  mc_chan:{name:'Channel msg',icon:'#',color:'#60a5fa',mc:['GRP_TXT'],desc:'A message on a channel'},
+  mc_dm:{name:'Direct msg',icon:'✉',color:'#fbbf24',mc:['TXT_MSG'],desc:'An encrypted message to one node'},
+  mc_req:{name:'Request',icon:'?',color:'#a78bfa',mc:['REQ'],desc:'Asks a node for something: status, telemetry, its neighbors'},
+  mc_resp:{name:'Response',icon:'↩',color:'#22d3ee',mc:['RESPONSE'],desc:"A node's answer to a request"},
+  mc_ack:{name:'Ack',icon:'✓',color:'#9aa5b1',mc:['ACK'],desc:'Confirms a message arrived'},
+  mc_path:{name:'Path',icon:'⤳',color:'#2dd4bf',mc:['PATH'],desc:'Tells the sender the route back, for direct sends'},
+  mc_trace:{name:'Trace',icon:'⌇',color:'#f472b6',mc:['TRACE'],desc:'A route trace, with the signal at each hop'},
+  mc_anon:{name:'Anon request',icon:'⚿',color:'#f87171',mc:['ANON_REQ'],desc:'A request from a node the receiver may not know, e.g. a login'},
+  mc_gdata:{name:'Group data',icon:'▦',color:'#818cf8',mc:['GRP_DATA'],desc:"Data on a channel that isn't text"},
+  mc_multi:{name:'Multipart',icon:'⧉',color:'#a3e635',mc:['MULTIPART'],desc:'One piece of a longer packet'},
+  mc_control:{name:'Control',icon:'⚙',color:'#fb923c',mc:['CONTROL'],desc:'Mesh housekeeping, e.g. finding nearby nodes'},
+  mc_raw:{name:'Raw custom',icon:'◇',color:'#e879f9',mc:['RAW_CUSTOM'],desc:"An app's own data, outside the usual formats"},
+  mc_other:{name:'Other',icon:'•',color:'#ff5c5c',mc:[],desc:"A packet type this app doesn't know"},
+};
+for(const [k,i] of Object.entries({text:'✉',position:'⌖',nodeinfo:'ⓘ',telemetry:'∿',routing:'✓',trace:'⤳',encrypted:'⚿'}))TYPES[k].icon=i;
+/** The packet types for the connected kind of radio. */
+const typeTable=()=>radioKind==='meshcore'?MC_TYPES:TYPES;
+const typeOf=port=>{const T=typeTable();return Object.keys(T).find(k=>T[k].ports?.includes(port)||T[k].mc?.includes(port))||(T===MC_TYPES?'mc_other':'encrypted')};
+const typeInfo=port=>typeTable()[typeOf(port)];
 /** A packet type as the Traffic list shows it ("position", "channel text"...). */
 const MC_PORTS={TXT_MSG:'direct text',GRP_TXT:'channel text',GRP_DATA:'channel data',ADVERT:'advert',ACK:'ack',PATH:'path',REQ:'request',
   RESPONSE:'response',ANON_REQ:'login request',TRACE:'trace',MULTIPART:'multipart',CONTROL:'control',RAW_CUSTOM:'custom'};
 const portLabel=port=>MC_PORTS[port]||port.replace(/_APP$/,'').toLowerCase();
 /** A packet's sender or receiver: 0 means the packet didn't say (or no known node matched); name: what it called itself. */
 const who=(n,name)=>n?label(n):name||'unknown';
-const shown=Object.fromEntries(Object.keys(TYPES).map(k=>[k,true])), counts=Object.fromEntries(Object.keys(TYPES).map(k=>[k,0]));
+const ALL_TYPES=[...Object.keys(TYPES),...Object.keys(MC_TYPES)];
+const shown=Object.fromEntries(ALL_TYPES.map(k=>[k,true])), counts=Object.fromEntries(ALL_TYPES.map(k=>[k,0]));
 let showLinks=true, animOn=true, showNb=true;
 // "type": link color follows the last packet type; "signal": link color follows SNR quality
 let linkMode='type'; try{linkMode=localStorage.getItem('linkMode')==='signal'?'signal':'type'}catch{}
@@ -299,8 +328,9 @@ function renderLegend(){
   lg.classList.toggle('folded',legendHidden);
   const head=`<button type="button" class="lt" data-legend aria-expanded="${!legendHidden}" title="${legendHidden?'Show the legend':'Hide the legend'}">Legend<b>${legendHidden?'▸':'▾'}</b></button>`;
   if(legendHidden){lg.innerHTML=head;return}
-  lg.innerHTML=head+Object.entries(TYPES).filter(([,t])=>!mc||t.mc).map(([k,t])=>
-    `<div class="k${shown[k]?'':' off'}" data-k="${k}"><i style="background:${t.color}"></i>${mc&&t.mcName||t.name}<b>${counts[k]}</b></div>`).join('')+
+  lg.innerHTML=head+Object.entries(typeTable()).map(([k,t])=>
+    `<div class="k${shown[k]?'':' off'}${t.desc?' desc':''}" data-k="${k}" title="Click to hide or show these on the map"><i style="background:${t.color}"></i>`+
+    `<span class="tn">${t.name}${t.desc?`<small class="d">${esc(t.desc)}</small>`:''}</span><b>${counts[k]}</b></div>`).join('')+
     `<div class="k" style="cursor:default"><i class="dash"></i><small style="color:var(--mut)">guessed leg</small></div>`+
     (!caps.neighbors?'':`<div class="k${showNb?'':' off'}" data-nb title="Links from neighbor reports: who each node hears directly. Click to hide."><i style="background:var(--nb)"></i>Neighbor reports<b id="nbcount">${nbReporting()}</b></div>`)+
     (linkMode==='signal'?`<div class="sig">`+[['good',`good ≥ ${MeshPaths.SNR_GOOD} dB`],['fair',`fair ≥ ${MeshPaths.SNR_FAIR} dB`],['poor',`poor < ${MeshPaths.SNR_FAIR} dB`],['unknown','no reading']]
@@ -1041,7 +1071,7 @@ function seek(t){
   clearAnims(); clearLinks();
   const P=TL.packets; let i=0;
   for(;i<P.length&&P[i].time<=TL.t;i++){const p=P[i]; if(p.mqtt||p.time<TL.t-LINK_TTL)continue;
-    const color=TYPES[typeOf(p.port)].color;
+    const color=typeInfo(p.port).color;
     pathFor(p).forEach(s=>{if(!s.dashed&&!s.relayed)noteLink(s.from,s.to,color,1,p.time,s.to===me&&p.snr?p.snr:null)})}
   TL.idx=i;
   const feed=$tl('feed'); feed.innerHTML=''; feedTotal=0; Object.keys(counts).forEach(k=>counts[k]=0);
@@ -1219,7 +1249,7 @@ function traffic(p,mode='live'){
   if(mode===true)mode='hist';
   const hist=mode==='hist', replay=mode==='replay';
   if(mode==='live'&&TL.mode==='history')return; // shown again via a fresh snapshot when returning to Live
-  const t=typeOf(p.port), color=TYPES[t].color; if(!p.repeat){counts[t]++;renderLegendCounts()}
+  const t=typeOf(p.port), color=typeTable()[t].color; if(!p.repeat){counts[t]++;renderLegendCounts()}
   if(mode==='live'){ // heard just now: the sender, and a relay named exactly (MeshCore), which our radio heard directly
     const heard=[p.from,p.relay>0xff&&p.relay!==me?p.relay:0].filter(n=>n&&nodes.has(n));
     heard.forEach(n=>{nodes.get(n).lastHeard=Date.now();if(n===p.relay&&p.snr)nodes.get(n).snr=p.snr});
@@ -1232,10 +1262,19 @@ function traffic(p,mode='live'){
     if(segs.length)launch(segs,color);
   }
   // Another copy of a packet already listed (a MeshCore repeater passing it on): count it on that row
-  if(p.repeat){const row=feedRows.get(p.pid);if(row){row.n++;row.el.querySelector('.heard').textContent=` · heard ${row.n}×`}return}
+  if(p.repeat){const row=feedRows.get(p.pid);if(row){row.n++;heardBadge(row.el.querySelector('.heard'),row.n)}return}
   const r=relayNode(p), f=document.getElementById('feed'), d=document.createElement('div'); d.className=hist?'row hist':'row';
-  d.innerHTML=`${hist||replay?`<time>${hhmm(p.time)}</time>`:''}<span class="dot" style="background:${color}"></span>${esc(who(p.from,p.fromName))} → ${p.to===BROADCAST?'all':esc(who(p.to))}`+
-    ` <small>${esc(portLabel(p.port))} · ${p.hops!=null?`${p.hops} hop${p.hops===1?'':'s'}`:radioKind==='meshcore'?'set route':'? hops'}${r!=null&&r!==p.from?` · via ${esc(label(r))}`:''}${p.mqtt?' · MQTT':''}${p.snr?` · ${p.snr} dB`:''}<span class="heard">${p.heard>1?` · heard ${p.heard}×`:''}</span></small>`;
+  const ti=typeTable()[t], hopsTip=p.hops==null?(radioKind==='meshcore'?'Came along a set route (the radio doesn’t say how many hops)':'Hop count not known')
+    :p.hops===0?'Straight from the sender, no repeaters':`${p.hops} hop${p.hops===1?'':'s'}`;
+  const rg=p.region==null?'':p.region?`<span class="rg" title="Tagged with the region ${esc(p.region)}">${esc(p.region)}</span>`
+    :`<span class="rg unk" title="Tagged with a region that isn't in your list (Radio settings → Regions to recognize)">?</span>`;
+  d.innerHTML=`<time${hist||replay?'':` data-t="${p.time}"`} title="${esc(new Date(p.time).toLocaleString())}">${hist||replay?hhmm(p.time):agoText(p.time)}</time>`+
+    `<span class="ty" style="color:${color}" title="${esc(ti.name)}${ti.desc?': '+esc(ti.desc):''}">${ti.icon||''} ${esc(portLabel(p.port))}</span> `+
+    `<span class="hp" title="${hopsTip}">${p.hops!=null?p.hops:radioKind==='meshcore'?'rt':'?'}→</span> ${rg}<span class="heard"></span> `+
+    `<span class="wh">${esc(who(p.from,p.fromName))} → ${p.to===BROADCAST?'all':esc(who(p.to))}`+
+    `<small>${r!=null&&r!==p.from?` · via ${esc(label(r))}`:''}${p.mqtt?' · MQTT':''}${p.snr?` · ${p.snr} dB`:''}</small></span>`;
+  d.querySelector('.wh').title=d.querySelector('.wh').textContent;
+  heardBadge(d.querySelector('.heard'),p.heard||1);
   if(p.pid){feedRows.set(p.pid,{el:d,n:p.heard||1});if(feedRows.size>300)feedRows.delete(feedRows.keys().next().value)}
   d.title='Show the sender'; d.onclick=()=>showSender(p);
   f.querySelector('.empty')?.remove();
@@ -1243,6 +1282,11 @@ function traffic(p,mode='live'){
   document.getElementById('fcount').textContent=++feedTotal;
 }
 let feedTotal=0;
+/** 👁 and how many copies of a packet were heard (repeaters passing it on), when more than one. */
+function heardBadge(el,n){el.textContent=n>1?`👁 ${n}`:'';el.title=n>1?`Heard ${n} times: repeaters passed it on`:''}
+/** "12s ago", "4m ago", then the time, for live Traffic rows (kept up to date below). */
+function agoText(t){const s=Math.max(0,Math.floor((Date.now()-t)/1000));return s<60?`${s}s ago`:s<3600?`${Math.floor(s/60)}m ago`:hhmm(t)}
+setInterval(()=>{if(document.hidden)return;document.querySelectorAll('#feed time[data-t]').forEach(e=>{e.textContent=agoText(+e.dataset.t)})},5000);
 /**
  * A Traffic row was clicked: select the node that sent it (its card, and the map zoomed to it). A sender known only by
  * name (a MeshCore channel message from someone not in the list) is looked up by that name in the node search.
