@@ -37,6 +37,21 @@ see [Docker](#docker).
 - **USB**: the radio shows as a COM port (e.g. `COM4`). Close other programs using it (the Meshtastic app, a serial
   monitor, another copy of this server) or it reports the port as busy.
 
+## Page layout
+
+The page has the node list on the left, the map in the middle, and Alerts, Traffic and Messages on the right. You can
+arrange it to suit your screen, and the page remembers your layout on that browser:
+
+- **Hide a side column**: click the ‹ or › tab on the map's edge. Click it again to bring the column back.
+- **Resize a column**: drag the thin divider between it and the map, or focus the divider and use the arrow keys.
+  Double-click the divider to go back to the default width. The map always keeps at least 320 pixels.
+- **Fold a section**: click its title (Alerts, Traffic or Messages). A folded section shows only its title. While
+  Messages is folded or the right column is hidden, its title shows how many messages are unread.
+- **Resize sections**: drag the divider between two open sections. Double-click it to go back to the default sizes.
+- **Hide the timeline**: click ▾ at the left of the timeline bar. Click **Timeline ▸** to show it again.
+
+On a narrow screen (a phone) the columns stack and the dividers are hidden.
+
 ## Node list
 
 Each node shows a colored badge with its short name (or the last 4 digits of its id), its name and id, its role and

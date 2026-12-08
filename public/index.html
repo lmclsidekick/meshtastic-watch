@@ -6,15 +6,26 @@
 <script src="mesh-paths.js"></script>
 <style>
  :root{--bg:#10151c;--panel:#18202b;--fg:#e6edf3;--mut:#8b98a8;--acc:#3ddc97;--gold:#ffc84a;--ping:#5eead4;--nb:#c792ea;--good:#4ade80;--fair:#facc15;--poor:#f87171;--unk:#8b98a8;--chart:#6ab7ff}
- *{box-sizing:border-box} body{margin:0;height:100vh;display:grid;grid-template-columns:280px 1fr 340px;background:var(--bg);color:var(--fg);font:13px/1.4 system-ui,sans-serif}
+ *{box-sizing:border-box} body{margin:0;height:100vh;display:grid;grid-template-columns:var(--lw,280px) var(--lg,5px) minmax(0,1fr) var(--rg,5px) var(--rw,340px);background:var(--bg);color:var(--fg);font:13px/1.4 system-ui,sans-serif}
  #wrap{position:relative;min-height:0;min-width:0} #map{height:100%;background:#0b1016}
  aside{display:flex;flex-direction:column;background:var(--panel);min-height:0;min-width:0}
- #left{border-right:1px solid #26313f} #right{border-left:1px solid #26313f}
+ #left{grid-column:1} #gL{grid-column:2} #wrap{grid-column:3} #gR{grid-column:4} #right{grid-column:5} #left,#right{overflow:hidden}
+ /* layout: drag the dividers to resize, ‹ › on the map's edges hide a column, ▾ folds a section (all remembered) */
+ .gutter{cursor:col-resize;background:linear-gradient(90deg,transparent 2px,#26313f 2px 3px,transparent 3px);touch-action:none;outline:0}
+ .vgut{flex:none;height:5px;cursor:row-resize;background:linear-gradient(transparent 2px,#26313f 2px 3px,transparent 3px);touch-action:none;outline:0}
+ .gutter:hover,.gutter.drag,.gutter:focus-visible,.vgut:hover,.vgut.drag,.vgut:focus-visible{background:var(--acc)}
+ body.dragging{user-select:none} body.dragging.col{cursor:col-resize} body.dragging.row{cursor:row-resize}
+ .edge{position:absolute;top:50%;transform:translateY(-50%);z-index:1000;width:16px;height:46px;padding:0;border:1px solid #2b3848;background:rgba(24,32,43,.92);color:var(--mut);cursor:pointer;font-size:12px}
+ .edge:hover{color:var(--fg);background:#26313f} #edgeL{left:0;border-left:0;border-radius:0 6px 6px 0} #edgeR{right:0;border-right:0;border-radius:6px 0 0 6px}
+ .sec{display:flex;flex-direction:column;min-height:0;overflow:hidden} .sec.folded{flex:0 0 auto!important} .sec.folded>:not(h3){display:none!important}
+ #right h3 button.fold{margin:0;padding:0;background:none;border:0;color:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit;cursor:pointer;display:flex;align-items:center;gap:5px}
+ #right h3 button.fold:hover{color:var(--fg)} #right h3 button.fold b{font-size:9px;width:9px}
+ #mcount{background:var(--acc);color:#10151c;border-radius:9px;padding:0 6px;font-weight:700} #mcount:empty{display:none}
  h3{margin:0;padding:12px 14px 8px;font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);display:flex;align-items:center;gap:8px}
  h3 .n{margin-left:auto;font-weight:500;letter-spacing:0;font-variant-numeric:tabular-nums}
  h3 .hb{background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 7px;font:11px system-ui,sans-serif;cursor:pointer;text-transform:none;letter-spacing:0;white-space:nowrap}
  h3 .hb:hover:not(:disabled){background:#33415a} h3 .hb:disabled{opacity:.5;cursor:default}
- .pane{overflow:auto;flex:1;min-height:0} #right .pane+h3{border-top:1px solid #26313f}
+ .pane{overflow:auto;flex:1;min-height:0}
  .row{padding:7px 14px;border-top:1px solid #1f2935;cursor:pointer} .row:hover{background:#1e2835}
  .row small{color:var(--mut)} .row .sub{display:block;color:var(--mut);font-size:12px;margin-top:1px}
  .row.me{background:rgba(61,220,151,.08);box-shadow:inset 3px 0 var(--acc)}
@@ -67,7 +78,7 @@
  #card .x{background:none;border:0;color:var(--mut);font-size:16px;cursor:pointer} #card .btns{display:flex;gap:6px;margin:8px 0 2px}
  #card .btns .act{padding:4px 10px;font-size:13px} .hop{color:var(--mut);font-size:12px;margin-top:4px;line-height:1.6}
  .hop span{color:var(--fg)} .hop em{font-style:normal;color:var(--mut)}
- #alertsBox{flex:0 1 auto;max-height:28%;display:flex;flex-direction:column;min-height:0;border-bottom:1px solid #26313f}
+ #alertsBox{min-height:0}
  #alertsBox h3 .n{background:#ff6b6b;color:#10151c;border-radius:9px;padding:0 6px;font-weight:700;margin-left:4px}
  #alertsBox h3 .n:empty{display:none} #alertsBox h3 button{margin-left:auto;background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 7px;font:11px system-ui,sans-serif;cursor:pointer;text-transform:none;letter-spacing:0}
  #alertsBox h3 button+button{margin-left:4px} #alertsBox h3 button[hidden]{display:none}
@@ -85,7 +96,7 @@
  .alert-cfg b{display:block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);line-height:1.6}
  .alert-cfg label{display:block;cursor:pointer} .alert-cfg input[type=number]{width:54px;background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:4px;padding:0 4px;font:12px system-ui,sans-serif}
  .alert-cfg .hint{color:var(--mut)}
- #feed{flex:1.4} #msgs .row{cursor:default} #msgs time,#feed time{float:right;color:var(--mut);font-size:12px}
+ #msgs .row{cursor:default} #msgs time,#feed time{float:right;color:var(--mut);font-size:12px}
  #msgtabs{display:flex;gap:2px;padding:0 10px;overflow-x:auto;scrollbar-width:none;flex:none}
  #msgtabs button{background:none;border:0;border-bottom:2px solid transparent;color:var(--mut);padding:4px 8px 5px;font:12px system-ui,sans-serif;cursor:pointer;white-space:nowrap}
  #msgtabs button:hover{color:var(--fg)} #msgtabs button.on{color:var(--fg);border-bottom-color:var(--acc)}
@@ -157,10 +168,12 @@
  #radios .s-acts .act{padding:4px 12px;font-size:13px} #radios .s-acts .act:disabled{opacity:.5;cursor:default}
  #radios details.other summary{cursor:pointer;font-size:12px;color:var(--mut);padding:4px 6px} #radios details.other summary small{opacity:.8} #radios .err{color:#ff8080;font-size:12px;margin-top:6px}
  #legend{right:10px;bottom:76px;line-height:1.7;min-width:170px;max-height:calc(100% - 140px);overflow:auto}
+ #wrap.tlFolded #legend{bottom:22px;max-height:calc(100% - 86px)}
  /* timeline */
  #timeline{left:10px;right:10px;bottom:22px;display:flex;align-items:center;gap:8px;padding:6px 10px}
  #timeline button,#timeline select{background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:4px 9px;font:12px system-ui,sans-serif;cursor:pointer;flex:none}
- #timeline button:hover{background:#33415a} #tlLive.on{background:rgba(61,220,151,.18);color:var(--acc)}
+ #timeline button:hover{background:#33415a}
+ #timeline.folded{right:auto} #timeline.folded>:not(#tlFold):not(#tlLive){display:none} #tlLive.on{background:rgba(61,220,151,.18);color:var(--acc)}
  #tlLive::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--mut);margin-right:6px;vertical-align:0}
  #tlLive.on::before{background:var(--acc)}
  .tl-track{position:relative;flex:1;min-width:80px;height:28px}
@@ -190,8 +203,9 @@
  #legend .sig{border-top:1px solid #2b3848;margin-top:5px;padding-top:4px} #legend .sig .k{cursor:default} .dash{background:repeating-linear-gradient(90deg,var(--mut) 0 4px,transparent 4px 7px)!important}
  .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:1px}
  .leaflet-tile-pane{filter:brightness(.6) saturate(.6) contrast(1.1)}
- @media(max-width:1000px){body{grid-template-columns:240px 1fr 300px}}
- @media(max-width:800px){body{height:auto;grid-template-columns:1fr;grid-template-rows:55vh auto auto}
+
+ @media(max-width:800px){body{height:auto;grid-template-columns:1fr!important;grid-template-rows:55vh auto auto}
+  #left,#right,#wrap{grid-column:auto} .gutter,.edge{display:none} body.noLeft #left,body.noRight #right{display:flex}
   #wrap{order:1} #left{order:2;height:45vh} #right{order:3;height:70vh} #left,#right{border:0;border-top:1px solid #26313f} #legend{bottom:64px;font-size:12px}
   #timeline{bottom:8px;gap:5px;padding:5px 6px} #tlSpeed{display:none} #tlTime{min-width:0}}
 </style></head><body>
@@ -204,21 +218,24 @@
   <option value="hops">Hops</option><option value="snr">Signal</option><option value="dist">Distance</option><option value="battery">Battery</option></select></div>
  <div class="pane" id="nodes"></div>
 </aside>
-<div id="wrap"><div id="map"></div><div id="status" class="box">connecting…</div><div id="card" class="box"></div><div id="radios" class="box" role="dialog" aria-label="Choose a radio"></div><div id="legend" class="box"></div>
+<div class="gutter" id="gL" data-col="left" role="separator" aria-orientation="vertical" aria-label="Resize the node list" tabindex="0" title="Drag to resize (double-click: default width)"></div>
+<div id="wrap"><div id="map"></div><button class="edge" id="edgeL" data-edge="left"></button><button class="edge" id="edgeR" data-edge="right"></button><div id="status" class="box">connecting…</div><div id="card" class="box"></div><div id="radios" class="box" role="dialog" aria-label="Choose a radio"></div><div id="legend" class="box"></div>
  <div id="timeline" class="box" aria-label="Timeline">
+  <button id="tlFold" aria-expanded="true" title="Hide the timeline">▾</button>
   <button id="tlLive" class="on" title="Back to live">Live</button>
   <button id="tlPlay" title="Replay the last 24 hours">▶</button>
   <select id="tlSpeed" title="Replay speed"><option value="10">10×</option><option value="60" selected>60×</option><option value="600">600×</option></select>
   <div class="tl-track"><div id="tlBars"></div><input type="range" id="tlRange" min="0" max="1000" value="1000" aria-label="Time in the last 24 hours"></div>
   <span id="tlTime">Live</span>
  </div></div>
+<div class="gutter" id="gR" data-col="right" role="separator" aria-orientation="vertical" aria-label="Resize the right column" tabindex="0" title="Drag to resize (double-click: default width)"></div>
 <aside id="right">
- <div id="alertsBox"><h3>Alerts <span class="n" id="acount"></span><label title="Alert when a node this radio has never heard before shows up"><input type="checkbox" id="newNodesBox" checked>New nodes</label><button id="alertCfgBtn" title="Alerts about the radio and the whole mesh" aria-expanded="false" aria-controls="alertCfg">⚙</button><button id="notifyBtn" hidden>Turn on notifications</button><button id="seenBtn" hidden>Mark read</button></h3>
+ <section id="alertsBox" class="sec" data-sec="alerts"><h3><button class="fold" data-fold="alerts" aria-expanded="true"><b>▾</b>Alerts</button> <span class="n" id="acount"></span><label title="Alert when a node this radio has never heard before shows up"><input type="checkbox" id="newNodesBox" checked>New nodes</label><button id="alertCfgBtn" title="Alerts about the radio and the whole mesh" aria-expanded="false" aria-controls="alertCfg">⚙</button><button id="notifyBtn" hidden>Turn on notifications</button><button id="seenBtn" hidden>Mark read</button></h3>
   <div id="alertCfg" hidden></div>
-  <div class="pane" id="alerts"><div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you.</div></div></div>
- <h3 id="feedHd">Traffic <span class="n" id="fcount"></span></h3><div class="pane" id="feed"><div class="empty">Waiting for packets…</div></div>
- <h3>Messages <input id="msgq" type="search" placeholder="Search messages…" aria-label="Search saved messages" autocomplete="off" maxlength="100"></h3><div id="msgtabs" role="tablist" aria-label="Channels"></div><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
- <div id="replyBar" hidden></div><form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><span id="room" aria-live="polite"></span><button id="send">Send</button></form><div id="pace" hidden></div>
+  <div class="pane" id="alerts"><div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you.</div></div></section>
+ <section id="trafficBox" class="sec" data-sec="traffic"><h3 id="feedHd"><button class="fold" data-fold="traffic" aria-expanded="true"><b>▾</b>Traffic</button> <span class="n" id="fcount"></span></h3><div class="pane" id="feed"><div class="empty">Waiting for packets…</div></div></section>
+ <section id="msgBox" class="sec" data-sec="messages"><h3><button class="fold" data-fold="messages" aria-expanded="true"><b>▾</b>Messages</button> <span id="mcount" title="Unread messages"></span><input id="msgq" type="search" placeholder="Search messages…" aria-label="Search saved messages" autocomplete="off" maxlength="100"></h3><div id="msgtabs" role="tablist" aria-label="Channels"></div><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
+ <div id="replyBar" hidden></div><form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><span id="room" aria-live="polite"></span><button id="send">Send</button></form><div id="pace" hidden></div></section>
 </aside>
 <script>
 const BROADCAST=0xffffffff, SEG_MS=900, FADE_MS=1600, MAX_ANIMS=80, LINK_TTL=30*60e3;
@@ -240,7 +257,7 @@ const ALL_CAPS={traffic:true,neighbors:true,ping:true,favorites:true,refresh:tru
 let caps=ALL_CAPS, radioKind='meshtastic';
 function applyCaps(m){
   caps={...ALL_CAPS,...(m.caps||{})}; radioKind=m.kind||'meshtastic';
-  for(const id of ['feedHd','feed'])document.getElementById(id).style.display=caps.traffic?'':'none';
+  document.getElementById('trafficBox').style.display=caps.traffic?'':'none'; applyLayout();
   document.getElementById('nScan').style.display=caps.scan?'':'none';
   renderLegend(); renderRefreshBtns();
 }
@@ -297,6 +314,88 @@ function renderLegend(){
   if(!caps.traffic)document.querySelectorAll('#legend > :not(.dl):not(.lt)').forEach(e=>e.remove()); // nothing to show but the downloads
 }
 let legendHidden=false; try{legendHidden=localStorage.getItem('legendHidden')==='1'}catch{}
+// ---- layout: hide a side column (‹ › on the map's edges), fold a section (its title), drag the dividers. Remembered ----
+const SECS=['alerts','traffic','messages'], SEC_MIN={alerts:60,traffic:60,messages:150};
+const COL={left:{key:'lw',min:180,max:520,def:()=>innerWidth<=1000?240:280,name:'the node list'},
+  right:{key:'rw',min:260,max:640,def:()=>innerWidth<=1000?300:340,name:'alerts, traffic and messages'}};
+const LAYOUT_W={alerts:25,traffic:33,messages:42};
+let layout={left:true,right:true,lw:null,rw:null,fold:{},w:{...LAYOUT_W},timeline:true};
+try{const s=JSON.parse(localStorage.getItem('layout')||'null');if(s&&typeof s==='object')layout={...layout,...s,fold:{...s.fold},w:{...LAYOUT_W,...s.w}}}catch{}
+const saveLayout=()=>{try{localStorage.setItem('layout',JSON.stringify(layout))}catch{}};
+const secEl=s=>document.querySelector(`#right .sec[data-sec="${s}"]`);
+const secShown=s=>secEl(s).style.display!=='none';
+/** Whether the messages can be read right now (not folded away or in a hidden column). */
+const msgsVisible=()=>layout.right&&!layout.fold.messages;
+const colWidth=side=>layout[COL[side].key]??COL[side].def();
+function applyLayout(){
+  const b=document.body;
+  b.classList.toggle('noLeft',!layout.left); b.classList.toggle('noRight',!layout.right);
+  b.style.setProperty('--lw',layout.left?colWidth('left')+'px':'0px'); b.style.setProperty('--lg',layout.left?'5px':'0px');
+  b.style.setProperty('--rw',layout.right?colWidth('right')+'px':'0px'); b.style.setProperty('--rg',layout.right?'5px':'0px');
+  for(const side of ['left','right']){
+    const e=document.getElementById(side==='left'?'edgeL':'edgeR'), open=layout[side], toLeft=(side==='left')===open;
+    e.textContent=toLeft?'‹':'›'; e.title=(open?'Hide ':'Show ')+COL[side].name; e.setAttribute('aria-label',e.title); e.setAttribute('aria-expanded',open);
+  }
+  for(const s of SECS){
+    const el=secEl(s), f=!!layout.fold[s], btn=el.querySelector('.fold');
+    el.classList.toggle('folded',f); el.style.flex=`${layout.w[s]} 1 0px`;
+    btn.setAttribute('aria-expanded',!f); btn.title=f?'Show this section':'Fold this section'; btn.querySelector('b').textContent=f?'▸':'▾';
+  }
+  // a divider between each pair of sections that are both open
+  document.querySelectorAll('#right .vgut').forEach(g=>g.remove());
+  const open=SECS.filter(s=>secShown(s)&&!layout.fold[s]);
+  for(let i=1;i<open.length;i++){
+    const g=document.createElement('div');
+    Object.assign(g,{className:'vgut',tabIndex:0,title:'Drag to resize (double-click: default sizes)'});
+    g.setAttribute('role','separator'); g.setAttribute('aria-orientation','horizontal');
+    g.dataset.a=open[i-1]; g.dataset.b=open[i]; g.setAttribute('aria-label',`Resize ${open[i-1]} and ${open[i]}`);
+    secEl(open[i]).before(g);
+  }
+  const tl=document.getElementById('timeline'), tf=document.getElementById('tlFold');
+  tl.classList.toggle('folded',!layout.timeline); document.getElementById('wrap').classList.toggle('tlFolded',!layout.timeline);
+  tf.textContent=layout.timeline?'▾':'Timeline ▸'; tf.title=layout.timeline?'Hide the timeline':'Show the timeline'; tf.setAttribute('aria-expanded',layout.timeline);
+  map.invalidateSize({pan:false});
+}
+function setCol(side,w){
+  const c=COL[side], other=side==='left'?(layout.right?colWidth('right'):0):(layout.left?colWidth('left'):0);
+  const max=Math.max(c.min,Math.min(c.max,innerWidth-other-320)); // keep at least 320px of map
+  layout[c.key]=Math.round(Math.min(max,Math.max(c.min,w))); applyLayout();
+}
+function toggleCol(side){layout[side]=!layout[side];saveLayout();applyLayout();if(side==='right'&&layout.right){markRead();renderMsgTabs()}}
+function toggleSec(s){layout.fold[s]=!layout.fold[s];saveLayout();applyLayout();if(s==='messages'&&!layout.fold[s]){markRead();renderMsgTabs()}}
+/** Resize two neighbouring sections: the open sections' heights (in px) become their shares of the column. */
+function setSecs(a,b,ha){
+  const A=secEl(a), B=secEl(b), total=A.getBoundingClientRect().height+B.getBoundingClientRect().height;
+  for(const s of SECS)if(secShown(s)&&!layout.fold[s])layout.w[s]=Math.max(1,Math.round(secEl(s).getBoundingClientRect().height));
+  ha=Math.min(total-SEC_MIN[b],Math.max(SEC_MIN[a],ha)); layout.w[a]=Math.round(ha); layout.w[b]=Math.round(total-ha); applyLayout();
+}
+function dragWith(e,kind,onMove){
+  e.preventDefault(); const g=e.target; g.classList.add('drag'); document.body.classList.add('dragging',kind);
+  const move=ev=>onMove(ev), up=()=>{removeEventListener('pointermove',move);g.classList.remove('drag');document.body.classList.remove('dragging',kind);saveLayout()};
+  addEventListener('pointermove',move); addEventListener('pointerup',up,{once:true});
+}
+for(const g of document.querySelectorAll('.gutter')){
+  const side=g.dataset.col, sign=side==='left'?1:-1;
+  g.addEventListener('pointerdown',e=>{const x0=e.clientX,w0=colWidth(side);dragWith(e,'col',ev=>setCol(side,w0+sign*(ev.clientX-x0)))});
+  g.addEventListener('dblclick',()=>{layout[COL[side].key]=null;saveLayout();applyLayout()});
+  g.addEventListener('keydown',e=>{const d={ArrowLeft:-20,ArrowRight:20}[e.key];if(!d)return;e.preventDefault();setCol(side,colWidth(side)+sign*d);saveLayout()});
+}
+document.getElementById('right').addEventListener('pointerdown',e=>{
+  const g=e.target.closest('.vgut'); if(!g)return;
+  const {a,b}=g.dataset, y0=e.clientY, h0=secEl(a).getBoundingClientRect().height;
+  dragWith(e,'row',ev=>setSecs(a,b,h0+ev.clientY-y0));
+});
+document.getElementById('right').addEventListener('dblclick',e=>{if(e.target.closest('.vgut')){layout.w={...LAYOUT_W};saveLayout();applyLayout()}});
+document.getElementById('right').addEventListener('keydown',e=>{
+  const g=e.target.closest?.('.vgut'), d={ArrowUp:-20,ArrowDown:20}[e.key]; if(!g||!d)return;
+  e.preventDefault(); setSecs(g.dataset.a,g.dataset.b,secEl(g.dataset.a).getBoundingClientRect().height+d); saveLayout();
+  document.querySelector(`#right .vgut[data-a="${g.dataset.a}"]`)?.focus();
+});
+document.getElementById('right').addEventListener('click',e=>{const f=e.target.closest('button.fold');if(f)toggleSec(f.dataset.fold)});
+for(const e of document.querySelectorAll('.edge'))e.onclick=()=>toggleCol(e.dataset.edge);
+document.getElementById('tlFold').onclick=()=>{layout.timeline=!layout.timeline;saveLayout();applyLayout()};
+if(window.ResizeObserver)new ResizeObserver(()=>map.invalidateSize({pan:false})).observe(document.getElementById('map'));
+applyLayout();
 document.getElementById('legend').onclick=e=>{
   if(e.target.closest('[data-legend]')){legendHidden=!legendHidden;try{localStorage.setItem('legendHidden',legendHidden?'1':'0')}catch{}renderLegend();return}
   if(e.target.closest('[data-nb]')){showNb=!showNb;renderLegend();drawNeighbors();return}
@@ -1180,9 +1279,11 @@ function msgTabs(){
   return t;
 }
 const unread=key=>msgs.filter(m=>tabOf(m)===key&&m.from!==me&&!m.reaction&&m.time>(lastRead[key]||0)).length;
-function markRead(){if(document.hidden)return;lastRead[msgTab]=Date.now();try{localStorage.setItem('msgRead',JSON.stringify(lastRead))}catch{}}
+function markRead(){if(document.hidden||!msgsVisible())return;lastRead[msgTab]=Date.now();try{localStorage.setItem('msgRead',JSON.stringify(lastRead))}catch{}}
 function renderMsgTabs(){
   const tabs=msgTabs(); if(!tabs.some(t=>t.key===msgTab))msgTab=tabs[0].key;
+  const total=msgsVisible()?0:tabs.reduce((a,t)=>a+unread(t.key),0), mc=document.getElementById('mcount');
+  mc.textContent=total?(total>99?'99+':total):''; mc.setAttribute('aria-label',total?`${total} unread`:'');
   document.getElementById('msgtabs').innerHTML=tabs.map(t=>{const n=t.key===msgTab?0:unread(t.key);
     return `<button role="tab" data-mt="${t.key}" class="${t.key===msgTab?'on':''}" aria-selected="${t.key===msgTab}">${esc(t.name)}${n?`<span class="badge" aria-label="${n} unread">${n>99?'99+':n}</span>`:''}</button>`}).join('');
 }

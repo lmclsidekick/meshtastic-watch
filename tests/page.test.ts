@@ -1305,6 +1305,91 @@ describe("refreshing nodes", () => {
   });
 });
 
+describe("panel layout", () => {
+  const saved = (p: Page) => JSON.parse(p.window.localStorage.getItem("layout") || "{}");
+
+  it("folds a section from its title and remembers it", async () => {
+    page = await bootPage();
+    page.send(snapshot());
+    await page.wait(200);
+    page.click(page.$('button.fold[data-fold="traffic"]'));
+    expect(page.$("#trafficBox").classList.contains("folded")).toBe(true);
+    expect(page.$('button.fold[data-fold="traffic"]').getAttribute("aria-expanded")).toBe("false");
+    expect(saved(page).fold).toEqual({ traffic: true });
+    expect(page.$$("#right .vgut").length).toBe(1);              // one divider left, between Alerts and Messages
+    page.click(page.$('button.fold[data-fold="traffic"]'));
+    expect(page.$("#trafficBox").classList.contains("folded")).toBe(false);
+    expect(page.$$("#right .vgut").length).toBe(2);
+    expect(page.errors).toEqual([]);
+  });
+
+  it("hides and shows a side column from the map's edge", async () => {
+    page = await bootPage();
+    page.send(snapshot());
+    await page.wait(200);
+    const body = page.window.document.body;
+    page.click(page.$("#edgeL"));
+    expect(body.classList.contains("noLeft")).toBe(true);
+    expect(body.style.getPropertyValue("--lw")).toBe("0px");
+    expect(saved(page).left).toBe(false);
+    page.click(page.$("#edgeR"));
+    expect(body.classList.contains("noRight")).toBe(true);
+    page.click(page.$("#edgeL"));
+    expect(body.classList.contains("noLeft")).toBe(false);
+    expect(body.style.getPropertyValue("--lw")).not.toBe("0px");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("restores a saved layout on a fresh page", async () => {
+    page = await bootPage({ localStorage: { layout: JSON.stringify({ right: false, rw: 420, fold: { alerts: true }, timeline: false }) } });
+    page.send(snapshot());
+    await page.wait(200);
+    expect(page.window.document.body.classList.contains("noRight")).toBe(true);
+    expect(page.$("#alertsBox").classList.contains("folded")).toBe(true);
+    expect(page.$("#timeline").classList.contains("folded")).toBe(true);
+    expect(text(page.$("#tlFold"))).toBe("Timeline ▸");
+    page.click(page.$("#edgeR"));
+    expect(page.window.document.body.style.getPropertyValue("--rw")).toBe("420px");
+    page.click(page.$("#tlFold"));
+    expect(page.$("#timeline").classList.contains("folded")).toBe(false);
+    expect(saved(page).timeline).toBe(true);
+    expect(page.errors).toEqual([]);
+  });
+
+  it("ignores a broken saved layout", async () => {
+    page = await bootPage({ localStorage: { layout: "{not json" } });
+    page.send(snapshot());
+    await page.wait(200);
+    expect(page.window.document.body.classList.contains("noLeft")).toBe(false);
+    expect(page.$$("#right .sec.folded").length).toBe(0);
+    expect(page.errors).toEqual([]);
+  });
+
+  it("counts unread messages on the Messages title while it is folded", async () => {
+    page = await bootPage();
+    page.send(snapshot());
+    await page.wait(200);
+    expect(text(page.$("#mcount"))).toBe("");
+    page.click(page.$('button.fold[data-fold="messages"]'));
+    page.send({ type: "text", time: Date.now(), from: A, to: BCAST, channel: 0, text: "while folded" });
+    await page.wait(100);
+    expect(text(page.$("#mcount"))).toBe("1");
+    page.click(page.$('button.fold[data-fold="messages"]'));      // opening it reads them
+    await page.wait(50);
+    expect(text(page.$("#mcount"))).toBe("");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("drops the Traffic section for a radio without traffic", async () => {
+    page = await bootPage();
+    page.send(snapshot({ caps: { traffic: false, neighbors: false, ping: false, favorites: false, refresh: false, scan: false } }));
+    await page.wait(200);
+    expect(page.$("#trafficBox").style.display).toBe("none");
+    expect(page.$$("#right .vgut").length).toBe(1);
+    expect(page.errors).toEqual([]);
+  });
+});
+
 describe("traffic animation", () => {
   it("keeps running when a frame's time is a little before an animation started (as Chrome can report it)", async () => {
     page = await bootPage();
