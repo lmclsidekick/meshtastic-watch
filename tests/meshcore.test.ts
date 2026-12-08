@@ -359,7 +359,10 @@ describe("a MeshCore radio", () => {
     expect(s.nodes.get(ALICE)!.snr).toBe(6.5);
     expect(Date.now() - s.nodes.get(RELAY)!.lastHeard).toBeLessThan(5000); // the relay handed us a packet: heard directly
     expect(s.nodes.get(RELAY)!.snr).toBe(-3.25);
+    // A flooded packet names each repeater it passed (0: one not known), for the map; others don't
+    expect(packets().map((p) => p.route)).toEqual([undefined, [RELAY], [RELAY, 0], undefined]);
     expect(s.database!.recentPackets()).toHaveLength(4);              // kept in this radio's history
+    expect(s.database!.recentPackets()[2].route).toEqual([RELAY, 0]);
     await until(() => s.database!.recentLinks(0).length === 2);
     expect(s.database!.recentLinks(0)).toEqual(expect.arrayContaining([
       expect.objectContaining({ a: Math.min(ALICE, ME), b: Math.max(ALICE, ME) }),

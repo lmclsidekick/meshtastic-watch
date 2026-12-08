@@ -1406,6 +1406,33 @@ describe("traffic animation", () => {
   });
 });
 
+describe("packet routes", () => {
+  const C = 0x444444cc;
+  const routed = () => snapshot({ packets: [], links: [], nodes: [...snapshot().nodes, { num: C, name: "Charlie", lat: 47.3, lon: -122.3, lastHeard: now }] });
+
+  it("animates a packet along every repeater it passed, and links only the hop this radio heard", async () => {
+    page = await bootPage();
+    page.send(routed());
+    await page.wait(200);
+    page.send({ type: "packet", time: Date.now(), from: A, to: BCAST, relay: B, hops: 2, route: [C, B], port: "GRP_TXT", snr: 4, mqtt: false });
+    await page.wait(50);
+    const w = page.window;
+    expect(w.eval("anims.length")).toBe(1);
+    expect(w.eval("anims[0].segs.map(s => [s.from, s.to])")).toEqual([[A, C], [C, B], [B, ME]]);
+    expect(w.eval("[...links.values()].map(l => [l.x, l.y])")).toEqual([[B, ME]]); // not A-C or C-B: those were the repeaters' hops
+    expect(page.errors).toEqual([]);
+  });
+
+  it("replays a saved route from the timeline", async () => {
+    page = await bootPage();
+    page.send(routed());
+    await page.wait(200);
+    page.window.eval(`traffic(${JSON.stringify({ type: "packet", time: now - 1000, from: A, to: BCAST, relay: B, hops: 2, route: [C, B], port: "GRP_TXT", mqtt: false })}, 'replay')`);
+    expect(page.window.eval("anims.at(-1).segs.length")).toBe(3);
+    expect(page.errors).toEqual([]);
+  });
+});
+
 describe("MeshCore radios", () => {
   const MC = { key: "meshcore:serial:COM5", connection: { kind: "meshcore", mode: "serial", target: "COM5" }, label: "MeshCore USB COM5", nodeNum: ME, name: "Demo Base", history: "data/radios/11111111.db" };
   const MC_CAPS = { traffic: true, neighbors: false, ping: true, favorites: false, refresh: false, scan: true };
