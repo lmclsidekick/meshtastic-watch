@@ -416,6 +416,22 @@ The legend's **color links by** switch picks how link lines are colored (your ch
 
 Hover any link for its signal (best and last), how many packets used it, when it was last heard, and its source.
 
+## Packets on the map
+
+With **animate** on in the legend, each packet your radio hears moves across the map as a dot, in its packet type's
+color. It starts at the sender and pulses at each repeater that passed it on, then at your radio.
+
+- **MeshCore**: a flooded packet lists every repeater it passed, so the dot follows the whole route: sender, each
+  repeater in turn, then you. When the same packet arrives again through other repeaters, each copy draws its own
+  route. A dashed leg skips a repeater that can't be placed: one with no position, or one whose short key matches more
+  than one node. A sender the packet doesn't name (channel messages from someone not in your contacts) isn't drawn, so
+  the route starts at the first repeater.
+- **Meshtastic**: a packet only names the last relay, and only by the last byte of its number, so the dot goes
+  sender → that relay (dashed: a best guess) → you.
+
+Only the last leg, into your radio, is added to the **links** lines. The legs before it were heard by the repeaters,
+not by your radio. Routes are kept in the history, so the timeline's playback draws them too.
+
 ## Neighbor links
 
 Nodes with the **Neighbor Info** module enabled broadcast who they hear directly, with signal strength. These show

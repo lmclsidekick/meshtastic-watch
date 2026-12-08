@@ -1042,7 +1042,7 @@ function seek(t){
   const P=TL.packets; let i=0;
   for(;i<P.length&&P[i].time<=TL.t;i++){const p=P[i]; if(p.mqtt||p.time<TL.t-LINK_TTL)continue;
     const color=TYPES[typeOf(p.port)].color;
-    pathFor(p).forEach(s=>{if(!s.dashed)noteLink(s.from,s.to,color,1,p.time,s.to===me&&p.snr?p.snr:null)})}
+    pathFor(p).forEach(s=>{if(!s.dashed&&!s.relayed)noteLink(s.from,s.to,color,1,p.time,s.to===me&&p.snr?p.snr:null)})}
   TL.idx=i;
   const feed=$tl('feed'); feed.innerHTML=''; feedTotal=0; Object.keys(counts).forEach(k=>counts[k]=0);
   P.slice(Math.max(0,i-100),i).forEach(p=>traffic(p,'hist'));
@@ -1226,7 +1226,7 @@ function traffic(p,mode='live'){
     if(heard.length){renderNodes();if(heard.includes(selected))renderCard()}
   }
   const segs=p.mqtt||hist?[]:pathFor(p);
-  segs.forEach(s=>{if(!s.dashed)noteLink(s.from,s.to,color,1,replay?p.time:Date.now(),s.to===me&&p.snr?p.snr:null)});
+  segs.forEach(s=>{if(!s.dashed&&!s.relayed)noteLink(s.from,s.to,color,1,replay?p.time:Date.now(),s.to===me&&p.snr?p.snr:null)}); // links: hops our radio heard
   if(!hist&&animOn&&shown[t]&&!document.hidden){
     const origin=pos(p.from); if(origin&&!p.mqtt&&!p.repeat)pulse(origin,color);
     if(segs.length)launch(segs,color);

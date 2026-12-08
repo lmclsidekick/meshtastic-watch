@@ -583,7 +583,10 @@ export class MeshCoreDriver implements RadioDriver {
       if (echo.mid != null) s.setMessagePath(echo.mid, { copies: echo.routes });
     }
     const snr = Number.isFinite(d.lastSnr) ? d.lastSnr : undefined;
+    // A flooded packet names every repeater it passed, oldest first (0: one that can't be told apart), for the map
+    const route = p.flood && p.path.length ? p.path.map((h) => this.hop(h).num ?? 0) : undefined;
     s.recordPacket({ type: "packet", from, to, hops: p.flood ? p.path.length : null, relay: last ? this.byPrefix(last) || null : null,
+      ...(route ? { route } : {}),
       mqtt: false, port: p.type, snr, rssi: Number.isFinite(d.lastRssi) ? d.lastRssi : undefined, time: now, pid,
       ...(repeat ? { repeat: true } : {}), ...(fromName ? { fromName } : {}) }, snr);
   }

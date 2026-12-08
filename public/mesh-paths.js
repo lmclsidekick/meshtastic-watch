@@ -82,9 +82,12 @@
   }
 
   /**
-   * Map segments for one heard packet: [{a, b, dashed, from, to}].
+   * Map segments for one heard packet: [{a, b, dashed, from, to, relayed?}].
    * Solid = a hop our radio actually heard, or a one-hop sender -> relay leg confirmed by a neighbor report;
    * dashed = inferred.
+   * A MeshCore flooded packet lists every repeater it passed (p.route, oldest first; 0 for one that couldn't be told
+   * apart), so it is drawn the whole way: sender, each repeater, this radio. Only the last leg reached our radio;
+   * the legs before it are marked `relayed` (heard by the repeaters, not by us).
    */
   function pathFor(p, nodes, me, isNeighbor) {
     const segs = [];
@@ -95,6 +98,10 @@
     if (p.from === me) { if (p.to !== BROADCAST) add(me, p.to, true); return segs; }
     if (me == null) return segs;
     if (p.hops === 0) { add(p.from, me, false); return segs; }
+    if (Array.isArray(p.route) && p.route.length) {
+      const known = (n) => (n ? n : BROADCAST); // a sender or repeater that isn't known has no place on the map
+      return routeSegments([known(p.from), ...p.route.map(known), me], nodes).map((s) => (s.to === me ? s : { ...s, relayed: true }));
+    }
     const r = relayNode(p, nodes, me, isNeighbor);
     if (r != null && r !== p.from) {
       // With exactly one hop, the relay received it straight from the sender; a neighbor report confirms the pair.
