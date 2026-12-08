@@ -246,7 +246,8 @@ const BANDWIDTHS = [7.8, 10.4, 15.6, 20.8, 31.25, 41.7, 62.5, 125, 250, 500];
 /** A list of choices that includes the radio's current value. */
 const withCurrent = (list: number[], v: number) => (list.includes(v) ? list : [...list, v].sort((a, b) => a - b));
 
-type Ping = { t0: number; timer?: NodeJS.Timeout; tag?: number; prefix?: string; route: number[] };
+/** A ping on its way. route: the repeaters a trace goes through (BROADCAST: one not known by name); hops: their key bytes (hex). */
+type Ping = { t0: number; timer?: NodeJS.Timeout; tag?: number; prefix?: string; route: number[]; hops?: string[] };
 
 export class MeshCoreDriver implements RadioDriver {
   readonly kind = "meshcore" as const;
@@ -830,6 +831,7 @@ export class MeshCoreDriver implements RadioDriver {
       const out = known ?? learned?.hops ?? [];
       ping.tag = randomBytes(4).readUInt32LE(0);
       ping.route = out.map((h) => this.byPrefix(h) || BROADCAST);
+      ping.hops = out.map((h) => keyHex(h.subarray(0, 1)));
       const path = [...out.map((h) => h[0]), key[0], ...[...out].reverse().map((h) => h[0])];
       frame = Uint8Array.from([36, ...u32le(ping.tag), 0, 0, 0, 0, 0, ...path]);
       const hops = (n: number) => (n === 1 ? "1 hop" : `${n} hops`);
@@ -851,13 +853,13 @@ export class MeshCoreDriver implements RadioDriver {
       ping.timer = setTimeout(() => {
         if (this.pings.get(num) !== ping) return;
         this.pings.delete(num);
-        this.failPing(num, `No answer within ${Math.round(ms / 1000)}s: ${noAnswer}`, true);
+        this.failPing(num, `No answer within ${Math.round(ms / 1000)}s: ${noAnswer}`, true, ping);
       }, ms);
       ping.timer.unref?.();
     }, (e) => {
       if (this.pings.get(num) !== ping) return;
       this.pings.delete(num);
-      this.failPing(num, `The radio didn't send the ping: ${e?.message ?? e}`, true);
+      this.failPing(num, `The radio didn't send the ping: ${e?.message ?? e}`, true, ping);
     });
   }
 
@@ -1028,9 +1030,12 @@ export class MeshCoreDriver implements RadioDriver {
   }
 
   /** @param record store it in history (only for pings that were actually sent) */
-  private failPing(num: number, error: string, record = false) {
-    if (record) this.state.save("ping", (db) => db.addPing({ time: this.state.now(), num, ok: false, error }));
-    this.state.emit({ type: "ping", num, state: "fail", error });
+  /** @param tried the trace that got no answer: the page shows the route it was sent along (it can't tell where it stopped) */
+  private failPing(num: number, error: string, record = false, tried?: Ping) {
+    const route = tried?.tag != null ? { route: tried.route, routeBack: [...tried.route].reverse(), hops: tried.hops ?? [] } : {};
+    if (record) this.state.save("ping", (db) => db.addPing({ time: this.state.now(), num, ok: false, error,
+      ...(tried?.tag != null ? { route: tried.route, routeBack: [...tried.route].reverse() } : {}) }));
+    this.state.emit({ type: "ping", num, state: "fail", error, ...route });
   }
 
   // ---- repeaters and room servers: login and status ----
@@ -1264,7 +1269,7 @@ export class MeshCoreDriver implements RadioDriver {
       this.state.emit({ type: "textStatus", id: p.id, ok: false, error: "Radio disconnected before delivery was confirmed" });
     }
     this.pendingAcks.clear();
-    for (const [num, p] of this.pings) { clearTimeout(p.timer); this.failPing(num, "Radio disconnected before the reply arrived", true); }
+    for (const [num, p] of this.pings) { clearTimeout(p.timer); this.failPing(num, "Radio disconnected before the reply arrived", true, p); }
     this.pings.clear();
     for (const w of this.awaiting.values()) { clearTimeout(w.timer); w.reject(new Error("Radio disconnected before the answer arrived")); }
     this.awaiting.clear(); this.logins.clear();

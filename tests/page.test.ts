@@ -1472,6 +1472,30 @@ describe("MeshCore radios", () => {
     return api([])(url);
   };
 
+  it("shows the route a failed trace was sent along, on the card and as a dashed line on the map", async () => {
+    page = await bootPage({ api: mcApi });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, packets: [], links: [], pings: [], neighbors: [] }));
+    await page.wait(50);
+    page.evalInPage(`selectNode(${B},false)`);
+    page.click(page.$(`#card [data-ping="${B}"]`));
+    page.send({ type: "ping", num: B, state: "sending", t0: Date.now() });
+    page.send({ type: "ping", num: B, state: "fail", error: "No answer within 13s: the route its last advert took (2 hops) may no longer work",
+      route: [A, 0xffffffff], routeBack: [0xffffffff, A], hops: ["22", "99"] });
+    await page.wait(20);
+    expect(text(page.$("#card .hop.tried"))).toBe("Tried: You → AL → ?99 → Bravo, and back the same way");
+    expect(page.evalInPage<number>("triedLayer.getLayers().length")).toBe(2); // you → Alpha → Bravo (the unknown hop has no position)
+    page.evalInPage("clearDm()");
+    expect(page.evalInPage<number>("triedLayer.getLayers().length")).toBe(0);
+
+    // a saved failed trace still shows its route after a reload (unknown hops as "?")
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, packets: [], links: [], neighbors: [],
+      pings: [{ time: Date.now() - 5e3, num: B, ok: false, error: "No answer", route: [A], routeBack: [A] }] }));
+    await page.wait(20);
+    page.evalInPage(`selectNode(${B},false)`);
+    expect(text(page.$("#card .hop.tried"))).toBe("Tried: You → AL → Bravo, and back the same way");
+    expect(page.errors).toEqual([]);
+  });
+
   it("hides what a MeshCore radio can't do, and names channel senders it only knows by name", async () => {
     page = await bootPage({ api: mcApi });
     page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, packets: [], links: [], pings: [], neighbors: [],

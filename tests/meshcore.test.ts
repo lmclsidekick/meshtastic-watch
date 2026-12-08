@@ -676,6 +676,18 @@ describe("a MeshCore radio", () => {
       await until(() => pings().some((p) => p.state === "fail"));
       expect(Array.from(radio.received.find((f) => f[0] === 36)!.slice(10))).toEqual([0x5f]);
       expect(pings().at(-1).error).toMatch(/knows no route to it and hasn't heard its advert/);
+      expect(pings().at(-1)).toMatchObject({ route: [], routeBack: [], hops: [] }); // it was sent straight to it
+    });
+
+    it("tells the page the route a trace that got no answer was sent along, and saves it", async () => {
+      radio.pingAnswers = false;
+      mgr.state.ping(FAR);                                                      // the radio's route: through Ridge Relay
+      await until(() => pings().some((p) => p.state === "fail"));
+      expect(pings().at(-1)).toMatchObject({ num: FAR, state: "fail", route: [RELAY], routeBack: [RELAY], hops: ["7f"] });
+      expect(mgr.state.database!.latestPings().at(-1)).toMatchObject({ num: FAR, ok: false, route: [RELAY], routeBack: [RELAY] });
+      mgr.state.ping(ALICE);                                                    // a path discovery has no route to show
+      await until(() => pings().filter((p) => p.state === "fail").length === 2);
+      expect(pings().at(-1).route).toBeUndefined();
     });
 
     it("gives a path discovery time to cross a large mesh", async () => {
