@@ -323,6 +323,11 @@ export class MeshCoreDriver implements RadioDriver {
   /** When the radio last said messages are waiting. */
   private announcedAt = 0;
   private contactsTimer?: NodeJS.Timeout;
+  /** A contact read is running; contacts heard meanwhile are checked once it ends (not read again at once). */
+  private contactsReading = false;
+  private heardWhileReading = new Set<number>();
+  /** The radio's clock was wrong when it connected: its contacts' change times may be too, so read them all. */
+  private clockWasOff = false;
   private pollTimer?: NodeJS.Timeout;
   private missedPolls = 0;
   private stopped = false;
@@ -386,7 +391,7 @@ export class MeshCoreDriver implements RadioDriver {
     await st.run("region", () => this.loadRegion());
     await st.run("clock", () => this.syncClock());
     await st.run("channels", () => this.loadChannels(), (n) => `${n} slot${n === 1 ? "" : "s"}`);
-    await st.run("contacts", () => this.loadContacts(), (n) => `${n}`);
+    await st.run("contacts", () => this.loadContacts(), (r) => r.full ? `${r.count}` : `${r.count}, ${r.changed} changed`);
     await st.run("battery", () => this.pollBattery());
     void this.drain();
     this.pollTimer = setInterval(() => void this.pollBattery(), this.opts.pollMs);
@@ -411,6 +416,7 @@ export class MeshCoreDriver implements RadioDriver {
     c.on(0x8f, (d: { data: Uint8Array }) => {
       if (this.stopped || d.data.length < 4) return;
       const num = numOfKey(d.data), n = this.markContact(num, false);
+      this.uncache([num]);
       if (n) this.state.emit({ type: "node", node: n });
     });
     c.on(0x90, () => {
@@ -485,11 +491,44 @@ export class MeshCoreDriver implements RadioDriver {
       this.state.alerts?.heard(num);
       if (this.contacts.has(num)) return;
     }
+    if (this.contactsReading) { this.heardWhileReading.add(num); return; } // the read under way likely has it
+    this.readContactsSoon();
+  }
+
+  private readContactsSoon() {
     this.contactsTimer ??= setTimeout(() => { this.contactsTimer = undefined; void this.loadContacts().catch(() => {}); }, this.opts.contactsDebounceMs);
   }
 
-  private async loadContacts() {
-    const list: any[] = await this.run("contacts", () => this.readContacts(), 0); // its own time limit, per contact
+  /**
+   * Read the radio's contacts. Reading all of them takes a while over Bluetooth (about 0.13 s each), so after the first
+   * time only the ones changed since the last read are asked for, and the rest come from the copy saved then. The
+   * radio also says how many it has in all: when that doesn't match, or its clock was wrong (the change times may be
+   * too), or `full`, all of them are read.
+   */
+  private async loadContacts(full = false): Promise<{ count: number; changed: number; full: boolean }> {
+    this.contactsReading = true;
+    let res: { list: any[]; total?: number; lastmod: number }, list: any[], changed: number;
+    try {
+      const cache = full || this.clockWasOff ? undefined : this.savedContacts();
+      // From a second before the last change seen: one changed in that same second after the last read is included
+      const since = cache?.lastmod ? cache.lastmod - 1 : undefined;
+      res = await this.run("contacts", () => this.readContacts(since), 0); // its own time limit, per contact
+      list = res.list; changed = list.length;
+      if (cache) {
+        const byKey = new Map(cache.list.map((ct) => [keyHex(ct.publicKey), ct]));
+        for (const ct of res.list) byKey.set(keyHex(ct.publicKey), ct);
+        if (res.total === byKey.size) list = [...byKey.values()];
+        else {
+          console.log(`[meshcore] the radio has ${res.total ?? "an unknown number of"} contacts, not the ${byKey.size} saved and changed: reading them all`);
+          res = await this.run("contacts", () => this.readContacts(), 0);
+          list = res.list; changed = list.length; full = true;
+        }
+      } else full = true;
+      this.clockWasOff = false;
+      this.saveContacts(Math.max(res.lastmod, cache?.lastmod ?? 0), list);
+    } finally {
+      this.contactsReading = false;
+    }
     const inRadio = new Set(list.map((ct) => numOfKey(ct.publicKey)));
     for (const ct of list) this.fromRadio(ct, false);
     // The other nodes with a known key were heard, or were contacts once: not in the radio's list now
@@ -498,7 +537,35 @@ export class MeshCoreDriver implements RadioDriver {
       const n = this.markContact(num, false);
       if (n) this.state.emit({ type: "node", node: n });
     }
-    return list.length;
+    const missed = [...this.heardWhileReading].filter((num) => !this.contacts.has(num));
+    this.heardWhileReading.clear();
+    if (missed.length) this.readContactsSoon();
+    return { count: list.length, changed, full };
+  }
+
+  /** The contacts saved at the last read, and the radio's latest change time then (by its clock). */
+  private savedContacts(): { lastmod: number; list: any[] } | undefined {
+    try {
+      const v = JSON.parse(this.state.database?.getMeta("contactsCache") ?? "null");
+      if (!v || !Number.isFinite(v.lastmod) || !Array.isArray(v.list)) return undefined;
+      return { lastmod: v.lastmod >>> 0, list: v.list.map((c: any) => ({ publicKey: keyBytes(c.k), type: c.t, flags: c.f,
+        outPathLen: c.l, outPath: keyBytes(c.p ?? ""), advName: c.n, lastAdvert: c.a, advLat: c.la, advLon: c.lo, lastMod: c.m })) };
+    } catch { return undefined; } // damaged: read them all
+  }
+
+  private saveContacts(lastmod: number, list: any[]) {
+    const out = list.map((c) => ({ k: keyHex(c.publicKey), t: c.type, f: c.flags, l: c.outPathLen,
+      p: keyHex(Uint8Array.from(c.outPath ?? []).subarray(0, Math.max(0, c.outPathLen))), n: c.advName, a: c.lastAdvert,
+      la: c.advLat, lo: c.advLon, m: c.lastMod }));
+    this.state.save("contacts", (db) => db.setMeta("contactsCache", JSON.stringify({ lastmod, list: out })));
+  }
+
+  /** These are no longer in the radio's contacts: drop them from the saved copy too (else the count check reads all). */
+  private uncache(nums: number[]) {
+    const cache = this.savedContacts();
+    if (!cache) return;
+    const gone = new Set(nums), list = cache.list.filter((ct) => !gone.has(numOfKey(ct.publicKey)));
+    if (list.length !== cache.list.length) this.saveContacts(cache.lastmod, list);
   }
 
   /**
@@ -506,26 +573,28 @@ export class MeshCoreDriver implements RadioDriver {
    * after a time limit around it), this fails only when the radio goes commandTimeoutMs without sending the next
    * one: a few hundred contacts over Bluetooth can take longer than that in all, and then setup failed every time.
    */
-  private readContacts(): Promise<any[]> {
+  private readContacts(since?: number): Promise<{ list: any[]; total?: number; lastmod: number }> {
     const c = this.conn, R = Constants.ResponseCodes;
     return new Promise((resolve, reject) => {
       const list: any[] = [];
-      let timer: NodeJS.Timeout | undefined;
+      let timer: NodeJS.Timeout | undefined, total: number | undefined, lastmod = 0;
       const done = (err?: Error) => {
         clearTimeout(timer);
-        c.off(R.ContactsStart, waitMore); c.off(R.Contact, onContact); c.off(R.EndOfContacts, onEnd); c.off(R.Err, onErr);
-        if (err) reject(err); else resolve(list);
+        c.off(R.ContactsStart, onStart); c.off(R.Contact, onContact); c.off(R.EndOfContacts, onEnd); c.off(R.Err, onErr);
+        if (err) reject(err); else resolve({ list, total, lastmod });
       };
       const waitMore = () => {
         clearTimeout(timer);
         timer = setTimeout(() => done(new Error(`The radio didn't answer (contacts, after ${list.length})`)), this.opts.commandTimeoutMs);
       };
-      const onContact = (ct: any) => { list.push(ct); waitMore(); };
-      const onEnd = () => done();
+      // The count is of all its contacts, also when only the changed ones are sent
+      const onStart = (d: any) => { total = Number(d?.count) >>> 0; waitMore(); };
+      const onContact = (ct: any) => { list.push(ct); lastmod = Math.max(lastmod, ct.lastMod >>> 0); waitMore(); };
+      const onEnd = (d: any) => { lastmod = Math.max(lastmod, Number(d?.mostRecentLastmod) >>> 0); done(); };
       const onErr = () => done(new Error("The radio refused to list its contacts"));
-      c.on(R.ContactsStart, waitMore); c.on(R.Contact, onContact); c.on(R.EndOfContacts, onEnd); c.on(R.Err, onErr);
+      c.on(R.ContactsStart, onStart); c.on(R.Contact, onContact); c.on(R.EndOfContacts, onEnd); c.on(R.Err, onErr);
       waitMore();
-      Promise.resolve().then(() => c.sendCommandGetContacts()).catch((e: unknown) => done(e instanceof Error ? e : new Error(String(e))));
+      Promise.resolve().then(() => c.sendCommandGetContacts(since || undefined)).catch((e: unknown) => done(e instanceof Error ? e : new Error(String(e))));
     });
   }
 
@@ -552,6 +621,7 @@ export class MeshCoreDriver implements RadioDriver {
       const r = await this.run("its clock", () => this.conn.getDeviceTime());
       const now = Math.floor(this.state.now() / 1000), off = (Number(r?.epochSecs) >>> 0) - now;
       if (Math.abs(off) <= this.opts.clockSkewS) return;
+      this.clockWasOff = true;
       await this.run("setting its clock", () => this.conn.setDeviceTime(now));
       console.log(`[meshcore] The radio's clock was ${fmtSkew(off)}; set it to this PC's time`);
     } catch { /* older firmware: leave the clock alone */ }
@@ -1188,6 +1258,7 @@ export class MeshCoreDriver implements RadioDriver {
       await this.run("removing a contact", () => this.sendExpecting(Uint8Array.from([15, ...key]), R.Ok)).catch((e) => {
         if (e?.code !== 2) throw e; // 2: not in its list (already gone)
       });
+      this.uncache([num]);
       const m = this.markContact(num, false);
       if (m) s.emit({ type: "node", node: m });
     }
@@ -1200,6 +1271,7 @@ export class MeshCoreDriver implements RadioDriver {
       const p = this.pings.get(num); if (p) { clearTimeout(p.timer); this.pings.delete(num); }
       this.routes.delete(num); this.contacts.delete(num);
     }
+    this.uncache(inRadio);
     if (!inRadio.length || this.stopped) return;
     let removed = 0;
     Promise.all(inRadio.map((num) => this.run("removing a contact", () => this.sendExpecting(Uint8Array.from([15, ...this.keys.get(num)!]), R.Ok))
@@ -1235,7 +1307,7 @@ export class MeshCoreDriver implements RadioDriver {
     const s = this.state, before = s.nodes.size;
     if (this.stopped) throw new Error("Radio is not connected right now");
     s.emit({ type: "nodesRefresh", state: "running" });
-    this.loadContacts().then(() => {
+    this.loadContacts(true).then(() => {
       const added = Math.max(0, s.nodes.size - before);
       const removed = clearStale ? s.clearStale() : [];
       s.flush();

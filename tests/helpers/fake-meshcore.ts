@@ -6,7 +6,8 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 
 /** outPath: the route the radio knows to it (repeater key bytes); [] = in direct range; missing = none known */
-export interface FakeContact { key: Uint8Array; name: string; type?: number; lat?: number; lon?: number; lastAdvert?: number; outPath?: number[] }
+/** lastMod: when the radio last changed it, by its clock (left out: now, so it always counts as changed). */
+export interface FakeContact { key: Uint8Array; name: string; type?: number; lat?: number; lon?: number; lastAdvert?: number; outPath?: number[]; lastMod?: number }
 export interface FakeChannel { name: string; secret?: Uint8Array }
 /** author: a room server's post (the text is "signed": the author's key prefix comes first) */
 type Queued = { kind: "dm"; from: Uint8Array; text: string; snr?: number; txtType?: number; author?: Uint8Array } | { kind: "channel"; channel: number; text: string; snr?: number };
@@ -202,8 +203,14 @@ export class FakeMeshCore {
   private contact(code: number, c: FakeContact) {
     const path = new Uint8Array(64); path.set(c.outPath ?? []);
     return new W().u8(code).bytes(c.key).u8(c.type ?? 1).u8(0).i8(c.outPath ? c.outPath.length : -1).bytes(path).cstr(c.name, 32)
-      .u32(c.lastAdvert ?? 0).i32(Math.round((c.lat ?? 0) * 1e6)).i32(Math.round((c.lon ?? 0) * 1e6)).u32(0).done();
+      .u32(c.lastAdvert ?? 0).i32(Math.round((c.lat ?? 0) * 1e6)).i32(Math.round((c.lon ?? 0) * 1e6)).u32(this.lastModOf(c)).done();
   }
+
+  private lastModOf(c: FakeContact) { return c.lastMod ?? Math.floor(Date.now() / 1000); }
+  /** The hops of each trace sent (out, the target, and back). */
+  tracePaths: number[][] = [];
+  /** The "since" each contact list was asked with (undefined: all of them). */
+  contactRequests: (number | undefined)[] = [];
 
   private handle(reply: (d: Uint8Array) => void, f: Uint8Array) {
     if (this.answerDelayMs > 0) { const ms = this.answerDelayMs, now = reply; reply = (d) => void setTimeout(() => now(d), ms); }
@@ -244,11 +251,14 @@ export class FakeMeshCore {
         const s = this.scope.saved;
         return reply(s ? new W().u8(28).cstr(s.name, 31).bytes(s.key).done() : Uint8Array.of(28));
       }
-      case 4: { // GetContacts
-        const list = o.contacts ?? [];
-        reply(new W().u8(2).u32(list.length).done());
+      case 4: { // GetContacts [since(4)]: the count is of all of them; only those changed after `since` are sent
+        const all = o.contacts ?? [], since = f.length >= 5 ? Buffer.from(f).readUInt32LE(1) : undefined;
+        this.contactRequests.push(since);
+        const list = since === undefined ? all : all.filter((c) => this.lastModOf(c) > since);
+        const latest = list.reduce((m, c) => Math.max(m, this.lastModOf(c)), 0);
+        reply(new W().u8(2).u32(all.length).done());
         const frames = [...list.slice(0, this.contactsStopAfter).map((c) => this.contact(3, c)),
-          ...(list.length > this.contactsStopAfter ? [] : [new W().u8(4).u32(0).done()])];
+          ...(list.length > this.contactsStopAfter ? [] : [new W().u8(4).u32(latest).done()])];
         if (!this.contactGapMs) { for (const fr of frames) reply(fr); return; }
         frames.forEach((fr, i) => setTimeout(() => reply(fr), (i + 1) * this.contactGapMs));
         return;
@@ -281,6 +291,7 @@ export class FakeMeshCore {
       }
       case 36: { // SendTracePath: tag(4), auth(4), flags, path
         const tag = Buffer.from(f.slice(1, 5)).readUInt32LE(0), path = Array.from(f.slice(10));
+        this.tracePaths.push(path);
         reply(new W().u8(6).i8(0).u32(tag).u32(this.pingEstimate).done());
         if (!this.pingAnswers) return;
         const { snrs, last } = this.traceReply(path);
@@ -308,7 +319,7 @@ export class FakeMeshCore {
         const b = Buffer.from(f), key = Uint8Array.from(b.subarray(1, 33)), list = (o.contacts ??= []);
         const raw = b.subarray(100, 132), end = raw.indexOf(0);
         const c: FakeContact = { key, type: b[33], name: raw.subarray(0, end < 0 ? 32 : end).toString("utf8"),
-          lastAdvert: b.readUInt32LE(132), lat: b.readInt32LE(136) / 1e6, lon: b.readInt32LE(140) / 1e6 };
+          lastAdvert: b.readUInt32LE(132), lat: b.readInt32LE(136) / 1e6, lon: b.readInt32LE(140) / 1e6, lastMod: Math.floor(Date.now() / 1000) };
         const i = list.findIndex((x) => Buffer.from(x.key).equals(Buffer.from(key)));
         if (i >= 0) list[i] = c;
         else if (list.length >= this.maxContacts) return reply(Uint8Array.of(1, 3)); // Err TableFull
