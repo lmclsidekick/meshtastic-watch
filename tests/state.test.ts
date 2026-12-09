@@ -83,6 +83,8 @@ function fakeDevice() {
     setOwner: vi.fn(async function (this: any) { this.calls.push("owner"); return 1; }),
     setConfig: vi.fn(async function (this: any, c: any) { this.calls.push(c.payloadVariant.case); return 1; }),
     commitEditSettings: vi.fn(async function (this: any) { this.calls.push("commit"); return 1; }),
+    setFixedPosition: vi.fn(async function (this: any) { this.calls.push("fixed"); return 1; }),
+    removeFixedPosition: vi.fn(async function (this: any) { this.calls.push("unfixed"); return 1; }),
   };
 }
 
@@ -359,6 +361,43 @@ describe("MeshState", () => {
       await expect(state.saveSettings({ "device.nodeInfoBroadcastSecs": 60 })).rejects.toThrow("0 (the default) or at least 3600");
       await expect(state.saveSettings({ "lora.channelNum": 1 })).rejects.toThrow("Unknown setting");
       expect(dev.calls).toEqual([]);
+    });
+
+    describe("fixed position", () => {
+      const withPosition = (fixedPosition: boolean) => {
+        connect();
+        dev.emit("onConfigPacket", { payloadVariant: { case: "position", value: { fixedPosition, positionBroadcastSecs: 900 } } });
+      };
+
+      it("shows whether it is on, and the radio's own position", () => {
+        withPosition(false);
+        dev.emit("onPositionPacket", { from: 42, data: { latitudeI: 473000000, longitudeI: -1223000000 } });
+        const pos = state.settings()!.fields.filter((f) => f.section === "Fixed position");
+        expect(pos.map((f) => [f.key, f.value])).toEqual([["position.fixed", false], ["position.lat", 47.3], ["position.lon", -122.3]]);
+      });
+
+      it("sets it from a new latitude and longitude, outside a settings edit (turning it on)", async () => {
+        withPosition(false);
+        await state.saveSettings({ "position.lat": 47.61, "position.lon": -122.33 });
+        expect(dev.calls).toEqual(["fixed"]);
+        expect(dev.setFixedPosition).toHaveBeenCalledWith(47.61, -122.33);
+        expect(value("position.fixed")).toBe(true);
+        expect(state.nodes.get(42)).toMatchObject({ lat: 47.61, lon: -122.33 });
+        expect(last("settingsSaved")).toBeDefined();
+      });
+
+      it("goes back to the GPS when turned off, and sends both kinds of change together", async () => {
+        withPosition(true);
+        await state.saveSettings({ "position.fixed": false, "lora.hopLimit": 4 });
+        expect(dev.calls).toEqual(["begin", "lora", "commit", "unfixed"]);
+        expect(value("position.fixed")).toBe(false);
+      });
+
+      it("needs a position to fix", async () => {
+        withPosition(false);
+        await expect(state.saveSettings({ "position.fixed": true })).rejects.toThrow("Fixed position: enter a latitude and longitude");
+        expect(dev.calls).toEqual([]);
+      });
     });
 
     it("says the radio may have restarted when it doesn't confirm the change", async () => {

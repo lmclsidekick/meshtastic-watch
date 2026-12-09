@@ -150,7 +150,8 @@ Then open http://localhost:3000 and pick a radio on the page, or set it in `dock
 - **Meshtastic:** long and short name; role, rebroadcast mode and how often it announces its name; region, preset,
   hop limit, TX power and whether it transmits at all. Changes go to the radio in one edit, and only the parts that
   changed. Device and LoRa changes restart the radio; the app reconnects by itself. Picking a preset switches a radio
-  that used custom radio settings back to presets.
+  that used custom radio settings back to presets. A **fixed position** makes the radio send the position you give
+  it instead of its GPS's (for a radio without GPS, or one that stays put); turning it off goes back to the GPS.
 - **MeshCore:** name; frequency, bandwidth, spreading factor, coding rate and TX power; the position it advertises
   (0 and 0 for none); whether it adds new contacts by itself; and its **region**. Afterwards the app reads back what
   the radio took, so a refused value shows as it was, with the reason.
@@ -164,6 +165,11 @@ Then open http://localhost:3000 and pick a radio on the page, or set it in `dock
   tagged with a region that isn't listed shows **?**. Your own region is always recognized. A packet only carries a
   code worked out from the region name, so a region can't be named unless it is listed. The list is kept with the
   radio's history, not on the radio.
+
+**Use this browser's location** (next to the position fields) fills in the latitude and longitude from the browser.
+The browser asks first. Its position comes from Wi-Fi or the computer's location services, so check it is close enough
+before you **Save**. Browsers only share a location with a secure page, which `http://localhost` counts as, and that
+is where the settings can be changed anyway.
 
 A changed field is highlighted until you **Save** or **Reset**. Fields marked *may restart the radio* do that.
 Every node you talk to needs the same region and preset (Meshtastic) or the same frequency, bandwidth, spreading
