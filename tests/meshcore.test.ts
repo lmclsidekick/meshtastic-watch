@@ -147,6 +147,24 @@ describe("a MeshCore radio", () => {
     db.close();
   });
 
+  // Regression: a message the radio hadn't answered when it was disconnected failed later, after the switch to
+  // another radio (or inside the next test).
+  it("fails messages the radio hasn't answered when it is disconnected, then, and only once", async () => {
+    radio.answerDelayMs = 300;
+    try {
+      await mgr.state.sendText("on the way", undefined, 0);
+      await mgr.state.sendText("to Alice", ALICE, 0);
+      await mgr.disconnect(false);
+      const status = () => out.filter((m) => m.type === "textStatus").map(({ ok, error }) => ({ ok, error }));
+      expect(status()).toEqual([
+        { ok: false, error: "Radio disconnected before it sent the message" },
+        { ok: false, error: "Radio disconnected before delivery was confirmed" },
+      ]);
+      await new Promise((res) => setTimeout(res, 500));
+      expect(status().length).toBe(2);
+    } finally { radio.answerDelayMs = 0; }
+  });
+
   it("refuses a message longer than the radio sends, counting the name it puts in front on a channel", async () => {
     const room = MESHCORE_TEXT_MAX - Buffer.byteLength("Demo Base: ");
     expect(mgr.state.snapshot()).toMatchObject({ caps: { text: { maxBytes: 160, prefix: true } } });

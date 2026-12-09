@@ -314,6 +314,8 @@ export class MeshCoreDriver implements RadioDriver {
   /** Ids for messages this app sends (the page matches delivery updates by id). */
   private nextId = Date.now() % 1_000_000_000;
   private queue: Promise<unknown> = Promise.resolve();
+  /** Messages handed to the radio and not answered yet, with why they fail on a disconnect (then, not later). */
+  private sending = new Map<number, string>();
   /** How long each step of setting up took (logged when connecting). */
   readonly stages = new Stages();
   /** Commands that finished lately (for saying what a slow one waited behind). */
@@ -911,23 +913,25 @@ export class MeshCoreDriver implements RadioDriver {
       const { mid } = s.recordMessage({ from: me, to: BROADCAST, channel, text: shown, ...link }, id);
       const myName = s.nodes.get(me)?.name; // the radio puts "Name: " before the text
       if (myName) this.sentOnChannel = [...this.sentOnChannel.slice(-49), { id, mid, channel, line: `${myName}: ${text}`, at: s.now() }];
+      this.sending.set(id, "Radio disconnected before it sent the message");
       this.run("send", () => this.conn.sendChannelTextMessage(channel, text)).then(
-        () => s.emit({ type: "textStatus", id, ok: true }),
-        (e) => fail(e?.message ?? "The radio refused the message"));
+        () => { if (this.sending.delete(id)) s.emit({ type: "textStatus", id, ok: true }); },
+        (e) => { if (this.sending.delete(id)) fail(e?.message ?? "The radio refused the message"); });
       return;
     }
     const key = this.keys.get(to);
     if (!key) throw new Error("This node's key isn't known yet: wait until it advertises, then try again");
     s.recordMessage({ from: me, to, channel: 0, text: shown, ...link }, id);
+    this.sending.set(id, "Radio disconnected before delivery was confirmed");
     this.run("send", () => this.conn.sendTextMessage(key, text)).then((sent: any) => {
-      if (this.stopped) return fail("Radio disconnected before delivery was confirmed");
+      if (!this.sending.delete(id)) return;                       // the radio was disconnected meanwhile: already failed
       const ack = Number(sent?.expectedAckCrc) >>> 0;
       if (this.earlyAcks.delete(ack)) return void s.emit({ type: "textStatus", id, ok: true });
       const wait = Number(sent?.estTimeout) || 0;
       const timer = setTimeout(() => { this.pendingAcks.delete(ack); fail("No delivery confirmation"); }, wait + this.opts.ackGraceMs);
       timer.unref?.();
       this.pendingAcks.set(ack, { id, timer });
-    }, (e) => fail(e?.message ?? "The radio refused the message"));
+    }, (e) => { if (this.sending.delete(id)) fail(e?.message ?? "The radio refused the message"); });
   }
 
   // ---- ping ----
@@ -1400,6 +1404,8 @@ export class MeshCoreDriver implements RadioDriver {
       this.state.emit({ type: "textStatus", id: p.id, ok: false, error: "Radio disconnected before delivery was confirmed" });
     }
     this.pendingAcks.clear();
+    for (const [id, error] of this.sending) this.state.emit({ type: "textStatus", id, ok: false, error });
+    this.sending.clear();
     for (const [num, p] of this.pings) { clearTimeout(p.timer); this.failPing(num, "Radio disconnected before the reply arrived", true, p); }
     this.pings.clear();
     for (const w of this.awaiting.values()) { clearTimeout(w.timer); w.reject(new Error("Radio disconnected before the answer arrived")); }
