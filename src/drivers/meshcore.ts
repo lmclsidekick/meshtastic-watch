@@ -15,6 +15,8 @@ export type MeshCoreConnection = any;
 export const MESHCORE = {
   /** A command the radio doesn't answer within this fails (meshcore.js itself waits forever). */
   commandTimeoutMs: 15_000,
+  /** A command taking this long or more from asking to answer is logged: how long it waited in line, and for the radio. */
+  slowCommandMs: 1_000,
   /** How often to read this radio's battery; it also checks that the radio still answers. */
   pollMs: 5 * 60_000,
   /** Extra wait on top of the radio's own estimate before a direct message counts as unconfirmed. */
@@ -235,6 +237,8 @@ export const batteryPercent = (mv: number) => Math.max(0, Math.min(100, Math.rou
 const u32le = (v: number) => [v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff];
 const position = (lat: number, lon: number) => (lat || lon ? { lat: lat / 1e6, lon: lon / 1e6 } : {});
 
+const secs = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
+
 function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
   let t: NodeJS.Timeout;
   return Promise.race([p, new Promise<never>((_, rej) => { t = setTimeout(() => rej(new Error(`The radio didn't answer (${what})`)), ms); })])
@@ -308,6 +312,8 @@ export class MeshCoreDriver implements RadioDriver {
   /** Ids for messages this app sends (the page matches delivery updates by id). */
   private nextId = Date.now() % 1_000_000_000;
   private queue: Promise<unknown> = Promise.resolve();
+  /** Commands that finished lately (for saying what a slow one waited behind). */
+  private ran: { what: string; start: number; end: number }[] = [];
   private draining?: Promise<number>;
   private drainAgain = false;
   /** When the radio last said messages are waiting. */
@@ -331,9 +337,27 @@ export class MeshCoreDriver implements RadioDriver {
    * other's answer. Each has a time limit, because the library waits forever for an answer that never comes.
    */
   private run<T = any>(what: string, fn: () => Promise<T>): Promise<T> {
-    const run = this.queue.then(() => withTimeout(Promise.resolve().then(fn), this.opts.commandTimeoutMs, what));
+    const queued = Date.now();
+    const run = this.queue.then(() => {
+      const start = Date.now();
+      return withTimeout(Promise.resolve().then(fn), this.opts.commandTimeoutMs, what).finally(() => this.noteRun(what, queued, start));
+    });
     this.queue = run.catch(() => {});
     return run;
+  }
+
+  /**
+   * A command that took a second or more from asking to answer: say how long it waited in line, behind what, and how
+   * long the radio took. A message that is slow to show "sent" is one of these.
+   */
+  private noteRun(what: string, queued: number, start: number) {
+    const end = Date.now();
+    this.ran = [...this.ran.filter((r) => end - r.end < 120_000).slice(-30), { what, start, end }];
+    if (end - queued < this.opts.slowCommandMs || this.stopped) return; // after a disconnect: not the radio being slow
+    const behind = this.ran.filter((r) => r.end > queued && r.start < start)
+      .map((r) => `${r.what} ${secs(r.end - Math.max(r.start, queued))}`);
+    console.warn(`[meshcore] slow: "${what}" waited ${secs(start - queued)} in line${behind.length ? ` (behind ${behind.join(", ")})` : ""}, ` +
+      `then the radio took ${secs(end - start)} to answer`);
   }
 
   /** Read who this radio is, its channels, contacts and battery, and any messages waiting; then keep listening. */

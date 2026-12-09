@@ -506,6 +506,23 @@ describe("a MeshCore radio", () => {
     });
   });
 
+  it("logs a command the radio is slow to answer, and what it waited behind", async () => {
+    const saved = MESHCORE.slowCommandMs, warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      MESHCORE.slowCommandMs = 150;
+      await mgr.state.sendText("quick", undefined, 0);
+      await until(() => out.some((m) => m.type === "textStatus"));
+      expect(warn.mock.calls.flat().join("\n")).not.toMatch(/slow: "send"/);   // a radio that answers at once: nothing
+      radio.answerDelayMs = 200;
+      await Promise.all([mgr.state.sendText("one", undefined, 0), mgr.state.sendText("two", undefined, 0)]);
+      // just the sends (a message fetch may run between them, and an earlier test's leftovers may log too)
+      const sends = () => warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('slow: "send"'));
+      await until(() => sends().length === 2);
+      for (const l of sends()) expect(l).toMatch(/^\[meshcore\] slow: "send" waited \d+\.\ds in line.*, then the radio took 0\.[2-9]s to answer$/);
+      expect(sends()[1]).toMatch(/waited 0\.[2-9]s in line \(behind (.+, )?send 0\.[2-9]s/);   // the second waited for the first
+    } finally { MESHCORE.slowCommandMs = saved; radio.answerDelayMs = 0; warn.mockRestore(); }
+  });
+
   it("counts the copies of our own channel message that repeaters pass on", async () => {
     const pub = new Uint8Array(16).fill(7), heard = () => out.filter((m) => m.type === "textHeard");
     await mgr.state.sendText("anyone out there?", undefined, 0);

@@ -77,6 +77,8 @@ export class FakeMeshCore {
   confirm = true;
   /** When false, the radio stops answering commands (but stays connected). */
   answering = true;
+  /** Answer each command this much later, like a radio busy elsewhere. */
+  answerDelayMs = 0;
   millivolts = 3950;
   /** When false, pings (traces and path discoveries) go out but nothing answers. */
   pingAnswers = true;
@@ -200,6 +202,7 @@ export class FakeMeshCore {
   }
 
   private handle(reply: (d: Uint8Array) => void, f: Uint8Array) {
+    if (this.answerDelayMs > 0) { const ms = this.answerDelayMs, now = reply; reply = (d) => void setTimeout(() => now(d), ms); }
     const o = this.opts;
     switch (f[0]) {
       case 22: // DeviceQuery -> DeviceInfo
