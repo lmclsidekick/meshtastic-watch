@@ -302,12 +302,15 @@ waiting 2s, 4s, 8s ... up to 60s between attempts. Nodes, links and messages alr
 - **A MeshCore radio slow to connect.** Each time it connects (or fails to), the server window shows how long each
   stage took: opening the link (over Bluetooth: searching for the radio, connecting, finding its services,
   subscribing), the handshake, then each setup step:
-  `[meshcore] connected over Bluetooth in 9.8s — link: search 4.1s, connect 1.2s, find its services 0.6s, subscribe 0.2s, handshake 0.3s; setup: its own details 0.3s, device info 0.2s, region 0.2s, clock 0.4s, channels 1.5s (8 slots), contacts 2.4s (312), battery 0.2s`.
+  `[meshcore] connected over Bluetooth in 9.8s — link: search 4.1s, connect 1.2s, find its services 0.6s, subscribe 0.2s, handshake 0.3s; setup: its own details 0.3s, device info 0.2s, region 0.2s, clock 0.4s, channels 1.5s (8 slots), battery 0.2s`.
   A stage that never finished ends "(no answer yet)", and one that went wrong ends "(failed)".
 - **Reading a MeshCore radio's contacts.** Over Bluetooth, each contact takes about 0.13 s (a few hundred: half a
   minute). So the app saves the list, and on later connects asks the radio only for the contacts changed since:
   `contacts 0.4s (269, 3 changed)`. It reads them all again when the radio has a different number of contacts than
-  saved, when the radio's clock was wrong, and when you refresh the node list (↻).
+  saved, when the radio's clock was wrong, and when you refresh the node list (↻). The contacts are read after the
+  radio shows as connected, so the app is usable meanwhile (the nodes are shown from last time); the server window
+  then shows `[meshcore] contacts 3.0s (339, 22 changed), read after connecting`. Messages waiting on the radio are
+  fetched first, so they don't wait for the contacts. Something sent to the radio during the read waits for it to end.
 
 Code layout: `src/server.ts` (startup), `src/radios.ts` (current radio session, per-radio history), `src/connections.ts`, `src/app-config.ts` (recent radios), `src/device.ts` (radio connection + reconnect), `src/state.ts` (nodes, pings,
 favorites), `src/db.ts` (history), `src/alerts.ts` (favorite alerts), `src/web.ts` (page + WebSocket), `src/access.ts` (who may use the page), `src/transport-ble.ts` (Bluetooth).

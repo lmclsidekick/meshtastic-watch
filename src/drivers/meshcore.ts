@@ -393,11 +393,31 @@ export class MeshCoreDriver implements RadioDriver {
     await st.run("region", () => this.loadRegion());
     await st.run("clock", () => this.syncClock());
     await st.run("channels", () => this.loadChannels(), (n) => `${n} slot${n === 1 ? "" : "s"}`);
-    await st.run("contacts", () => this.loadContacts(), (r) => r.full ? `${r.count}` : `${r.count}, ${r.changed} changed`);
     await st.run("battery", () => this.pollBattery());
-    void this.drain();
+    this.messagesThenContacts();
     this.pollTimer = setInterval(() => void this.pollBattery(), this.opts.pollMs);
     this.pollTimer.unref?.();
+  }
+
+  /**
+   * After setup, not as part of it: the messages waiting on the radio, then its contacts. Over Bluetooth contacts take
+   * about 0.13 s each, and the app is usable meanwhile (the nodes are already shown from the last time). Messages come
+   * first because they don't need the contacts: a direct message carries its sender's key. Until the read ends, the
+   * radio's contacts are taken to be the ones saved then, and contacts heard meanwhile are checked after it. Commands
+   * asked meanwhile wait in the radio's line.
+   */
+  private messagesThenContacts() {
+    for (const ct of this.savedContacts()?.list ?? []) this.contacts.add(numOfKey(ct.publicKey));
+    this.contactsReading = true;
+    void this.drain().then(() => {
+      if (this.stopped) return;
+      const start = Date.now();
+      return this.loadContacts().then((r) => {
+        if (!this.stopped) console.log(`[meshcore] contacts ${secs(Date.now() - start)} (${r.full ? r.count : `${r.count}, ${r.changed} changed`}), read after connecting`);
+      });
+    }).catch((e) => {
+      if (!this.stopped) console.warn(`[meshcore] couldn't read the radio's contacts after connecting: ${e?.message ?? e}`);
+    });
   }
 
   private listen() {
@@ -526,6 +546,7 @@ export class MeshCoreDriver implements RadioDriver {
           list = res.list; changed = list.length; full = true;
         }
       } else full = true;
+      if (this.stopped) throw new Error("Radio disconnected before its contacts were read"); // its history is closed
       this.clockWasOff = false;
       this.saveContacts(Math.max(res.lastmod, cache?.lastmod ?? 0), list);
     } finally {

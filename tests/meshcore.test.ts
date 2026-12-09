@@ -108,6 +108,7 @@ describe("a MeshCore radio", () => {
       new AppConfig(join(dir, "app.json")));
     await mgr.connect({ kind: "meshcore", mode: "tcp", target: `127.0.0.1:${port}` });
     await until(() => mgr.status.state === "connected");
+    await until(() => mgr.state.nodes.get(ALICE)?.contact === true); // contacts are read after connecting
   });
   afterEach(async () => { await mgr.disconnect(false); await radio.close(); rmSync(dir, { recursive: true, force: true }); });
 
@@ -543,19 +544,41 @@ describe("a MeshCore radio", () => {
       try {
         await reconnect();
         await until(() => mgr.status.state === "connected");
+        // Connected before they were all read: they are read after (the app is usable meanwhile)
+        expect(mgr.state.nodes.get(0x30000006)).toBeUndefined();
+        const read = () => log.mock.calls.flat().find((l) => typeof l === "string" && l.startsWith("[meshcore] contacts "));
+        await until(() => !!read(), 5000);
+        expect(read()).toMatch(/^\[meshcore\] contacts 1\.\ds \(8(, 8 changed)?\), read after connecting$/);
         expect(mgr.state.nodes.get(0x30000006)?.name).toBe("Node 5");
-        expect(log.mock.calls.flat().join("\n")).toMatch(/contacts 1\.\ds \(8(, 8 changed)?\)/);
       } finally { log.mockRestore(); warn.mockRestore(); }
     });
 
-    it("fails when the radio stops sending them", async () => {
+    it("come after the messages waiting on the radio, which don't wait for them", async () => {
+      radio.opts.contacts!.push(...many);
+      radio.contactGapMs = 150;
+      const log = vi.spyOn(console, "log").mockImplementation(() => {}), warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        await mgr.disconnect(false);
+        radio.queue.push({ kind: "dm", from: fakeKey(0x30000003, 0x43), text: "while you were away" });
+        out.length = 0;
+        await mgr.connect({ kind: "meshcore", mode: "tcp", target: `127.0.0.1:${port}` });
+        await until(() => out.some((m) => m.type === "text" && m.text === "while you were away"));
+        expect(log.mock.calls.flat().some((l) => typeof l === "string" && l.startsWith("[meshcore] contacts "))).toBe(false);
+        expect(out.find((m) => m.type === "text" && m.text === "while you were away")?.from).toBe(0x30000003);
+        await until(() => log.mock.calls.flat().some((l) => typeof l === "string" && l.startsWith("[meshcore] contacts ")), 5000);
+        expect(mgr.state.nodes.get(0x30000003)?.name).toBe("Node 2");     // its name, once the contacts are read
+      } finally { log.mockRestore(); warn.mockRestore(); }
+    });
+
+    it("are said not read when the radio stops sending them; it stays connected", async () => {
       radio.opts.contacts!.push(...many);
       radio.contactsStopAfter = 3;
       const log = vi.spyOn(console, "log").mockImplementation(() => {}), warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       try {
         await reconnect();
-        await until(() => warn.mock.calls.flat().some((l) => typeof l === "string" && /Radio setup failed: The radio didn't answer \(contacts, after 3\)/.test(l)));
-        expect(mgr.status.state).not.toBe("connected");
+        await until(() => warn.mock.calls.flat().some((l) => typeof l === "string" &&
+          /couldn't read the radio's contacts after connecting: The radio didn't answer \(contacts, after 3\)/.test(l)));
+        expect(mgr.status.state).toBe("connected");
       } finally { log.mockRestore(); warn.mockRestore(); }
     });
   });
@@ -563,9 +586,16 @@ describe("a MeshCore radio", () => {
   // Reading all of a radio's contacts over Bluetooth takes about 0.13 s each (34.6 s for 269), on every connect
   describe("contacts changed since the last read", () => {
     const reconnect = async () => {
-      await mgr.disconnect(false);
-      await mgr.connect({ kind: "meshcore", mode: "tcp", target: `127.0.0.1:${port}` });
-      await until(() => mgr.status.state === "connected");
+      // The contacts are read after connecting: wait for the line saying that read ended
+      const mine = !vi.isMockFunction(console.log), log = mine ? vi.spyOn(console, "log").mockImplementation(() => {}) : console.log as any;
+      const read = () => log.mock.calls.flat().filter((l: unknown) => typeof l === "string" && l.startsWith("[meshcore] contacts ")).length;
+      const before = read();
+      try {
+        await mgr.disconnect(false);
+        await mgr.connect({ kind: "meshcore", mode: "tcp", target: `127.0.0.1:${port}` });
+        await until(() => mgr.status.state === "connected");
+        await until(() => read() > before);
+      } finally { if (mine) log.mockRestore(); }
     };
     const contact = (num: number) => radio.opts.contacts!.find((c) => numOfKey(c.key) === num)!;
     beforeEach(async () => {
@@ -1005,7 +1035,7 @@ describe("connect timing", () => {
   });
   afterEach(async () => { log.mockRestore(); await mgr?.disconnect(false); await radio.close(); rmSync(dir, { recursive: true, force: true }); });
   const line = () => (log.mock.calls.flat() as string[]).find((l) => typeof l === "string" && l.startsWith("[meshcore] connected over"));
-  const SETUP = /; setup: its own details \d+\.\ds, device info \d+\.\ds, region \d+\.\ds, clock \d+\.\ds, channels \d+\.\ds \(1 slot\), contacts \d+\.\ds \(1\), battery \d+\.\ds$/;
+  const SETUP = /; setup: its own details \d+\.\ds, device info \d+\.\ds, region \d+\.\ds, clock \d+\.\ds, channels \d+\.\ds \(1 slot\), battery \d+\.\ds$/;
 
   it("logs how long each stage took over WiFi", async () => {
     const port = await radio.listen();
@@ -1039,6 +1069,7 @@ describe("a MeshCore radio over Bluetooth", () => {
       openMeshCore: (c) => new BleConnection(c.target, async (t) => { found.push(t); return peripheral; }, 300) }, new AppConfig(join(dir, "app.json")));
     await mgr.connect({ kind: "meshcore", mode: "ble", target: "MeshCore-Fake" });
     await until(() => mgr.status.state === "connected");
+    await until(() => mgr.state.nodes.get(ALICE)?.contact === true); // contacts are read after connecting
   });
   afterEach(async () => { await mgr.disconnect(false); await radio.close(); rmSync(dir, { recursive: true, force: true }); });
 
