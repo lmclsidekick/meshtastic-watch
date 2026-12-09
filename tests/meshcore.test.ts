@@ -553,6 +553,23 @@ describe("a MeshCore radio", () => {
       } finally { log.mockRestore(); warn.mockRestore(); }
     });
 
+    it("come after the messages waiting on the radio, which don't wait for them", async () => {
+      radio.opts.contacts!.push(...many);
+      radio.contactGapMs = 150;
+      const log = vi.spyOn(console, "log").mockImplementation(() => {}), warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        await mgr.disconnect(false);
+        radio.queue.push({ kind: "dm", from: fakeKey(0x30000003, 0x43), text: "while you were away" });
+        out.length = 0;
+        await mgr.connect({ kind: "meshcore", mode: "tcp", target: `127.0.0.1:${port}` });
+        await until(() => out.some((m) => m.type === "text" && m.text === "while you were away"));
+        expect(log.mock.calls.flat().some((l) => typeof l === "string" && l.startsWith("[meshcore] contacts "))).toBe(false);
+        expect(out.find((m) => m.type === "text" && m.text === "while you were away")?.from).toBe(0x30000003);
+        await until(() => log.mock.calls.flat().some((l) => typeof l === "string" && l.startsWith("[meshcore] contacts ")), 5000);
+        expect(mgr.state.nodes.get(0x30000003)?.name).toBe("Node 2");     // its name, once the contacts are read
+      } finally { log.mockRestore(); warn.mockRestore(); }
+    });
+
     it("are said not read when the radio stops sending them; it stays connected", async () => {
       radio.opts.contacts!.push(...many);
       radio.contactsStopAfter = 3;

@@ -309,8 +309,8 @@ waiting 2s, 4s, 8s ... up to 60s between attempts. Nodes, links and messages alr
   `contacts 0.4s (269, 3 changed)`. It reads them all again when the radio has a different number of contacts than
   saved, when the radio's clock was wrong, and when you refresh the node list (↻). The contacts are read after the
   radio shows as connected, so the app is usable meanwhile (the nodes are shown from last time); the server window
-  then shows `[meshcore] contacts 3.0s (339, 22 changed), read after connecting`. Something sent to the radio during
-  the read waits for it to end.
+  then shows `[meshcore] contacts 3.0s (339, 22 changed), read after connecting`. Messages waiting on the radio are
+  fetched first, so they don't wait for the contacts. Something sent to the radio during the read waits for it to end.
 
 Code layout: `src/server.ts` (startup), `src/radios.ts` (current radio session, per-radio history), `src/connections.ts`, `src/app-config.ts` (recent radios), `src/device.ts` (radio connection + reconnect), `src/state.ts` (nodes, pings,
 favorites), `src/db.ts` (history), `src/alerts.ts` (favorite alerts), `src/web.ts` (page + WebSocket), `src/access.ts` (who may use the page), `src/transport-ble.ts` (Bluetooth).
