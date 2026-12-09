@@ -130,6 +130,9 @@ export class RadioManager {
     const { link, alerts, state, db } = this;
     alerts.stop();
     if (link) { link.removeAllListeners(); await link.stop(); }
+    // The link's "lost" no longer reaches the state (its listeners are gone): end the driver's pings, polls and
+    // waits here, before its history closes. Else they ran on, on a closed connection and database.
+    state.detach();
     state.flush();
     db?.close();
     this.link = undefined; this.db = undefined; this.dbPath = undefined;

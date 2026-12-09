@@ -820,6 +820,25 @@ describe("a MeshCore radio", () => {
       expect(pings().at(-1).route).toBeUndefined();
     });
 
+    // Regression: disconnecting (or switching radios) never detached the driver, so a ping's timer fired later, on a
+    // closed history ("database is not open"), and told the page about a radio no longer in use.
+    it("ends a ping under way when the radio is disconnected", async () => {
+      MESHCORE.pingGraceMs = 400;
+      radio.pingAnswers = false;
+      mgr.state.ping(FAR);
+      await until(() => radio.received.some((f) => f[0] === 36));
+      const db = mgr.state.database!, err = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        await mgr.disconnect(false);
+        expect(pings().at(-1)).toMatchObject({ num: FAR, state: "fail", error: "Radio disconnected before the reply arrived" });
+        const n = pings().length;
+        await new Promise((res) => setTimeout(res, 700));
+        expect(pings().length).toBe(n);                                           // nothing later
+        expect(err.mock.calls.flat().join(" ")).not.toMatch(/database is not open/);
+        expect(() => db.latestPings()).toThrow();                                 // (it is closed now)
+      } finally { err.mockRestore(); }
+    });
+
     it("gives a path discovery time to cross a large mesh", async () => {
       MESHCORE.pingFloodMinWaitMs = 1000;
       radio.pingAnswers = false;
