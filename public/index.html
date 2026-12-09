@@ -173,7 +173,7 @@
  #radios .sf input[type=text],#radios .sf input[type=number],#radios .sf select{width:140px;background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:6px;padding:4px 6px;font:inherit}
  #radios .sf input:disabled,#radios .sf select:disabled{opacity:.6} #radios .sf .u{color:var(--mut);font-size:12px;width:30px;flex:none}
  #radios .sh{color:var(--mut);font-size:11px;margin:2px 0 0;line-height:1.4} #radios .rs{display:block;font-style:normal;color:#ffd166;font-size:10px;margin-top:1px}
- #radios .sf.ch>span{color:var(--acc)} #radios .saved{color:var(--acc);font-size:12px;margin-top:6px} #radios .s-acts{display:flex;gap:6px;margin-top:12px}
+ #radios .sf.ch>span{color:var(--acc)} #radios .saved{color:var(--acc);font-size:12px;margin-top:6px} #radios .s-acts{display:flex;gap:6px;margin-top:12px} #radios .s-here{margin:6px 0 2px}
  #radios .s-acts .act{padding:4px 12px;font-size:13px} #radios .s-acts .act:disabled{opacity:.5;cursor:default}
  #radios details.other summary{cursor:pointer;font-size:12px;color:var(--mut);padding:4px 6px} #radios details.other summary small{opacity:.8} #radios .err{color:#ff8080;font-size:12px;margin-top:6px}
  #legend{right:10px;bottom:76px;line-height:1.7;min-width:170px;max-height:calc(100% - 140px);overflow:auto}
@@ -827,7 +827,7 @@ function radioHeader(){
 }
 // ---- the radio's own settings (a second view of this panel). Everyone sees them; only the server's PC can change them ----
 let radioSettings=null, canEditSettings=false;
-const setForm={edits:{},saving:false,msg:'',err:'',restart:false};
+const setForm={edits:{},saving:false,msg:'',err:'',restart:false,locating:false};
 const setField=k=>radioSettings?.fields.find(f=>f.key===k);
 function settingsView(){
   const head=`<div class="rp-hd"><button class="x" id="sBack" title="Back to the radio" aria-label="Back to the radio">‹</button>
@@ -843,6 +843,8 @@ function settingsView(){
       :`<input type="${f.type==='number'?'number':'text'}" ${a} value="${esc(v??'')}"${f.min!=null?` min="${f.min}"`:''}${f.max!=null?` max="${f.max}"`:''}${f.step!=null?` step="${f.step}"`:''}${f.optional?' placeholder="none"':''}>`;
     html+=`<label class="sf${f.key in E?' ch':''}"><span>${esc(f.label)}${f.restart?'<em class="rs">may restart the radio</em>':''}</span>${input}<span class="u">${esc(f.unit||'')}</span></label>`
       +(f.help?`<div class="sh">${esc(f.help)}</div>`:'');
+    if(f.key==='position.lon'&&setField('position.lat'))
+      html+=`<div class="s-here"><button class="act" id="sHere"${off||setForm.locating?' disabled':''}>${setForm.locating?'Finding this browser’s location…':'Use this browser’s location'}</button></div>`;
   }
   const n=Object.keys(E).length;
   return head+html+`<div class="s-acts"><button class="act" id="sSave"${!n||off?' disabled':''}>${setForm.saving?'Saving…':'Save'}</button><button class="act" id="sReset"${!n||setForm.saving?' disabled':''}>Reset</button></div>`
@@ -861,6 +863,32 @@ function settingInput(el){
   const n=Object.keys(setForm.edits).length;
   document.getElementById('sSave').disabled=!n||!canEditSettings||setForm.saving; document.getElementById('sReset').disabled=!n||setForm.saving;
   for(const x of $p().querySelectorAll('.saved,.err'))x.remove();
+}
+/** Set an edit as if typed (dropped when it is the radio's value). */
+function setEdit(k,v){const f=setField(k); if(!f)return; if(v===f.value)delete setForm.edits[k]; else setForm.edits[k]=v}
+/** Fill the position fields from this browser's location (it asks the user first); Save sends it to the radio. */
+function useBrowserLocation(){
+  setForm.msg=''; setForm.err='';
+  if(!navigator.geolocation||!window.isSecureContext){
+    setForm.err='This browser only shares its location on a secure page: open Meshtastic Watch at http://localhost on the PC running it.';
+    return renderPicker();
+  }
+  setForm.locating=true; renderPicker();
+  navigator.geolocation.getCurrentPosition(p=>{
+    setForm.locating=false;
+    const round=v=>Math.round(v*1e6)/1e6;
+    setEdit('position.lat',round(p.coords.latitude)); setEdit('position.lon',round(p.coords.longitude));
+    if(setField('position.fixed'))setEdit('position.fixed',true);
+    const acc=p.coords.accuracy;
+    setForm.msg=`Filled in this browser’s location${Number.isFinite(acc)?` (within about ${acc<1000?Math.round(acc)+' m':(acc/1000).toFixed(1)+' km'})`:''}. Save to send it to the radio.`;
+    renderPicker();
+  },e=>{
+    setForm.locating=false;
+    setForm.err=e?.code===1?'Location access was blocked: allow it for this page in the browser (the icon by the address), then try again.'
+      :e?.code===3?'The browser took too long to find its location. Try again.'
+      :'The browser couldn’t find its location (no Wi-Fi or GPS position available).';
+    renderPicker();
+  },{enableHighAccuracy:true,timeout:20000,maximumAge:60000});
 }
 function saveSettings(){
   const E=setForm.edits; if(!Object.keys(E).length||!canEditSettings)return;
@@ -906,6 +934,7 @@ $p().addEventListener('click',e=>{
   if(t.id==='pSettings'){picker.view='settings';renderPicker();return}
   if(t.id==='sBack'){picker.view=null;renderPicker();return}
   if(t.id==='sSave')return saveSettings();
+  if(t.id==='sHere')return useBrowserLocation();
   if(t.id==='sReset'){setForm.edits={};setForm.msg='';setForm.err='';renderPicker();return}
   if(t.closest('#pAdd')){picker.addOpen=!picker.addOpen;renderPicker();return}
   const k=t.closest('.rp-kind [data-kind]'); if(k){if(picker.kind!==k.dataset.kind){picker.kind=k.dataset.kind;if(!picker.scanning)picker.ble=null}renderPicker();return}

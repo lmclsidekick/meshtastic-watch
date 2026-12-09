@@ -1075,6 +1075,67 @@ describe("radio picker", () => {
     expect(page.errors).toEqual([]);
   });
 
+  describe("this browser's location", () => {
+    const POSITIONED = { fields: [...SETTINGS.fields,
+      { key: "position.fixed", section: "Fixed position", label: "Use a fixed position", type: "bool", value: false },
+      { key: "position.lat", section: "Fixed position", label: "Latitude", type: "number", value: 0, min: -90, max: 90, step: 0.000001 },
+      { key: "position.lon", section: "Fixed position", label: "Longitude", type: "number", value: 0, min: -180, max: 180, step: 0.000001 },
+    ] };
+    /** The browser's geolocation: answers with `result` (a position, or an error with its code). */
+    const geo = (p: Page, result: any, secure = true) => {
+      const asked: any[] = [];
+      Object.defineProperty(p.window, "isSecureContext", { value: secure, configurable: true });
+      Object.defineProperty(p.window.navigator, "geolocation", { configurable: true, value: {
+        getCurrentPosition: (ok: any, fail: any, o: any) => { asked.push(o); setTimeout(() => (result.coords ? ok(result) : fail(result)), 10); } } });
+      return asked;
+    };
+    const open = async () => {
+      const p = page = await bootPage({ api: radiosApi });
+      p.send(snapshot({ radio: DD24, caps: { settings: true }, settings: POSITIONED, canEditSettings: true }));
+      await p.wait(100);
+      await openSettings(p);
+      return p;
+    };
+
+    it("fills in the position from it, and Save sends it to the radio", async () => {
+      const p = await open();
+      const asked = geo(p, { coords: { latitude: 47.6062095, longitude: -122.3320708, accuracy: 18.4 } });
+      p.click(p.$("#sHere"));
+      expect(text(p.$("#sHere"))).toBe("Finding this browser’s location…");
+      expect(p.$("#sHere").disabled).toBe(true);
+      await p.wait(40);
+      expect(asked[0]).toMatchObject({ enableHighAccuracy: true });
+      expect(field(p, "position.lat").value).toBe("47.60621");
+      expect(field(p, "position.lon").value).toBe("-122.332071");
+      expect(field(p, "position.fixed").checked).toBe(true);
+      expect(text(p.$("#radios .saved"))).toBe("Filled in this browser’s location (within about 18 m). Save to send it to the radio.");
+      p.click(p.$("#sSave"));
+      expect(p.sent()).toContainEqual({ type: "saveSettings", settings: { "position.lat": 47.60621, "position.lon": -122.332071, "position.fixed": true } });
+      expect(p.errors).toEqual([]);
+    });
+
+    it("says why when the browser won't share it", async () => {
+      const p = await open();
+      geo(p, { code: 1, message: "denied" });
+      p.click(p.$("#sHere"));
+      await p.wait(40);
+      expect(text(p.$("#radios .err"))).toMatch(/^Location access was blocked: allow it for this p/);
+      expect(p.$("#sSave").disabled).toBe(true);                             // nothing filled in
+      geo(p, { coords: { latitude: 1, longitude: 2 } }, false);              // not a secure p: not even asked
+      p.click(p.$("#sHere"));
+      expect(text(p.$("#radios .err"))).toMatch(/only shares its location on a secure p/);
+      expect(p.errors).toEqual([]);
+    });
+
+    it("isn't offered for a radio without position settings", async () => {
+      const p = page = await bootPage({ api: radiosApi });
+      p.send(snapshot({ radio: DD24, caps: { settings: true }, settings: SETTINGS, canEditSettings: true }));
+      await p.wait(100);
+      await openSettings(p);
+      expect(p.$("#sHere")).toBeNull();
+    });
+  });
+
   it("puts edits back with Reset, shows why a save failed, and closes with Escape", async () => {
     page = await bootPage({ api: radiosApi });
     page.send(snapshot({ radio: DD24, caps: { settings: true }, settings: SETTINGS, canEditSettings: true }));
