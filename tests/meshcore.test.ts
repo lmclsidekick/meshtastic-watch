@@ -147,6 +147,24 @@ describe("a MeshCore radio", () => {
     db.close();
   });
 
+  // Regression: a message the radio hadn't answered when it was disconnected failed later, after the switch to
+  // another radio (or inside the next test).
+  it("fails messages the radio hasn't answered when it is disconnected, then, and only once", async () => {
+    radio.answerDelayMs = 300;
+    try {
+      await mgr.state.sendText("on the way", undefined, 0);
+      await mgr.state.sendText("to Alice", ALICE, 0);
+      await mgr.disconnect(false);
+      const status = () => out.filter((m) => m.type === "textStatus").map(({ ok, error }) => ({ ok, error }));
+      expect(status()).toEqual([
+        { ok: false, error: "Radio disconnected before it sent the message" },
+        { ok: false, error: "Radio disconnected before delivery was confirmed" },
+      ]);
+      await new Promise((res) => setTimeout(res, 500));
+      expect(status().length).toBe(2);
+    } finally { radio.answerDelayMs = 0; }
+  });
+
   it("refuses a message longer than the radio sends, counting the name it puts in front on a channel", async () => {
     const room = MESHCORE_TEXT_MAX - Buffer.byteLength("Demo Base: ");
     expect(mgr.state.snapshot()).toMatchObject({ caps: { text: { maxBytes: 160, prefix: true } } });
@@ -526,7 +544,7 @@ describe("a MeshCore radio", () => {
         await reconnect();
         await until(() => mgr.status.state === "connected");
         expect(mgr.state.nodes.get(0x30000006)?.name).toBe("Node 5");
-        expect(log.mock.calls.flat().join("\n")).toMatch(/contacts 1\.\ds \(8\)/);
+        expect(log.mock.calls.flat().join("\n")).toMatch(/contacts 1\.\ds \(8(, 8 changed)?\)/);
       } finally { log.mockRestore(); warn.mockRestore(); }
     });
 
@@ -539,6 +557,83 @@ describe("a MeshCore radio", () => {
         await until(() => warn.mock.calls.flat().some((l) => typeof l === "string" && /Radio setup failed: The radio didn't answer \(contacts, after 3\)/.test(l)));
         expect(mgr.status.state).not.toBe("connected");
       } finally { log.mockRestore(); warn.mockRestore(); }
+    });
+  });
+
+  // Reading all of a radio's contacts over Bluetooth takes about 0.13 s each (34.6 s for 269), on every connect
+  describe("contacts changed since the last read", () => {
+    const reconnect = async () => {
+      await mgr.disconnect(false);
+      await mgr.connect({ kind: "meshcore", mode: "tcp", target: `127.0.0.1:${port}` });
+      await until(() => mgr.status.state === "connected");
+    };
+    const contact = (num: number) => radio.opts.contacts!.find((c) => numOfKey(c.key) === num)!;
+    beforeEach(async () => {
+      contact(RELAY).lastMod = 1000; contact(RELAY).outPath = [0x55];   // a repeater one hop away, through 55
+      contact(ALICE).lastMod = 2000;
+      mgr.state.refreshNodes(false);                                    // a full read: saves them with their change times
+      await until(() => out.some((m) => m.type === "nodesRefresh" && m.state === "done"));
+      radio.contactRequests = [];
+    });
+
+    it("are the only ones read on the next connect; the others, routes included, come from the saved copy", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      try {
+        await reconnect();
+        expect(radio.contactRequests).toEqual([1999]);                  // from just before the latest change seen
+        expect(log.mock.calls.flat().join("\n")).toMatch(/contacts \d+\.\ds \(2, 1 changed\)/);
+      } finally { log.mockRestore(); }
+      expect(mgr.state.nodes.get(RELAY)).toMatchObject({ name: "Ridge Relay", contact: true, hopsAway: 1 });
+      mgr.state.ping(RELAY);                                            // its route, from the saved copy
+      await until(() => radio.tracePaths.length === 1);
+      expect(radio.tracePaths[0]).toEqual([0x55, 0x7f, 0x55]);
+
+      contact(ALICE).name = "Alice 2"; contact(ALICE).lastMod = 3000;   // renamed on the radio while away
+      radio.contactRequests = [];
+      await reconnect();
+      expect(radio.contactRequests).toEqual([1999]);                  // the latest change seen was still 2000
+      expect(mgr.state.nodes.get(ALICE)?.name).toBe("Alice 2");
+    });
+
+    it("are all read again when the radio has a different number than saved (one removed there)", async () => {
+      radio.opts.contacts!.splice(radio.opts.contacts!.indexOf(contact(RELAY)), 1); // unchanged since: not sent
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      try {
+        await reconnect();
+        expect(radio.contactRequests).toEqual([1999, undefined]);
+        expect(log.mock.calls.flat().join("\n")).toMatch(/the radio has 1 contacts, not the 2 saved and changed: reading them all/);
+      } finally { log.mockRestore(); }
+      expect(mgr.state.nodes.get(RELAY)?.contact).toBe(false);
+    });
+
+    it("are all read again when the radio's clock was wrong (their change times may be too)", async () => {
+      radio.clockOffsetSecs = -3 * 86_400;
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      try { await reconnect(); } finally { log.mockRestore(); }
+      expect(radio.contactRequests).toEqual([undefined]);
+      radio.contactRequests = [];
+      await reconnect();                                                // clock right again: changed ones only
+      expect(radio.contactRequests).toEqual([1999]);
+    });
+
+    it("are all read when asked to refresh from the radio", async () => {
+      mgr.state.refreshNodes(false);
+      await until(() => radio.contactRequests.length === 1);
+      expect(radio.contactRequests).toEqual([undefined]);
+    });
+
+    it("aren't read again for a contact heard while they were being read", async () => {
+      radio.contactGapMs = 100;
+      try {
+        await mgr.disconnect(false);
+        radio.contactRequests = [];
+        await mgr.connect({ kind: "meshcore", mode: "tcp", target: `127.0.0.1:${port}` });
+        await until(() => radio.contactRequests.length === 1);
+        radio.advert(contact(ALICE).key);                               // while the read is under way
+        await until(() => mgr.status.state === "connected");
+        await new Promise((res) => setTimeout(res, MESHCORE.contactsDebounceMs + 300));
+        expect(radio.contactRequests.length).toBe(1);
+      } finally { radio.contactGapMs = 0; }
     });
   });
 
@@ -741,6 +836,25 @@ describe("a MeshCore radio", () => {
       mgr.state.ping(ALICE);                                                    // a path discovery has no route to show
       await until(() => pings().filter((p) => p.state === "fail").length === 2);
       expect(pings().at(-1).route).toBeUndefined();
+    });
+
+    // Regression: disconnecting (or switching radios) never detached the driver, so a ping's timer fired later, on a
+    // closed history ("database is not open"), and told the page about a radio no longer in use.
+    it("ends a ping under way when the radio is disconnected", async () => {
+      MESHCORE.pingGraceMs = 400;
+      radio.pingAnswers = false;
+      mgr.state.ping(FAR);
+      await until(() => radio.received.some((f) => f[0] === 36));
+      const db = mgr.state.database!, err = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        await mgr.disconnect(false);
+        expect(pings().at(-1)).toMatchObject({ num: FAR, state: "fail", error: "Radio disconnected before the reply arrived" });
+        const n = pings().length;
+        await new Promise((res) => setTimeout(res, 700));
+        expect(pings().length).toBe(n);                                           // nothing later
+        expect(err.mock.calls.flat().join(" ")).not.toMatch(/database is not open/);
+        expect(() => db.latestPings()).toThrow();                                 // (it is closed now)
+      } finally { err.mockRestore(); }
     });
 
     it("gives a path discovery time to cross a large mesh", async () => {

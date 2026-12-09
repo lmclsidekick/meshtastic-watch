@@ -298,6 +298,10 @@ waiting 2s, 4s, 8s ... up to 60s between attempts. Nodes, links and messages alr
   subscribing), the handshake, then each setup step:
   `[meshcore] connected over Bluetooth in 9.8s — link: search 4.1s, connect 1.2s, find its services 0.6s, subscribe 0.2s, handshake 0.3s; setup: its own details 0.3s, device info 0.2s, region 0.2s, clock 0.4s, channels 1.5s (8 slots), contacts 2.4s (312), battery 0.2s`.
   A stage that never finished ends "(no answer yet)", and one that went wrong ends "(failed)".
+- **Reading a MeshCore radio's contacts.** Over Bluetooth, each contact takes about 0.13 s (a few hundred: half a
+  minute). So the app saves the list, and on later connects asks the radio only for the contacts changed since:
+  `contacts 0.4s (269, 3 changed)`. It reads them all again when the radio has a different number of contacts than
+  saved, when the radio's clock was wrong, and when you refresh the node list (↻).
 
 Code layout: `src/server.ts` (startup), `src/radios.ts` (current radio session, per-radio history), `src/connections.ts`, `src/app-config.ts` (recent radios), `src/device.ts` (radio connection + reconnect), `src/state.ts` (nodes, pings,
 favorites), `src/db.ts` (history), `src/alerts.ts` (favorite alerts), `src/web.ts` (page + WebSocket), `src/access.ts` (who may use the page), `src/transport-ble.ts` (Bluetooth).
