@@ -2,12 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { RadioManager } from "../src/radios.js";
 import { AppConfig } from "../src/app-config.js";
 import { MeshDb } from "../src/db.js";
 import { connKey, connLabel, validConnection } from "../src/connections.js";
-import { MESHCORE, MESHCORE_TEXT_MAX, advertName, batteryPercent, channelKey, numOfKey, openChannelText, parseRxPacket, regionKey, routeHops, shortName, splitSender } from "../src/drivers/meshcore.js";
+import { MESHCORE, MESHCORE_TEXT_MAX, advertName, batteryPercent, channelKey, numOfKey, openChannelText, parseRxPacket, regionCode, regionKey, regionNames, routeHops, shortName, splitSender } from "../src/drivers/meshcore.js";
 import { FakeMeshCore, advertPayload, fakeKey, rawPacket, sealChannelText } from "./helpers/fake-meshcore.js";
 import { BleConnection } from "../src/meshcore-link.js";
 
@@ -35,7 +35,10 @@ describe("MeshCore helpers", () => {
   });
   it("reads the header of a packet heard over the air", () => {
     expect(parseRxPacket(rawPacket({ type: 4, path: [[0x7f], [0x2c]], payload: [9, 9] }))).toEqual(
-      { type: "ADVERT", flood: true, path: [Uint8Array.of(0x7f), Uint8Array.of(0x2c)], payload: Uint8Array.of(9, 9) });
+      { type: "ADVERT", typeNum: 4, flood: true, path: [Uint8Array.of(0x7f), Uint8Array.of(0x2c)], payload: Uint8Array.of(9, 9) });
+    // a region code (the first transport code, little-endian)
+    expect(parseRxPacket(rawPacket({ type: 5, scope: 0xbeef, payload: [1] }))).toMatchObject({ type: "GRP_TXT", typeNum: 5, flood: true, scope: 0xbeef });
+    expect(parseRxPacket(rawPacket({ type: 5, payload: [1] }))).not.toHaveProperty("scope");
     // transport codes (route 0) and 2-byte path hashes
     expect(parseRxPacket(rawPacket({ type: 5, route: 0, hashSize: 2, path: [[0x7f, 0x00]], payload: [1] }))).toMatchObject(
       { type: "GRP_TXT", flood: true, path: [Uint8Array.of(0x7f, 0x00)], payload: Uint8Array.of(1) });
@@ -45,11 +48,23 @@ describe("MeshCore helpers", () => {
     expect(parseRxPacket(Uint8Array.of(0x05, 0x03, 0x7f))).toBeNull();           // path runs past the end
     expect(parseRxPacket(Uint8Array.of(0x05, 0xc1, 1, 2, 3, 4))).toBeNull();     // reserved hash size
   });
+  it("works out a packet's region code as the firmware does", () => {
+    // HMAC-SHA256 keyed with the region key, over the payload type then the payload; the first two bytes, little-endian
+    const key = regionKey("sea"), payload = Uint8Array.of(1, 2, 3);
+    const d = createHmac("sha256", key).update(Uint8Array.of(5, 1, 2, 3)).digest();
+    expect(regionCode(key, 5, payload)).toBe(d.readUInt16LE(0));
+    expect(regionCode(key, 6, payload)).not.toBe(regionCode(key, 5, payload));   // the type counts
+    expect(regionCode(regionKey("pnw"), 5, payload)).not.toBe(regionCode(key, 5, payload));
+  });
+  it("reads a list of region names", () => {
+    expect(regionNames("#sea, pnw  wa,,w-wa sea")).toEqual(["sea", "pnw", "wa", "w-wa"]);
+    expect(regionNames("  ")).toEqual([]);
+  });
   it("reads a channel packet with the right channel key, and the name in an advert", () => {
     const pub = new Uint8Array(16).fill(7), other = new Uint8Array(16).fill(9);
     const keys = [channelKey(0, other), channelKey(1, pub)];
     expect(openChannelText(sealChannelText(pub, "Alice: hi there, this is longer than one block"), keys))
-      .toEqual({ channel: 1, text: "Alice: hi there, this is longer than one block" });
+      .toEqual({ channel: 1, text: "Alice: hi there, this is longer than one block", ts: 0x40302010 });
     expect(openChannelText(sealChannelText(new Uint8Array(16).fill(5), "Eve: hi"), keys)).toBeNull();   // not our channel
     const bad = sealChannelText(pub, "Alice: hi"); bad[2] ^= 1;
     expect(openChannelText(bad, keys)).toBeNull();                                                    // MAC doesn't match
@@ -359,7 +374,10 @@ describe("a MeshCore radio", () => {
     expect(s.nodes.get(ALICE)!.snr).toBe(6.5);
     expect(Date.now() - s.nodes.get(RELAY)!.lastHeard).toBeLessThan(5000); // the relay handed us a packet: heard directly
     expect(s.nodes.get(RELAY)!.snr).toBe(-3.25);
+    // A flooded packet names each repeater it passed (0: one not known), for the map; others don't
+    expect(packets().map((p) => p.route)).toEqual([undefined, [RELAY], [RELAY, 0], undefined]);
     expect(s.database!.recentPackets()).toHaveLength(4);              // kept in this radio's history
+    expect(s.database!.recentPackets()[2].route).toEqual([RELAY, 0]);
     await until(() => s.database!.recentLinks(0).length === 2);
     expect(s.database!.recentLinks(0)).toEqual(expect.arrayContaining([
       expect.objectContaining({ a: Math.min(ALICE, ME), b: Math.max(ALICE, ME) }),
@@ -459,6 +477,27 @@ describe("a MeshCore radio", () => {
       expect(session()).toEqual(key("w-wa"));
     });
 
+    it("names the region a heard packet is tagged with: its own, ones listed in the settings, or not known", async () => {
+      const packets = () => out.filter((m) => m.type === "packet");
+      const tagged = (name: string, payload: number[]) => rawPacket({ type: 4, scope: regionCode(regionKey(name), 4, Uint8Array.from(payload)), payload });
+      await mgr.state.saveSettings({ "region.name": "sea" });
+      expect(mgr.state.settings()!.fields.find((f) => f.key === "region.labels")).toMatchObject({ value: "", section: "Region", optional: true });
+      radio.hear(tagged("sea", [1, 1]));                                          // the radio's own region
+      radio.hear(tagged("pnw", [2, 2]));                                          // not listed yet
+      radio.hear(rawPacket({ type: 4, payload: [3, 3] }));                       // not tagged
+      await until(() => packets().length === 3);
+      expect(packets().map((p) => p.region)).toEqual(["sea", "", undefined]);
+
+      await mgr.state.saveSettings({ "region.labels": "#pnw, wa" });
+      expect(mgr.state.settings()!.fields.find((f) => f.key === "region.labels")!.value).toBe("pnw wa");
+      expect(mgr.state.database!.getMeta("regionLabels")).toBe("pnw wa");      // kept with this radio's history
+      radio.hear(tagged("pnw", [4, 4]));
+      radio.hear(tagged("wa", [5, 5]));
+      await until(() => packets().length === 5);
+      expect(packets().slice(3).map((p) => p.region)).toEqual(["pnw", "wa"]);
+      expect(mgr.state.database!.recentPackets().map((p) => p.region)).toEqual(["sea", "", undefined, "pnw", "wa"]);
+    });
+
     it("still connects to firmware without regions", async () => {
       radio.regions = false;
       await reconnect();
@@ -486,6 +525,23 @@ describe("a MeshCore radio", () => {
     const copies = [{ route: [{ id: "7f", num: RELAY }], snr: 0 }, { route: [{ id: "7f", num: RELAY }, { id: "99" }], snr: 0 }];
     expect(out.filter((m) => m.type === "messagePath").at(-1)).toEqual({ type: "messagePath", mid, path: { copies } });
     expect(mgr.state.database!.message(mid)!.path).toEqual({ copies });
+  });
+
+  it("counts a resend's copies on the resend, not on the first one with the same words", async () => {
+    const pub = new Uint8Array(16).fill(7), heard = () => out.filter((m) => m.type === "textHeard");
+    const sent = async () => { const n = out.filter((m) => m.type === "textStatus").length; await mgr.state.sendText("long one", undefined, 0); await until(() => out.filter((m) => m.type === "textStatus").length > n); };
+    await sent();
+    const first = out.filter((m) => m.type === "text" && m.text === "long one").at(-1).id;
+    await new Promise((r) => setTimeout(r, 2100));                                                 // sent again a little later
+    await sent();
+    const second = out.filter((m) => m.type === "text" && m.text === "long one").at(-1).id;
+    const now = Math.floor(Date.now() / 1000);
+    radio.hear(rawPacket({ type: 5, path: [[0x7f]], payload: sealChannelText(pub, "Demo Base: long one", now) }));
+    await until(() => heard().length === 1);
+    expect(heard()[0]).toMatchObject({ id: second, copies: 1 });                                  // the resend got through
+    radio.hear(rawPacket({ type: 5, path: [[0x7f]], payload: sealChannelText(pub, "Demo Base: long one", now - 2) }));
+    await until(() => heard().length === 2);
+    expect(heard()[1]).toMatchObject({ id: first, copies: 1 });                                   // and the first one, late
   });
 
   it("keeps the route a channel message took, from the packet the radio logged as it heard it", async () => {
@@ -541,7 +597,7 @@ describe("a MeshCore radio", () => {
     const FAR = 0x9a0b0c0d, pings = () => out.filter((m) => m.type === "ping");
     const saved = { ...MESHCORE };
     beforeEach(async () => {
-      MESHCORE.pingCooldownMs = 0; MESHCORE.pingGraceMs = 150;
+      MESHCORE.pingCooldownMs = 0; MESHCORE.pingGraceMs = 150; MESHCORE.pingFloodMinWaitMs = 0;
       // a repeater two hops out, reached through Ridge Relay; and Ridge Relay itself in direct range
       radio.opts.contacts = radio.opts.contacts!.map((c) => (numOfKey(c.key) === RELAY ? { ...c, outPath: [] } : c));
       radio.opts.contacts.push({ key: fakeKey(FAR, 0x66), name: "Far Peak", type: 2, outPath: [0x7f] });
@@ -590,6 +646,58 @@ describe("a MeshCore radio", () => {
       await until(() => pings().filter((p) => p.state === "fail").length === 2);
       expect(pings().at(-1).error).toMatch(/route the radio knows to it may no longer work/);
       expect(mgr.state.database!.latestPings().map((p) => p.ok)).toEqual([false, false]);
+    });
+
+    it("traces a repeater the radio knows no route to along the way its advert came in", async () => {
+      const HILL = 0x5e0b0c0d;
+      radio.opts.contacts!.push({ key: fakeKey(HILL, 0x67), name: "Hilltop", type: 2 }); // no route on the radio
+      mgr.state.refreshNodes(false);
+      await until(() => mgr.state.nodes.has(HILL));
+      // its advert: from Hilltop through 0x99 (unknown), then Ridge Relay, then to us; a longer copy right after
+      radio.hear(rawPacket({ type: 4, path: [[0x99], [0x7f]], payload: advertPayload(fakeKey(HILL, 0x67), "Hilltop", { type: 2 }) }));
+      radio.hear(rawPacket({ type: 4, path: [[0x42], [0x99], [0x7f]], payload: advertPayload(fakeKey(HILL, 0x67), "Hilltop", { type: 2 }) }));
+      await until(() => mgr.state.nodes.get(HILL)!.hopsAway === 2);
+      mgr.state.ping(HILL);
+      await until(() => pings().some((p) => p.state === "ok"));
+      const trace = radio.received.find((f) => f[0] === 36)!;
+      expect(Array.from(trace.slice(10))).toEqual([0x7f, 0x99, 0x5e, 0x99, 0x7f]); // there and back the same way
+      expect(pings().at(-1)).toMatchObject({ num: HILL, state: "ok", route: [RELAY, 0xffffffff] });
+      // kept with the radio's history, for after a restart
+      expect(JSON.parse(mgr.state.database!.getMeta("advertRoutes")!)[HILL]).toMatchObject({ hops: ["7f", "99"] });
+    });
+
+    it("says why a repeater ping went no further than direct range", async () => {
+      const LOST = 0x5f0b0c0d;
+      radio.opts.contacts!.push({ key: fakeKey(LOST, 0x68), name: "Lost Peak", type: 2 });
+      mgr.state.refreshNodes(false);
+      await until(() => mgr.state.nodes.has(LOST));
+      radio.pingAnswers = false;
+      mgr.state.ping(LOST);
+      await until(() => pings().some((p) => p.state === "fail"));
+      expect(Array.from(radio.received.find((f) => f[0] === 36)!.slice(10))).toEqual([0x5f]);
+      expect(pings().at(-1).error).toMatch(/knows no route to it and hasn't heard its advert/);
+      expect(pings().at(-1)).toMatchObject({ route: [], routeBack: [], hops: [] }); // it was sent straight to it
+    });
+
+    it("tells the page the route a trace that got no answer was sent along, and saves it", async () => {
+      radio.pingAnswers = false;
+      mgr.state.ping(FAR);                                                      // the radio's route: through Ridge Relay
+      await until(() => pings().some((p) => p.state === "fail"));
+      expect(pings().at(-1)).toMatchObject({ num: FAR, state: "fail", route: [RELAY], routeBack: [RELAY], hops: ["7f"] });
+      expect(mgr.state.database!.latestPings().at(-1)).toMatchObject({ num: FAR, ok: false, route: [RELAY], routeBack: [RELAY] });
+      mgr.state.ping(ALICE);                                                    // a path discovery has no route to show
+      await until(() => pings().filter((p) => p.state === "fail").length === 2);
+      expect(pings().at(-1).route).toBeUndefined();
+    });
+
+    it("gives a path discovery time to cross a large mesh", async () => {
+      MESHCORE.pingFloodMinWaitMs = 1000;
+      radio.pingAnswers = false;
+      const t0 = Date.now();
+      mgr.state.ping(ALICE);
+      await until(() => pings().some((p) => p.state === "fail"));
+      expect(Date.now() - t0).toBeGreaterThanOrEqual(950);
+      expect(pings().at(-1).error).toMatch(/^No answer within 1s/);
     });
 
     it("refuses this radio, unknown nodes and pings too close together", async () => {

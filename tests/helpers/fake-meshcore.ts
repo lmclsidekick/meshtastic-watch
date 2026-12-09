@@ -22,10 +22,10 @@ export function fakeKey(num: number, fill = 0x11) {
  * A MeshCore packet as it goes over the air: header (route + payload type), transport codes for routes 0 and 3, the
  * path (repeater key prefixes of `hashSize` bytes) and the payload.
  */
-export function rawPacket(o: { type: number; route?: number; path?: number[][]; hashSize?: number; payload?: ArrayLike<number> }) {
-  const route = o.route ?? 1, path = o.path ?? [], size = o.hashSize ?? 1;
+export function rawPacket(o: { type: number; route?: number; path?: number[][]; hashSize?: number; payload?: ArrayLike<number>; scope?: number }) {
+  const route = o.route ?? (o.scope != null ? 0 : 1), path = o.path ?? [], size = o.hashSize ?? 1;
   const out = [(o.type << 2) | route];
-  if (route === 0 || route === 3) out.push(0x12, 0x34, 0x56, 0x78);
+  if (route === 0 || route === 3) out.push(...(o.scope != null ? [o.scope & 0xff, o.scope >> 8, 0, 0] : [0x12, 0x34, 0x56, 0x78]));
   out.push(((size - 1) << 6) | path.length);
   for (const h of path) out.push(...h.slice(0, size));
   out.push(...Array.from(o.payload ?? []));
@@ -33,8 +33,9 @@ export function rawPacket(o: { type: number; route?: number; path?: number[][]; 
 }
 
 /** A channel message's payload as a radio sends it on the channel with this 16-byte secret: "Name: text", encrypted. */
-export function sealChannelText(secret: Uint8Array, nameAndText: string) {
-  const plain = Buffer.concat([Buffer.from([0x10, 0x20, 0x30, 0x40, 0]), Buffer.from(nameAndText, "utf8")]);
+export function sealChannelText(secret: Uint8Array, nameAndText: string, ts = 0x40302010) {
+  const head = Buffer.alloc(5); head.writeUInt32LE(ts >>> 0, 0);
+  const plain = Buffer.concat([head, Buffer.from(nameAndText, "utf8")]);
   const padded = Buffer.alloc(Math.ceil(plain.length / 16) * 16); plain.copy(padded);
   const c = createCipheriv("aes-128-ecb", Buffer.from(secret), null); c.setAutoPadding(false);
   const ct = Buffer.concat([c.update(padded), c.final()]);

@@ -30,6 +30,13 @@ export const MESHCORE = {
   /** Wait this long on top of the radio's own estimate for a ping's answer (and never longer than pingMaxWaitMs). */
   pingGraceMs: 10_000,
   pingMaxWaitMs: 60_000,
+  /**
+   * A path discovery floods the mesh and its answer comes back the same way; the radio's estimate (a few seconds)
+   * doesn't allow for a large busy mesh, so wait at least this long.
+   */
+  pingFloodMinWaitMs: 30_000,
+  /** A route learned from a node's advert is trusted for this long (repeaters advertise every few hours). */
+  advertRouteMaxAgeMs: 14 * 86_400_000,
   /** The radio's clock is set from this PC's when it is off by more than this. */
   clockSkewS: 60,
   /** One advert (the Scan button) every this long: it floods the whole mesh. */
@@ -110,15 +117,33 @@ const PAYLOAD_TYPES = ["REQ", "RESPONSE", "TXT_MSG", "ACK", "ADVERT", "GRP_TXT",
  * `path` lists the repeaters it passed, oldest first) or sent along a set route (then `path` is the rest of the route),
  * and the payload. Each path entry is the first 1-3 bytes of that repeater's public key. Null when it can't be read.
  */
-export function parseRxPacket(raw: Uint8Array): { type: string; flood: boolean; path: Uint8Array[]; payload: Uint8Array } | null {
+export function parseRxPacket(raw: Uint8Array): { type: string; typeNum: number; flood: boolean; path: Uint8Array[]; payload: Uint8Array; scope?: number } | null {
   if (raw.length < 2) return null;
   const header = raw[0], route = header & 3, t = (header >> 2) & 0x0f;
   let i = route === 0 || route === 3 ? 5 : 1; // routes 0 and 3 carry two 2-byte transport codes first
   if (i >= raw.length) return null;
+  // The first transport code is the region (flood scope) code, little-endian; 0 means none
+  const scope = i === 5 ? raw[1] | (raw[2] << 8) : 0;
   const pathLen = raw[i++], size = (pathLen >> 6) + 1, count = pathLen & 63;
   if (size > 3 || i + count * size > raw.length) return null;
   const path = Array.from({ length: count }, (_, k) => raw.subarray(i + k * size, i + (k + 1) * size));
-  return { type: t === 15 ? "RAW_CUSTOM" : PAYLOAD_TYPES[t] ?? `TYPE_${t}`, flood: route <= 1, path, payload: raw.subarray(i + count * size) };
+  return { type: t === 15 ? "RAW_CUSTOM" : PAYLOAD_TYPES[t] ?? `TYPE_${t}`, typeNum: t, flood: route <= 1, path, payload: raw.subarray(i + count * size),
+    ...(scope ? { scope } : {}) };
+}
+
+/**
+ * The region code a packet tagged with this region carries (firmware TransportKey::calcTransportCode): the first two
+ * bytes of HMAC-SHA256(region key, payload type, payload), little-endian, with 0 and 0xFFFF kept free.
+ */
+export function regionCode(key: Uint8Array, typeNum: number, payload: Uint8Array): number {
+  const d = createHmac("sha256", key).update(Uint8Array.of(typeNum)).update(payload).digest();
+  const code = d[0] | (d[1] << 8);
+  return code === 0 ? 1 : code === 0xffff ? 0xfffe : code;
+}
+
+/** Region names as typed in the settings ("#sea, pnw wa"): without "#", one each, in order. */
+export function regionNames(text: string): string[] {
+  return [...new Set(text.split(/[\s,]+/).map((n) => n.replace(/^#+/, "")).filter(Boolean))];
 }
 
 /** A channel key as packets use it: the 16-byte secret, and the 1-byte hash a packet names its channel by. */
@@ -133,7 +158,7 @@ export const channelKey = (index: number, secret: ArrayLike<number>): ChannelKey
  * then AES-128 (ECB) of timestamp (4), flags (1) and "Name: text". The MAC (HMAC-SHA256 over the ciphertext, keyed with
  * the secret padded to 32 bytes) shows which channel key fits. Null when none does.
  */
-export function openChannelText(payload: Uint8Array, keys: ChannelKey[]): { channel: number; text: string } | null {
+export function openChannelText(payload: Uint8Array, keys: ChannelKey[]): { channel: number; text: string; ts: number } | null {
   const ct = payload.subarray(3);
   if (!ct.length || ct.length % 16) return null;
   for (const k of keys) {
@@ -143,9 +168,10 @@ export function openChannelText(payload: Uint8Array, keys: ChannelKey[]): { chan
     if (mac[0] !== payload[1] || mac[1] !== payload[2]) continue;
     const d = createDecipheriv("aes-128-ecb", k.secret, null);
     d.setAutoPadding(false);
-    const plain = Buffer.concat([d.update(ct), d.final()]).subarray(5);
+    const all = Buffer.concat([d.update(ct), d.final()]), plain = all.subarray(5);
     const end = plain.indexOf(0);
-    return { channel: k.index, text: plain.subarray(0, end < 0 ? plain.length : end).toString("utf8") };
+    // ts: when the sender sent it (seconds), as its radio put it in front of the text
+    return { channel: k.index, text: plain.subarray(0, end < 0 ? plain.length : end).toString("utf8"), ts: all.readUInt32LE(0) };
   }
   return null;
 }
@@ -220,7 +246,8 @@ const BANDWIDTHS = [7.8, 10.4, 15.6, 20.8, 31.25, 41.7, 62.5, 125, 250, 500];
 /** A list of choices that includes the radio's current value. */
 const withCurrent = (list: number[], v: number) => (list.includes(v) ? list : [...list, v].sort((a, b) => a - b));
 
-type Ping = { t0: number; timer?: NodeJS.Timeout; tag?: number; prefix?: string; route: number[] };
+/** A ping on its way. route: the repeaters a trace goes through (BROADCAST: one not known by name); hops: their key bytes (hex). */
+type Ping = { t0: number; timer?: NodeJS.Timeout; tag?: number; prefix?: string; route: number[]; hops?: string[] };
 
 export class MeshCoreDriver implements RadioDriver {
   readonly kind = "meshcore" as const;
@@ -251,6 +278,13 @@ export class MeshCoreDriver implements RadioDriver {
   contactsMax?: number;
   /** The route the radio knows to each contact (repeater key prefixes); missing: none known, the radio floods. */
   private routes = new Map<number, Uint8Array[]>();
+  /**
+   * The way each node's own flooded adverts reached this radio, turned around: repeater key prefixes from this radio
+   * towards the node (empty: heard directly). Used to ping a repeater the radio itself knows no route to.
+   * Kept with the radio's history (meta "advertRoutes"), so it survives a restart.
+   */
+  private advertRoutes = new Map<number, { hops: Uint8Array[]; at: number }>();
+  private advertRoutesDb?: unknown;
   private pings = new Map<number, Ping>();
   private lastPing = 0;
   /** Public keys by node number. */
@@ -268,6 +302,9 @@ export class MeshCoreDriver implements RadioDriver {
   private echoes = new Map<string, { id: number; mid?: number; copies: number; by: Set<number>; routes: { route: PathHop[]; snr?: number }[] }>();
   /** Others' channel messages heard lately ("channel\nName: text"), with their route, until the radio hands the message over. */
   private heardTexts = new Map<string, { path: MessagePath; at: number }>();
+  /** Region names to recognize on packets heard (besides the radio's own region), and their keys by name. */
+  private regionLabels?: string[];
+  private regionKeys = new Map<string, Uint8Array>();
   /** Ids for messages this app sends (the page matches delivery updates by id). */
   private nextId = Date.now() % 1_000_000_000;
   private queue: Promise<unknown> = Promise.resolve();
@@ -570,6 +607,7 @@ export class MeshCoreDriver implements RadioDriver {
         if (pl.length >= 2) { to = this.byPrefix(pl.subarray(0, 1)); from = this.byPrefix(pl.subarray(1, 2)); }
         break;
     }
+    if (p.type === "ADVERT" && p.flood && pl.length >= 32) this.noteAdvertRoute(numOfKey(pl), p.path);
     const last = p.flood ? p.path.at(-1) : undefined;
     // A copy of a channel message we sent: a repeater passed it on (our radio doesn't log what it sends itself)
     const echo = p.type === "GRP_TXT" ? this.echoes.get(pid) : undefined;
@@ -583,7 +621,11 @@ export class MeshCoreDriver implements RadioDriver {
       if (echo.mid != null) s.setMessagePath(echo.mid, { copies: echo.routes });
     }
     const snr = Number.isFinite(d.lastSnr) ? d.lastSnr : undefined;
+    // A flooded packet names every repeater it passed, oldest first (0: one that can't be told apart), for the map
+    const route = p.flood && p.path.length ? p.path.map((h) => this.hop(h).num ?? 0) : undefined;
+    const region = p.scope ? this.regionOf(p.scope, p.typeNum, pl) : undefined;
     s.recordPacket({ type: "packet", from, to, hops: p.flood ? p.path.length : null, relay: last ? this.byPrefix(last) || null : null,
+      ...(route ? { route } : {}), ...(region != null ? { region } : {}),
       mqtt: false, port: p.type, snr, rssi: Number.isFinite(d.lastRssi) ? d.lastRssi : undefined, time: now, pid,
       ...(repeat ? { repeat: true } : {}), ...(fromName ? { fromName } : {}) }, snr);
   }
@@ -608,10 +650,15 @@ export class MeshCoreDriver implements RadioDriver {
    * A channel packet heard for the first time: if it is a message we sent lately, count the copies of it from now on
    * (true). Otherwise keep its route for when the radio hands the message over.
    */
-  private ourMessage(pid: string, opened: { channel: number; text: string }, path: MessagePath): boolean {
+  private ourMessage(pid: string, opened: { channel: number; text: string; ts: number }, path: MessagePath): boolean {
     const now = this.state.now();
     this.sentOnChannel = this.sentOnChannel.filter((m) => now - m.at < this.opts.repeatWindowMs);
-    const i = this.sentOnChannel.findIndex((m) => m.channel === opened.channel && m.line === opened.text);
+    // The same words sent again (a resend): the copy is of the one sent closest to the time it carries
+    let i = -1;
+    this.sentOnChannel.forEach((m, k) => {
+      if (m.channel !== opened.channel || m.line !== opened.text) return;
+      if (i < 0 || Math.abs(m.at / 1000 - opened.ts) < Math.abs(this.sentOnChannel[i].at / 1000 - opened.ts)) i = k;
+    });
     if (i < 0) {
       this.heardTexts.set(`${opened.channel}\n${opened.text}`, { path, at: now });
       if (this.heardTexts.size > 200) this.heardTexts.delete(this.heardTexts.keys().next().value!);
@@ -776,34 +823,86 @@ export class MeshCoreDriver implements RadioDriver {
     const ping: Ping = { t0, route: [] };
     this.pings.set(num, ping);
     s.emit({ type: "ping", num, state: "sending", t0 });
-    const pathKnown = this.routes.has(num);
-    let frame: Uint8Array, noAnswer: string;
+    let frame: Uint8Array, noAnswer: string, flood = false;
     if (role === "REPEATER" || role === "ROOM") {
-      const out = this.routes.get(num) ?? [];
+      // A trace only goes along a given route (it can't flood): the radio's own route to it, else the way its
+      // advert came in. With neither, all that can be tried is direct range.
+      const known = this.routes.get(num), learned = known ? undefined : this.advertRoute(num);
+      const out = known ?? learned?.hops ?? [];
       ping.tag = randomBytes(4).readUInt32LE(0);
       ping.route = out.map((h) => this.byPrefix(h) || BROADCAST);
+      ping.hops = out.map((h) => keyHex(h.subarray(0, 1)));
       const path = [...out.map((h) => h[0]), key[0], ...[...out].reverse().map((h) => h[0])];
       frame = Uint8Array.from([36, ...u32le(ping.tag), 0, 0, 0, 0, 0, ...path]);
-      noAnswer = pathKnown ? "the route the radio knows to it may no longer work" : "the radio knows no route to it, so it must be in direct range";
+      const hops = (n: number) => (n === 1 ? "1 hop" : `${n} hops`);
+      noAnswer = known ? "the route the radio knows to it may no longer work"
+        : learned?.hops.length ? `the route its last advert took (${hops(learned.hops.length)}) may no longer work`
+        : learned ? "its last advert came straight to this radio, but it may be out of direct range now"
+        : "the radio knows no route to it and hasn't heard its advert, so the ping only reached direct range " +
+          "(once its advert is heard, and repeaters send one every few hours, the ping follows that route)";
     } else {
       ping.prefix = keyHex(key.subarray(0, 6));
       frame = Uint8Array.from([52, 0, ...key]);
+      flood = true;
       noAnswer = "it may be out of reach, or its owner doesn't let it share telemetry (MeshCore nodes only answer then)";
     }
     this.run("ping", () => this.sendExpecting(frame, Constants.ResponseCodes.Sent, { 2: "the node isn't in the radio's contacts", 3: "the radio is busy" })).then((sent) => {
       if (this.pings.get(num) !== ping) return;
-      const ms = Math.min(this.opts.pingMaxWaitMs, (Number(sent?.estTimeout) || 0) + this.opts.pingGraceMs);
+      const ms = Math.min(this.opts.pingMaxWaitMs,
+        Math.max((Number(sent?.estTimeout) || 0) + this.opts.pingGraceMs, flood ? this.opts.pingFloodMinWaitMs : 0));
       ping.timer = setTimeout(() => {
         if (this.pings.get(num) !== ping) return;
         this.pings.delete(num);
-        this.failPing(num, `No answer within ${Math.round(ms / 1000)}s: ${noAnswer}`, true);
+        this.failPing(num, `No answer within ${Math.round(ms / 1000)}s: ${noAnswer}`, true, ping);
       }, ms);
       ping.timer.unref?.();
     }, (e) => {
       if (this.pings.get(num) !== ping) return;
       this.pings.delete(num);
-      this.failPing(num, `The radio didn't send the ping: ${e?.message ?? e}`, true);
+      this.failPing(num, `The radio didn't send the ping: ${e?.message ?? e}`, true, ping);
     });
+  }
+
+  /** The saved advert routes of the history in use (read again when the radio's history changes). */
+  private savedAdvertRoutes() {
+    const db = this.state.database;
+    if (db === this.advertRoutesDb) return this.advertRoutes;
+    this.advertRoutesDb = db;
+    this.advertRoutes = new Map();
+    try {
+      const saved = JSON.parse(db?.getMeta("advertRoutes") ?? "{}") as Record<string, { hops: string[]; at: number }>;
+      for (const [num, r] of Object.entries(saved)) {
+        if (Array.isArray(r?.hops) && Number.isFinite(r.at)) this.advertRoutes.set(Number(num) >>> 0, { hops: r.hops.map(keyBytes), at: r.at });
+      }
+    } catch { /* a damaged entry: start over */ }
+    return this.advertRoutes;
+  }
+
+  /** The route a node's advert took to this radio lately, turned around (from here towards it), if fresh enough. */
+  private advertRoute(num: number) {
+    const r = this.savedAdvertRoutes().get(num);
+    return r && this.state.now() - r.at <= this.opts.advertRouteMaxAgeMs ? r : undefined;
+  }
+
+  /**
+   * A node's own advert arrived by flood through these repeaters (oldest first). Copies of one advert come by several
+   * routes, the first usually shortest: a route replaces a shorter one only once that one is stale or an hour old.
+   */
+  private noteAdvertRoute(num: number, path: Uint8Array[]) {
+    const s = this.state;
+    if (num === s.myNode) return;
+    const routes = this.savedAdvertRoutes(), now = s.now(), old = routes.get(num);
+    const hops = [...path].reverse().map((h) => Uint8Array.from(h));
+    if (old && hops.length > old.hops.length && now - old.at < 3_600_000) return;
+    const same = old && old.hops.length === hops.length && old.hops.every((h, i) => keyHex(h) === keyHex(hops[i]));
+    routes.set(num, { hops, at: now });
+    if (same) return; // nothing new to save
+    // Show how far it is, unless the radio knows its own route to it
+    const n = s.nodes.get(num);
+    if (n && !this.routes.has(num) && n.hopsAway !== hops.length) s.emit({ type: "node", node: s.touch(num, { hopsAway: hops.length }, false) });
+    for (const [k, r] of routes) if (now - r.at > this.opts.advertRouteMaxAgeMs) routes.delete(k);
+    s.save("advert routes", (db) => db.setMeta("advertRoutes", JSON.stringify(Object.fromEntries(
+      [...routes].map(([k, r]) => [k, { hops: r.hops.map(keyHex), at: r.at }])))));
   }
 
   /**
@@ -825,6 +924,23 @@ export class MeshCoreDriver implements RadioDriver {
   }
 
   // ---- region (flood scope) ----
+
+  /** The region names this app looks for on packets heard: the radio's own region, then the ones listed in the settings. */
+  private knownRegions(): string[] {
+    this.regionLabels ??= regionNames(this.state.database?.getMeta("regionLabels") ?? "");
+    return [...new Set([this.region, ...this.regionLabels].filter((n): n is string => !!n))];
+  }
+
+  /** Which known region a packet's region code is for: its name, or "" when it is tagged with a region not known here. */
+  private regionOf(code: number, typeNum: number, payload: Uint8Array): string {
+    for (const name of this.knownRegions()) {
+      let key = this.regionKeys.get(name);
+      if (!key) { key = regionKey(name); this.regionKeys.set(name, key); }
+      if (regionCode(key, typeNum, payload) === code) return name;
+    }
+    return "";
+  }
+
 
   /** The region saved on the radio: its name, "" for none, or undefined when its firmware can't keep one. */
   private async savedRegion(): Promise<string | undefined> {
@@ -914,9 +1030,12 @@ export class MeshCoreDriver implements RadioDriver {
   }
 
   /** @param record store it in history (only for pings that were actually sent) */
-  private failPing(num: number, error: string, record = false) {
-    if (record) this.state.save("ping", (db) => db.addPing({ time: this.state.now(), num, ok: false, error }));
-    this.state.emit({ type: "ping", num, state: "fail", error });
+  /** @param tried the trace that got no answer: the page shows the route it was sent along (it can't tell where it stopped) */
+  private failPing(num: number, error: string, record = false, tried?: Ping) {
+    const route = tried?.tag != null ? { route: tried.route, routeBack: [...tried.route].reverse(), hops: tried.hops ?? [] } : {};
+    if (record) this.state.save("ping", (db) => db.addPing({ time: this.state.now(), num, ok: false, error,
+      ...(tried?.tag != null ? { route: tried.route, routeBack: [...tried.route].reverse() } : {}) }));
+    this.state.emit({ type: "ping", num, state: "fail", error, ...route });
   }
 
   // ---- repeaters and room servers: login and status ----
@@ -1090,7 +1209,15 @@ export class MeshCoreDriver implements RadioDriver {
       help: "The region your messages are tagged with, e.g. sea (as in the MeshCore app). Repeaters set to pass on only " +
         "their region's messages drop untagged ones. Blank: none." +
         (this.regionSaved ? "" : " This radio's firmware can't keep it, so the app sets it each time it connects.") });
+    fields.push({ key: "region.labels", section: "Region", label: "Regions to recognize", type: "text", value: this.regionLabelsText(), maxBytes: 200,
+      optional: true, help: "Region names to show on Traffic packets tagged with them, separated by spaces or commas, e.g. west pnw wa sea. " +
+        "Your own region is always recognized. A packet tagged with a region not listed shows as ?. Kept by this app, not on the radio." });
     return { fields };
+  }
+
+  private regionLabelsText() {
+    this.regionLabels ??= regionNames(this.state.database?.getMeta("regionLabels") ?? "");
+    return this.regionLabels.join(" ");
   }
 
   /** Change settings: each changed group is one command; afterwards the radio's details are read back. */
@@ -1119,6 +1246,10 @@ export class MeshCoreDriver implements RadioDriver {
         if (/[\s#]/.test(name)) throw new Error("Region: one name, without spaces (e.g. sea)");
         await step("the region", () => this.saveRegion(name));
       }
+      if (has("region.labels")) {
+        this.regionLabels = regionNames(String(p["region.labels"]));
+        this.state.database?.setMeta("regionLabels", this.regionLabels.join(" "));
+      }
     } finally {
       // What the radio took, even when one part was refused
       try {
@@ -1138,7 +1269,7 @@ export class MeshCoreDriver implements RadioDriver {
       this.state.emit({ type: "textStatus", id: p.id, ok: false, error: "Radio disconnected before delivery was confirmed" });
     }
     this.pendingAcks.clear();
-    for (const [num, p] of this.pings) { clearTimeout(p.timer); this.failPing(num, "Radio disconnected before the reply arrived", true); }
+    for (const [num, p] of this.pings) { clearTimeout(p.timer); this.failPing(num, "Radio disconnected before the reply arrived", true, p); }
     this.pings.clear();
     for (const w of this.awaiting.values()) { clearTimeout(w.timer); w.reject(new Error("Radio disconnected before the answer arrived")); }
     this.awaiting.clear(); this.logins.clear();

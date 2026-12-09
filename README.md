@@ -37,6 +37,21 @@ see [Docker](#docker).
 - **USB**: the radio shows as a COM port (e.g. `COM4`). Close other programs using it (the Meshtastic app, a serial
   monitor, another copy of this server) or it reports the port as busy.
 
+## Page layout
+
+The page has the node list on the left, the map in the middle, and Alerts, Traffic and Messages on the right. You can
+arrange it to suit your screen, and the page remembers your layout on that browser:
+
+- **Hide a side column**: click the ‹ or › tab on the map's edge. Click it again to bring the column back.
+- **Resize a column**: drag the thin divider between it and the map, or focus the divider and use the arrow keys.
+  Double-click the divider to go back to the default width. The map always keeps at least 320 pixels.
+- **Fold a section**: click its title (Alerts, Traffic or Messages). A folded section shows only its title. While
+  Messages is folded or the right column is hidden, its title shows how many messages are unread.
+- **Resize sections**: drag the divider between two open sections. Double-click it to go back to the default sizes.
+- **Hide the timeline**: click ▾ at the left of the timeline bar. Click **Timeline ▸** to show it again.
+
+On a narrow screen (a phone) the columns stack and the dividers are hidden.
+
 ## Node list
 
 Each node shows a colored badge with its short name (or the last 4 digits of its id), its name and id, its role and
@@ -144,6 +159,11 @@ Then open http://localhost:3000 and pick a radio on the page, or set it in `dock
   the same radio gets through from the MeshCore app, which tags its messages. Set the region the MeshCore app uses
   (e.g. `sea`, without the `#`) and every message this app sends is tagged with it. Newer firmware keeps it on the
   radio; with older firmware the app keeps it with the radio's history and sets it each time it connects.
+- **MeshCore regions to recognize:** list the region names used around you (e.g. `west pnw wa sea`, separated by
+  spaces or commas). Traffic rows for packets tagged with one of them show its name (**SEA**, **PNW**...). A packet
+  tagged with a region that isn't listed shows **?**. Your own region is always recognized. A packet only carries a
+  code worked out from the region name, so a region can't be named unless it is listed. The list is kept with the
+  radio's history, not on the radio.
 
 A changed field is highlighted until you **Save** or **Reset**. Fields marked *may restart the radio* do that.
 Every node you talk to needs the same region and preset (Meshtastic) or the same frequency, bandwidth, spreading
@@ -184,17 +204,26 @@ What you get for a MeshCore radio:
 - **Alerts and phone alerts** as for Meshtastic: new nodes, quiet and back, low battery for this radio, messages,
   keywords, link down. Favorites are kept in the app (MeshCore radios don't store them).
 - **Ping** on the node card. MeshCore has no ping, so it uses what the firmware offers, and shows the round trip and
-  the route there and back like a Meshtastic ping. A **repeater or room server** gets a trace: out along the route your
-  radio knows to it (or straight to it, if none) and back the same way, with the signal at each hop; they forward it
-  without a login. A **companion or sensor** gets a path discovery: it answers with the route there and the route its
-  answer took back (no signal readings), but only if its owner lets it share basic telemetry. One ping every 30 s.
-- **Traffic**: every packet the radio hears, with its type (direct or channel text, advert, ack, path, request,
-  trace...), signal and hops, in the Traffic list, the legend counts and the heard links on the map. Repeaters pass
-  each packet on, so the radio often hears it many times: it is listed once, with **heard N×**, and every repeater it
-  came through still shows as a heard link. Who sent it: adverts carry the sender's key (and name); channel messages
+  the route there and back like a Meshtastic ping. A **repeater or room server** gets a trace: out along a route to
+  it and back the same way, with the signal at each hop; they forward it without a login. A trace can't flood, so it
+  needs a route: the one your radio knows, else the way the repeater's own advert last reached your radio (the app
+  learns these as adverts arrive, keeps them with the radio's history, and shows the hop count in the node list).
+  With neither, it can only reach a repeater in direct range; repeaters advertise every few hours, so try again
+  later. When a trace gets no answer, the card shows the route it was sent along ("Tried: …", with "?" and the
+  key byte for a repeater not known by name) and the map draws it as a faint dashed line; where it stopped isn't
+  known, because a trace that doesn't come back says nothing. A **companion or sensor** gets a path discovery: it answers with the route there and the route its answer
+  took back (no signal readings), but only if its owner lets it share basic telemetry. Its request floods the mesh,
+  so the app waits at least 30 s for the answer. One ping every 30 s.
+- **Traffic**: every packet the radio hears, in the Traffic list, the legend counts and the heard links on the map.
+  Each MeshCore packet type has its own color, and the legend says what each one is (advert, channel or direct
+  message, request, response, ack, path, trace, anonymous request, group data, multipart, control, raw custom).
+  A Traffic row shows, on one line: the type, the hops (**3→**; **rt→** when it came along a set route), the region it
+  is tagged with, **👁 N** when it was heard N times, who sent it and to whom, and how long ago (**12s ago**). Point at
+  a row's names to see all of it, with the relay and signal. Repeaters pass each packet on, so the radio often hears
+  it many times: it is listed once, with the 👁 count, and every repeater it came through still shows as a heard link. Who sent it: adverts carry the sender's key (and name); channel messages
   on your radio's channels are opened to read the sender's name; direct messages, requests and paths name nodes only
   by the first byte of their key, used when exactly one known node matches. Otherwise the sender is "unknown" (acks
-  never say). A packet sent along a set route (not flooded) shows "set route" instead of hops.
+  never say).
 - **Click a Traffic row** to see who sent it: its card opens and the map zooms to it. A sender known only by the name
   in its message (not in your node list yet) is looked up in the node search instead.
 
@@ -273,6 +302,9 @@ both directions. Tabs show how many unread messages arrived since you last opene
   name and ": " in front (a reply also has "@[Name] "); over that the radio itself would silently cut the end off.
   Sending several messages quickly is fine (the radio sends them one at a time as airtime allows), but on a busy mesh
   repeaters may miss some: the box says so, and **⤳** on a message shows which ones they passed on.
+  Past about 80 bytes the box also notes that the message is long. A long message stays on the air several times as
+  long as a short one, so on a busy mesh it is more likely to collide with other traffic or be lost on a weak link,
+  and it reaches less far. Under about 80 bytes, or two shorter messages, gets further.
 - Typing in a channel tab sends to that channel. Click a node to send it a direct message (the box switches to
   Direct after sending); click the map to cancel.
 - On the **Direct** tab you can reply right away: it goes to the last person you messaged with. Click any message
@@ -291,6 +323,11 @@ both directions. Tabs show how many unread messages arrived since you last opene
   message shows **✓ sent** once the radio sent it, then **✓ heard 3 repeats** as copies come back from repeaters
   passing it on (point at it to see which repeaters). The status shows for messages sent while the page is open
   (MeshCore's repeat count also after a reload, from the saved route).
+- **Resend (MeshCore channels):** when no repeater has been heard passing a channel message on 10 seconds after it
+  went out, it shows **⚠ not heard by a repeater** and a **Resend** button. Resend sends the same words again as a new
+  message (a reply stays a reply), and the first one then shows "sent again". Copies heard later still count on the
+  right one: each carries the time it was sent. Direct messages don't need it: the radio retries them itself and
+  they show delivered or failed.
 - **Route:** point at a message and click **⤳** to see how it got here; **Show on map** animates it along the map.
   Routes are saved with each message received from now on.
   - **MeshCore channel messages** show the whole route: the sender, each repeater it passed, then you, with the
@@ -400,6 +437,22 @@ The legend's **color links by** switch picks how link lines are colored (your ch
   LongFast), which is why the cut-offs are negative. Neighbor lines use the better of their two directions.
 
 Hover any link for its signal (best and last), how many packets used it, when it was last heard, and its source.
+
+## Packets on the map
+
+With **animate** on in the legend, each packet your radio hears moves across the map as a dot, in its packet type's
+color. It starts at the sender and pulses at each repeater that passed it on, then at your radio.
+
+- **MeshCore**: a flooded packet lists every repeater it passed, so the dot follows the whole route: sender, each
+  repeater in turn, then you. When the same packet arrives again through other repeaters, each copy draws its own
+  route. A dashed leg skips a repeater that can't be placed: one with no position, or one whose short key matches more
+  than one node. A sender the packet doesn't name (channel messages from someone not in your contacts) isn't drawn, so
+  the route starts at the first repeater.
+- **Meshtastic**: a packet only names the last relay, and only by the last byte of its number, so the dot goes
+  sender → that relay (dashed: a best guess) → you.
+
+Only the last leg, into your radio, is added to the **links** lines. The legs before it were heard by the repeaters,
+not by your radio. Routes are kept in the history, so the timeline's playback draws them too.
 
 ## Neighbor links
 
