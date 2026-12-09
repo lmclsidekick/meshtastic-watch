@@ -838,10 +838,43 @@ describe("a device that isn't a companion radio", () => {
       expect(mgr.status.state).toBe("failed");                           // and no retrying: it won't start answering
       expect(mgr.config.recent()).toEqual([]);                           // nor picked again on the next start
       expect(log.mock.calls.flat().join(" ")).not.toMatch(/unhandled frame/);
+      expect(log.mock.calls.flat().join("\n")).toMatch(/\[meshcore\] couldn't connect over WiFi in \d+\.\ds — link: open the network connection \d+\.\ds, handshake \d+\.\ds \(failed\)/);
     } finally {
       log.mockRestore();
       await mgr.disconnect(false); echo.close(); rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("connect timing", () => {
+  let dir: string, radio: FakeMeshCore, mgr: RadioManager | undefined, log: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "meshcore-timing-"));
+    radio = new FakeMeshCore({ key: fakeKey(ME), name: "Pocket", contacts: [{ key: fakeKey(ALICE, 0x22), name: "Alice", type: 1 }], channels: [{ name: "Public" }] });
+    log = vi.spyOn(console, "log").mockImplementation(() => {});
+  });
+  afterEach(async () => { log.mockRestore(); await mgr?.disconnect(false); await radio.close(); rmSync(dir, { recursive: true, force: true }); });
+  const line = () => (log.mock.calls.flat() as string[]).find((l) => typeof l === "string" && l.startsWith("[meshcore] connected over"));
+  const SETUP = /; setup: its own details \d+\.\ds, device info \d+\.\ds, region \d+\.\ds, clock \d+\.\ds, channels \d+\.\ds \(1 slot\), contacts \d+\.\ds \(1\), battery \d+\.\ds$/;
+
+  it("logs how long each stage took over WiFi", async () => {
+    const port = await radio.listen();
+    mgr = new RadioManager({ dataDir: dir, emit: () => {} }, new AppConfig(join(dir, "app.json")));
+    await mgr.connect({ kind: "meshcore", mode: "tcp", target: `127.0.0.1:${port}` });
+    await until(() => mgr!.status.state === "connected");
+    expect(line()).toMatch(/^\[meshcore\] connected over WiFi in \d+\.\ds — link: open the network connection \d+\.\ds, handshake \d+\.\ds/);
+    expect(line()).toMatch(SETUP);
+  });
+
+  it("logs how long each stage took over Bluetooth, the search included", async () => {
+    const peripheral = radio.blePeripheral();
+    mgr = new RadioManager({ dataDir: dir, emit: () => {},
+      openMeshCore: (c) => new BleConnection(c.target, async () => { await new Promise((r) => setTimeout(r, 120)); return peripheral; }, 300) },
+      new AppConfig(join(dir, "app.json")));
+    await mgr.connect({ kind: "meshcore", mode: "ble", target: "MeshCore-Fake" });
+    await until(() => mgr!.status.state === "connected");
+    expect(line()).toMatch(/^\[meshcore\] connected over Bluetooth in \d+\.\ds — link: search 0\.[1-9]s, connect \d+\.\ds, find its services \d+\.\ds, subscribe \d+\.\ds, handshake \d+\.\ds/);
+    expect(line()).toMatch(SETUP);
   });
 });
 
