@@ -14,7 +14,10 @@ import { isOneEmoji, checkPatch, tooLong, type Caps, type NodeStatus, type Radio
 export type MeshCoreConnection = any;
 
 export const MESHCORE = {
-  /** A command the radio doesn't answer within this fails (meshcore.js itself waits forever). */
+  /**
+   * A command the radio doesn't answer within this fails (meshcore.js itself waits forever). Reading the contacts
+   * fails only when the radio goes this long without sending the next one: a long list over Bluetooth takes longer.
+   */
   commandTimeoutMs: 15_000,
   /** A command taking this long or more from asking to answer is logged: how long it waited in line, and for the radio. */
   slowCommandMs: 1_000,
@@ -337,11 +340,11 @@ export class MeshCoreDriver implements RadioDriver {
    * One command at a time: meshcore.js matches answers by type only, so two commands in flight could take each
    * other's answer. Each has a time limit, because the library waits forever for an answer that never comes.
    */
-  private run<T = any>(what: string, fn: () => Promise<T>): Promise<T> {
+  private run<T = any>(what: string, fn: () => Promise<T>, timeoutMs = this.opts.commandTimeoutMs): Promise<T> {
     const queued = Date.now();
     const run = this.queue.then(() => {
-      const start = Date.now();
-      return withTimeout(Promise.resolve().then(fn), this.opts.commandTimeoutMs, what).finally(() => this.noteRun(what, queued, start));
+      const start = Date.now(), p = Promise.resolve().then(fn);
+      return (timeoutMs > 0 ? withTimeout(p, timeoutMs, what) : p).finally(() => this.noteRun(what, queued, start));
     });
     this.queue = run.catch(() => {});
     return run;
@@ -486,7 +489,7 @@ export class MeshCoreDriver implements RadioDriver {
   }
 
   private async loadContacts() {
-    const list: any[] = await this.run("contacts", () => this.conn.getContacts());
+    const list: any[] = await this.run("contacts", () => this.readContacts(), 0); // its own time limit, per contact
     const inRadio = new Set(list.map((ct) => numOfKey(ct.publicKey)));
     for (const ct of list) this.fromRadio(ct, false);
     // The other nodes with a known key were heard, or were contacts once: not in the radio's list now
@@ -496,6 +499,34 @@ export class MeshCoreDriver implements RadioDriver {
       if (n) this.state.emit({ type: "node", node: n });
     }
     return list.length;
+  }
+
+  /**
+   * The radio's contacts, one frame each. Unlike meshcore.js's getContacts (which waits forever, and keeps listening
+   * after a time limit around it), this fails only when the radio goes commandTimeoutMs without sending the next
+   * one: a few hundred contacts over Bluetooth can take longer than that in all, and then setup failed every time.
+   */
+  private readContacts(): Promise<any[]> {
+    const c = this.conn, R = Constants.ResponseCodes;
+    return new Promise((resolve, reject) => {
+      const list: any[] = [];
+      let timer: NodeJS.Timeout | undefined;
+      const done = (err?: Error) => {
+        clearTimeout(timer);
+        c.off(R.ContactsStart, waitMore); c.off(R.Contact, onContact); c.off(R.EndOfContacts, onEnd); c.off(R.Err, onErr);
+        if (err) reject(err); else resolve(list);
+      };
+      const waitMore = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => done(new Error(`The radio didn't answer (contacts, after ${list.length})`)), this.opts.commandTimeoutMs);
+      };
+      const onContact = (ct: any) => { list.push(ct); waitMore(); };
+      const onEnd = () => done();
+      const onErr = () => done(new Error("The radio refused to list its contacts"));
+      c.on(R.ContactsStart, waitMore); c.on(R.Contact, onContact); c.on(R.EndOfContacts, onEnd); c.on(R.Err, onErr);
+      waitMore();
+      Promise.resolve().then(() => c.sendCommandGetContacts()).catch((e: unknown) => done(e instanceof Error ? e : new Error(String(e))));
+    });
   }
 
   /** Read the radio's channel slots; how many it answered for. */

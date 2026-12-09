@@ -506,6 +506,42 @@ describe("a MeshCore radio", () => {
     });
   });
 
+  // Regression: over Bluetooth a long contact list took longer than the 15 s limit for one command, so setup failed
+  // ("The radio didn't answer (contacts)") and started over, every time.
+  describe("a long contact list", () => {
+    const saved = MESHCORE.commandTimeoutMs;
+    const many = Array.from({ length: 6 }, (_, i) => ({ key: fakeKey(0x30000001 + i, 0x40 + i), name: `Node ${i}`, type: 1 }));
+    beforeEach(() => { MESHCORE.commandTimeoutMs = 300; });
+    afterEach(() => { MESHCORE.commandTimeoutMs = saved; radio.contactGapMs = 0; radio.contactsStopAfter = Infinity; });
+    const reconnect = async () => {
+      await mgr.disconnect(false);
+      await mgr.connect({ kind: "meshcore", mode: "tcp", target: `127.0.0.1:${port}` });
+    };
+
+    it("is read in full while contacts keep coming, however long it takes in all", async () => {
+      radio.opts.contacts!.push(...many);
+      radio.contactGapMs = 150;                                          // 9 frames: 1.35 s, over 4× the limit
+      const log = vi.spyOn(console, "log").mockImplementation(() => {}), warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        await reconnect();
+        await until(() => mgr.status.state === "connected");
+        expect(mgr.state.nodes.get(0x30000006)?.name).toBe("Node 5");
+        expect(log.mock.calls.flat().join("\n")).toMatch(/contacts 1\.\ds \(8\)/);
+      } finally { log.mockRestore(); warn.mockRestore(); }
+    });
+
+    it("fails when the radio stops sending them", async () => {
+      radio.opts.contacts!.push(...many);
+      radio.contactsStopAfter = 3;
+      const log = vi.spyOn(console, "log").mockImplementation(() => {}), warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        await reconnect();
+        await until(() => warn.mock.calls.flat().some((l) => typeof l === "string" && /Radio setup failed: The radio didn't answer \(contacts, after 3\)/.test(l)));
+        expect(mgr.status.state).not.toBe("connected");
+      } finally { log.mockRestore(); warn.mockRestore(); }
+    });
+  });
+
   it("logs a command the radio is slow to answer, and what it waited behind", async () => {
     const saved = MESHCORE.slowCommandMs, warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
