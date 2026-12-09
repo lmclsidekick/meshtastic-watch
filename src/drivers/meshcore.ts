@@ -6,6 +6,7 @@
 import { createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
 import { Constants } from "@liamcottle/meshcore.js";
 import type { MeshState, NodeState, TelemetryReading } from "../state.js";
+import { Stages, secs } from "../stages.js";
 import type { MessagePath, PathHop } from "../db.js";
 import { isOneEmoji, checkPatch, tooLong, type Caps, type NodeStatus, type RadioDriver, type Reply, type RadioSettings, type SettingField } from "./types.js";
 
@@ -237,8 +238,6 @@ export const batteryPercent = (mv: number) => Math.max(0, Math.min(100, Math.rou
 const u32le = (v: number) => [v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff];
 const position = (lat: number, lon: number) => (lat || lon ? { lat: lat / 1e6, lon: lon / 1e6 } : {});
 
-const secs = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
-
 function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
   let t: NodeJS.Timeout;
   return Promise.race([p, new Promise<never>((_, rej) => { t = setTimeout(() => rej(new Error(`The radio didn't answer (${what})`)), ms); })])
@@ -312,6 +311,8 @@ export class MeshCoreDriver implements RadioDriver {
   /** Ids for messages this app sends (the page matches delivery updates by id). */
   private nextId = Date.now() % 1_000_000_000;
   private queue: Promise<unknown> = Promise.resolve();
+  /** How long each step of setting up took (logged when connecting). */
+  readonly stages = new Stages();
   /** Commands that finished lately (for saying what a slow one waited behind). */
   private ran: { what: string; start: number; end: number }[] = [];
   private draining?: Promise<number>;
@@ -362,9 +363,9 @@ export class MeshCoreDriver implements RadioDriver {
 
   /** Read who this radio is, its channels, contacts and battery, and any messages waiting; then keep listening. */
   async start() {
-    const c = this.conn, s = this.state;
+    const c = this.conn, s = this.state, st = this.stages;
     this.listen();
-    const self = this.self = await this.run("its own details", () => c.getSelfInfo());
+    const self = this.self = await st.run("its own details", () => this.run("its own details", () => c.getSelfInfo()));
     const me = numOfKey(self.publicKey);
     s.setMyNode(me); // switches to this radio's history
     for (const [num, hex] of s.database?.nodeKeys() ?? []) this.keys.set(num, keyBytes(hex));
@@ -373,17 +374,17 @@ export class MeshCoreDriver implements RadioDriver {
       ...position(self.advLat, self.advLon) }) });
     s.emit({ type: "settings", settings: this.settings() });
     try {
-      const info = await this.run("device info", () => c.deviceQuery(Constants.SupportedCompanionProtocolVersion));
+      const info = await st.run("device info", () => this.run("device info", () => c.deviceQuery(Constants.SupportedCompanionProtocolVersion)));
       if (info?.firmware_build_date) s.setFirmware(`v${info.firmwareVer} ${info.firmware_build_date}`.trim());
       if (info?.manufacturerModel) s.updateOwn({ hw: String(info.manufacturerModel).trim() });
       const max = Number(info?.reserved?.[0]) * 2; // the firmware sends its contact capacity halved, to fit a byte
       if (max > 0) { this.contactsMax = max; s.emit({ type: "contactsMax", max }); }
     } catch { /* older firmware: no device info */ }
-    await this.loadRegion();
-    await this.syncClock();
-    await this.loadChannels();
-    await this.loadContacts();
-    await this.pollBattery();
+    await st.run("region", () => this.loadRegion());
+    await st.run("clock", () => this.syncClock());
+    await st.run("channels", () => this.loadChannels(), (n) => `${n} slot${n === 1 ? "" : "s"}`);
+    await st.run("contacts", () => this.loadContacts(), (n) => `${n}`);
+    await st.run("battery", () => this.pollBattery());
     void this.drain();
     this.pollTimer = setInterval(() => void this.pollBattery(), this.opts.pollMs);
     this.pollTimer.unref?.();
@@ -494,18 +495,21 @@ export class MeshCoreDriver implements RadioDriver {
       const n = this.markContact(num, false);
       if (n) this.state.emit({ type: "node", node: n });
     }
+    return list.length;
   }
 
+  /** Read the radio's channel slots; how many it answered for. */
   private async loadChannels() {
     for (let i = 0; i < this.opts.channels; i++) {
       let ch: any;
       try { ch = await this.run(`channel ${i}`, () => this.conn.getChannel(i)); }
-      catch { for (let j = i; j < this.opts.channels; j++) this.state.setChannel(j, null); return; } // no more slots
+      catch { for (let j = i; j < this.opts.channels; j++) this.state.setChannel(j, null); return i; } // no more slots
       const unused = !ch.name && !(ch.secret as Uint8Array).some((b) => b !== 0);
       this.state.setChannel(i, unused ? null : { role: i === 0 ? "primary" : "secondary", name: ch.name || undefined });
       this.channelKeys = this.channelKeys.filter((k) => k.index !== i);
       if (!unused && ch.secret?.length) this.channelKeys.push(channelKey(i, ch.secret));
     }
+    return this.opts.channels;
   }
 
   /**
