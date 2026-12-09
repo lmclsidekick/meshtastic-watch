@@ -79,6 +79,9 @@ export class FakeMeshCore {
   answering = true;
   /** Answer each command this much later, like a radio busy elsewhere. */
   answerDelayMs = 0;
+  /** Send each contact this long after the one before (a long list over Bluetooth), and stop after this many (a radio gone quiet). */
+  contactGapMs = 0;
+  contactsStopAfter = Infinity;
   millivolts = 3950;
   /** When false, pings (traces and path discoveries) go out but nothing answers. */
   pingAnswers = true;
@@ -118,6 +121,7 @@ export class FakeMeshCore {
     this.server = createServer((s) => {
       this.sockets.add(s);
       s.on("close", () => this.sockets.delete(s));
+      s.on("error", () => {}); // the app closing mid-answer (e.g. a reset): followed by "close"
       let buf = Buffer.alloc(0);
       s.on("data", (d) => {
         buf = Buffer.concat([buf, d]);
@@ -243,8 +247,11 @@ export class FakeMeshCore {
       case 4: { // GetContacts
         const list = o.contacts ?? [];
         reply(new W().u8(2).u32(list.length).done());
-        for (const c of list) reply(this.contact(3, c));
-        return reply(new W().u8(4).u32(0).done());
+        const frames = [...list.slice(0, this.contactsStopAfter).map((c) => this.contact(3, c)),
+          ...(list.length > this.contactsStopAfter ? [] : [new W().u8(4).u32(0).done()])];
+        if (!this.contactGapMs) { for (const fr of frames) reply(fr); return; }
+        frames.forEach((fr, i) => setTimeout(() => reply(fr), (i + 1) * this.contactGapMs));
+        return;
       }
       case 31: { // GetChannel
         const ch = (o.channels ?? [])[f[1]];
