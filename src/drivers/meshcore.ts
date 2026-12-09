@@ -393,11 +393,26 @@ export class MeshCoreDriver implements RadioDriver {
     await st.run("region", () => this.loadRegion());
     await st.run("clock", () => this.syncClock());
     await st.run("channels", () => this.loadChannels(), (n) => `${n} slot${n === 1 ? "" : "s"}`);
-    await st.run("contacts", () => this.loadContacts(), (r) => r.full ? `${r.count}` : `${r.count}, ${r.changed} changed`);
     await st.run("battery", () => this.pollBattery());
+    this.contactsAfterConnect();
     void this.drain();
     this.pollTimer = setInterval(() => void this.pollBattery(), this.opts.pollMs);
     this.pollTimer.unref?.();
+  }
+
+  /**
+   * Read the contacts after setup, not as part of it: over Bluetooth that takes about 0.13 s each, and the app is
+   * usable meanwhile (the nodes are already shown from the last time). Until the read ends, the radio's contacts are
+   * taken to be the ones saved then. Commands asked meanwhile wait for the read in the radio's line.
+   */
+  private contactsAfterConnect() {
+    for (const ct of this.savedContacts()?.list ?? []) this.contacts.add(numOfKey(ct.publicKey));
+    const start = Date.now();
+    this.loadContacts().then((r) => {
+      if (!this.stopped) console.log(`[meshcore] contacts ${secs(Date.now() - start)} (${r.full ? r.count : `${r.count}, ${r.changed} changed`}), read after connecting`);
+    }, (e) => {
+      if (!this.stopped) console.warn(`[meshcore] couldn't read the radio's contacts after connecting: ${e?.message ?? e}`);
+    });
   }
 
   private listen() {
