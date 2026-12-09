@@ -286,6 +286,13 @@ waiting 2s, 4s, 8s ... up to 60s between attempts. Nodes, links and messages alr
 - Avoid **Ctrl+Z**: it only pauses the server, keeps port 3000 busy, and the page will hang. If you did, type `fg`, then Ctrl+C.
 - Run a second copy on another port with `PORT=3001 npm start -- ...`
 - `GET /api/status` returns the radio link state as JSON.
+- **A slow MeshCore radio.** The app asks the radio one thing at a time. Anything that takes a second or more from
+  asking to answer is logged in the server window, with how long it waited in line, behind what, and how long the
+  radio took to answer:
+  `[meshcore] slow: "send" waited 0.0s in line, then the radio took 4.1s to answer`.
+  When it waited in line, other commands were ahead of it. When the radio took long, the radio itself was slow to
+  answer. For example, firmware with a second radio profile (MediaMesh radio2) answers in 1–14 s while it alternates
+  between frequencies, so messages are slow to show "✓ sent".
 
 Code layout: `src/server.ts` (startup), `src/radios.ts` (current radio session, per-radio history), `src/connections.ts`, `src/app-config.ts` (recent radios), `src/device.ts` (radio connection + reconnect), `src/state.ts` (nodes, pings,
 favorites), `src/db.ts` (history), `src/alerts.ts` (favorite alerts), `src/web.ts` (page + WebSocket), `src/access.ts` (who may use the page), `src/transport-ble.ts` (Bluetooth).
