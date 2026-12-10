@@ -1492,6 +1492,31 @@ describe("traffic rows", () => {
     expect(text(rows[2].querySelector("time"))).toBe("1m ago");
     expect(page.errors).toEqual([]);
   });
+
+  it("tags packets heard on a MediaMesh radio's second radio, and can show only those or only the main radio's", async () => {
+    page = await bootPage();
+    page.send(snapshot({ packets: [{ time: Date.now() - 60e3, from: A, to: BCAST, relay: null, hops: 1, port: "ADVERT", mqtt: false, pid: "old" }] }));
+    await page.wait(200);
+    const sel = page.$("#feedRadio");
+    expect(sel.hidden).toBe(true);                                               // nothing heard on a second radio yet
+    page.send({ type: "packet", time: Date.now(), from: B, to: BCAST, relay: null, hops: 0, port: "ADVERT", mqtt: false, pid: "mm", radio2: true });
+    page.send({ type: "packet", time: Date.now(), from: A, to: BCAST, relay: null, hops: 2, port: "ADVERT", mqtt: false, pid: "old", repeat: true, radio2: true });
+    await page.wait(50);
+    expect(sel.hidden).toBe(false);
+    const pg = page, rows = pg.$$("#feed .row"), shown = () => rows.filter((r: any) => pg.window.getComputedStyle(r).display !== "none").length;
+    expect(text(rows[0].querySelector(".rg.mm"))).toBe("MM");
+    expect(text(rows[1].querySelector(".rg.mm"))).toBe("MM");                   // a copy came in on the second radio too
+    expect([...rows[1].classList]).toEqual(expect.arrayContaining(["r1", "r2"]));
+    const pick = (v: string) => { sel.value = v; sel.dispatchEvent(new pg.window.Event("change", { bubbles: true })); };
+    pick("r2");
+    expect(shown()).toBe(2);
+    pick("r1");
+    expect(shown()).toBe(1);                                                     // only the one the main radio heard
+    expect(page.window.localStorage.getItem("feedRadio")).toBe("r1");
+    pick("");
+    expect(shown()).toBe(2);
+    expect(page.errors).toEqual([]);
+  });
 });
 
 describe("packet routes", () => {
@@ -1707,6 +1732,12 @@ describe("MeshCore radios", () => {
     expect(text(page.$("#card"))).toContain("heard now");                    // the relay was heard directly: updated at once
     expect(text(page.$(`#nodes .row[data-n="${B}"] .ago`))).toBe("now");
     expect(text(page.$('#legend .k[data-k="mc_chan"] b'))).toBe("1");
+    // a node not seen before: the start of its key, as the MeshCore app shows it
+    page.send({ type: "packet", time: now, from: 0, to: 0, relay: null, hops: 1, port: "REQ", mqtt: false, fromKey: "a3", toKey: "e7" });
+    await page.wait(30);
+    expect(text(page.$("#feed .row"))).toMatch(/1→ a3 → e7$/);
+    page.click(page.$("#feed .row"));
+    expect(text(page.$("#status"))).toContain("its key starts a3");
     expect(page.errors).toEqual([]);
   });
 
@@ -1809,7 +1840,8 @@ describe("MeshCore radios", () => {
     expect(text(page.$("#msgs [data-mid='12'] .st"))).toBe("✓ heard 2 repeats");        // from the saved route, after a reload
     expect(route()).toBeNull();
     page.click(page.$("#msgs [data-path='11']"));
-    expect(text(route())).toBe("Alpha → Bravo → ?99 → You2 hops · SNR 5.5 dBShow on map");
+    expect(text(route())).toBe("Alpha → 33 → ?99 → You2 hops · SNR 5.5 dBShow on map"); // repeaters by key start
+    expect(route().querySelector(".kh").title).toBe("Bravo");                            // its name when pointed at
     expect(route().querySelector(".unk").title).toBe("No known repeater, or more than one, has an ID starting 99");
     page.click(page.$("#msgs [data-pathmap='11']"));                                      // animates it on the map
     page.click(page.$("#msgs [data-path='11']"));                                         // and closes again
@@ -1821,7 +1853,7 @@ describe("MeshCore radios", () => {
     page.send({ type: "messagePath", mid: 13, path: { copies: [{ route: [{ id: "33", num: B }], snr: 4 }] } });
     await page.wait(20);
     page.click(page.$("#msgs [data-path='13']"));
-    expect(text(route())).toBe("Heard back 1 time:You → Bravo · SNR 4 dBShow on map");
+    expect(text(route())).toBe("Heard back 1 time:You → 33 · SNR 4 dBShow on map");
     expect(page.errors).toEqual([]);
   });
 

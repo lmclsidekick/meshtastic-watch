@@ -517,6 +517,17 @@ describe("a MeshCore radio", () => {
       expect(mgr.state.database!.recentPackets().map((p) => p.region)).toEqual(["sea", "", undefined, "pnw", "wa"]);
     });
 
+    it("marks packets a MediaMesh radio heard on its second radio", async () => {
+      const packets = () => out.filter((m) => m.type === "packet");
+      radio.hearOnRadio2(rawPacket({ type: 4, payload: [6, 6] }));
+      radio.hear(rawPacket({ type: 4, payload: [7, 7] }));                       // the marker only covers the log right after it
+      radio.push(Uint8Array.of(0x92, 0xa0));                                     // a marker for another profile: not radio2
+      radio.hear(rawPacket({ type: 4, payload: [8, 8] }));
+      await until(() => packets().length === 3);
+      expect(packets().map((p) => p.radio2)).toEqual([true, undefined, undefined]);
+      expect(mgr.state.database!.recentPackets().map((p) => p.radio2)).toEqual([true, undefined, undefined]);
+    });
+
     it("still connects to firmware without regions", async () => {
       radio.regions = false;
       await reconnect();
@@ -982,12 +993,17 @@ describe("a MeshCore radio", () => {
     });
   });
 
-  it("leaves the sender unknown when several nodes share its key prefix", async () => {
+  it("names the sender by the start of its key when several nodes share it, or it's a node not seen before", async () => {
     radio.advertNew({ key: fakeKey(0x2c000001, 0x44), name: "Alicia", type: 1 }); // also starts with 0x2c, like Alice
     await until(() => mgr.state.nodes.has(0x2c000001));
+    const packets = () => out.filter((m) => m.type === "packet");
     radio.hear(rawPacket({ type: 2, payload: [0x1a, 0x2c, 0, 0] }));
-    await until(() => out.some((m) => m.type === "packet"));
-    expect(out.find((m) => m.type === "packet")).toMatchObject({ from: 0, to: ME, hops: 0 });
+    radio.hear(rawPacket({ type: 0, payload: [0xe7, 0xa3, 1, 1] }));            // a request between two nodes not seen before
+    await until(() => packets().length === 2);
+    expect(packets()[0]).toMatchObject({ from: 0, to: ME, hops: 0, fromKey: "2c" });
+    expect(packets()[0]).not.toHaveProperty("toKey");                            // the recipient is known: us
+    expect(packets()[1]).toMatchObject({ from: 0, to: 0, fromKey: "a3", toKey: "e7" });
+    expect(mgr.state.database!.recentPackets().map((p) => [p.fromKey, p.toKey])).toEqual([["2c", undefined], ["a3", "e7"]]);
   });
 
   it("reconnects after the radio drops, and keeps its history", async () => {

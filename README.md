@@ -228,8 +228,14 @@ What you get for a MeshCore radio:
   a row's names to see all of it, with the relay and signal. Repeaters pass each packet on, so the radio often hears
   it many times: it is listed once, with the 👁 count, and every repeater it came through still shows as a heard link. Who sent it: adverts carry the sender's key (and name); channel messages
   on your radio's channels are opened to read the sender's name; direct messages, requests and paths name nodes only
-  by the first byte of their key, used when exactly one known node matches. Otherwise the sender is "unknown" (acks
-  never say).
+  by the first byte of their key, used when exactly one known node matches. Otherwise Traffic shows the start of
+  its key instead (**a3**), as the MeshCore app does, and "unknown" only when the packet doesn't say (acks, channel
+  messages on channels your radio doesn't have). A message's route names each repeater it passed the same way, by
+  the start of its key (**d0**, or **d058** when the mesh uses longer IDs); point at one to see its name, and **?d0**
+  means no known repeater, or more than one, has that key start.
+  **MediaMesh firmware**, which also listens on a second radio (radio2): packets heard there are tagged **MM**, and
+  a menu at the top of Traffic shows all of them, only the main radio's, or only MediaMesh's. It appears once the
+  second radio hears something. A packet heard on both is tagged and shown under both.
 - **Click a Traffic row** to see who sent it: its card opens and the map zooms to it. A sender known only by the name
   in its message (not in your node list yet) is looked up in the node search instead.
 

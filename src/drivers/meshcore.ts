@@ -299,6 +299,8 @@ export class MeshCoreDriver implements RadioDriver {
   private channelKeys: ChannelKey[] = [];
   /** Packets heard lately, by fingerprint: when first heard. */
   private heardPackets = new Map<string, number>();
+  /** MediaMesh firmware marked the next packet log as heard on its second radio (radio2). */
+  private radio2Next = false;
   private pendingAcks = new Map<number, { id: number; timer: NodeJS.Timeout }>();
   /** Delivery confirmations that arrived before the radio said which one to expect. */
   private earlyAcks = new Set<number>();
@@ -430,6 +432,8 @@ export class MeshCoreDriver implements RadioDriver {
     c.on(P.LogRxData, (d: any) => { if (!this.stopped) this.rxPacket(d); });
     c.on(P.TraceData, (d: any) => { if (!this.stopped) this.traceAnswer(d); });
     c.on(0x8d, (d: { data: Uint8Array }) => { if (!this.stopped) this.discoveryAnswer(d.data); });
+    // MediaMesh firmware: the packet log that comes next was heard on the radio's second radio (profile 0xA1)
+    c.on(0x92, (d: { data: Uint8Array }) => { this.radio2Next = d.data[0] === 0xa1; });
     // Newer firmware (see NEWER_PUSHES in meshcore-link.ts). A contact the radio dropped to make room stays in the app.
     c.on("rx", (f: ArrayLike<number>) => { if (f[0] === 7 || f[0] === 16) this.lastMsgFrame = Uint8Array.from(f); });
     c.on(P.LoginSuccess, (d: any) => { if (!this.stopped) this.answer("login", d.pubKeyPrefix, { ok: true, admin: !!d.reserved }); });
@@ -725,6 +729,8 @@ export class MeshCoreDriver implements RadioDriver {
    * say. For a flooded packet the last repeater in its path is the node our radio heard it from.
    */
   private rxPacket(d: { lastSnr: number; lastRssi: number; raw: Uint8Array }) {
+    const radio2 = this.radio2Next;
+    this.radio2Next = false;
     const p = parseRxPacket(new Uint8Array(d.raw));
     if (!p) return;
     const s = this.state, pl = p.payload, known = (num: number) => (s.nodes.has(num) ? num : 0);
@@ -734,12 +740,16 @@ export class MeshCoreDriver implements RadioDriver {
     if (!repeat) this.heardPackets.set(pid, now);
     if (this.heardPackets.size > 2000) for (const [k, t] of this.heardPackets) if (now - t >= this.opts.repeatWindowMs) this.heardPackets.delete(k);
     let from = 0, to = 0, fromName: string | undefined;
+    // A sender or recipient that isn't a node seen before (or several share its key prefix): the start of its key instead
+    let fromKey: string | undefined, toKey: string | undefined;
+    const keyStart = (k: Uint8Array) => keyHex(k.subarray(0, 1));
     switch (p.type) {
       case "ADVERT":
         to = BROADCAST;
         if (pl.length >= 32) from = known(numOfKey(pl));
         if (!repeat && pl.length >= 32 && !this.contacts.has(numOfKey(pl))) from = this.stranger(pl) || from;
         if (!from && !repeat) fromName = advertName(pl);
+        if (!from && !fromName && pl.length >= 32) fromKey = keyStart(pl);
         break;
       case "GRP_TXT": {
         to = BROADCAST;
@@ -754,9 +764,16 @@ export class MeshCoreDriver implements RadioDriver {
         break;
       }
       case "GRP_DATA": to = BROADCAST; break;
-      case "ANON_REQ": to = this.byPrefix(pl.subarray(0, 1)); if (pl.length >= 33) from = known(numOfKey(pl.subarray(1))); break;
+      case "ANON_REQ":
+        if (pl.length >= 1) { to = this.byPrefix(pl.subarray(0, 1)); if (!to) toKey = keyStart(pl); }
+        if (pl.length >= 33) { from = known(numOfKey(pl.subarray(1))); if (!from) fromKey = keyStart(pl.subarray(1)); }
+        break;
       case "REQ": case "RESPONSE": case "TXT_MSG": case "PATH":
-        if (pl.length >= 2) { to = this.byPrefix(pl.subarray(0, 1)); from = this.byPrefix(pl.subarray(1, 2)); }
+        if (pl.length >= 2) {
+          to = this.byPrefix(pl.subarray(0, 1)); from = this.byPrefix(pl.subarray(1, 2));
+          if (!to) toKey = keyStart(pl);
+          if (!from) fromKey = keyStart(pl.subarray(1));
+        }
         break;
     }
     if (p.type === "ADVERT" && p.flood && pl.length >= 32) this.noteAdvertRoute(numOfKey(pl), p.path);
@@ -777,9 +794,10 @@ export class MeshCoreDriver implements RadioDriver {
     const route = p.flood && p.path.length ? p.path.map((h) => this.hop(h).num ?? 0) : undefined;
     const region = p.scope ? this.regionOf(p.scope, p.typeNum, pl) : undefined;
     s.recordPacket({ type: "packet", from, to, hops: p.flood ? p.path.length : null, relay: last ? this.byPrefix(last) || null : null,
-      ...(route ? { route } : {}), ...(region != null ? { region } : {}),
+      ...(route ? { route } : {}), ...(region != null ? { region } : {}), ...(radio2 ? { radio2: true } : {}),
       mqtt: false, port: p.type, snr, rssi: Number.isFinite(d.lastRssi) ? d.lastRssi : undefined, time: now, pid,
-      ...(repeat ? { repeat: true } : {}), ...(fromName ? { fromName } : {}) }, snr);
+      ...(repeat ? { repeat: true } : {}), ...(fromName ? { fromName } : {}),
+      ...(fromKey ? { fromKey } : {}), ...(toKey ? { toKey } : {}) }, snr);
   }
 
   /**
