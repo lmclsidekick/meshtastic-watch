@@ -162,14 +162,15 @@ describe("MeshDb", () => {
     try {
       const old = new MeshDb(file);
       old.addPacket({ time: 5, from: 7, to: 8, relay: null, hops: 0, port: "ADVERT", mqtt: false });
-      old.db.exec("ALTER TABLE packets DROP COLUMN route; ALTER TABLE packets DROP COLUMN region; PRAGMA user_version = 10");
+      old.db.exec("ALTER TABLE packets DROP COLUMN route; ALTER TABLE packets DROP COLUMN region; ALTER TABLE packets DROP COLUMN radio2; PRAGMA user_version = 10");
       old.close();
       const upgraded = new MeshDb(file);
       expect(Number((upgraded.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(SCHEMA_VERSION);
       upgraded.addPacket({ time: 6, from: 7, to: 8, relay: null, hops: 1, port: "ADVERT", mqtt: false, route: [9], region: "sea" });
-      upgraded.addPacket({ time: 7, from: 7, to: 8, relay: null, hops: 1, port: "ADVERT", mqtt: false, region: "" });
+      upgraded.addPacket({ time: 7, from: 7, to: 8, relay: null, hops: 1, port: "ADVERT", mqtt: false, region: "", radio2: true });
       expect(upgraded.recentPackets().map((p) => p.route)).toEqual([undefined, [9], undefined]);
       expect(upgraded.recentPackets().map((p) => p.region)).toEqual([undefined, "sea", ""]);  // "": a region not known here
+      expect(upgraded.recentPackets().map((p) => p.radio2)).toEqual([undefined, undefined, true]); // MediaMesh: heard on radio2
       upgraded.close();
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });

@@ -114,7 +114,9 @@
  #feed .hp{flex:none;min-width:22px;color:var(--mut);font:11px ui-monospace,Consolas,monospace}
  #feed .heard{flex:none;color:#c4a8ff;font-size:12px} #feed .heard:empty{display:none}
  #feed .rg{flex:none;padding:0 5px;text-transform:uppercase;border-radius:4px;background:#2a3f66;color:#dbe7ff;font:700 10px ui-monospace,Consolas,monospace;letter-spacing:.04em;vertical-align:1px}
- #feed .rg.unk{background:#3a2f22;color:#ffcf8a}
+ #feed .rg.unk{background:#3a2f22;color:#ffcf8a} #feed .rg.mm{background:#3b2a55;color:#e6d4ff}
+ #feed.only-r1 .row:not(.r1),#feed.only-r2 .row:not(.r2){display:none}
+ #feedRadio{margin-left:6px;background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:4px;font:11px system-ui,sans-serif;padding:0 2px;text-transform:none;letter-spacing:0}
  #msgs .acts{float:right;margin-right:6px;visibility:hidden} #msgs .row:hover .acts,#msgs .row:focus-within .acts{visibility:visible}
  #msgs .acts button,#msgs .picker button{background:none;border:0;color:var(--mut);cursor:pointer;font-size:13px;padding:0 3px;line-height:1} #msgs .acts button:hover{color:var(--fg)}
  #msgs .mpath{display:block;margin:3px 0 1px;padding:3px 7px;border-left:2px solid var(--ping);font-size:12px;color:var(--mut)}
@@ -243,7 +245,7 @@
  <section id="alertsBox" class="sec" data-sec="alerts"><h3><button class="fold" data-fold="alerts" aria-expanded="true"><b>▾</b>Alerts</button> <span class="n" id="acount"></span><label title="Alert when a node this radio has never heard before shows up"><input type="checkbox" id="newNodesBox" checked>New nodes</label><button id="alertCfgBtn" title="Alerts about the radio and the whole mesh" aria-expanded="false" aria-controls="alertCfg">⚙</button><button id="notifyBtn" hidden>Turn on notifications</button><button id="seenBtn" hidden>Mark read</button></h3>
   <div id="alertCfg" hidden></div>
   <div class="pane" id="alerts"><div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you.</div></div></section>
- <section id="trafficBox" class="sec" data-sec="traffic"><h3 id="feedHd"><button class="fold" data-fold="traffic" aria-expanded="true"><b>▾</b>Traffic</button> <span class="n" id="fcount"></span></h3><div class="pane" id="feed"><div class="empty">Waiting for packets…</div></div></section>
+ <section id="trafficBox" class="sec" data-sec="traffic"><h3 id="feedHd"><button class="fold" data-fold="traffic" aria-expanded="true"><b>▾</b>Traffic</button> <span class="n" id="fcount"></span><select id="feedRadio" hidden aria-label="Show packets heard on" title="Show packets heard on the main radio, the MediaMesh second radio, or both"><option value="">All radios</option><option value="r1">Main radio</option><option value="r2">MediaMesh</option></select></h3><div class="pane" id="feed"><div class="empty">Waiting for packets…</div></div></section>
  <section id="msgBox" class="sec" data-sec="messages"><h3><button class="fold" data-fold="messages" aria-expanded="true"><b>▾</b>Messages</button> <span id="mcount" title="Unread messages"></span><input id="msgq" type="search" placeholder="Search messages…" aria-label="Search saved messages" autocomplete="off" maxlength="100"></h3><div id="msgtabs" role="tablist" aria-label="Channels"></div><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
  <div id="replyBar" hidden></div><form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><span id="room" aria-live="polite"></span><button id="send">Send</button></form><div id="pace" hidden></div><div id="longNote" hidden></div></section>
 </aside>
@@ -312,7 +314,8 @@ const MC_PORTS={TXT_MSG:'direct text',GRP_TXT:'channel text',GRP_DATA:'channel d
   RESPONSE:'response',ANON_REQ:'login request',TRACE:'trace',MULTIPART:'multipart',CONTROL:'control',RAW_CUSTOM:'custom'};
 const portLabel=port=>MC_PORTS[port]||port.replace(/_APP$/,'').toLowerCase();
 /** A packet's sender or receiver: 0 means the packet didn't say (or no known node matched); name: what it called itself. */
-const who=(n,name)=>n?label(n):name||'unknown';
+/** A node's name; else the name a packet gave, or the start of its key (MeshCore: a node not seen before), or "unknown". */
+const who=(n,name,key)=>n?label(n):name||key||'unknown';
 const ALL_TYPES=[...Object.keys(TYPES),...Object.keys(MC_TYPES)];
 const shown=Object.fromEntries(ALL_TYPES.map(k=>[k,true])), counts=Object.fromEntries(ALL_TYPES.map(k=>[k,0]));
 let showLinks=true, animOn=true, showNb=true;
@@ -1309,7 +1312,7 @@ function traffic(p,mode='live'){
     if(segs.length)launch(segs,color);
   }
   // Another copy of a packet already listed (a MeshCore repeater passing it on): count it on that row
-  if(p.repeat){const row=feedRows.get(p.pid);if(row){row.n++;heardBadge(row.el.querySelector('.heard'),row.n)}return}
+  if(p.repeat){const row=feedRows.get(p.pid);if(row){row.n++;heardBadge(row.el.querySelector('.heard'),row.n);heardOn(row.el,p.radio2)}return}
   const r=relayNode(p), f=document.getElementById('feed'), d=document.createElement('div'); d.className=hist?'row hist':'row';
   const ti=typeTable()[t], hopsTip=p.hops==null?(radioKind==='meshcore'?'Came along a set route (the radio doesn’t say how many hops)':'Hop count not known')
     :p.hops===0?'Straight from the sender, no repeaters':`${p.hops} hop${p.hops===1?'':'s'}`;
@@ -1318,10 +1321,10 @@ function traffic(p,mode='live'){
   d.innerHTML=`<time${hist||replay?'':` data-t="${p.time}"`} title="${esc(new Date(p.time).toLocaleString())}">${hist||replay?hhmm(p.time):agoText(p.time)}</time>`+
     `<span class="ty" style="color:${color}" title="${esc(ti.name)}${ti.desc?': '+esc(ti.desc):''}">${ti.icon||''} ${esc(portLabel(p.port))}</span> `+
     `<span class="hp" title="${hopsTip}">${p.hops!=null?p.hops:radioKind==='meshcore'?'rt':'?'}→</span> ${rg}<span class="heard"></span> `+
-    `<span class="wh">${esc(who(p.from,p.fromName))} → ${p.to===BROADCAST?'all':esc(who(p.to))}`+
+    `<span class="wh">${esc(who(p.from,p.fromName,p.fromKey))} → ${p.to===BROADCAST?'all':esc(who(p.to,null,p.toKey))}`+
     `<small>${r!=null&&r!==p.from?` · via ${esc(label(r))}`:''}${p.mqtt?' · MQTT':''}${p.snr?` · ${p.snr} dB`:''}</small></span>`;
   d.querySelector('.wh').title=d.querySelector('.wh').textContent;
-  heardBadge(d.querySelector('.heard'),p.heard||1);
+  heardBadge(d.querySelector('.heard'),p.heard||1); heardOn(d,p.radio2);
   if(p.pid){feedRows.set(p.pid,{el:d,n:p.heard||1});if(feedRows.size>300)feedRows.delete(feedRows.keys().next().value)}
   d.title='Show the sender'; d.onclick=()=>showSender(p);
   f.querySelector('.empty')?.remove();
@@ -1329,6 +1332,22 @@ function traffic(p,mode='live'){
   document.getElementById('fcount').textContent=++feedTotal;
 }
 let feedTotal=0;
+/**
+ * Which radio heard a Traffic row (MediaMesh firmware listens on a second radio too): r1 the main one, r2 the second,
+ * tagged MM. Copies can come in on both. The filter in the Traffic header shows up once the second radio hears something.
+ */
+function heardOn(row,radio2){
+  row.classList.add(radio2?'r2':'r1');
+  if(radio2&&!row.querySelector('.rg.mm'))row.querySelector('.heard').insertAdjacentHTML('beforebegin','<span class="rg mm" title="Heard on the radio\u2019s second radio (MediaMesh)">MM</span>');
+  if(radio2)document.getElementById('feedRadio').hidden=false;
+}
+let feedRadio=''; try{feedRadio=localStorage.getItem('feedRadio')||''}catch{}
+function showFeedRadio(){
+  const sel=document.getElementById('feedRadio'); sel.value=feedRadio;
+  const f=document.getElementById('feed'); f.classList.toggle('only-r1',feedRadio==='r1'); f.classList.toggle('only-r2',feedRadio==='r2');
+}
+document.getElementById('feedRadio').addEventListener('change',e=>{feedRadio=e.target.value;try{localStorage.setItem('feedRadio',feedRadio)}catch{};showFeedRadio()});
+showFeedRadio();
 /** 👁 and how many copies of a packet were heard (repeaters passing it on), when more than one. */
 function heardBadge(el,n){el.textContent=n>1?`👁 ${n}`:'';el.title=n>1?`Heard ${n} times: repeaters passed it on`:''}
 /** "12s ago", "4m ago", then the time, for live Traffic rows (kept up to date below). */
@@ -1351,7 +1370,8 @@ function showSender(p){
     status(named.length?`More than one node is named ${p.fromName}`:`${p.fromName} isn't in the node list yet (it shows once it advertises)`);
     return;
   }
-  status(p.from?`${hex(p.from)} isn't in the node list yet`:'The sender of this packet isn’t known');
+  status(p.from?`${hex(p.from)} isn't in the node list yet`:p.fromKey?`The sender isn’t a node seen before, or several share its key start: its key starts ${p.fromKey}`
+    :'The sender of this packet isn’t known');
 }
 /** Rows in the Traffic list by packet fingerprint (MeshCore), so later copies of a packet count on its row. */
 const feedRows=new Map();
@@ -1399,8 +1419,12 @@ function heardTag(n,byNums){
 // ---- a message's route: how it got here (or, for our own MeshCore channel message, how each copy came back) ----
 let pathOpen=null; // the mid of the message whose route is shown
 const fullName=n=>n===me?'You':(nodes.get(n)?.name||label(n));
-/** A repeater named in a route: its name, or "?" and its key start when no known repeater (or several) has it. */
-const hopHtml=h=>h.num!=null?esc(fullName(h.num)):`<span class="unk" title="${esc(`No known repeater, or more than one, has an ID starting ${h.id}`)}">?${esc(h.id)}</span>`;
+/**
+ * A repeater named in a route (MeshCore): the start of its key, as the packet names it and the MeshCore app shows it.
+ * Pointing at it shows the repeater's name; "?" when no known repeater (or several) has that key start.
+ */
+const hopHtml=h=>h.num!=null?`<span class="kh" title="${esc(fullName(h.num))}">${esc(h.id)}</span>`
+  :`<span class="unk" title="${esc(`No known repeater, or more than one, has an ID starting ${h.id}`)}">?${esc(h.id)}</span>`;
 const chain=parts=>`<span class="rt">${parts.join(' <em>→</em> ')}</span>`;
 const signal=p=>[p.snr!=null?`SNR ${p.snr} dB`:'',p.rssi!=null?`RSSI ${p.rssi} dBm`:''].filter(Boolean).join(' · ');
 /** The nodes along a message's route, for the map (unknown repeaters as BROADCAST: the line is dashed past them). */

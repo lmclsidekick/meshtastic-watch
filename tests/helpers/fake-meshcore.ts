@@ -197,6 +197,8 @@ export class FakeMeshCore {
   advertNew(c: FakeContact) { this.push(this.contact(0x8a, c)); }
   /** The radio heard a packet over the air (it logs each one to the app with its signal). */
   hear(raw: Uint8Array, snr = 0, rssi = -80) { this.push(new W().u8(0x88).i8(Math.round(snr * 4)).i8(rssi).bytes(raw).done()); }
+  /** MediaMesh firmware: a packet heard on the radio's second radio, sent as a marker (0x92, profile 0xA1) then the usual log. */
+  hearOnRadio2(raw: Uint8Array, snr = 0, rssi = -80) { this.push(Uint8Array.of(0x92, 0xa1)); this.hear(raw, snr, rssi); }
   /** A known node advertised again (auto-add mode: only its key). */
   advert(key: Uint8Array) { this.push(new W().u8(0x80).bytes(key).done()); }
 
