@@ -4,6 +4,7 @@
 import type { MeshDevice } from "@meshtastic/core";
 import type { MeshDb, MessagePath, MessageRow } from "./db.js";
 import type { AlertMonitor } from "./alerts.js";
+import type { TeamInfo } from "./team.js";
 import { MeshtasticDriver } from "./drivers/meshtastic.js";
 import { NotSupportedError, MAX_CHANNEL, isOneEmoji, type RadioDriver, type Reply } from "./drivers/types.js";
 import "../public/mesh-paths.js"; // defines globalThis.MeshPaths (same path logic as the map)
@@ -29,6 +30,8 @@ export type NodeState = {
    * contacts are read again on connect. Missing for Meshtastic radios.
    */
   contact?: boolean;
+  /** MeshCore: what its team beacons say (position beacons on one of the radio's channels). */
+  team?: TeamInfo;
 };
 export type Emit = (msg: unknown) => void;
 

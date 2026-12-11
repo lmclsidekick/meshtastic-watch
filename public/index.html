@@ -50,7 +50,15 @@
  .mk-wrap{background:none;border:0} .mk{display:inline-flex;align-items:center;padding:2px;border-radius:8px;background:rgba(16,21,28,.9);box-shadow:0 1px 4px rgba(0,0,0,.6);cursor:pointer;white-space:nowrap}
  .mk .badge{height:22px;min-width:38px;font-size:11px} .mk.long{padding-right:9px}
  .mk-name{margin-left:7px;font:600 12px system-ui,sans-serif;color:var(--fg);max-width:170px;overflow:hidden;text-overflow:ellipsis}
+ .mk.team{box-shadow:0 0 0 2px var(--tc),0 1px 4px rgba(0,0,0,.6)}
+ .mk.sos{box-shadow:0 0 0 3px #f44336,0 1px 4px rgba(0,0,0,.6);animation:sos 1s ease-in-out infinite}
+ @keyframes sos{50%{box-shadow:0 0 0 7px rgba(244,67,54,.35),0 1px 4px rgba(0,0,0,.6)}}
  .mk.me{box-shadow:0 0 0 2px var(--acc),0 1px 4px rgba(0,0,0,.6)} .mk.sel{box-shadow:0 0 0 2px #fff,0 2px 8px rgba(0,0,0,.7)}
+ .mk.sos.sel{box-shadow:0 0 0 2px #fff,0 0 0 5px #f44336,0 2px 8px rgba(0,0,0,.7)} /* selected, the SOS still shows */
+ .tdot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;flex:none;box-shadow:0 0 0 1px rgba(0,0,0,.5)}
+ #card .team{margin:6px 0;padding:5px 8px;border-left:3px solid var(--tc);background:#16202b;border-radius:4px;font-size:13px}
+ #card .team small{display:block;color:var(--mut)} #card .team .sos{margin-top:4px;color:#fff;background:#b3261e;border-radius:4px;padding:2px 6px;font-weight:700}
+ #alerts .kind.team{background:#b3261e;color:#fff}
  .badge{flex:none;display:inline-grid;place-items:center;min-width:44px;height:26px;padding:0 5px;border-radius:6px;position:relative;
   font:600 12px ui-monospace,SFMono-Regular,Consolas,monospace;background:hsl(var(--bh) 62% 60%);color:#0b1016;letter-spacing:0}
  .badge.lt{background:hsl(var(--bh) 52% 46%);color:#fff} .badge.none{background:#2b3848;color:var(--mut)}
@@ -456,7 +464,7 @@ function upsert(n){
       if(!fitted){map.setView([n.lat,n.lon],12);fitted=true}}
     m.setLatLng([n.lat,n.lon]);
     styleMarker(n.num);
-    m.bindTooltip(`<b>${esc(n.name||label(n.num))}</b>${n.num===me?' (this node)':''}<br>${hex(n.num)}${n.snr!=null?` · ${n.snr} dB`:''}${fmtBattery(n.battery)?` · ${fmtBattery(n.battery)}`:''}`,{direction:'top',offset:[0,-14]});
+    m.bindTooltip(`<b>${esc(n.name||label(n.num))}</b>${n.num===me?' (this node)':''}${n.team?`<br>${n.team.sos?'🆘 SOS · ':''}${esc(teamLine(n.team))}`:''}<br>${hex(n.num)}${n.snr!=null?` · ${n.snr} dB`:''}${fmtBattery(n.battery)?` · ${fmtBattery(n.battery)}`:''}`,{direction:'top',offset:[0,-14]});
   }
   renderNodes();
 }
@@ -464,8 +472,9 @@ function upsert(n){
 const LABEL_ZOOM=13;
 function styleMarker(num){
   const m=markers.get(num), n=nodes.get(num); if(!m||!n)return;
-  const long=map.getZoom()>=LABEL_ZOOM&&!!n.name, cls=[num===me&&'me',num===selected&&'sel',long&&'long',n.contact===false&&'out'].filter(Boolean).join(' ');
-  const html=`<div class="mk ${cls}">${badge(num,n.short,{fav:n.fav})}${long?`<span class="mk-name">${esc(n.name)}</span>`:''}</div>`;
+  const t=n.team, long=map.getZoom()>=LABEL_ZOOM&&!!n.name;
+  const cls=[t&&'team',t?.sos&&'sos',num===me&&'me',num===selected&&'sel',long&&'long',n.contact===false&&'out'].filter(Boolean).join(' ');
+  const html=`<div class="mk ${cls}"${t?` style="--tc:${esc(t.color)}"`:''}>${badge(num,n.short,{fav:n.fav})}${long?`<span class="mk-name">${esc(n.name)}</span>`:''}</div>`;
   if(m._html!==html){m._html=html;m.setIcon(L.divIcon({className:'mk-wrap',html,iconSize:null,iconAnchor:[21,13]}))}
   m.setZIndexOffset(num===selected?3000:num===me?2000:n.fav?1000:0);
 }
@@ -491,7 +500,8 @@ const fmtKm=d=>d==null?null:d<10?d.toFixed(1)+' km':Math.round(d)+' km';
 const RECENT_MS=2*3600e3;
 const FILTERS=[['all','All',()=>true],['fav','Favorites',n=>n.fav],['recent','Heard < 2 h',n=>n.num!==me&&Date.now()-n.lastHeard<RECENT_MS],
   ['direct','Direct',n=>n.num!==me&&n.hopsAway===0],['pos','Has position',n=>n.lat!=null],
-  ['radio','In radio',n=>n.contact===true,()=>radioKind==='meshcore']]; // [key, label, test, shown for this radio?]
+  ['radio','In radio',n=>n.contact===true,()=>radioKind==='meshcore'],
+  ['team','Team',n=>!!n.team,()=>[...nodes.values()].some(n=>n.team)]]; // [key, label, test, shown for this radio?]
 const shownFilters=()=>FILTERS.filter(f=>!f[3]||f[3]());
 /** MeshCore: how many contacts the radio can keep (newer firmware says). */
 let contactsMax=null;
@@ -519,7 +529,7 @@ function drawNodes(){
     const meta=[hex(n.num),n.role,n.hw].filter(Boolean).map(esc).join(' · ');
     const stats=[fmtHops(n),n.snr!=null&&!isMe?`${n.snr} dB`:null,fmtBattery(n.battery),fmtKm(distKm(n)),n.lat==null&&!isMe?'no GPS':null].filter(Boolean);
     return `<div class="row${isMe?' me':''}${n.num===selected?' sel':''}${n.contact===false?' out':''}" data-n="${n.num}"${n.contact===false?` title="Not in your radio's contacts"`:''}>${badge(n.num,n.short,{fav:n.fav})}
-      <div class="nb"><div class="nm"><span>${esc(n.name||hex(n.num))}</span>${isMe?'<b class="me-tag">YOU</b>':`<button class="star${n.fav?' on':''}" data-fav="${n.num}" title="${n.fav?'Remove from':'Add to'} favorites">${n.fav?'★':'☆'}</button>`}
+      <div class="nb"><div class="nm">${n.team?`<i class="tdot" style="background:${esc(n.team.color)}" title="${esc(`Team: ${teamLine(n.team)}`)}"></i>`:''}<span>${esc(n.name||hex(n.num))}</span>${isMe?'<b class="me-tag">YOU</b>':`<button class="star${n.fav?' on':''}" data-fav="${n.num}" title="${n.fav?'Remove from':'Add to'} favorites">${n.fav?'★':'☆'}</button>`}
         <span class="ago">${isMe?'':`<i class="fresh${age<15*60e3?' on':age<RECENT_MS?' warm':''}"></i>${ago(n.lastHeard)}${ago(n.lastHeard)==='now'||!n.lastHeard?'':' ago'}`}</span></div>
       <div class="meta">${meta}</div>
       <div class="stats">${stats.map(s=>`<span>${esc(s)}</span>`).join(' ')}${isMe?'':pingBtn(n.num)}</div>
@@ -754,7 +764,7 @@ function renderCard(){
   const heard=isMe?'This radio':`heard ${ago(n.lastHeard)}${n.lastHeard&&ago(n.lastHeard)!=='now'?' ago':''}`;
   el.innerHTML=`<div class="hd">${badge(n.num,n.short,{fav:n.fav})}${isMe?'':`<button class="star${n.fav?' on':''}" data-fav="${n.num}">${n.fav?'★':'☆'}</button>`}<b>${esc(n.name||hex(n.num))}</b><button class="x" onclick="clearDm()" title="Close">×</button></div>
     <small style="color:var(--mut)">${heard} · ${hex(n.num)}${!isMe&&fmtHops(n)?` · ${fmtHops(n)}`:''}${fmtKm(distKm(n))?` · ${fmtKm(distKm(n))}`:''}</small>
-    ${device?`<div class="hop">${esc(device)}</div>`:''}${!isMe&&radioKind==='meshcore'&&n.contact===false?`<div class="hop">Not in your radio's contacts</div>`:''}
+    ${device?`<div class="hop">${esc(device)}</div>`:''}${teamBlock(n)}${!isMe&&radioKind==='meshcore'&&n.contact===false?`<div class="hop">Not in your radio's contacts</div>`:''}
     <div class="tabs" role="tablist"><button data-tab="info" role="tab" class="${cardTab==='info'?'on':''}">Info</button><button data-tab="history" role="tab" class="${cardTab==='history'?'on':''}">History (24 h)</button></div>
     ${cardTab==='history'?historyBody(n.num):`
     ${telemetryTiles(n)}
@@ -762,6 +772,18 @@ function renderCard(){
     ${isMe?'':`<div class="btns">${pingBtn(n.num)}${refreshBtn(n.num)}${contactBtn(n)}<button class="act" data-fav="${n.num}">${n.fav?'Unfavorite':'Favorite'}</button></div>
     ${loginBlock(n)}${pingLine(n.num)}${refreshLine(n.num)}${route}${alertCfg(n)}`}`}`;
   el.classList.add('show');
+}
+// ---- teams: position beacons and alerts on one of the radio's channels (read only) ----
+/** "Callsign · role · status". */
+const teamLine=t=>[t.callsign,t.format==='text'?null:t.role,t.status].filter(Boolean).join(' · ');
+function teamBlock(n){
+  const t=n.team; if(!t)return '';
+  const ch=msgTabs().find(x=>x.index===t.channel)?.name;
+  const move=t.speed!=null&&t.speed>0?`${Math.round(t.speed*3.6)} km/h toward ${Math.round(t.heading||0)}°`:null;
+  const facts=[t.battery!=null?`🔋 ${t.battery}%`:null,move].filter(Boolean).map(esc).join(' · ');
+  const from=[`Team beacon ${ago(t.at)}${ago(t.at)==='now'?'':' ago'}${ch?` on ${esc(ch)}`:''}`,t.fromRadio?'position from its radio':null,
+    t.format==='text'?'text beacon':null].filter(Boolean).join(' · ');
+  return `<div class="team" style="--tc:${esc(t.color)}"><b>${esc(teamLine(t))}</b>${facts?` · ${facts}`:''}<small>${from}</small>${t.sos?'<div class="sos">🆘 SOS active</div>':''}</div>`;
 }
 const fmtTemp=c=>TEMP_F?(c*9/5+32).toFixed(1)+' °F':c.toFixed(1)+' °C';
 /** The node's latest readings as tiles; only what it has reported. Sensor values come from the last 24 h of history. */
@@ -951,22 +973,23 @@ $p().addEventListener('submit',e=>{e.preventDefault();const h=document.getElemen
 // ---- favorite alerts (raised by the server; settings are stored there too) ----
 let alertDefaults={quiet:true,quietMin:60,back:true,battery:true,batteryPct:20,message:true};
 const alertSettings=new Map(); let alertList=[];
-const KIND={quiet:'Quiet',back:'Back',battery:'Battery',message:'Message',new:'New',radio:'Radio',channel:'Busy',keyword:'Keyword'};
+const KIND={quiet:'Quiet',back:'Back',battery:'Battery',message:'Message',new:'New',radio:'Radio',channel:'Busy',keyword:'Keyword',team:'Team'};
 // ---- alerts about the radio and the whole mesh (⚙ in the Alerts header) ----
-let radioAlerts={radio:true,radioMin:2,channel:true,channelPct:25,keywords:[],mutedChannels:[]};
+let radioAlerts={radio:true,radioMin:2,channel:true,channelPct:25,keywords:[],mutedChannels:[],team:true};
 function renderAlertCfg(){
   const el=document.getElementById('alertCfg'); if(el.hidden||el.contains(document.activeElement))return; // don't redraw under the cursor
   const r=radioAlerts, chs=msgTabs().filter(t=>t.key!=='dm');
   el.innerHTML=`<label>Node list: when refreshing (↻), offer to clear nodes not heard in <input type="number" data-stale min="1" max="365" value="${staleDays}"> days</label>
     <label><input type="checkbox" data-ra="radio"${r.radio?' checked':''}> Radio disconnected for <input type="number" data-ra="radioMin" min="1" max="120" value="${r.radioMin}"> min, and when it's back</label>
     <label><input type="checkbox" data-ra="channel"${r.channel?' checked':''}> My radio's channel use above <input type="number" data-ra="channelPct" min="5" max="90" value="${r.channelPct}"> %</label>
+    <label><input type="checkbox" data-ra="team"${r.team!==false?' checked':''}> Team alerts (SOS, In contact…) from teammates' beacons</label>
     <label><b>Keywords</b> <input type="text" data-ra="keywords" maxlength="900" placeholder="e.g. storm, help, emergency" value="${esc(r.keywords.join(', '))}"></label>
     <div class="hint">Alert when anyone's message contains one of these words (whole words, any case). Watch these channels:</div>
     <div class="chs">${chs.map(t=>`<label><input type="checkbox" data-rch="${t.index}"${r.mutedChannels.includes(t.index)?'':' checked'}> ${esc(t.name)}</label>`).join('')}<label><input type="checkbox" checked disabled> Direct</label></div>`;
 }
 function saveAlertCfg(){
   const el=document.getElementById('alertCfg'), v=k=>el.querySelector(`[data-ra="${k}"]`);
-  send({type:'radioAlerts',settings:{radio:v('radio').checked,radioMin:+v('radioMin').value,channel:v('channel').checked,channelPct:+v('channelPct').value,
+  send({type:'radioAlerts',settings:{radio:v('radio').checked,radioMin:+v('radioMin').value,channel:v('channel').checked,channelPct:+v('channelPct').value,team:v('team').checked,
     keywords:v('keywords').value.split(',').map(s=>s.trim()).filter(Boolean),
     mutedChannels:[...el.querySelectorAll('[data-rch]')].filter(c=>!c.checked).map(c=>+c.dataset.rch)}});
 }
@@ -999,7 +1022,7 @@ function renderAlerts(){
   nb.disabled=perm==='denied'; nb.title=perm==='denied'?'Allow notifications for this site in your browser settings':'Show a desktop notification for each alert';
   document.title=(n?`(${n}) `:'')+'Meshtastic Watch';
   if(!n){el.innerHTML='<div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you. You also get one when a new node shows up.</div>';return}
-  el.innerHTML=[...alertList].reverse().map(a=>`<div class="row" data-n="${a.num}"><span class="kind">${KIND[a.kind]||esc(a.kind)}</span><span>${esc(a.text)}</span><time>${hhmm(a.time)}</time></div>`).join('');
+  el.innerHTML=[...alertList].reverse().map(a=>`<div class="row" data-n="${a.num}"><span class="kind ${esc(a.kind)}">${KIND[a.kind]||esc(a.kind)}</span><span>${esc(a.text)}</span><time>${hhmm(a.time)}</time></div>`).join('');
 }
 document.getElementById('newNodesBox').onchange=e=>send({type:'newNodeAlerts',on:e.target.checked});
 document.getElementById('alerts').onclick=e=>{const r=e.target.closest('.row[data-n]');if(r)selectNode(+r.dataset.n,true)};

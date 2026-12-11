@@ -45,6 +45,17 @@ export function sealChannelText(secret: Uint8Array, nameAndText: string, ts = 0x
   return Uint8Array.from([createHash("sha256").update(Buffer.from(secret)).digest()[0], mac[0], mac[1], ...ct]);
 }
 
+/** Channel data (GRP_DATA) as a radio sends it on the channel with this secret: [type u16 LE][length][data], encrypted. */
+export function sealChannelData(secret: Uint8Array, type: number, data: Uint8Array) {
+  const plain = Buffer.from([type & 0xff, type >> 8, data.length, ...data]);
+  const padded = Buffer.alloc(Math.ceil(plain.length / 16) * 16); plain.copy(padded);
+  const c = createCipheriv("aes-128-ecb", Buffer.from(secret), null); c.setAutoPadding(false);
+  const ct = Buffer.concat([c.update(padded), c.final()]);
+  const macKey = Buffer.alloc(32); Buffer.from(secret).copy(macKey);
+  const mac = createHmac("sha256", macKey).update(ct).digest();
+  return Uint8Array.from([createHash("sha256").update(Buffer.from(secret)).digest()[0], mac[0], mac[1], ...ct]);
+}
+
 /** An advert's payload: key, timestamp, signature (not checked), then flags with a position and a name. */
 /** An advert's payload: key, timestamp, signature (zeros), flags (type 1 = companion by default), position, name. */
 export function advertPayload(key: Uint8Array, name: string, o: { type?: number; lat?: number; lon?: number } = {}) {

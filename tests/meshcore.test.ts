@@ -8,7 +8,8 @@ import { AppConfig } from "../src/app-config.js";
 import { MeshDb } from "../src/db.js";
 import { connKey, connLabel, validConnection } from "../src/connections.js";
 import { MESHCORE, MESHCORE_TEXT_MAX, advertName, batteryPercent, channelKey, numOfKey, openChannelText, parseRxPacket, regionCode, regionKey, regionNames, routeHops, shortName, splitSender } from "../src/drivers/meshcore.js";
-import { FakeMeshCore, advertPayload, fakeKey, rawPacket, sealChannelText } from "./helpers/fake-meshcore.js";
+import { FakeMeshCore, advertPayload, fakeKey, rawPacket, sealChannelData, sealChannelText } from "./helpers/fake-meshcore.js";
+import { teamAlert, teamPosition, teamTel } from "./helpers/team-wire.js";
 import { BleConnection } from "../src/meshcore-link.js";
 
 const ME = 0x1a2b3c01, ALICE = 0x2c4e6a81, RELAY = 0x7f00ae55;
@@ -765,6 +766,38 @@ describe("a MeshCore radio", () => {
     expect(s.nodes.get(CAR)).toMatchObject({ name: "Car Kit", role: "COMPANION", contact: false });
     await until(() => s.database!.recentPackets().length === 4);
     expect(s.database!.recentPackets()[1]).toMatchObject({ fromName: "Passing Through" });
+  });
+
+  it("puts teammates' beacons on the map, and alerts once for an SOS", async () => {
+    const s = mgr.state, pub = new Uint8Array(16).fill(7), packets = () => out.filter((m) => m.type === "packet");
+    const team = (b: Uint8Array, secret = pub) => rawPacket({ type: 6, payload: sealChannelData(secret, 0x5654, b) });
+    const ECHO = 0x5e5e0001;
+    radio.hear(team(teamPosition({ num: ALICE, callsign: "Alpha-1", lat: 47.61, lon: -122.33, battery: 80, role: 1, color: 5, status: 1 })));
+    radio.hear(team(teamPosition({ num: ECHO, callsign: "Echo-2", lat: 47.62, lon: -122.31 })));          // not a node yet
+    radio.hear(team(teamPosition({ num: 0x0bad0bad, callsign: "Ghost", lat: 1, lon: 1 }), new Uint8Array(16).fill(3))); // not our channel
+    await until(() => packets().length === 3);
+    expect(packets().map((p) => p.from)).toEqual([ALICE, ECHO, 0]);         // Traffic names the teammate
+    expect(s.nodes.get(ALICE)).toMatchObject({ name: "Alice", lat: 47.61, lon: -122.33,
+      team: { callsign: "Alpha-1", role: "Team lead", color: "#f44336", status: "OK", battery: 80, channel: 0 } });
+    expect(s.nodes.get(ECHO)).toMatchObject({ name: "Echo-2", team: { callsign: "Echo-2", role: "Team member" } });
+    expect(s.nodes.has(0x0bad0bad)).toBe(false);
+
+    const alerts = () => out.filter((m) => m.type === "alert" && m.alert.kind === "team").map((m) => `${m.alert.kind}: ${m.alert.text}`);
+    for (const nonce of [1, 2, 3]) radio.hear(team(teamAlert({ num: ECHO, id: 4, active: true, callsign: "Echo-2", note: "need a medic", nonce })));
+    radio.hear(team(teamAlert({ num: ECHO, id: 4, active: false, callsign: "Echo-2", nonce: 9 })));
+    await until(() => alerts().length === 2);
+    await new Promise((r) => setTimeout(r, 100));                          // and no more
+    expect(alerts()).toEqual(["team: 🆘 SOS / 911 from Echo-2: need a medic", "team: Echo-2 cancelled their SOS / 911 alert"]);
+
+    // a text team beacon: a #TEL: position in a channel message from a node known by its name
+    radio.hear(rawPacket({ type: 5, payload: sealChannelText(pub, `Alice: ${teamTel(47.7, -122.4, 202)}`) }));
+    await until(() => s.nodes.get(ALICE)?.lat === 47.7);
+    expect(s.nodes.get(ALICE)!.team).toMatchObject({ callsign: "Alpha-1", format: "text", battery: 72 });
+
+    radio.drop();                                                           // kept with the radio's history
+    await until(() => mgr.status.state === "reconnecting");
+    await until(() => mgr.status.state === "connected");
+    expect(mgr.state.nodes.get(ECHO)?.team).toMatchObject({ callsign: "Echo-2", color: "#00bcd4" });
   });
 
   it("explains a full contact list once, and quietly takes notice of contacts the radio drops (newer firmware)", async () => {

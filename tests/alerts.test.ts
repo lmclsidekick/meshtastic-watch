@@ -245,9 +245,9 @@ describe("settings, storage and snapshot", () => {
     expect(db.stats().alerts).toBe(2);
   });
 
-  it("is schema version 13", () => {
-    expect(SCHEMA_VERSION).toBe(13);
-    expect(Number((db.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(13);
+  it("is schema version 14", () => {
+    expect(SCHEMA_VERSION).toBe(14);
+    expect(Number((db.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(14);
   });
 });
 
@@ -347,6 +347,20 @@ describe("channel use", () => {
     expect(alerts()).toEqual([]);
     restarted.channelUse(ME, 61);
     expect(alerts()).toEqual(["channel: The mesh is busy: channel use on your radio is 61% (above 60%), so messages may be delayed or lost"]);
+  });
+});
+
+describe("team alerts", () => {
+  const sos = (active: boolean, id = 1) => ({ kind: "alert" as const, num: OTHER, id, active, type: "SOS / 911", callsign: "", note: "" });
+  it("raises a teammate's alert and its cancel once each, and can be turned off", () => {
+    mon.teamAlert(OTHER, sos(false));                                        // a cancel of one never heard
+    mon.teamAlert(OTHER, sos(true)); mon.teamAlert(OTHER, sos(true));
+    mon.teamAlert(OTHER, sos(false)); mon.teamAlert(OTHER, sos(false));
+    expect(alerts()).toEqual(["team: 🆘 SOS / 911 from Valley", "team: Valley cancelled their SOS / 911 alert"]);
+    mon.setRadioAlerts({ team: false }); out = [];
+    mon.teamAlert(OTHER, sos(true, 2));
+    expect(alerts()).toEqual([]);
+    expect(validRadioAlerts({ team: "no" as any }).team).toBe(true);        // not a boolean: the default
   });
 });
 

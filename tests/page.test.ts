@@ -464,7 +464,7 @@ describe("favorite alerts", () => {
     v("channel").checked = true;
     v("keywords").dispatchEvent(new page.window.Event("change", { bubbles: true }));
     expect(page.sent().filter((m: any) => m.type === "radioAlerts").at(-1)).toEqual({ type: "radioAlerts", settings: {
-      radio: true, radioMin: 5, channel: true, channelPct: 30, keywords: ["storm", "evacuate"], mutedChannels: [] } });
+      radio: true, radioMin: 5, channel: true, channelPct: 30, team: true, keywords: ["storm", "evacuate"], mutedChannels: [] } });
 
     page.send({ type: "radioAlerts", settings: { radio: false, radioMin: 5, channel: true, channelPct: 30, keywords: ["storm"], mutedChannels: [] } });
     await page.wait(20);
@@ -1609,6 +1609,33 @@ describe("MeshCore radios", () => {
     expect(page.$("#card [data-ping]")?.title ?? page.$("#card button[title*=ping]")?.title).toMatch(/to spare the mesh/);
     expect(page.$("#card [data-refresh]")).toBeNull();
     expect(page.$("#card [data-fav]")).not.toBeNull();                       // favorites stay (kept in the app)
+    expect(page.errors).toEqual([]);
+  });
+
+  it("shows teammates with their team colour, callsign and SOS, and a Team filter", async () => {
+    page = await bootPage({ api: mcApi });
+    const team = { callsign: "Echo-2", role: "Medic", color: "#009688", status: "Need help", battery: 64, speed: 1.5, heading: 90, channel: 0, at: now - 120e3 };
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, packets: [], links: [], pings: [], neighbors: [],
+      nodes: [{ num: ME, name: "Me", lat: 47, lon: -122, lastHeard: now }, { num: A, name: "Alpha", short: "AL", lat: 47.1, lon: -122.1, lastHeard: now, team },
+        { num: B, name: "Bravo", lat: 47.2, lon: -122.2, lastHeard: now }] }));
+    await page.wait(400);
+    const mk = page.$(".mk.team");
+    expect(mk.style.getPropertyValue("--tc")).toBe("#009688");                // a ring in its team colour
+    expect(page.$(".mk.sos")).toBeNull();
+    expect(page.$(`#nodes .row[data-n="${A}"] .tdot`).title).toBe("Team: Echo-2 · Medic · Need help");
+    page.click(page.$('#chips [data-f="team"]')); await page.wait(30);
+    expect(page.$$("#nodes .row").map((r: any) => +r.dataset.n)).toEqual([A]);
+    page.click(page.$('#chips [data-f="all"]')); await page.wait(30);
+    page.click(page.$(`#nodes .row[data-n="${A}"]`)); await page.wait(30);
+    expect(text(page.$("#card .team"))).toBe("Echo-2 · Medic · Need help · 🔋 64% · 5 km/h toward 90°Team beacon 2m ago on Channel 0");
+    page.send({ type: "node", node: { num: A, name: "Alpha", short: "AL", lat: 47.1, lon: -122.1, lastHeard: now, team: { ...team, sos: true } } });
+    await page.wait(30);
+    expect(page.$(".mk.sos")).not.toBeNull();                                // red and pulsing on the map
+    expect(text(page.$("#card .team .sos"))).toBe("🆘 SOS active");
+    page.send({ type: "alert", alert: { id: 9, time: now, num: A, kind: "team", text: "🆘 SOS / 911 from Echo-2: fell", seen: false } });
+    await page.wait(30);
+    expect(page.$("#alerts .kind.team")).not.toBeNull();
+    expect(text(page.$("#alerts .kind.team"))).toBe("Team");
     expect(page.errors).toEqual([]);
   });
 
