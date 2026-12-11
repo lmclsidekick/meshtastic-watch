@@ -540,6 +540,30 @@ describe("message channel tabs", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("labels voice clips, photos and markers, and hides team beacons unless asked", async () => {
+    page = await bootPage();
+    page.send(snapshot({ channels: CH, messages: [
+      msg(A, BCAST, 0, "VE3:1ps9wxb:0:5:5 on my way"),
+      msg(B, BCAST, 0, "#TEL:HGr2AbmKcwDsZA"),
+      msg(A, BCAST, 0, "m:47.6062,-122.3321|Rally point|"),
+    ] }));
+    await page.wait(100);
+    expect(rows(page)).toEqual([expect.stringContaining("📍 Map marker: Rally point"), expect.stringContaining("🎤 Voice message: on my way")]);
+    expect(text(page.$("#msgs .beacons"))).toBe("1 team beacon hidden · Show");
+    page.click(page.$("#msgs [data-latlon]"));                   // a marker shows where it is
+    expect(text(page.$(".leaflet-popup-content"))).toBe("📍 Map marker: Rally point");
+    page.click(page.$("#msgs [data-beacons]"));
+    expect(rows(page)).toHaveLength(3);
+    expect(text(page.$("#msgs .beacons"))).toBe("Showing 1 team beacon · Hide them");
+    expect(page.window.localStorage.getItem("showBeacons")).toBe("1");
+    page.click(page.$("#msgs [data-beacons]"));
+    page.send(msg(B, BCAST, 1, "#TEL:HGr2AbmKcwDsZA"));          // beacons don't count as unread
+    page.send(msg(B, BCAST, 1, "VI1:11um4ka:14:h:3p IMAGE camp"));
+    await page.wait(20);
+    expect(tabs(page)).toEqual(["LongFast", "Family1", "Direct"]);
+    expect(page.errors).toEqual([]);
+  });
+
   it("sends to the open channel, shows own messages with delivery status", async () => {
     page = await bootPage();
     page.send(snapshot({ channels: CH }));

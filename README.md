@@ -277,6 +277,18 @@ position beacons and alerts there. When your radio has that channel too, Meshtas
 
 Watch only listens: it never sends team traffic. Markers, reports and drawings aren't shown (yet).
 
+### Voice clips, photos and markers in chat
+
+Some phone apps send voice clips, photos, GIFs and map markers as coded text in an ordinary message. The Messages
+list shows what each one is instead of the code: **🎤 Voice message**, **🎤 Push-to-talk**, **📷 Photo**,
+**🎬 Video** or **GIF**, with any caption. Watch can't play or show the clip itself: open it in the app. Hover one
+to see the code it was sent as. A **📍 Map marker** or **📍 Waypoint** shows on the map when you click it.
+Alerts and keyword alerts use the same labels.
+
+Team beacons and the apps' own requests (`#TEL:`, `#T:`, `#CAP:`, `#WRC:`, `VR3:`) aren't chat, so they're hidden
+from the Messages list and don't count as unread. A line at the bottom of a channel says how many are hidden;
+**Show** brings them back (remembered in this browser).
+
 ## Access from other devices
 
 By default only **this computer** can open the page: the server listens on 127.0.0.1 and only answers requests
