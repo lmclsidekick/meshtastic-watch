@@ -4,6 +4,7 @@
 // Radio-wide alerts (RadioAlertSettings): radio (the link to the radio is down for N minutes, and back), channel (this
 // radio's channel use is above N%), keyword (a message anywhere contains one of your words).
 import type { MeshDb, AlertKind, AlertRow, AlertSettings } from "./db.js";
+import { codedMessage } from "./msg-label.js";
 import { DEFAULT_ALERT_SETTINGS } from "./db.js";
 import type { NodeState, Emit } from "./state.js";
 import type { TeamAlert } from "./team.js";
@@ -268,8 +269,12 @@ export class AlertMonitor {
    * @param answersMe it replies or reacts to one of this radio's messages, so it counts as a message to it
    */
   message(m: { from: number; to: number; text: string; channel?: number; reaction?: boolean }, answersMe = false) {
-    const me = this.d.myNode();
-    const text = m.text.length > 100 ? m.text.slice(0, 99) + "…" : m.text;
+    const me = this.d.myNode();
+    // a voice clip, photo or marker sent as code alerts as what it is; a team beacon isn't a message
+    const coded = codedMessage(m.text);
+    if (coded?.kind === "beacon") return;
+    const said = coded?.label ?? m.text;
+    const text = said.length > 100 ? said.slice(0, 99) + "…" : said;
     if (me != null && (m.to === me || answersMe) && this.d.node(m.from)?.fav && this.settingsFor(m.from).message) {
       const what = answersMe ? (m.reaction ? `${this.name(m.from)} reacted to your message:` : `Reply from ${this.name(m.from)}:`) : `Message from ${this.name(m.from)}:`;
       this.raise(m.from, "message", `${what} ${text}`);
@@ -280,7 +285,7 @@ export class AlertMonitor {
     const direct = m.to >>> 0 !== 0xffffffff;
     const channel = m.channel ?? 0;
     if (!direct && s.mutedChannels.includes(channel)) return;
-    const hit = keywordHit(m.text, s.keywords);
+    const hit = keywordHit(said, s.keywords);
     if (!hit) return;
     const where = direct ? "in a direct message" : `on ${this.d.channelName?.(channel) ?? `channel ${channel}`}`;
     this.raise(m.from, "keyword", `“${hit}” ${where} from ${this.name(m.from)}: ${text}`);

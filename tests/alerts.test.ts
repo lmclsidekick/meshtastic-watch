@@ -122,6 +122,13 @@ describe("messages", () => {
     mon.message({ from: OTHER, to: 0xffffffff, text: "not a favorite" }, true);
     expect(alerts()).toEqual(["message: Reply from Ridge: on my way", "message: Ridge reacted to your message: 👍"]);
   });
+
+  it("says what a voice clip or photo is, and doesn't alert on team beacons", () => {
+    mon.message({ from: FAV, to: ME, text: "VE3:1ps9wxb:0:5:5" });
+    mon.message({ from: FAV, to: ME, text: "VI1:11um4ka:14:h:3p IMAGE the trailhead" });
+    mon.message({ from: FAV, to: ME, text: "#TEL:HGr2AbmKcwDsZA" });
+    expect(alerts()).toEqual(["message: Message from Ridge: 🎤 Voice message", "message: Message from Ridge: 📷 Photo: the trailhead"]);
+  });
 });
 
 describe("new nodes", () => {
@@ -385,6 +392,12 @@ describe("keywords", () => {
     expect(alerts()).toEqual([
       "keyword: “storm” on channel 0 from Valley: Storm warning for the valley",
       "keyword: “help me” in a direct message from Valley: can you help me?"]);
+  });
+
+  it("finds keywords in a photo's caption, never in a team beacon", () => {
+    mon.message(bcast(OTHER, "VI1:11um4ka:14:h:3p IMAGE storm clouds", 0));
+    mon.message(bcast(OTHER, "#CAP:2:0f:-:-:storm", 0));
+    expect(alerts()).toEqual(["keyword: “storm” on channel 0 from Valley: 📷 Photo: storm clouds"]);
   });
 
   it("uses the channel's name when it knows it", () => {

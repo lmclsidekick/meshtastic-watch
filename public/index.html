@@ -131,6 +131,8 @@
  #msgs .mpath .rt{color:var(--fg)} #msgs .mpath .rt em{font-style:normal;color:var(--mut)} #msgs .mpath .unk{color:var(--mut);cursor:help}
  #msgs .mpath button{margin-top:3px;font-size:11px} #msgs .acts button.on{color:var(--ping)}
  #msgs .quote{display:block;margin:2px 0 1px;padding:1px 7px;border-left:2px solid #3a4a5c;color:var(--mut);font-size:12px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ #msgs .coded{font-style:italic;color:#c8d6e5} #msgs .coded[data-latlon]{cursor:pointer;text-decoration:underline dotted} #msgs .coded[data-latlon]:hover{color:var(--fg)}
+ #msgs .beacons{font-size:12px} #msgs .beacons button{background:none;border:0;color:var(--acc);cursor:pointer;padding:0;font:inherit;text-decoration:underline}
  #msgs .quote:hover{color:var(--fg)} #msgs .row.flash{background:rgba(106,183,255,.18);transition:background .3s}
  #msgs .rxs{margin-top:3px} #msgs .rx{display:inline-block;margin-right:4px;padding:0 6px;border-radius:10px;background:#26313f;font-size:12px;line-height:18px}
  #msgs .picker{display:block;margin-top:3px} #msgs .picker button{font-size:17px;padding:0 4px} #msgs .picker button:hover{transform:scale(1.2)}
@@ -1412,7 +1414,7 @@ function msgTabs(){
   t.sort((a,b)=>a.index-b.index); t.push({key:'dm',name:'Direct'});
   return t;
 }
-const unread=key=>msgs.filter(m=>tabOf(m)===key&&m.from!==me&&!m.reaction&&m.time>(lastRead[key]||0)).length;
+const unread=key=>msgs.filter(m=>tabOf(m)===key&&m.from!==me&&!m.reaction&&m.time>(lastRead[key]||0)&&!isBeacon(m)).length;
 function markRead(){if(document.hidden||!msgsVisible())return;lastRead[msgTab]=Date.now();try{localStorage.setItem('msgRead',JSON.stringify(lastRead))}catch{}}
 function renderMsgTabs(){
   const tabs=msgTabs(); if(!tabs.some(t=>t.key===msgTab))msgTab=tabs[0].key;
@@ -1518,8 +1520,10 @@ $q.addEventListener('search',()=>{if(!$q.value)runSearch('')}); // the clear (x)
 function renderMsgs(){
   renderMsgTabs();
   if(msgSearch){renderSearch();return}
-  const el=document.getElementById('msgs'), list=msgs.filter(m=>tabOf(m)===msgTab);
-  if(!list.length){el.innerHTML=`<div class="empty">${msgTab==='dm'?'No direct messages yet. Click a node to send it one.':'No messages on this channel yet'}</div>`;return}
+  const el=document.getElementById('msgs'), all=msgs.filter(m=>tabOf(m)===msgTab), list=showBeacons?all:all.filter(m=>!isBeacon(m));
+  const hidden=all.length-list.length, nBeacons=showBeacons?all.filter(isBeacon).length:hidden;
+  const foot=nBeacons?`<div class="empty beacons">${showBeacons?`Showing ${nBeacons} team beacon${nBeacons>1?'s':''} · <button type="button" data-beacons>Hide them</button>`:`${nBeacons} team beacon${nBeacons>1?'s':''} hidden · <button type="button" data-beacons>Show</button>`}</div>`:'';
+  if(!list.length){el.innerHTML=`<div class="empty">${msgTab==='dm'?'No direct messages yet. Click a node to send it one.':'No messages on this channel yet'}</div>${foot}`;return}
   // Reactions gather under the message they react to; one whose message isn't shown gets a slim row of its own
   const shown=new Set(list.map(m=>m.mid).filter(x=>x!=null)), rx=new Map();
   for(const m of list)if(m.reaction&&shown.has(m.replyTo)){if(!rx.has(m.replyTo))rx.set(m.replyTo,[]);rx.get(m.replyTo).push(m)}
@@ -1527,20 +1531,54 @@ function renderMsgs(){
     const who=msgTab==='dm'?(m.from===me?`You <small>→ ${esc(label(m.to))}</small>`:m.fromName?`${esc(m.fromName)} <small>in ${esc(label(m.from))}</small>`:`${esc(label(m.from))} <small>→ you</small>`):(m.from===me?'You':esc(sender(m)));
     const peer=m.from===me?m.to:m.from, dmAttr=msgTab==='dm'?` data-peer="${peer}" title="Direct message ${esc(label(peer))}"`:'';
     const midAttr=m.mid!=null?` data-mid="${m.mid}"`:'';
-    if(m.reaction)return `<div class="row react${m.from===me?' mine':''}"${dmAttr}${midAttr}><time>${hhmm(m.time)}</time><b class="who">${m.from===me?'You':esc(sender(m))}</b> reacted ${esc(m.text)}${m.quote?` to “${esc(clip(m.quote.text,60))}”`:''}${msgStatus(m)}</div>`;
+    if(m.reaction)return `<div class="row react${m.from===me?' mine':''}"${dmAttr}${midAttr}><time>${hhmm(m.time)}</time><b class="who">${m.from===me?'You':esc(sender(m))}</b> reacted ${esc(m.text)}${m.quote?` to “${esc(clip(plainText(m.quote.text),60))}”`:''}${msgStatus(m)}</div>`;
     const pathBtn=m.path?`<button type="button" data-path="${m.mid}" title="Route: how it got here" aria-label="Route"${pathOpen===m.mid?' class="on"':''}>⤳</button>`:'';
     const acts=m.mid!=null?`<span class="acts">${pathBtn}<button type="button" data-reply="${m.mid}" title="Reply" aria-label="Reply">↩</button><button type="button" data-react="${m.mid}" title="React" aria-label="React">☺</button></span>`:'';
-    const quote=m.quote?`<span class="quote" data-goto="${m.replyTo}" title="Show the message this answers">↩ ${esc(quoteWho(m.quote))}: ${esc(clip(m.quote.text,80))}</span>`:'<br>';
+    const quote=m.quote?`<span class="quote" data-goto="${m.replyTo}" title="Show the message this answers">↩ ${esc(quoteWho(m.quote))}: ${esc(clip(plainText(m.quote.text),80))}</span>`:'<br>';
     const chips=rx.has(m.mid)?`<div class="rxs">${reactionChips(rx.get(m.mid))}</div>`:'';
     const picker=reactFor===m.mid?`<span class="picker">${REACTIONS.map(e=>`<button type="button" data-emoji="${e}" data-for="${m.mid}" aria-label="React ${e}">${e}</button>`).join('')}</span>`:'';
     const route=pathOpen===m.mid&&m.path?pathView(m):'';
-    return `<div class="row${m.from===me?' mine':''}"${dmAttr}${midAttr}><time>${hhmm(m.time)}</time>${acts}<b class="who">${who}</b>${msgStatus(m)}${quote}${esc(m.text)}${route}${chips}${picker}</div>`}).join('');
+    return `<div class="row${m.from===me?' mine':''}"${dmAttr}${midAttr}><time>${hhmm(m.time)}</time>${acts}<b class="who">${who}</b>${msgStatus(m)}${quote}${msgBody(m)}${route}${chips}${picker}</div>`}).join('')+foot;
   if(msgTab==='dm')renderComposer();
 }
 // ---- replies and reactions: a reply goes where the message it answers was (its channel, or that person) ----
 const REACTIONS=['👍','❤️','😂','😮','😢','🙏'];
 let replyingTo=null, reactFor=null; // the message being answered; the message whose reaction choices are open
 const clip=(t,n)=>t.length>n?t.slice(0,n-1)+'…':t;
+// Chat text some phone apps send as code (voice clips, photos, GIFs, map markers, team beacons).
+// The same as codedMessage in src/msg-label.ts: keep the two the same.
+function codedLabel(text){
+  const t=String(text||'').trim();
+  if(/^(?:#TEL:[A-Za-z0-9+/=_-]+|#T:[A-Za-z0-9+/=_-]+|#CAP:(?:1|2|R):\S[\s\S]*|#WRC:[^|]*\|[\s\S]*|VR3:[0-9a-z]+:[0-9a-z]+:[0-9a-f]+)$/i.test(t))return{kind:'beacon'};
+  const place=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a)<=90&&Math.abs(b)<=180;
+  const num=x=>x!=null&&/^\s*-?\d+(\.\d+)?\s*$/.test(x)?Number(x):NaN;
+  const cap=(what,c)=>c?`${what}: ${c}`:what;
+  const env=/^(VE3|VM1|VI1|VV1):[0-9a-z]+:[0-9a-z]+:[0-9a-z]+:[0-9a-z]+(?:\s+([\s\S]*))?$/i.exec(t);
+  if(env){const k=env[1].toUpperCase(),w=k==='VI1'?'IMAGE':k==='VV1'?'VIDEO':k==='VM1'?'VOICE':'';let c=(env[2]||'').trim();
+    if(w&&(c===w||c.startsWith(w+' ')||c.startsWith(w+'\n')))c=c.slice(w.length).trim();
+    if(k==='VI1')return{kind:'photo',label:cap('📷 Photo',c)};
+    if(k==='VV1')return{kind:'video',label:cap('🎬 Video',c)};
+    if(c==='PTT')return{kind:'talk',label:'🎤 Push-to-talk'};
+    return{kind:'voice',label:cap('🎤 Voice message',c)}}
+  if(/^im[34]:\S+$/.test(t))return{kind:'photo',label:'📷 Photo'};
+  if(/^g:[A-Za-z0-9_]+$/.test(t))return{kind:'gif',label:'GIF'};
+  const mk=/^m:([-0-9.]+),([-0-9.]+)\|([^|]*)\|([\s\S]*)$/.exec(t);
+  if(mk){const lat=num(mk[1]),lon=num(mk[2]);if(place(lat,lon))return{kind:'marker',label:cap('📍 Map marker',mk[3].trim()),lat,lon}}
+  if(t.startsWith('#WAY:')){const f=t.slice(5).split('|');
+    for(const at of [1,0]){const lat=num(f[at+1]),lon=num(f[at+2]);if(f.length>=at+3&&place(lat,lon))return{kind:'waypoint',label:cap('📍 Waypoint',(f[at]||'').trim()),lat,lon}}}
+  return null;
+}
+const isBeacon=m=>codedLabel(m.text)?.kind==='beacon';
+const plainText=t=>codedLabel(t)?.label??t;  // for quotes and previews
+let showBeacons=false;try{showBeacons=localStorage.getItem('showBeacons')==='1'}catch{}
+function msgBody(m){
+  const c=codedLabel(m.text);
+  if(!c)return esc(m.text);
+  if(c.kind==='beacon')return `<span class="coded" title="A team beacon: apps send these to share positions; they aren't chat">${esc(m.text)}</span>`;
+  const raw=` (sent as “${clip(m.text,60)}”)`;
+  if(c.lat!=null)return `<span class="coded" data-latlon="${c.lat},${c.lon}" title="Show it on the map${esc(raw)}">${esc(c.label)}</span>`;
+  return `<span class="coded" title="${c.kind==='gif'?'A GIF':'A clip'} sent from a phone app. Watch can't ${c.kind==='photo'||c.kind==='gif'?'show':'play'} it: open it in the app${esc(raw)}">${esc(c.label)}</span>`;
+}
 const quoteWho=q=>q.from===me&&!q.fromName?'You':(q.fromName||label(q.from));
 function reactionChips(list){
   const by=new Map(); for(const r of list){if(!by.has(r.text))by.set(r.text,[]);by.get(r.text).push(r.from===me?'You':sender(r))}
@@ -1554,7 +1592,7 @@ function cancelReply(){if(!replyingTo)return;replyingTo=null;renderComposer()}
 function renderReplyBar(){
   const bar=document.getElementById('replyBar'), m=replyingTo;
   bar.hidden=!m; if(!m){bar.innerHTML='';return}
-  bar.innerHTML=`<span>Replying to <b>${esc(m.from===me?'yourself':sender(m))}</b>: <i>${esc(clip(m.text,80))}</i></span><button type="button" data-cancel-reply title="Cancel the reply (Esc)" aria-label="Cancel the reply">✕</button>`;
+  bar.innerHTML=`<span>Replying to <b>${esc(m.from===me?'yourself':sender(m))}</b>: <i>${esc(clip(plainText(m.text),80))}</i></span><button type="button" data-cancel-reply title="Cancel the reply (Esc)" aria-label="Cancel the reply">✕</button>`;
 }
 document.getElementById('replyBar').onclick=e=>{if(e.target.closest('[data-cancel-reply]')){cancelReply();document.getElementById('txt').focus()}};
 document.getElementById('txt').addEventListener('keydown',e=>{if(e.key==='Escape'&&replyingTo){e.preventDefault();cancelReply()}});
@@ -1630,8 +1668,11 @@ document.getElementById('msgs').onclick=e=>{
     msgTab=tabOf(m); try{localStorage.setItem('msgTab',msgTab)}catch{}
     $q.value=''; msgSearch=null; markRead(); renderMsgs(); renderComposer(); return;
   }
-  const btn=e.target.closest('[data-reply],[data-react],[data-emoji],[data-goto],[data-path],[data-pathmap],[data-resend]');
+  const btn=e.target.closest('[data-reply],[data-react],[data-emoji],[data-goto],[data-path],[data-pathmap],[data-resend],[data-latlon],[data-beacons]');
   if(btn){
+    if(btn.dataset.beacons!=null){showBeacons=!showBeacons;try{localStorage.setItem('showBeacons',showBeacons?'1':'0')}catch{}renderMsgs();return}
+    if(btn.dataset.latlon){const [lat,lon]=btn.dataset.latlon.split(',').map(Number);map.setView([lat,lon],Math.max(map.getZoom(),14));
+      L.popup().setLatLng([lat,lon]).setContent(esc(btn.textContent)).openOn(map);return}
     if(btn.dataset.resend)resend(+btn.dataset.resend);
     else if(btn.dataset.path){const mid=+btn.dataset.path;pathOpen=pathOpen===mid?null:mid;renderMsgs()}
     else if(btn.dataset.pathmap)showPathOnMap(+btn.dataset.pathmap);
