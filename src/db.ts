@@ -4,12 +4,14 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { NodeState } from "./state.js";
+import type { TeamInfo } from "./team.js";
 
-export const SCHEMA_VERSION = 13; // 2: neighbor reports, 3: favorite alerts, 4: environment (sensor) telemetry, 5: node role, hardware, channel use, 6: altitude,
+export const SCHEMA_VERSION = 14; // 2: neighbor reports, 3: favorite alerts, 4: environment (sensor) telemetry, 5: node role, hardware, channel use, 6: altitude,
 // 7: node public keys (MeshCore) and sender names on messages, 8: MeshCore packets: sender name, copies heard, fingerprint,
 // 9: replies and reactions on messages (the radio's packet id, the message answered, a reaction flag), 10: message routes,
 // 11: MeshCore packet routes (the repeaters a flooded packet passed), 12: MeshCore packet regions,
-// 13: MeshCore packets heard on a MediaMesh radio's second radio, and the key start of a sender or recipient not known
+// 13: MeshCore packets heard on a MediaMesh radio's second radio, and the key start of a sender or recipient not known,
+// 14: what a node's team beacons say
 export const DEFAULT_RETENTION_DAYS = 7;
 
 export interface PacketRow {
@@ -68,7 +70,7 @@ export interface NeighborReportRow {
   reporter: number; time: number; interval: number | null;
   neighbors: { num: number; snr: number | null }[];
 }
-export type AlertKind = "quiet" | "back" | "battery" | "message" | "new" | "radio" | "channel" | "keyword";
+export type AlertKind = "quiet" | "back" | "battery" | "message" | "new" | "radio" | "channel" | "keyword" | "team";
 export interface AlertSettings {
   quiet: boolean; quietMin: number;   // not heard for quietMin minutes (while the radio was listening)
   back: boolean;                      // heard again after going quiet
@@ -171,7 +173,7 @@ export class MeshDb {
     `);
     // v5: columns added to an existing nodes table (CREATE TABLE IF NOT EXISTS doesn't add columns)
     const have = new Set((this.db.prepare("PRAGMA table_info(nodes)").all() as any[]).map((c) => c.name));
-    for (const [col, type] of [["role", "TEXT"], ["hw", "TEXT"], ["channel_util", "REAL"], ["air_util_tx", "REAL"], ["alt", "INTEGER"]]) {
+    for (const [col, type] of [["role", "TEXT"], ["hw", "TEXT"], ["channel_util", "REAL"], ["air_util_tx", "REAL"], ["alt", "INTEGER"], ["team", "TEXT"]]) { // v14: team
       if (!have.has(col)) this.db.exec(`ALTER TABLE nodes ADD COLUMN ${col} ${type}`);
     }
     const msgCols = new Set((this.db.prepare("PRAGMA table_info(messages)").all() as any[]).map((c) => c.name));
@@ -201,17 +203,17 @@ export class MeshDb {
   // ---- nodes ----
   saveNodes(nodes: Iterable<NodeState>) {
     const stmt = this.db.prepare(`
-      INSERT INTO nodes(num, name, short, lat, lon, snr, last_heard, battery, voltage, fav, hops_away, role, hw, channel_util, air_util_tx, alt)
-      VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO nodes(num, name, short, lat, lon, snr, last_heard, battery, voltage, fav, hops_away, role, hw, channel_util, air_util_tx, alt, team)
+      VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(num) DO UPDATE SET name = excluded.name, short = excluded.short, lat = excluded.lat, lon = excluded.lon,
         snr = excluded.snr, last_heard = excluded.last_heard, battery = excluded.battery, voltage = excluded.voltage,
         fav = excluded.fav, hops_away = excluded.hops_away, role = excluded.role, hw = excluded.hw,
-        channel_util = excluded.channel_util, air_util_tx = excluded.air_util_tx, alt = excluded.alt`);
+        channel_util = excluded.channel_util, air_util_tx = excluded.air_util_tx, alt = excluded.alt, team = excluded.team`);
     this.tx(() => {
       for (const n of nodes) {
         stmt.run(n.num >>> 0, n.name ?? null, n.short ?? null, n.lat ?? null, n.lon ?? null, n.snr ?? null,
           Math.round(n.lastHeard || 0), n.battery ?? null, n.voltage ?? null, n.fav ? 1 : 0, n.hopsAway ?? null,
-          n.role ?? null, n.hw ?? null, n.channelUtil ?? null, n.airUtilTx ?? null, n.alt ?? null);
+          n.role ?? null, n.hw ?? null, n.channelUtil ?? null, n.airUtilTx ?? null, n.alt ?? null, n.team ? JSON.stringify(n.team) : null);
       }
     });
   }
@@ -231,6 +233,8 @@ export class MeshDb {
       if (r.channel_util != null) n.channelUtil = r.channel_util;
       if (r.air_util_tx != null) n.airUtilTx = r.air_util_tx;
       if (r.alt != null) n.alt = Number(r.alt);
+      const team = teamFromRow(r.team);
+      if (team) n.team = team;
       return n;
     });
   }
@@ -524,6 +528,14 @@ function packetFromRow(r: any): PacketRow {
     ...(r.from_name != null ? { fromName: r.from_name } : {}), ...(r.pid != null ? { pid: r.pid, heard: Number(r.heard ?? 1) } : {}),
     ...routeFromRow(r.route), ...(typeof r.region === "string" ? { region: r.region } : {}),
     ...(r.radio2 ? { radio2: true } : {}), ...(r.from_key ? { fromKey: r.from_key } : {}), ...(r.to_key ? { toKey: r.to_key } : {}) };
+}
+/** A node's saved team details, or nothing when there are none or they can't be read. */
+function teamFromRow(v: unknown): TeamInfo | undefined {
+  if (typeof v !== "string") return undefined;
+  try {
+    const t = JSON.parse(v);
+    return t && typeof t === "object" && typeof t.callsign === "string" && typeof t.color === "string" && typeof t.at === "number" ? t : undefined;
+  } catch { return undefined; }
 }
 /** A saved packet route, or nothing when there is none or it can't be read. */
 function routeFromRow(v: unknown): { route?: number[] } {

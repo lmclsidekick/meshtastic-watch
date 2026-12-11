@@ -8,6 +8,7 @@ import { Constants } from "@liamcottle/meshcore.js";
 import type { MeshState, NodeState, TelemetryReading } from "../state.js";
 import { Stages, secs } from "../stages.js";
 import type { MessagePath, PathHop } from "../db.js";
+import { TEAM_DATA_TYPE, parseTeamData, parseTeamTel, type TeamAlert, type TeamInfo, type TeamPosition } from "../team.js";
 import { isOneEmoji, checkPatch, tooLong, type Caps, type NodeStatus, type RadioDriver, type Reply, type RadioSettings, type SettingField } from "./types.js";
 
 /** A meshcore.js connection (Connection subclass), already connected. */
@@ -165,6 +166,20 @@ export const channelKey = (index: number, secret: ArrayLike<number>): ChannelKey
  * the secret padded to 32 bytes) shows which channel key fits. Null when none does.
  */
 export function openChannelText(payload: Uint8Array, keys: ChannelKey[]): { channel: number; text: string; ts: number } | null {
+  const o = openChannel(payload, keys);
+  if (!o || o.plain.length < 5) return null;
+  const plain = o.plain.subarray(5), end = plain.indexOf(0);
+  // ts: when the sender sent it (seconds), as its radio put it in front of the text
+  return { channel: o.channel, text: plain.subarray(0, end < 0 ? plain.length : end).toString("utf8"), ts: o.plain.readUInt32LE(0) };
+}
+/** Channel data (GRP_DATA) on one of these channels: [data type u16 LE][length u8][data]. Null when it isn't one of them. */
+export function openChannelData(payload: Uint8Array, keys: ChannelKey[]): { channel: number; type: number; data: Uint8Array } | null {
+  const o = openChannel(payload, keys);
+  if (!o || o.plain.length < 3 || o.plain[2] > o.plain.length - 3) return null;
+  return { channel: o.channel, type: o.plain.readUInt16LE(0), data: Uint8Array.from(o.plain.subarray(3, 3 + o.plain[2])) };
+}
+/** A channel packet's payload ([channel hash][MAC 2][ciphertext]) decrypted with the key of the channel it is on. */
+function openChannel(payload: Uint8Array, keys: ChannelKey[]): { channel: number; plain: Buffer } | null {
   const ct = payload.subarray(3);
   if (!ct.length || ct.length % 16) return null;
   for (const k of keys) {
@@ -174,10 +189,7 @@ export function openChannelText(payload: Uint8Array, keys: ChannelKey[]): { chan
     if (mac[0] !== payload[1] || mac[1] !== payload[2]) continue;
     const d = createDecipheriv("aes-128-ecb", k.secret, null);
     d.setAutoPadding(false);
-    const all = Buffer.concat([d.update(ct), d.final()]), plain = all.subarray(5);
-    const end = plain.indexOf(0);
-    // ts: when the sender sent it (seconds), as its radio put it in front of the text
-    return { channel: k.index, text: plain.subarray(0, end < 0 ? plain.length : end).toString("utf8"), ts: all.readUInt32LE(0) };
+    return { channel: k.index, plain: Buffer.concat([d.update(ct), d.final()]) };
   }
   return null;
 }
@@ -759,11 +771,21 @@ export class MeshCoreDriver implements RadioDriver {
           const route = p.path.map((h) => this.hop(h));
           this.ourMessage(pid, opened, { hops: route.length, route, ...(lastSnr != null ? { snr: lastSnr } : {}) });
         }
-        const name = opened ? splitSender(opened.text).name : undefined;
+        const said = opened ? splitSender(opened.text) : undefined, name = said?.name;
         if (name) { from = this.nodeNamed(name); if (!from) fromName = name; }
+        // a text team beacon (#TEL:), from a node known by its name
+        const tel = from && said ? parseTeamTel(said.text) : null;
+        if (tel && opened) this.teamTel(from, tel, opened.channel);
         break;
       }
-      case "GRP_DATA": to = BROADCAST; break;
+      case "GRP_DATA": {
+        to = BROADCAST;
+        // team beacons and alerts on one of the radio's channels
+        const opened = repeat ? null : openChannelData(pl, this.channelKeys);
+        const team = opened?.type === TEAM_DATA_TYPE ? parseTeamData(opened.data) : null;
+        if (team && opened) from = this.teamMessage(team, opened.channel);
+        break;
+      }
       case "ANON_REQ":
         if (pl.length >= 1) { to = this.byPrefix(pl.subarray(0, 1)); if (!to) toKey = keyStart(pl); }
         if (pl.length >= 33) { from = known(numOfKey(pl.subarray(1))); if (!from) fromKey = keyStart(pl.subarray(1)); }
@@ -848,6 +870,38 @@ export class MeshCoreDriver implements RadioDriver {
     const relays = [...this.state.nodes.values()].filter((x) => x.num >>> shift === want && (x.role === "REPEATER" || x.role === "ROOM"));
     const num = relays.length === 1 ? relays[0].num : relays.length ? 0 : this.byPrefix(prefix);
     return num ? { id, num } : { id };
+  }
+
+  // ---- teams: position beacons and alerts on a team channel, read only ----
+
+  /** A teammate's position beacon or alert. Returns the sender's node number (0 for this radio's own). */
+  private teamMessage(m: TeamPosition | TeamAlert, channel: number): number {
+    const s = this.state, num = m.num >>> 0;
+    if (num === s.myNode) return 0;
+    if (m.kind === "alert") {
+      s.alerts?.teamAlert(num, m);
+      return s.nodes.has(num) ? num : 0;
+    }
+    const team: TeamInfo = { callsign: m.callsign, role: m.role, color: m.color, channel, at: s.now(),
+      ...(m.status ? { status: m.status } : {}), ...(m.battery != null ? { battery: m.battery } : {}),
+      ...(m.speed != null ? { speed: m.speed, heading: m.heading } : {}), ...(m.sos ? { sos: true } : {}),
+      ...(m.fromRadio ? { fromRadio: true } : {}) };
+    const n = s.nodes.get(num);
+    const patch: Partial<NodeState> = { team, ...(m.lat != null ? { lat: m.lat, lon: m.lon } : {}), ...(m.alt != null ? { alt: m.alt } : {}),
+      ...(!n?.name && m.callsign ? { name: m.callsign, short: shortName(m.callsign) } : {}) };
+    s.emit({ type: "node", node: s.touch(num, patch) });
+    return num;
+  }
+
+  /** A text team beacon (#TEL:), from the node with the sender's name. */
+  private teamTel(num: number, t: { lat: number; lon: number; batteryMv?: number; fromRadio: boolean }, channel: number) {
+    const s = this.state, n = s.nodes.get(num);
+    if (!n || num === s.myNode) return;
+    const team: TeamInfo = { ...(n.team ?? { role: "Team member", color: "#00bcd4" }), callsign: n.team?.callsign || n.name || "",
+      format: "text", channel, at: s.now(), ...(t.batteryMv != null ? { battery: batteryPercent(t.batteryMv) } : {}),
+      ...(t.fromRadio ? { fromRadio: true } : {}) };
+    if (!t.fromRadio) delete team.fromRadio;
+    s.emit({ type: "node", node: s.touch(num, { lat: t.lat, lon: t.lon, team }) });
   }
 
   /** The node with this name (this radio included), or 0 when none or several have it. */

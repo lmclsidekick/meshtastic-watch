@@ -261,6 +261,22 @@ forgets logins when it reconnects, so log in again after that.
 
 What's not there: MeshCore has no neighbor reports, so those are hidden, and so is refreshing one node.
 
+### Teams
+
+Some MeshCore apps and radios track a team on a private channel: each member's phone (or standalone radio) sends
+position beacons and alerts there. When your radio has that channel too, Meshtastic Watch shows them:
+
+- **On the map**, a teammate's node has a ring in its team colour, and turns red and pulses while its SOS is active.
+  Its row in the node list gets a dot in the same colour, and the **Team** filter shows only teammates.
+- **Its card** has a Team section: callsign, role and status, battery, speed and heading, when it last beaconed and
+  on which channel. A teammate's position comes from its beacons, so it moves on the map as they do.
+- **Alerts:** an SOS / 911, In contact, Ring the bell or other team alert raises an alert (and a phone alert, if set
+  up), and so does its cancel, once each however often it is repeated. Turn them off with **Team alerts** in the ⚙
+  of the Alerts list. They aren't muted along with a channel's keyword alerts.
+- **Text beacons** (`#TEL:` channel messages) also move the node with the sender's name.
+
+Watch only listens: it never sends team traffic. Markers, reports and drawings aren't shown (yet).
+
 ## Access from other devices
 
 By default only **this computer** can open the page: the server listens on 127.0.0.1 and only answers requests
