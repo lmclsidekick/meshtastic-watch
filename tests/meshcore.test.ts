@@ -1101,6 +1101,45 @@ describe("a MeshCore radio", () => {
         expect(out.some((m) => m.type === "text" && /Ridge|> 22|> on/.test(m.text))).toBe(false); // replies aren't chat
       });
 
+      it("sends a command again when no answer comes, and takes a late answer to either try", async () => {
+        await mgr.state.login(RELAY, "secret");
+        const answer = radio.cliAnswer, tagOf = (f: Uint8Array) => /^([0-9A-F]{2}\|)/.exec(new TextDecoder().decode(f.slice(13)))![1];
+        let n = 0;
+        radio.cliAnswer = (c) => (++n === 2 ? answer(c) : null);                         // the first try is lost
+        expect(await cmd("get name")).toMatchObject({ state: "ok", reply: "> Ridge Relay" });
+        expect(radio.cliCommands).toEqual(["get name", "get name"]);
+        const tries = radio.received.filter((f) => f[0] === 2 && f[1] === 1);
+        expect(tagOf(tries[0])).not.toBe(tagOf(tries[1]));                               // each try its own tag
+        expect(tries[1][2]).toBe(1);                                                     // the attempt number
+        // The answer to the first try arrives while the second is waiting
+        radio.cliCommands = [];
+        radio.cliAnswer = (c) => {
+          if (radio.cliCommands.length === 2) {
+            const first = radio.received.filter((f) => f[0] === 2 && f[1] === 1).at(-2)!;
+            radio.deliver({ kind: "dm", from: fakeKey(RELAY, 0x33), text: `${tagOf(first)}> 22`, txtType: 1 });
+          }
+          return null;
+        };
+        expect(await cmd("get tx")).toMatchObject({ state: "ok", reply: "> 22" });
+        // No answer to either: given up, saying so
+        radio.cliCommands = []; radio.cliAnswer = () => null;
+        expect(await cmd("get tx")).toMatchObject({ state: "fail", error: expect.stringMatching(/^No answer within \d+s \(sent 2 times\)/) });
+        expect(radio.cliCommands).toEqual(["get tx", "get tx"]);
+      });
+
+      it("takes an answer from firmware that sends the command type shifted, as older firmware does", async () => {
+        await mgr.state.login(RELAY, "secret");
+        const answer = radio.cliAnswer;
+        radio.cliAnswer = (c) => {
+          const tag = /^([0-9A-F]{2}\|)/.exec(new TextDecoder().decode(radio.received.filter((f) => f[0] === 2 && f[1] === 1).at(-1)!.slice(13)))![1];
+          setTimeout(() => radio.deliver({ kind: "dm", from: fakeKey(RELAY, 0x33), text: `${tag}${answer(c)}`, txtType: 4 }), 20);
+          return null;
+        };
+        expect(await cmd("get repeat")).toMatchObject({ state: "ok", reply: "> on" });
+        expect(radio.cliCommands).toEqual(["get repeat"]);
+        expect(out.some((m) => m.type === "text" && /> on/.test(m.text))).toBe(false);
+      });
+
       it("reads its settings, one command each, and leaves out the ones its firmware doesn't have", async () => {
         await mgr.state.login(RELAY, "secret");
         delete radio.repeaterConfig["allow.read.only"];
