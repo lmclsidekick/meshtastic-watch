@@ -113,6 +113,8 @@ export class FakeMeshCore {
   maxContacts = 100;
   /** How a repeater or room server answers a login (null: no answer). */
   loginReply = (password: string): "admin" | "guest" | "fail" | null => (password === "secret" ? "admin" : password === "" ? "guest" : "fail");
+  /** How late it says "sent" for a login or status request (the node's answer comes 20 ms after that). */
+  loginSentDelayMs = 0;
   /** When false, status requests get no answer. */
   statusAnswers = true;
   /** A repeater's settings, as its text commands read and change them ("get tx" → "> 22"). */
@@ -369,16 +371,18 @@ export class FakeMeshCore {
       case 26: case 27: { // SendLogin: key(32), password / SendStatusReq: key(32)
         const key = f.slice(1, 33), prefix = key.slice(0, 6);
         if (!(o.contacts ?? []).some((c) => Buffer.from(c.key).equals(Buffer.from(key)))) return reply(Uint8Array.of(1, 2)); // NotFound
-        reply(new W().u8(6).i8(0).u32(0x7777).u32(this.pingEstimate).done());
+        const sent = new W().u8(6).i8(0).u32(0x7777).u32(this.pingEstimate).done();
+        if (this.loginSentDelayMs) setTimeout(() => reply(sent), this.loginSentDelayMs); // a busy radio: "sent" comes late
+        else reply(sent);
         if (f[0] === 27) {
           if (this.statusAnswers) setTimeout(() => this.push(new W().u8(0x87).u8(0).bytes(prefix)
             .u16(4012).u16(2).u16(-109 & 0xffff).u16(-84 & 0xffff).u32(1200).u32(800).u32(3720).u32(90061)
-            .u32(500).u32(300).u32(900).u32(300).u16(0).u16(26).u16(0).u16(0).u32(5000).done()), 20);
+            .u32(500).u32(300).u32(900).u32(300).u16(0).u16(26).u16(0).u16(0).u32(5000).done()), this.loginSentDelayMs + 20);
           return;
         }
         const r = this.loginReply(new TextDecoder().decode(f.slice(33)));
         if (r) setTimeout(() => this.push(r === "fail" ? new W().u8(0x86).u8(0).bytes(prefix).done()
-          : new W().u8(0x85).u8(r === "admin" ? 1 : 0).bytes(prefix).u32(0x7777).u8(r === "admin" ? 3 : 1).done()), 20);
+          : new W().u8(0x85).u8(r === "admin" ? 1 : 0).bytes(prefix).u32(0x7777).u8(r === "admin" ? 3 : 1).done()), this.loginSentDelayMs + 20);
         return;
       }
       case 15: { // RemoveContact: key(32)

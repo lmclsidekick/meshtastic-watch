@@ -973,7 +973,7 @@ describe("a MeshCore radio", () => {
   describe("repeaters and room servers", () => {
     const ROOM = 0x3c0ffee1, saved = { ...MESHCORE }, last = (t: string) => out.filter((m) => m.type === t).at(-1);
     beforeEach(async () => {
-      MESHCORE.pingGraceMs = 150;
+      MESHCORE.pingGraceMs = 150; MESHCORE.askMinWaitMs = 0;
       radio.opts.contacts!.push({ key: fakeKey(ROOM, 0x77), name: "Trail Room", type: 3 });
       mgr.state.refreshNodes(false);
       await until(() => mgr.state.nodes.has(ROOM));
@@ -1004,6 +1004,20 @@ describe("a MeshCore radio", () => {
       expect(last("login")).toMatchObject({ state: "fail", error: "No answer within 0s: the password may be wrong (a repeater doesn't answer a wrong one), or it is out of reach" });
       await s.login(ROOM, "");
       expect(last("login")).toMatchObject({ state: "fail", error: expect.stringMatching(/: it may not take guests \(a repeater then doesn't answer: enter its password\)/) });
+    });
+
+    it("takes a node's answer to a login even when the radio is slow to say it sent the request", async () => {
+      MESHCORE.commandTimeoutMs = 100; MESHCORE.pingMaxWaitMs = 2_000;
+      radio.loginSentDelayMs = 300; // "sent" after the command time limit, the repeater's answer after that
+      try {
+        await mgr.state.login(RELAY, "secret");
+        expect(last("login")).toEqual({ type: "login", num: RELAY, state: "ok", admin: true });
+        radio.loginReply = () => null; // and no answer at all: it gives up after the longest wait, not at once
+        const t0 = Date.now();
+        await mgr.state.login(RELAY, "secret");
+        expect(last("login")).toMatchObject({ state: "fail", error: expect.stringMatching(/^No answer within 2s: the password may be wrong/) });
+        expect(Date.now() - t0).toBeGreaterThanOrEqual(1_900);
+      } finally { radio.loginSentDelayMs = 0; }
     });
 
     it("shows a room server's posts with their authors", async () => {

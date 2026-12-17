@@ -41,6 +41,11 @@ export const MESHCORE = {
   pingGraceMs: 10_000,
   pingMaxWaitMs: 60_000,
   /**
+   * A login or status request waits at least this long for the node's answer: a busy radio can pass on what it
+   * hears many seconds late, beyond its own estimate.
+   */
+  askMinWaitMs: 30_000,
+  /**
    * A path discovery floods the mesh and its answer comes back the same way; the radio's estimate (a few seconds)
    * doesn't allow for a large busy mesh, so wait at least this long.
    */
@@ -1281,15 +1286,38 @@ export class MeshCoreDriver implements RadioDriver {
   private async ask(kind: "login" | "status", num: number, frame: Uint8Array, what: string, noAnswer: string): Promise<any> {
     const key = this.keys.get(num)!, id = `${kind}:${keyHex(key.subarray(0, 6))}`;
     if (this.awaiting.has(id)) throw new Error("Still waiting for its answer");
-    const sent = await this.run(what, () => this.sendExpecting(frame, Constants.ResponseCodes.Sent,
-      { 2: "it isn't in your radio's contacts: add it first" }));
-    if (this.stopped) throw new Error("Radio is not connected right now");
-    const ms = Math.min(this.opts.pingMaxWaitMs, (Number(sent?.estTimeout) || 0) + this.opts.pingGraceMs);
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.awaiting.delete(id); reject(new Error(`No answer within ${Math.round(ms / 1000)}s: ${noAnswer}`)); }, ms);
-      timer.unref?.();
-      this.awaiting.set(id, { resolve, reject, timer });
-    });
+    // Listen from the start, for up to the longest wait: a busy radio can take longer than the command time limit to
+    // say "sent", yet send the request, and the node's answer then still counts
+    const answer = new Promise<any>((resolve, reject) =>
+      this.awaiting.set(id, { resolve, reject, timer: this.answerTimer(id, this.opts.pingMaxWaitMs, noAnswer) }));
+    answer.catch(() => {}); // a disconnect rejects it, maybe before it is returned
+    try {
+      const sent = await this.run(what, () => this.sendExpecting(frame, Constants.ResponseCodes.Sent,
+        { 2: "it isn't in your radio's contacts: add it first" }));
+      if (this.stopped) throw new Error("Radio is not connected right now");
+      const ms = Math.min(this.opts.pingMaxWaitMs, Math.max(this.opts.askMinWaitMs, (Number(sent?.estTimeout) || 0) + this.opts.pingGraceMs));
+      const w = this.awaiting.get(id);
+      if (w) { clearTimeout(w.timer); w.timer = this.answerTimer(id, ms, noAnswer); }
+    } catch (e) {
+      // Refused, or disconnected: no answer will come. Only slow to say "sent": keep listening.
+      if (!String((e as Error)?.message).startsWith("The radio didn't answer")) {
+        const w = this.awaiting.get(id);
+        if (w) { clearTimeout(w.timer); this.awaiting.delete(id); }
+        throw e;
+      }
+    }
+    return answer;
+  }
+  /** Give up on a node's answer after ms. */
+  private answerTimer(id: string, ms: number, noAnswer: string) {
+    const timer = setTimeout(() => {
+      const w = this.awaiting.get(id);
+      if (!w) return;
+      this.awaiting.delete(id);
+      w.reject(new Error(`No answer within ${Math.round(ms / 1000)}s: ${noAnswer}`));
+    }, ms);
+    timer.unref?.();
+    return timer;
   }
   private answer(kind: "login" | "status", prefix: ArrayLike<number>, value: unknown) {
     const id = `${kind}:${keyHex(Uint8Array.from(prefix))}`, w = this.awaiting.get(id);
