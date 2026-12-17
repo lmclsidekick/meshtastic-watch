@@ -119,6 +119,24 @@ export function routeHops(len: number, bytes: ArrayLike<number>): Uint8Array[] |
   if (size > 3 || count * size > b.length) return undefined;
   return Array.from({ length: count }, (_, i) => b.subarray(i * size, (i + 1) * size));
 }
+/**
+ * A route typed in: each repeater's key prefix in hex, the first repeater from this radio first ("a1,b2,c3", or
+ * spaces, or "›"). All hops the same size: 1, 2 or 3 bytes (2 and 3 need firmware that takes them). Blank: none
+ * between, the repeater is in direct range. Returns the radio's length byte and the path bytes.
+ */
+export function parseRoutePath(text: string): { len: number; bytes: Uint8Array; hops: string[] } {
+  const hops = text.trim().split(/[\s,>›→]+/).filter(Boolean).map((h) => h.toLowerCase());
+  if (!hops.length) return { len: 0, bytes: new Uint8Array(0), hops };
+  const bad = hops.find((h) => !/^([0-9a-f]{2}){1,3}$/.test(h));
+  if (bad) throw new Error(`"${bad}" isn't a repeater's key prefix: 2, 4 or 6 hex digits, as in a1 or a1b2`);
+  const size = hops[0].length / 2;
+  if (hops.some((h) => h.length / 2 !== size)) throw new Error("Give every hop the same number of hex digits");
+  if (hops.length > 63 || hops.length * size > 64) throw new Error(`At most ${Math.floor(64 / size)} hops of ${size} byte${size > 1 ? "s" : ""}`);
+  return { len: ((size - 1) << 6) | hops.length, bytes: Uint8Array.from(Buffer.from(hops.join(""), "hex")), hops };
+}
+/** How a login, status request or command goes to a repeater: the radio's saved path, always flood, or a path set here. */
+export type RepeaterRoute = { mode: "direct" | "flood" | "path"; path?: string };
+
 const int8 = (v: number) => (v > 127 ? v - 256 : v);
 /** "3 min ahead", "2 days behind"... */
 function fmtSkew(secs: number) {
@@ -306,6 +324,8 @@ export class MeshCoreDriver implements RadioDriver {
   /** Commands to repeaters waiting for their answer, by the tag of each try ("3F|"): tries of one command share it. */
   private cliPending = new Map<string, { num: number; resolve: (v: string) => void; reject: (e: Error) => void; timer?: NodeJS.Timeout }>();
   private cliTag = 0;
+  /** Which way the last login or status request to a repeater went, as the radio said: "flood" or "direct". */
+  private lastVia = new Map<number, "flood" | "direct">();
   /** One command at a time per repeater (its replies come back in order, and each fills a packet). */
   private cliChains = new Map<number, Promise<unknown>>();
   /** The last contact-message frame the radio sent, as it came (room posts carry their author in it). */
@@ -385,7 +405,8 @@ export class MeshCoreDriver implements RadioDriver {
   constructor(private state: MeshState, private conn: MeshCoreConnection, private opts = MESHCORE) {}
 
   snapshot() {
-    return { scanReadyAt: this.scanReadyAt, contactsMax: this.contactsMax, logins: [...this.logins].map(([num, l]) => ({ num, ...l })) };
+    return { scanReadyAt: this.scanReadyAt, contactsMax: this.contactsMax, logins: [...this.logins].map(([num, l]) => ({ num, ...l })),
+      repeaterRoutes: [...this.savedRepeaterRoutes()].map(([num, r]) => ({ num, ...r })) };
   }
 
   /**
@@ -1310,8 +1331,10 @@ export class MeshCoreDriver implements RadioDriver {
       this.awaiting.set(id, { resolve, reject, timer: this.answerTimer(id, this.opts.pingMaxWaitMs, noAnswer) }));
     answer.catch(() => {}); // a disconnect rejects it, maybe before it is returned
     try {
+      await this.useRoute(num);
       const sent = await this.run(what, () => this.sendExpecting(frame, Constants.ResponseCodes.Sent,
         { 2: "it isn't in your radio's contacts: add it first" }));
+      this.lastVia.set(num, sent?.result === 1 ? "flood" : "direct");
       if (this.stopped) throw new Error("Radio is not connected right now");
       const ms = Math.min(this.opts.pingMaxWaitMs, Math.max(this.opts.askMinWaitMs, (Number(sent?.estTimeout) || 0) + this.opts.pingGraceMs));
       const w = this.awaiting.get(id);
@@ -1367,7 +1390,7 @@ export class MeshCoreDriver implements RadioDriver {
     this.logins.set(num, { admin: r.admin });
     const s = this.state;
     s.emit({ type: "node", node: s.touch(num) }); s.alerts?.heard(num);
-    return { admin: r.admin };
+    return { admin: r.admin, via: this.lastVia.get(num) };
   }
 
   /**
@@ -1414,6 +1437,7 @@ export class MeshCoreDriver implements RadioDriver {
         tags.push(tag); this.cliPending.set(tag, pending);
         // A clock sync sent again carries the time it is sent at, not the first try's
         const text = clockSync ? `time ${Math.floor(this.state.now() / 1000)}` : line;
+        try { await this.useRoute(num); } catch (e) { throw this.stopped ? gone() : e; }
         const ts = Buffer.alloc(4); ts.writeUInt32LE(Math.floor(this.state.now() / 1000) >>> 0);
         const frame = Uint8Array.from([2, Constants.TxtTypes.CliData, attempt & 3, ...ts, ...key.subarray(0, 6), ...Buffer.from(tag + text, "utf8")]);
         let sent: { estTimeout?: number } | undefined;
@@ -1452,6 +1476,66 @@ export class MeshCoreDriver implements RadioDriver {
     p.resolve(m ? text.slice(m[0].length) : text);
     const s = this.state;
     s.emit({ type: "node", node: s.touch(num) }); s.alerts?.heard(num);
+  }
+
+  /** The route chosen for each repeater, kept with this radio's history ("direct", the radio's saved path, isn't kept). */
+  private savedRepeaterRoutes(): Map<number, RepeaterRoute> {
+    try {
+      const v = JSON.parse(this.state.database?.getMeta("repeaterRoutes") ?? "{}");
+      return new Map(Object.entries(v ?? {}).filter(([, r]: [string, any]) => r?.mode === "flood" || r?.mode === "path")
+        .map(([k, r]: [string, any]) => [Number(k) >>> 0, r.mode === "path" ? { mode: "path", path: String(r.path ?? "") } : { mode: "flood" }]));
+    } catch { return new Map(); }
+  }
+
+  /**
+   * Choose how logins, status requests and commands go to a repeater or room server: "direct" along the radio's saved
+   * path (it floods when it has none, and saves the path the answer came back by), always "flood", or a "path" set
+   * here. Kept with this radio's history, and sent to every page: {type:"repeaterRoute", num, mode, path?}.
+   */
+  setRepeaterRoute(num: number, mode: string, path?: string): RepeaterRoute {
+    this.server(num);
+    let route: RepeaterRoute;
+    if (mode === "direct" || mode === "flood") route = { mode };
+    else if (mode === "path") route = { mode, path: parseRoutePath(String(path ?? "")).hops.join(",") };
+    else throw new Error("Choose direct, flood or a path");
+    const all = this.savedRepeaterRoutes();
+    if (route.mode === "direct") all.delete(num); else all.set(num, route);
+    this.state.save("repeater routes", (db) => db.setMeta("repeaterRoutes", JSON.stringify(Object.fromEntries(all))));
+    this.state.emit({ type: "repeaterRoute", num, ...route });
+    return route;
+  }
+
+  /**
+   * Before sending to a repeater, set the radio's saved path to the route chosen for it: none for flood (the radio
+   * then floods, and saves the path the answer comes back by, so it is cleared every time), or the path set here.
+   */
+  private async useRoute(num: number) {
+    const route = this.savedRepeaterRoutes().get(num), key = this.keys.get(num);
+    if (!route || !key) return;
+    const R = Constants.ResponseCodes, s = this.state;
+    if (route.mode === "flood") {
+      await this.run("clearing its path", () => this.sendExpecting(Uint8Array.from([13, ...key]), R.Ok,
+        { 2: "it isn't in your radio's contacts: add it first" }));
+      this.routes.delete(num);
+      return;
+    }
+    const { len, bytes } = parseRoutePath(route.path ?? "");
+    const ct = this.savedContacts()?.list.find((c) => numOfKey(c.publicKey) === num);
+    if (!ct) throw new Error("It isn't in your radio's contacts: add it first");
+    // Its contact as the radio has it, with only the path changed (its last advert time is the radio's replay guard)
+    const f = Buffer.alloc(1 + 32 + 3 + 64 + 32 + 12);
+    let i = f.writeUInt8(9, 0); // AddUpdateContact
+    i += Buffer.from(key).copy(f, i);
+    i = f.writeUInt8(ct.type ?? 2, i); i = f.writeUInt8(ct.flags ?? 0, i); i = f.writeUInt8(len, i);
+    Buffer.from(bytes).copy(f, i); i += 64;
+    Buffer.from(ct.advName ?? "", "utf8").copy(f, i, 0, 31); i += 32;
+    i = f.writeUInt32LE((ct.lastAdvert ?? 0) >>> 0, i);
+    i = f.writeInt32LE(ct.advLat ?? 0, i);
+    f.writeInt32LE(ct.advLon ?? 0, i);
+    await this.run("setting its path", () => this.sendExpecting(f, R.Ok, { 3: "The radio's contact list is full: remove some first" }));
+    const hops = routeHops(len, bytes) ?? [];
+    this.routes.set(num, hops);
+    if (s.nodes.get(num)?.hopsAway !== hops.length) s.emit({ type: "node", node: s.touch(num, { hopsAway: hops.length }, false) });
   }
 
   /** Ask a repeater or room server for its status; its battery and uptime also go to its history. */

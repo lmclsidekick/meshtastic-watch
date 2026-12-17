@@ -7,7 +7,9 @@ const require = createRequire(import.meta.url);
 
 /** outPath: the route the radio knows to it (repeater key bytes); [] = in direct range; missing = none known */
 /** lastMod: when the radio last changed it, by its clock (left out: now, so it always counts as changed). */
-export interface FakeContact { key: Uint8Array; name: string; type?: number; lat?: number; lon?: number; lastAdvert?: number; outPath?: number[]; lastMod?: number }
+export interface FakeContact { key: Uint8Array; name: string; type?: number; lat?: number; lon?: number; lastAdvert?: number; outPath?: number[]; lastMod?: number;
+  /** The route's length byte when its hops are longer than one byte (top 2 bits: hop size - 1) */
+  outPathLen?: number; flags?: number }
 export interface FakeChannel { name: string; secret?: Uint8Array }
 /** author: a room server's post (the text is "signed": the author's key prefix comes first) */
 type Queued = { kind: "dm"; from: Uint8Array; text: string; snr?: number; txtType?: number; author?: Uint8Array } | { kind: "channel"; channel: number; text: string; snr?: number };
@@ -134,6 +136,10 @@ export class FakeMeshCore {
   };
   /** When false, repeaters copy no reply tag (older firmware). */
   cliTags = true;
+  /** The route each login, status request and repeater command went by when sent (null: flooded) */
+  sentRoutes: (number[] | null)[] = [];
+  pathResets = 0;
+  contactWrites: FakeContact[] = [];
   private ack = 0x1000;
   /** The radio's own settings (as in its SelfInfo), changed by the app's set commands. */
   radio = { txPower: 22, maxTxPower: 22, freq: 869525, bw: 250000, sf: 11, cr: 5, manualAdd: 0 };
@@ -234,7 +240,7 @@ export class FakeMeshCore {
 
   private contact(code: number, c: FakeContact) {
     const path = new Uint8Array(64); path.set(c.outPath ?? []);
-    return new W().u8(code).bytes(c.key).u8(c.type ?? 1).u8(0).i8(c.outPath ? c.outPath.length : -1).bytes(path).cstr(c.name, 32)
+    return new W().u8(code).bytes(c.key).u8(c.type ?? 1).u8(c.flags ?? 0).u8(c.outPath ? c.outPathLen ?? c.outPath.length : 0xff).bytes(path).cstr(c.name, 32)
       .u32(c.lastAdvert ?? 0).i32(Math.round((c.lat ?? 0) * 1e6)).i32(Math.round((c.lon ?? 0) * 1e6)).u32(this.lastModOf(c)).done();
   }
 
@@ -315,7 +321,7 @@ export class FakeMeshCore {
           const c = (o.contacts ?? []).find((x) => Buffer.from(x.key.slice(0, 6)).toString("hex") === to);
           if (!c) return reply(Uint8Array.of(1, 2)); // NotFound
           const [, tag = "", cmd] = /^([0-9A-Fa-f]{2}\|)?([\s\S]*)$/.exec(text)!;
-          this.cliCommands.push(cmd);
+          this.cliCommands.push(cmd); this.sentRoutes.push(c.outPath ? [...c.outPath] : null);
           reply(new W().u8(6).i8(0).u32(0).u32(this.pingEstimate).done());
           const answer = this.cliAnswer(cmd);
           if (answer != null) setTimeout(() => this.deliver({ kind: "dm", from: c.key, text: (this.cliTags ? tag : "") + answer, txtType: 1 }), 20);
@@ -360,8 +366,11 @@ export class FakeMeshCore {
       case 9: { // AddUpdateContact: key(32), type, flags, path len, path(64), name(32), last advert(4), lat(4), lon(4)
         const b = Buffer.from(f), key = Uint8Array.from(b.subarray(1, 33)), list = (o.contacts ??= []);
         const raw = b.subarray(100, 132), end = raw.indexOf(0);
-        const c: FakeContact = { key, type: b[33], name: raw.subarray(0, end < 0 ? 32 : end).toString("utf8"),
-          lastAdvert: b.readUInt32LE(132), lat: b.readInt32LE(136) / 1e6, lon: b.readInt32LE(140) / 1e6, lastMod: Math.floor(Date.now() / 1000) };
+        const len = b[35], hops = len === 0xff ? undefined : (len & 63) * ((len >> 6) + 1);
+        const c: FakeContact = { key, type: b[33], flags: b[34], name: raw.subarray(0, end < 0 ? 32 : end).toString("utf8"),
+          lastAdvert: b.readUInt32LE(132), lat: b.readInt32LE(136) / 1e6, lon: b.readInt32LE(140) / 1e6, lastMod: Math.floor(Date.now() / 1000),
+          ...(hops != null ? { outPath: [...b.subarray(36, 36 + hops)], outPathLen: len } : {}) };
+        this.contactWrites.push(c);
         const i = list.findIndex((x) => Buffer.from(x.key).equals(Buffer.from(key)));
         if (i >= 0) list[i] = c;
         else if (list.length >= this.maxContacts) return reply(Uint8Array.of(1, 3)); // Err TableFull
@@ -370,8 +379,10 @@ export class FakeMeshCore {
       }
       case 26: case 27: { // SendLogin: key(32), password / SendStatusReq: key(32)
         const key = f.slice(1, 33), prefix = key.slice(0, 6);
-        if (!(o.contacts ?? []).some((c) => Buffer.from(c.key).equals(Buffer.from(key)))) return reply(Uint8Array.of(1, 2)); // NotFound
-        const sent = new W().u8(6).i8(0).u32(0x7777).u32(this.pingEstimate).done();
+        const ct = (o.contacts ?? []).find((c) => Buffer.from(c.key).equals(Buffer.from(key)));
+        if (!ct) return reply(Uint8Array.of(1, 2)); // NotFound
+        this.sentRoutes.push(ct.outPath ? [...ct.outPath] : null);
+        const sent = new W().u8(6).i8(ct.outPath ? 0 : 1).u32(0x7777).u32(this.pingEstimate).done(); // 1: flooded
         if (this.loginSentDelayMs) setTimeout(() => reply(sent), this.loginSentDelayMs); // a busy radio: "sent" comes late
         else reply(sent);
         if (f[0] === 27) {
@@ -384,6 +395,13 @@ export class FakeMeshCore {
         if (r) setTimeout(() => this.push(r === "fail" ? new W().u8(0x86).u8(0).bytes(prefix).done()
           : new W().u8(0x85).u8(r === "admin" ? 1 : 0).bytes(prefix).u32(0x7777).u8(r === "admin" ? 3 : 1).done()), this.loginSentDelayMs + 20);
         return;
+      }
+      case 13: { // ResetPath: key(32)
+        const c = (o.contacts ?? []).find((x) => Buffer.from(x.key).equals(Buffer.from(f.slice(1, 33))));
+        if (!c) return reply(Uint8Array.of(1, 2)); // Err NotFound
+        delete c.outPath; delete c.outPathLen; c.lastMod = Math.floor(Date.now() / 1000);
+        this.pathResets++;
+        return reply(Uint8Array.of(0));
       }
       case 15: { // RemoveContact: key(32)
         const key = Buffer.from(f.slice(1, 33)), list = o.contacts ?? [];

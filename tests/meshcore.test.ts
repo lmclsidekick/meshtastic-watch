@@ -983,10 +983,10 @@ describe("a MeshCore radio", () => {
     it("logs in as a guest or an admin, and never keeps the password", async () => {
       const s = mgr.state, logins = () => radio.received.filter((f) => f[0] === 26);
       await s.login(ROOM, "");
-      expect(last("login")).toEqual({ type: "login", num: ROOM, state: "ok", admin: false });
+      expect(last("login")).toEqual({ type: "login", num: ROOM, state: "ok", admin: false, via: "flood" });   // no route known
       expect(Array.from(logins().at(-1)!)).toEqual([26, ...fakeKey(ROOM, 0x77)]);       // blank: as a guest
       await s.login(RELAY, "secret");
-      expect(last("login")).toEqual({ type: "login", num: RELAY, state: "ok", admin: true });
+      expect(last("login")).toMatchObject({ type: "login", num: RELAY, state: "ok", admin: true });
       expect(new TextDecoder().decode(logins().at(-1)!.slice(33))).toBe("secret");
       expect(s.snapshot()).toMatchObject({ logins: [{ num: ROOM, admin: false }, { num: RELAY, admin: true }] });
       expect(JSON.stringify([s.snapshot(), out])).not.toContain("secret");
@@ -1011,7 +1011,7 @@ describe("a MeshCore radio", () => {
       radio.loginSentDelayMs = 300; // "sent" after the command time limit, the repeater's answer after that
       try {
         await mgr.state.login(RELAY, "secret");
-        expect(last("login")).toEqual({ type: "login", num: RELAY, state: "ok", admin: true });
+        expect(last("login")).toMatchObject({ type: "login", num: RELAY, state: "ok", admin: true });
         radio.loginReply = () => null; // and no answer at all: it gives up after the longest wait, not at once
         const t0 = Date.now();
         await mgr.state.login(RELAY, "secret");
@@ -1052,6 +1052,52 @@ describe("a MeshCore radio", () => {
       await until(() => mgr.status.state !== "connected");
       await until(() => mgr.status.state === "connected");
       expect(mgr.state.snapshot()).toMatchObject({ logins: [] });                      // log in again after a reconnect
+    });
+
+    it("sends logins, status requests and commands by the route chosen: its saved path, flood, or a path set here", async () => {
+      const s = mgr.state, relay = radio.opts.contacts!.find((c) => c.name === "Ridge Relay")!;
+      relay.outPath = [0x55];
+      await s.login(RELAY, "secret");
+      expect(radio.sentRoutes.at(-1)).toEqual([0x55]);                                 // direct: the radio's saved path
+      expect(last("login")).toMatchObject({ state: "ok", via: "direct" });
+      s.setRepeaterRoute(RELAY, "flood");
+      expect(last("repeaterRoute")).toEqual({ type: "repeaterRoute", num: RELAY, mode: "flood" });
+      await s.login(RELAY, "secret");
+      expect(radio.pathResets).toBe(1);                                                  // cleared before it went
+      expect(radio.sentRoutes.at(-1)).toBeNull();
+      expect(last("login")).toMatchObject({ state: "ok", via: "flood" });
+      relay.outPath = [0x66];                                                            // the radio learned a path from the answer...
+      await s.nodeStatus(RELAY);
+      expect(radio.sentRoutes.at(-1)).toBeNull();                                        // ...and it is cleared again: flood every time
+      expect(await mgr.state.repeaterCommand(RELAY, "ver", 1)).toBeUndefined();
+      expect(radio.sentRoutes.at(-1)).toBeNull();
+      // A path set here: the radio's contact rewritten with only its path changed
+      s.setRepeaterRoute(RELAY, "path", " AA, bb ");
+      expect(last("repeaterRoute")).toEqual({ type: "repeaterRoute", num: RELAY, mode: "path", path: "aa,bb" });
+      await s.login(RELAY, "secret");
+      expect(radio.sentRoutes.at(-1)).toEqual([0xaa, 0xbb]);
+      expect(radio.contactWrites.at(-1)).toMatchObject({ name: "Ridge Relay", type: 2, lastAdvert: 0, outPath: [0xaa, 0xbb], outPathLen: 2 });
+      expect(s.nodes.get(RELAY)?.hopsAway).toBe(2);
+      s.setRepeaterRoute(RELAY, "path", "a1b2 c3d4");                                    // two-byte hops
+      await s.login(RELAY, "secret");
+      expect(radio.contactWrites.at(-1)).toMatchObject({ outPath: [0xa1, 0xb2, 0xc3, 0xd4], outPathLen: 0x42 });
+      s.setRepeaterRoute(RELAY, "path", "");                                             // none between: in direct range
+      await s.login(RELAY, "secret");
+      expect(radio.sentRoutes.at(-1)).toEqual([]);
+      expect(() => s.setRepeaterRoute(RELAY, "path", "a1,zz")).toThrow(/"zz" isn't a repeater's key prefix/);
+      expect(() => s.setRepeaterRoute(RELAY, "path", "a1,b2c3")).toThrow("Give every hop the same number of hex digits");
+      expect(() => s.setRepeaterRoute(ALICE, "flood")).toThrow("Only repeaters and room servers take a login");
+      expect(s.snapshot()).toMatchObject({ repeaterRoutes: [{ num: RELAY, mode: "path", path: "" }] });
+      // Kept with the radio's history: still there after a reconnect
+      radio.drop();
+      await until(() => mgr.status.state !== "connected");
+      await until(() => mgr.status.state === "connected");
+      expect(mgr.state.snapshot()).toMatchObject({ repeaterRoutes: [{ num: RELAY, mode: "path", path: "" }] });
+      mgr.state.setRepeaterRoute(RELAY, "direct");                                       // back to the radio's saved path
+      expect(mgr.state.snapshot()).toMatchObject({ repeaterRoutes: [] });
+      const resets = radio.pathResets, writes = radio.contactWrites.length;
+      await mgr.state.login(RELAY, "secret");
+      expect([radio.pathResets, radio.contactWrites.length]).toEqual([resets, writes]); // left alone
     });
 
     describe("managed as admin", () => {

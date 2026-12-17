@@ -231,6 +231,9 @@ describe("switching radios", () => {
     expect(away.got.filter((m) => m.type === "error").map((m) => m.text)).toEqual(expect.arrayContaining([
       "Command not sent: A repeater can only be managed on the PC running Meshtastic Watch",
       "Repeater settings not saved: A repeater can only be managed on the PC running Meshtastic Watch"]));
+    here.ws.send(JSON.stringify({ type: "repeaterRoute", num: 5, mode: "flood" }));         // a radio that has no routes to choose
+    await new Promise((r) => setTimeout(r, 50));
+    expect(here.got.find((m) => m.type === "error")?.text).toMatch(/^Route not changed: /);
     for (const c of [here, away]) { c.ws.close(); await c.w.close(); }
   });
 
