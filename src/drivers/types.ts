@@ -53,7 +53,9 @@ export interface RadioDriver {
   /** Add a node to the radio's own contact list, or remove it from there (it stays in the app). */
   setInRadio?(num: number, on: boolean): Promise<void>;
   /** Log in to a repeater or room server (blank password: as a guest). Resolves with whether it made us an admin. */
-  login?(num: number, password: string): Promise<{ admin: boolean }>;
+  login?(num: number, password: string): Promise<{ admin: boolean; via?: "flood" | "direct" }>;
+  /** How logins, status requests and commands go to a repeater: its saved path ("direct"), "flood", or a "path" set here. */
+  setRepeaterRoute?(num: number, mode: string, path?: string): unknown;
   /** Ask a repeater or room server (logged in to) for its status. */
   status?(num: number): Promise<NodeStatus>;
   /** Send a text command to a repeater or room server logged in to as admin; its reply. */

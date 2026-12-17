@@ -262,6 +262,17 @@ forgets logins when it reconnects, so log in again after that.
 - **Status** (once logged in) asks a repeater or room server for its battery, uptime, noise floor, the signal of the
   last packet it heard, packets in and out, and air time. Its battery and uptime also go to its history (the battery
   chart on its card).
+- **Route** (under the login) chooses how its login, status requests and Manage commands go:
+  - *Direct*: along the path your radio has saved for it (what MeshCore does on its own). With none saved, the
+    radio floods, and saves the path the answer came back by.
+  - *Flood*: the radio's saved path is cleared before each send, so it floods every time. That's slower and busier
+    for the mesh, but it reaches the repeater wherever it is, for example when the saved path has gone stale.
+  - *Set path*: the repeaters to go through, each by the start of its key in hex, the first one from your radio
+    first (`a1,b2`). Use 4 or 6 hex digits per hop for firmware with longer hop prefixes. Leave it blank for a
+    repeater in direct range. The path is written to the radio's contact before each send.
+
+  The choice is kept for each repeater with the radio's history. After logging in, the card says whether the login
+  went by flood or along a path.
 - **Manage** (logged in as admin) opens the repeater or room server in the radio panel, over the mesh. Each reading
   or change is one of its text commands, usually answered in a few seconds; a command with no answer within 30
   seconds or so is sent once more, and an answer to either is taken. Each command and how long its answer took is

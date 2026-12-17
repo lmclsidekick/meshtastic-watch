@@ -437,8 +437,8 @@ export class MeshState {
     if (!d.login) throw new NotSupportedError("Logging in to a node");
     this.emit({ type: "login", num, state: "sending" });
     try {
-      const { admin } = await d.login(num, password);
-      this.emit({ type: "login", num, state: "ok", admin });
+      const { admin, via } = await d.login(num, password);
+      this.emit({ type: "login", num, state: "ok", admin, ...(via ? { via } : {}) });
     } catch (e) {
       this.emit({ type: "login", num, state: "fail", error: (e as Error)?.message ?? String(e) });
     }
@@ -488,6 +488,15 @@ export class MeshState {
     this.repeaterFields.set(num, fields.map((f) => f.key in changes && (saved.has(f.key) || (saved.has("radio") && f.key.startsWith("radio.")))
       ? { ...f, value: changes[f.key] as SettingField["value"] } : f));
     this.emit({ type: "repeaterSaved", num, state: results.every((r) => r.ok) ? "ok" : "fail", results, fields: this.repeaterFields.get(num) });
+  }
+  /**
+   * How logins, status requests and commands go to a repeater or room server (MeshCore): "direct" along the radio's
+   * saved path, always "flood", or a "path" of repeater key prefixes. Sent to every page as {type:"repeaterRoute"}.
+   */
+  setRepeaterRoute(num: number, mode: string, path?: string) {
+    const d = this.driver;
+    if (!d.setRepeaterRoute) throw new NotSupportedError("Choosing a repeater's route");
+    d.setRepeaterRoute(num, mode, path);
   }
   /** A command typed or a button pressed: {type:"repeaterCmd", num, id, text, state:"sending"|"ok"|"fail", reply?, error?}. */
   async repeaterCommand(num: number, text: string, id: number) {

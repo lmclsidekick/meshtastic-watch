@@ -1775,6 +1775,36 @@ describe("MeshCore radios", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("chooses how logins and commands go to a repeater: its saved path, flood, or a path typed in", async () => {
+    page = await bootPage({ api: mcApi });
+    const relay = { num: 0xa1000001, name: "Hill", role: "REPEATER", lastHeard: now, contact: true };
+    const rep = { num: B, name: "Ridge Relay", short: "RR", role: "REPEATER", lat: 47.2, lon: -122.2, lastHeard: now, contact: true, hopsAway: 2 };
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: { ...MC_CAPS, login: true }, packets: [], links: [], pings: [], neighbors: [],
+      nodes: [{ num: ME, name: "Me", lat: 47, lon: -122, lastHeard: now }, rep, relay], logins: [] }));
+    await page.wait(300);
+    page.click(page.$(`#nodes .row[data-n="${B}"]`)); await page.wait(30);
+    const sel = () => page!.$(`#card [data-rroute="${B}"]`), pick = (v: string) => { const el = sel(); el.value = v; el.dispatchEvent(new page!.window.Event("change", { bubbles: true })); };
+    expect(sel().value).toBe("direct");
+    expect(text(sel().selectedOptions[0])).toBe("Direct (radio's saved path: 2 hops)");
+    pick("flood");
+    expect(page.sent().at(-1)).toEqual({ type: "repeaterRoute", num: B, mode: "flood" });
+    page.send({ type: "repeaterRoute", num: B, mode: "flood" }); await page.wait(30);
+    expect(sel().value).toBe("flood");
+    expect(text(page.$("#card .rroute .note"))).toMatch(/^Floods every time/);
+    pick("path"); await page.wait(30);                                               // nothing sent until Use
+    expect(page.sent().at(-1)).toEqual({ type: "repeaterRoute", num: B, mode: "flood" });
+    page.$(`#card [data-rpath="${B}"]`).value = "a1, 33";
+    page.click(page.$(`#card [data-rpathuse="${B}"]`));
+    expect(page.sent().at(-1)).toEqual({ type: "repeaterRoute", num: B, mode: "path", path: "a1, 33" });
+    page.$(`#card [data-rpath="${B}"]`).blur?.();
+    page.send({ type: "repeaterRoute", num: B, mode: "path", path: "a1,33" }); await page.wait(30);
+    expect(text(page.$("#card .rroute .note"))).toBe("Using a1 Hill › 33 Ridge Relay");
+    page.send({ type: "login", num: B, state: "ok", admin: true, via: "direct" }); await page.wait(30);
+    expect(text(page.$("#card .login .ok"))).toBe("✓ Logged in as admin · by direct");
+    expect(sel().value).toBe("path");                                                // still there once logged in
+    expect(page.errors).toEqual([]);
+  });
+
   it("manages a repeater logged in to as admin: its settings, actions and a command line", async () => {
     page = await bootPage({ api: mcApi });
     const rep = { num: B, name: "Ridge Relay", short: "RR", role: "REPEATER", lat: 47.2, lon: -122.2, lastHeard: now, contact: true };
