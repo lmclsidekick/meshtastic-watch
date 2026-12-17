@@ -1541,6 +1541,37 @@ describe("traffic rows", () => {
     expect(shown()).toBe(2);
     expect(page.errors).toEqual([]);
   });
+
+  it("shows MediaMesh traffic on the map: a hollow dot, a radio choice for packets and links, and the nodes it heard", async () => {
+    page = await bootPage();
+    page.send(snapshot({ links: [{ a: ME, b: A, count: 4, last: now - 60e3, snr: -9, heard1: 4 }] }));
+    await page.wait(200);
+    expect(page.$("#mr")).toBeNull();                                                    // no second radio heard yet
+    expect(page.$$("#chips button").map((b: any) => b.dataset.f)).not.toContain("mm");
+    page.send({ type: "node", node: { num: B, name: "Bravo", lat: 47.2, lon: -122.2, lastHeard: Date.now(), mm: Date.now() - 120e3 } });
+    page.send({ type: "packet", time: Date.now(), from: B, to: BCAST, relay: null, hops: 0, port: "ADVERT", mqtt: false, pid: "mm", radio2: true, snr: 3 });
+    await page.wait(50);
+    const w = page.window as any, dots = () => w.eval("anims.map(a => a.hollow)");
+    expect(dots()).toEqual([true]);                                                      // its dot is a ring
+    expect(page.$("#mr")).not.toBeNull();
+    const lines = () => w.eval(`[...links.values()].filter(l => map.hasLayer(l.line)).map(l => l.x === ${A} || l.y === ${A} ? "A" : "B").sort()`);
+    expect(lines()).toEqual(["A", "B"]);
+    const pick = (v: string) => { const s = page!.$("#mr"); s.value = v; s.dispatchEvent(new w.Event("change", { bubbles: true })); };
+    pick("r2");
+    expect(lines()).toEqual(["B"]);
+    expect(w.localStorage.getItem("mapRadio")).toBe("r2");
+    page.send({ type: "packet", time: Date.now(), from: A, to: BCAST, relay: null, hops: 0, port: "ADVERT", mqtt: false, pid: "main" });
+    await page.wait(20);
+    expect(dots()).toEqual([true]);                                                      // the main radio's packet isn't animated
+    pick("r1");
+    expect(lines()).toEqual(["A"]);
+    pick("");
+    page.click(page.$('#chips [data-f="mm"]')); await page.wait(30);
+    expect(page.$$("#nodes .row").length).toBe(1);
+    page.click(page.$(`#nodes .row[data-n="${B}"]`));
+    expect(text(page.$("#card"))).toContain("Heard on MediaMesh 2m ago");
+    expect(page.errors).toEqual([]);
+  });
 });
 
 describe("packet routes", () => {

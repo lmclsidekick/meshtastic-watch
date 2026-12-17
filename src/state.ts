@@ -33,6 +33,8 @@ export type NodeState = {
   contact?: boolean;
   /** MeshCore: what its team beacons say (position beacons on one of the radio's channels). */
   team?: TeamInfo;
+  /** MeshCore, MediaMesh firmware: when the radio's second radio last heard it directly (ms). */
+  mm?: number;
 };
 export type Emit = (msg: unknown) => void;
 
@@ -354,8 +356,16 @@ export class MeshState {
       else db.addPacket(msg as any);
       // A hop our radio actually heard: last hop -> us (RF only, not our own packets)
       const hop = msg.mqtt || this.myNode == null || msg.from === this.myNode ? null : this.lastHop(msg);
-      if (hop) db.noteLink(hop, this.myNode!, msg.time, typeof rxSnr === "number" && rxSnr !== 0 ? rxSnr : null);
+      if (hop) db.noteLink(hop, this.myNode!, msg.time, typeof rxSnr === "number" && rxSnr !== 0 ? rxSnr : null, !!msg.radio2);
     });
+    // Heard on a MediaMesh radio's second radio: the node that handed it over is on that band (shown at most once a minute)
+    const hop = msg.radio2 && !msg.mqtt ? this.lastHop(msg) : null;
+    const n = hop != null && hop !== this.myNode ? this.nodes.get(hop) : undefined;
+    if (n) {
+      const was = n.mm;
+      this.touch(n.num, { mm: msg.time }, false);
+      if (was == null || msg.time - was > 60_000) this.emit({ type: "node", node: n });
+    }
     this.emit(msg);
   }
 

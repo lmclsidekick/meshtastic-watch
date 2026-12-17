@@ -6,12 +6,13 @@ import { dirname } from "node:path";
 import type { NodeState } from "./state.js";
 import type { TeamInfo } from "./team.js";
 
-export const SCHEMA_VERSION = 14; // 2: neighbor reports, 3: favorite alerts, 4: environment (sensor) telemetry, 5: node role, hardware, channel use, 6: altitude,
+export const SCHEMA_VERSION = 15; // 2: neighbor reports, 3: favorite alerts, 4: environment (sensor) telemetry, 5: node role, hardware, channel use, 6: altitude,
 // 7: node public keys (MeshCore) and sender names on messages, 8: MeshCore packets: sender name, copies heard, fingerprint,
 // 9: replies and reactions on messages (the radio's packet id, the message answered, a reaction flag), 10: message routes,
 // 11: MeshCore packet routes (the repeaters a flooded packet passed), 12: MeshCore packet regions,
 // 13: MeshCore packets heard on a MediaMesh radio's second radio, and the key start of a sender or recipient not known,
-// 14: what a node's team beacons say
+// 14: what a node's team beacons say, 15: when a node was last heard on a MediaMesh radio's second radio, and which
+// radio heard each link
 export const DEFAULT_RETENTION_DAYS = 7;
 
 export interface PacketRow {
@@ -65,7 +66,8 @@ export interface EnvironmentRow {
   time: number; num: number; temperature?: number | null; humidity?: number | null;
   pressure?: number | null; gasResistance?: number | null;
 }
-export interface LinkRow { a: number; b: number; count: number; last: number; snr: number | null }
+/** heard1, heard2: how often the main radio and a MediaMesh radio's second radio heard it (none for links saved before that was kept). */
+export interface LinkRow { a: number; b: number; count: number; last: number; snr: number | null; heard1?: number; heard2?: number }
 export interface NeighborReportRow {
   reporter: number; time: number; interval: number | null;
   neighbors: { num: number; snr: number | null }[];
@@ -173,7 +175,7 @@ export class MeshDb {
     `);
     // v5: columns added to an existing nodes table (CREATE TABLE IF NOT EXISTS doesn't add columns)
     const have = new Set((this.db.prepare("PRAGMA table_info(nodes)").all() as any[]).map((c) => c.name));
-    for (const [col, type] of [["role", "TEXT"], ["hw", "TEXT"], ["channel_util", "REAL"], ["air_util_tx", "REAL"], ["alt", "INTEGER"], ["team", "TEXT"]]) { // v14: team
+    for (const [col, type] of [["role", "TEXT"], ["hw", "TEXT"], ["channel_util", "REAL"], ["air_util_tx", "REAL"], ["alt", "INTEGER"], ["team", "TEXT"], ["mm", "INTEGER"]]) { // v14: team, v15: mm
       if (!have.has(col)) this.db.exec(`ALTER TABLE nodes ADD COLUMN ${col} ${type}`);
     }
     const msgCols = new Set((this.db.prepare("PRAGMA table_info(messages)").all() as any[]).map((c) => c.name));
@@ -184,6 +186,9 @@ export class MeshDb {
     const pktCols = new Set((this.db.prepare("PRAGMA table_info(packets)").all() as any[]).map((c) => c.name));
     for (const [col, type] of [["from_name", "TEXT"], ["pid", "TEXT"], ["heard", "INTEGER"], ["route", "TEXT"], ["region", "TEXT"], ["radio2", "INTEGER"], ["from_key", "TEXT"], ["to_key", "TEXT"]]) // v8, v11, v12, v13
       if (!pktCols.has(col)) this.db.exec(`ALTER TABLE packets ADD COLUMN ${col} ${type}`);
+    const linkCols = new Set((this.db.prepare("PRAGMA table_info(links)").all() as any[]).map((c) => c.name));
+    for (const col of ["heard1", "heard2"]) // v15: how often each radio heard the link
+      if (!linkCols.has(col)) this.db.exec(`ALTER TABLE links ADD COLUMN ${col} INTEGER`);
     this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   }
 
@@ -203,17 +208,17 @@ export class MeshDb {
   // ---- nodes ----
   saveNodes(nodes: Iterable<NodeState>) {
     const stmt = this.db.prepare(`
-      INSERT INTO nodes(num, name, short, lat, lon, snr, last_heard, battery, voltage, fav, hops_away, role, hw, channel_util, air_util_tx, alt, team)
-      VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO nodes(num, name, short, lat, lon, snr, last_heard, battery, voltage, fav, hops_away, role, hw, channel_util, air_util_tx, alt, team, mm)
+      VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(num) DO UPDATE SET name = excluded.name, short = excluded.short, lat = excluded.lat, lon = excluded.lon,
         snr = excluded.snr, last_heard = excluded.last_heard, battery = excluded.battery, voltage = excluded.voltage,
         fav = excluded.fav, hops_away = excluded.hops_away, role = excluded.role, hw = excluded.hw,
-        channel_util = excluded.channel_util, air_util_tx = excluded.air_util_tx, alt = excluded.alt, team = excluded.team`);
+        channel_util = excluded.channel_util, air_util_tx = excluded.air_util_tx, alt = excluded.alt, team = excluded.team, mm = excluded.mm`);
     this.tx(() => {
       for (const n of nodes) {
         stmt.run(n.num >>> 0, n.name ?? null, n.short ?? null, n.lat ?? null, n.lon ?? null, n.snr ?? null,
           Math.round(n.lastHeard || 0), n.battery ?? null, n.voltage ?? null, n.fav ? 1 : 0, n.hopsAway ?? null,
-          n.role ?? null, n.hw ?? null, n.channelUtil ?? null, n.airUtilTx ?? null, n.alt ?? null, n.team ? JSON.stringify(n.team) : null);
+          n.role ?? null, n.hw ?? null, n.channelUtil ?? null, n.airUtilTx ?? null, n.alt ?? null, n.team ? JSON.stringify(n.team) : null, n.mm ?? null);
       }
     });
   }
@@ -235,6 +240,7 @@ export class MeshDb {
       if (r.alt != null) n.alt = Number(r.alt);
       const team = teamFromRow(r.team);
       if (team) n.team = team;
+      if (r.mm != null) n.mm = Number(r.mm);
       return n;
     });
   }
@@ -374,17 +380,19 @@ export class MeshDb {
   }
 
   // ---- links (hops our radio actually heard; stored with a < b) ----
-  noteLink(x: number, y: number, time: number, snr: number | null = null) {
+  noteLink(x: number, y: number, time: number, snr: number | null = null, radio2 = false) {
     if (x === y) return;
     const [a, b] = (x >>> 0) < (y >>> 0) ? [x >>> 0, y >>> 0] : [y >>> 0, x >>> 0];
     this.db.prepare(`
-      INSERT INTO links(a, b, count, last, snr) VALUES(?, ?, 1, ?, ?)
-      ON CONFLICT(a, b) DO UPDATE SET count = count + 1, last = MAX(last, excluded.last), snr = COALESCE(excluded.snr, snr)`)
-      .run(a, b, time, snr);
+      INSERT INTO links(a, b, count, last, snr, heard1, heard2) VALUES(?, ?, 1, ?, ?, ?, ?)
+      ON CONFLICT(a, b) DO UPDATE SET count = count + 1, last = MAX(last, excluded.last), snr = COALESCE(excluded.snr, snr),
+        heard1 = COALESCE(heard1, 0) + excluded.heard1, heard2 = COALESCE(heard2, 0) + excluded.heard2`)
+      .run(a, b, time, snr, radio2 ? 0 : 1, radio2 ? 1 : 0);
   }
   recentLinks(since: number): LinkRow[] {
     return (this.db.prepare("SELECT * FROM links WHERE last >= ? ORDER BY last").all(since) as any[])
-      .map((r) => ({ a: u32(r.a), b: u32(r.b), count: Number(r.count), last: Number(r.last), snr: num(r.snr) }));
+      .map((r) => ({ a: u32(r.a), b: u32(r.b), count: Number(r.count), last: Number(r.last), snr: num(r.snr),
+        ...(r.heard1 ? { heard1: Number(r.heard1) } : {}), ...(r.heard2 ? { heard2: Number(r.heard2) } : {}) }));
   }
 
   // ---- pings ----

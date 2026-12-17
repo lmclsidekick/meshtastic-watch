@@ -422,6 +422,21 @@ describe("a MeshCore radio", () => {
     expect(s.database!.recentLinks(0)).toHaveLength(2);                   // Alice -> us and relay -> us
   });
 
+  it("remembers which nodes and links a MediaMesh radio's second radio heard", async () => {
+    const s = mgr.state, nodeMsgs = () => out.filter((m) => m.type === "node" && m.node.num === ALICE && m.node.mm != null);
+    radio.hearOnRadio2(rawPacket({ type: 2, payload: [0x1a, 0x2c, 0x01, 0x02] }), 6);   // straight from Alice, on radio2
+    radio.hearOnRadio2(rawPacket({ type: 2, payload: [0x1a, 0x2c, 0x03, 0x04] }), 6);   // again
+    radio.hear(rawPacket({ type: 2, payload: [0x1a, 0x2c, 0x05, 0x06] }), 6);           // and on the main radio
+    await until(() => out.filter((m) => m.type === "packet").length === 3);
+    expect(s.nodes.get(ALICE)!.mm).toBeGreaterThan(Date.now() - 5000);
+    expect(s.nodes.get(RELAY)!.mm).toBeUndefined();
+    expect(nodeMsgs().length).toBeGreaterThan(0);                                      // the page hears of it
+    await until(() => s.database!.recentLinks(0).length === 1 && s.database!.recentLinks(0)[0].count === 3);
+    expect(s.database!.recentLinks(0)[0]).toMatchObject({ heard1: 1, heard2: 2 });
+    s.flush();
+    expect(s.database!.loadNodes().find((n) => n.num === ALICE)!.mm).toBe(s.nodes.get(ALICE)!.mm);
+  });
+
   it("shows the radio's settings and changes them, reading back what the radio took", async () => {
     const s = mgr.state, value = (k: string) => s.settings()!.fields.find((f) => f.key === k)?.value;
     expect(s.snapshot()).toMatchObject({ caps: { settings: true } });

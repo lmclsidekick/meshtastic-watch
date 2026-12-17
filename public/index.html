@@ -222,6 +222,7 @@
  #legend i{width:18px;height:3px;border-radius:2px;display:inline-block;flex:none}
  #legend .tn{display:block;min-width:0} #legend .k .d{display:block;max-width:230px;color:var(--mut);font-size:11px;line-height:1.25;margin-bottom:2px} #legend .k.desc{align-items:flex-start} #legend .k.desc i{margin-top:9px}
  #legend .ctl{display:flex;gap:10px;border-top:1px solid #2b3848;margin-top:5px;padding-top:5px;color:var(--mut)}
+ #legend i.ring{background:none;border:2px solid #e6d4ff;border-radius:50%;width:8px;height:8px}
  #legend label{cursor:pointer} #legend select{background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:4px;font:12px system-ui,sans-serif;padding:1px 2px}
  /* the neighbor SVG sits above the links canvas: let the mouse through except on its own lines */
  .leaflet-neighbors-pane>svg{pointer-events:none}
@@ -333,6 +334,12 @@ const who=(n,name,key)=>n?label(n):name||key||'unknown';
 const ALL_TYPES=[...Object.keys(TYPES),...Object.keys(MC_TYPES)];
 const shown=Object.fromEntries(ALL_TYPES.map(k=>[k,true])), counts=Object.fromEntries(ALL_TYPES.map(k=>[k,0]));
 let showLinks=true, animOn=true, showNb=true;
+// MediaMesh firmware listens on a second radio too: which radio's traffic the map shows ('' both, 'r1' main, 'r2' MediaMesh)
+let mapRadio=''; try{mapRadio=localStorage.getItem('mapRadio')||''}catch{}
+let mmSeen=false; // the second radio has heard something: the legend offers the choice
+const radioShown=r2=>mapRadio===''||(mapRadio==='r2')===!!r2;
+const linkShown=l=>showLinks&&(mapRadio===''||(mapRadio==='r2'?l.h2>0:l.h1>0));
+function sawMM(){if(mmSeen)return;mmSeen=true;renderLegend();drawNodes()}
 // "type": link color follows the last packet type; "signal": link color follows SNR quality
 let linkMode='type'; try{linkMode=localStorage.getItem('linkMode')==='signal'?'signal':'type'}catch{}
 const SIG_FALLBACK={good:'#4ade80',fair:'#facc15',poor:'#f87171',unknown:'#8b98a8'};
@@ -355,6 +362,8 @@ function renderLegend(){
     (!caps.neighbors?'':`<div class="k${showNb?'':' off'}" data-nb title="Links from neighbor reports: who each node hears directly. Click to hide."><i style="background:var(--nb)"></i>Neighbor reports<b id="nbcount">${nbReporting()}</b></div>`)+
     (linkMode==='signal'?`<div class="sig">`+[['good',`good ≥ ${MeshPaths.SNR_GOOD} dB`],['fair',`fair ≥ ${MeshPaths.SNR_FAIR} dB`],['poor',`poor < ${MeshPaths.SNR_FAIR} dB`],['unknown','no reading']]
       .map(([q,t])=>`<div class="k"><i style="background:${sigColor(q)}"></i>${t}</div>`).join('')+`</div>`:'')+
+    (mmSeen?`<div class="k" style="cursor:default" title="Packets the MediaMesh second radio heard move as a hollow dot"><i class="ring"></i><small style="color:var(--mut)">heard on MediaMesh</small></div>`+
+      `<div class="ctl"><label for="mr">show radio</label><select id="mr" title="Show packets and links heard on the main radio, the MediaMesh second radio, or both"><option value="">both</option><option value="r1"${mapRadio==='r1'?' selected':''}>main radio</option><option value="r2"${mapRadio==='r2'?' selected':''}>MediaMesh</option></select></div>`:'')+
     `<div class="ctl"><label><input type="checkbox" id="cl" ${showLinks?'checked':''}> links</label><label><input type="checkbox" id="ca" ${animOn?'checked':''}> animate</label></div>`+
     `<div class="ctl"><label for="lm">color links by</label><select id="lm"><option value="type"${linkMode==='type'?' selected':''}>packet type</option><option value="signal"${linkMode==='signal'?' selected':''}>signal</option></select></div>`+
     `<div class="ctl dl"><span>download</span>`+[['nodes.csv','nodes','Every node: names, positions, battery, last heard (spreadsheet)'],
@@ -450,10 +459,11 @@ document.getElementById('legend').onclick=e=>{
   if(e.target.closest('[data-legend]')){legendHidden=!legendHidden;try{localStorage.setItem('legendHidden',legendHidden?'1':'0')}catch{}renderLegend();return}
   if(e.target.closest('[data-nb]')){showNb=!showNb;renderLegend();drawNeighbors();return}
   const k=e.target.closest('.k[data-k]')?.dataset.k; if(k){shown[k]=!shown[k];renderLegend();return}
-  if(e.target.id==='cl'){showLinks=e.target.checked;links.forEach(l=>showLinks?l.line.addTo(map):l.line.remove())}
+  if(e.target.id==='cl'){showLinks=e.target.checked;showLinks2()}
   if(e.target.id==='ca')animOn=e.target.checked;
 };
 document.getElementById('legend').onchange=e=>{
+  if(e.target.id==='mr'){mapRadio=e.target.value;try{localStorage.setItem('mapRadio',mapRadio)}catch{}showLinks2();return}
   if(e.target.id!=='lm')return;
   linkMode=e.target.value; try{localStorage.setItem('linkMode',linkMode)}catch{}
   renderLegend(); links.forEach(styleLink); drawNeighbors();
@@ -507,7 +517,8 @@ const RECENT_MS=2*3600e3;
 const FILTERS=[['all','All',()=>true],['fav','Favorites',n=>n.fav],['recent','Heard < 2 h',n=>n.num!==me&&Date.now()-n.lastHeard<RECENT_MS],
   ['direct','Direct',n=>n.num!==me&&n.hopsAway===0],['pos','Has position',n=>n.lat!=null],
   ['radio','In radio',n=>n.contact===true,()=>radioKind==='meshcore'],
-  ['team','Team',n=>!!n.team,()=>[...nodes.values()].some(n=>n.team)]]; // [key, label, test, shown for this radio?]
+  ['team','Team',n=>!!n.team,()=>[...nodes.values()].some(n=>n.team)],
+  ['mm','MediaMesh',n=>n.mm!=null,()=>[...nodes.values()].some(n=>n.mm!=null)]]; // [key, label, test, shown for this radio?]
 const shownFilters=()=>FILTERS.filter(f=>!f[3]||f[3]());
 /** MeshCore: how many contacts the radio can keep (newer firmware says). */
 let contactsMax=null;
@@ -772,7 +783,7 @@ function renderCard(){
   const heard=isMe?'This radio':`heard ${ago(n.lastHeard)}${n.lastHeard&&ago(n.lastHeard)!=='now'?' ago':''}`;
   el.innerHTML=`<div class="hd">${badge(n.num,n.short,{fav:n.fav})}${isMe?'':`<button class="star${n.fav?' on':''}" data-fav="${n.num}">${n.fav?'★':'☆'}</button>`}<b>${esc(n.name||hex(n.num))}</b><button class="x" onclick="clearDm()" title="Close">×</button></div>
     <small style="color:var(--mut)">${heard} · ${hex(n.num)}${!isMe&&fmtHops(n)?` · ${fmtHops(n)}`:''}${fmtKm(distKm(n))?` · ${fmtKm(distKm(n))}`:''}</small>
-    ${device?`<div class="hop">${esc(device)}</div>`:''}${teamBlock(n)}${!isMe&&radioKind==='meshcore'&&n.contact===false?`<div class="hop">Not in your radio's contacts</div>`:''}
+    ${device?`<div class="hop">${esc(device)}</div>`:''}${teamBlock(n)}${!isMe&&n.mm!=null?`<div class="hop" title="Your radio's second radio (MediaMesh) heard it directly">Heard on MediaMesh ${ago(n.mm)}${ago(n.mm)==='now'?'':' ago'}</div>`:''}${!isMe&&radioKind==='meshcore'&&n.contact===false?`<div class="hop">Not in your radio's contacts</div>`:''}
     <div class="tabs" role="tablist"><button data-tab="info" role="tab" class="${cardTab==='info'?'on':''}">Info</button><button data-tab="history" role="tab" class="${cardTab==='history'?'on':''}">History (24 h)</button></div>
     ${cardTab==='history'?historyBody(n.num):`
     ${telemetryTiles(n)}
@@ -1268,7 +1279,7 @@ function seek(t){
   const P=TL.packets; let i=0;
   for(;i<P.length&&P[i].time<=TL.t;i++){const p=P[i]; if(p.mqtt||p.time<TL.t-LINK_TTL)continue;
     const color=typeInfo(p.port).color;
-    pathFor(p).forEach(s=>{if(!s.dashed&&!s.relayed)noteLink(s.from,s.to,color,1,p.time,s.to===me&&p.snr?p.snr:null)})}
+    pathFor(p).forEach(s=>{if(!s.dashed&&!s.relayed)noteLink(s.from,s.to,color,1,p.time,s.to===me&&p.snr?p.snr:null,p.radio2?0:1,p.radio2?1:0)})}
   TL.idx=i;
   const feed=$tl('feed'); feed.innerHTML=''; feedTotal=0; Object.keys(counts).forEach(k=>counts[k]=0);
   P.slice(Math.max(0,i-100),i).forEach(p=>traffic(p,'hist'));
@@ -1367,13 +1378,15 @@ setInterval(()=>{isNeighbor=MeshPaths.neighborCheck(nbReports,Date.now());drawNe
 // ---- link history (heard hops) ----
 // Hops our radio actually heard. snrs = recent SNR readings of the hop (last 10), shown as "best recent".
 const links=new Map();
-function noteLink(x,y,color,n=1,last=Date.now(),snr=null){
+/** h1, h2: how often the main radio and the MediaMesh second radio heard it (unknown for saved links from before). */
+function noteLink(x,y,color,n=1,last=Date.now(),snr=null,h1=0,h2=0){
   const k=x<y?x+'-'+y:y+'-'+x; let l=links.get(k);
   const a=pos(x),b=pos(y); if(!a||!b)return;
-  if(!l){l={x,y,count:0,last:0,snrs:[],typeColor:color};
+  if(!l){l={x,y,count:0,last:0,snrs:[],typeColor:color,h1:0,h2:0};
     l.line=L.polyline([a,b],{renderer:linkR,weight:1,opacity:.4}).bindTooltip(()=>linkTip(l),{sticky:true});
-    links.set(k,l);if(showLinks)l.line.addTo(map)}
-  l.count+=n;l.last=Math.max(l.last,last);l.typeColor=color;
+    links.set(k,l)}
+  l.count+=n;l.h1+=h1;l.h2+=h2;if(h2)sawMM();
+  if(linkShown(l))l.line.addTo(map);else l.line.remove();l.last=Math.max(l.last,last);l.typeColor=color;
   if(typeof snr==='number'&&Number.isFinite(snr)){l.snrs.push(snr);if(l.snrs.length>10)l.snrs.shift();l.lastSnr=snr}
   l.line.setLatLngs([a,b]);styleLink(l);
 }
@@ -1382,11 +1395,13 @@ function styleLink(l){
   l.line.setStyle({color:linkMode==='signal'?sigColor(MeshPaths.snrQuality(best)):l.typeColor,
     weight:Math.min(1+Math.log2(Math.max(1,l.count)),6),opacity:Math.max(.12,(linkMode==='signal'?.7:.45)*(1-age/LINK_TTL))});
 }
+/** Show or hide every link for the links switch and the radio choice. */
+function showLinks2(){links.forEach(l=>linkShown(l)?l.line.addTo(map):l.line.remove())}
 function linkTip(l){
   const best=MeshPaths.bestSnr(l.snrs), q=MeshPaths.snrQuality(best);
   return `<b>${esc(label(l.x))} ↔ ${esc(label(l.y))}</b><br>`+
     (best==null?'Signal: no reading':`Signal: <b style="color:${sigColor(q)}">${q}</b>, best ${best} dB${l.lastSnr!=null&&l.lastSnr!==best?`, last ${l.lastSnr} dB`:''}`)+
-    `<br>${l.count} packet${l.count===1?'':'s'} · last ${ago(l.last,viewNow())}${ago(l.last,viewNow())==='now'?'':' ago'}<br><small>heard by your radio</small>`;
+    `<br>${l.count} packet${l.count===1?'':'s'} · last ${ago(l.last,viewNow())}${ago(l.last,viewNow())==='now'?'':' ago'}<br><small>heard by your radio${l.h2?l.h1?', on both radios':', on MediaMesh':''}</small>`;
 }
 setInterval(()=>{const now=viewNow();links.forEach((l,k)=>{
   if(now-l.last>LINK_TTL){l.line.remove();links.delete(k)}else styleLink(l)})},10e3);
@@ -1395,10 +1410,12 @@ setInterval(()=>{const now=viewNow();links.forEach((l,k)=>{
 const anims=[], pulses=[]; let raf=0;
 const lerp=(a,b,f)=>[a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f];
 const ease=f=>f<.5?2*f*f:1-Math.pow(-2*f+2,2)/2;
-function launch(segs,color){
+/** @param hollow heard on the MediaMesh second radio: the dot is a ring in the packet's colour */
+function launch(segs,color,hollow=false){
   if(anims.length>=MAX_ANIMS)kill(anims.shift());
-  const dot=L.circleMarker(segs[0].a,{renderer:animR,interactive:false,radius:4,stroke:true,color:'#fff',weight:1,fillColor:color,fillOpacity:1}).addTo(map);
-  anims.push({segs,color,t0:performance.now(),dot,lines:[]});kick();
+  const dot=L.circleMarker(segs[0].a,hollow?{renderer:animR,interactive:false,radius:5,stroke:true,color,weight:2.5,fillOpacity:0}
+    :{renderer:animR,interactive:false,radius:4,stroke:true,color:'#fff',weight:1,fillColor:color,fillOpacity:1}).addTo(map);
+  anims.push({segs,color,t0:performance.now(),dot,lines:[],hollow});kick();
 }
 function pulse(at,color){
   if(pulses.length>40)pulses.shift().c.remove();
@@ -1425,7 +1442,7 @@ function frame(now){
       if(!a.arrived){a.arrived=true;a.dot.setLatLng(a.segs.at(-1).b);pulse(a.segs.at(-1).b,a.color)}
       const k=(el-total)/FADE_MS;
       if(k>=1){kill(a);anims.splice(i,1);continue}
-      a.lines.forEach(l=>l.setStyle({opacity:.9*(1-k)}));a.dot.setStyle({fillOpacity:1-k,opacity:1-k});
+      a.lines.forEach(l=>l.setStyle({opacity:.9*(1-k)}));a.dot.setStyle({fillOpacity:a.hollow?0:1-k,opacity:1-k});
     }
     }catch(e){console.warn('traffic animation dropped',e);kill(a);anims.splice(i,1)}
   }
@@ -1452,10 +1469,11 @@ function traffic(p,mode='live'){
     if(heard.length){renderNodes();if(heard.includes(selected))renderCard()}
   }
   const segs=p.mqtt||hist?[]:pathFor(p);
-  segs.forEach(s=>{if(!s.dashed&&!s.relayed)noteLink(s.from,s.to,color,1,replay?p.time:Date.now(),s.to===me&&p.snr?p.snr:null)}); // links: hops our radio heard
-  if(!hist&&animOn&&shown[t]&&!document.hidden){
+  segs.forEach(s=>{if(!s.dashed&&!s.relayed)noteLink(s.from,s.to,color,1,replay?p.time:Date.now(),s.to===me&&p.snr?p.snr:null,p.radio2?0:1,p.radio2?1:0)}); // links: hops our radio heard
+  if(p.radio2)sawMM();
+  if(!hist&&animOn&&shown[t]&&!document.hidden&&radioShown(p.radio2)){
     const origin=pos(p.from); if(origin&&!p.mqtt&&!p.repeat)pulse(origin,color);
-    if(segs.length)launch(segs,color);
+    if(segs.length)launch(segs,color,!!p.radio2);
   }
   // Another copy of a packet already listed (a MeshCore repeater passing it on): count it on that row
   if(p.repeat){const row=feedRows.get(p.pid);if(row){row.n++;heardBadge(row.el.querySelector('.heard'),row.n);heardOn(row.el,p.radio2)}return}
@@ -1843,7 +1861,7 @@ function loadHistory(m){
   feed.innerHTML=''; msgs.length=0; feedTotal=0; Object.keys(counts).forEach(k=>counts[k]=0);
   links.forEach(l=>l.line.remove()); links.clear();
   const linkColor=getComputedStyle(document.body).getPropertyValue('--mut').trim()||'#8b98a8';
-  (m.links||[]).forEach(l=>noteLink(l.a,l.b,linkColor,l.count,l.last,l.snr));
+  (m.links||[]).forEach(l=>noteLink(l.a,l.b,linkColor,l.count,l.last,l.snr,l.heard1||0,l.heard2||0));
   nbReports.clear(); (m.neighbors||[]).forEach(setNeighborReport);
   isNeighbor=MeshPaths.neighborCheck(nbReports,Date.now()); scheduleNb(); // also redraw when the list is now empty
   (m.packets||[]).forEach(p=>traffic(p,true));
