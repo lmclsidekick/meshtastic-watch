@@ -1833,7 +1833,7 @@ function text(m,fromHistory=false){
   const msg={...m}; if(!fromHistory&&m.from===me&&m.id!=null)msg.status='sending';
   msgs.push(msg); if(msgs.length>1000)msgs.shift();
   if(tabOf(msg)===msgTab)markRead();
-  renderMsgs();
+  if(!fromHistory)renderMsgs(); // saved history is drawn once, after all of it is in
 }
 function textStatus(s){const m=msgs.find(x=>x.id===s.id&&x.from===me);if(!m)return;m.status=s.ok?'ok':'fail';m.error=s.error;
   // A MeshCore channel message is "sent" once it went out; whether a repeater passed it on shows a little later
@@ -1851,8 +1851,11 @@ function resend(id){
 }
 /** A repeater was heard passing on a channel message we sent (MeshCore). */
 function textHeard(h){const m=msgs.find(x=>x.id===h.id&&x.from===me);if(!m)return;m.heard={copies:h.copies,by:h.by||[]};if(m.status!=='fail')m.status='ok';renderMsgs()}
-function hhmm(t){const d=new Date(t||Date.now()), today=new Date().toDateString()===d.toDateString();
-  return (today?'':d.toLocaleDateString([],{month:'short',day:'numeric'})+' ')+d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}
+// Made once: toLocaleTimeString builds a new formatter on every call, which made long lists slow to draw
+const HHMM=new Intl.DateTimeFormat([],{hour:'2-digit',minute:'2-digit'}), MONTH_DAY=new Intl.DateTimeFormat([],{month:'short',day:'numeric'});
+function hhmm(t){const d=new Date(t||Date.now()), now=new Date();
+  const today=d.getDate()===now.getDate()&&d.getMonth()===now.getMonth()&&d.getFullYear()===now.getFullYear();
+  return (today?'':MONTH_DAY.format(d)+' ')+HHMM.format(d)}
 
 // ---- saved history, sent with every snapshot (also after the page reconnects) ----
 function loadHistory(m){

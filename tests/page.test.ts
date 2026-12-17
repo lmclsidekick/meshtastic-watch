@@ -526,6 +526,19 @@ describe("message channel tabs", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("draws saved messages once, not once per message, and shows their times", async () => {
+    page = await bootPage();
+    page.window.eval("window.__draws=0;{const o=renderMsgs;window.renderMsgs=function(){__draws++;return o.apply(this,arguments)}}");
+    const day = new Date(); day.setDate(day.getDate() - 3); day.setHours(9, 5, 0, 0);
+    page.send(snapshot({ channels: CH, messages: [...Array.from({ length: 50 }, (_, i) => msg(A, BCAST, 0, `m${i}`)), msg(A, BCAST, 0, "older", { time: day.getTime() })] }));
+    await page.wait(100);
+    expect(page.window.eval("__draws")).toBeLessThan(5);
+    expect(rows(page)).toHaveLength(51);
+    const when = new Intl.DateTimeFormat([], { month: "short", day: "numeric" }).format(day) + " " + new Intl.DateTimeFormat([], { hour: "2-digit", minute: "2-digit" }).format(day);
+    expect(text(page.$("#msgs .row time"))).toBe(when);                         // not today: the date comes first
+    expect(page.errors).toEqual([]);
+  });
+
   it("counts unread messages on other tabs and clears them when opened", async () => {
     page = await bootPage();
     page.send(snapshot({ channels: CH }));
