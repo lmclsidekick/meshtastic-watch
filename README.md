@@ -263,8 +263,10 @@ forgets logins when it reconnects, so log in again after that.
   last packet it heard, packets in and out, and air time. Its battery and uptime also go to its history (the battery
   chart on its card).
 - **Manage** (logged in as admin) opens the repeater or room server in the radio panel, over the mesh. Each reading
-  or change is one of its text commands, answered in a few seconds; managing it is only possible on the PC running
-  the app (others see the Manage button but can't send).
+  or change is one of its text commands, usually answered in a few seconds; a command with no answer within 30
+  seconds or so is sent once more, and an answer to either is taken. Each command and how long its answer took is
+  shown in the server's window (values set aren't, as one may be a password). Managing it is only possible on the PC
+  running the app (others see the Manage button but can't send).
   - **Settings**: its name, owner info, the position it advertises (with *Use this browser's location*), its radio
     (frequency, bandwidth, spreading factor, coding rate: these take effect when it restarts, and if they no longer
     match your radio's you lose contact with it), transmit power, repeating on or off, the most hops it passes a

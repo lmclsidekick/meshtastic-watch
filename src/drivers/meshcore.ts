@@ -50,6 +50,11 @@ export const MESHCORE = {
    * doesn't allow for a large busy mesh, so wait at least this long.
    */
   pingFloodMinWaitMs: 30_000,
+  /**
+   * A command to a repeater logged in to as admin is sent this many times in all when no answer comes (each try
+   * waits like a login does); an answer to any try is taken.
+   */
+  repeaterTries: 2,
   /** A route learned from a node's advert is trusted for this long (repeaters advertise every few hours). */
   advertRouteMaxAgeMs: 14 * 86_400_000,
   /** The radio's clock is set from this PC's when it is off by more than this. */
@@ -66,6 +71,18 @@ export const numOfKey = (k: ArrayLike<number>) => ((k[0] << 24) | (k[1] << 16) |
 
 const ROLES: Record<number, string> = { 1: "COMPANION", 2: "REPEATER", 3: "ROOM", 4: "SENSOR" };
 /** MeshCore has no short names: the first 4 characters of the name (spaces removed), for the node's badge. */
+/**
+ * A repeater's answer to a command: the command text type. Older firmware sent the type shifted up two bits, as in
+ * the packet's own flags byte (4).
+ */
+export const isCliReply = (t: unknown) => t === Constants.TxtTypes.CliData || t === Constants.TxtTypes.CliData << 2;
+
+/** A command as logged: what it reads or sets, never the value set (it may be a password). */
+export function describeCommand(line: string) {
+  const w = line.trim().split(/\s+/);
+  return w[0].toLowerCase() === "set" || /password/i.test(w[0]) ? w.slice(0, 2).join(" ") + (w.length > 2 ? " …" : "") : w.slice(0, 2).join(" ");
+}
+
 export function shortName(name: string | undefined): string | undefined {
   const chars = Array.from((name ?? "").replace(/\s+/g, ""));
   return chars.length ? chars.slice(0, 4).join("") : undefined;
@@ -286,7 +303,8 @@ export class MeshCoreDriver implements RadioDriver {
   /** Answers awaited from nodes (logins, status requests), by kind and the node's 6-byte key prefix. */
   private awaiting = new Map<string, { resolve: (v: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
   /** Commands sent to repeaters logged in to as admin, awaiting their reply, by the "XX|" tag the reply starts with. */
-  private cliPending = new Map<string, { num: number; resolve: (v: string) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
+  /** Commands to repeaters waiting for their answer, by the tag of each try ("3F|"): tries of one command share it. */
+  private cliPending = new Map<string, { num: number; resolve: (v: string) => void; reject: (e: Error) => void; timer?: NodeJS.Timeout }>();
   private cliTag = 0;
   /** One command at a time per repeater (its replies come back in order, and each fills a packet). */
   private cliChains = new Map<number, Promise<unknown>>();
@@ -952,7 +970,7 @@ export class MeshCoreDriver implements RadioDriver {
 
   private directMessage(m: any) {
     const s = this.state;
-    if (m.txtType === Constants.TxtTypes.CliData) { this.cliReply(numOfKey(m.pubKeyPrefix), String(m.text ?? "")); return; } // not chat
+    if (isCliReply(m.txtType)) { this.cliReply(numOfKey(m.pubKeyPrefix), String(m.text ?? "")); return; } // not chat
     const from = numOfKey(m.pubKeyPrefix);
     s.emit({ type: "node", node: s.touch(from, typeof m.snr === "number" ? { snr: m.snr } : {}) });
     s.alerts?.heard(from);
@@ -1364,54 +1382,73 @@ export class MeshCoreDriver implements RadioDriver {
     let line = text.trim();
     if (!line) throw new Error("Enter a command");
     if (/[\r\n]/.test(line)) throw new Error("One command at a time (no line breaks)");
-    if (line.toLowerCase() === "clock sync") line = `time ${Math.floor(this.state.now() / 1000)}`;
+    const clockSync = line.toLowerCase() === "clock sync";
+    if (clockSync) line = `time ${Math.floor(this.state.now() / 1000)}`;
     if (Buffer.byteLength(line, "utf8") > REPEATER_COMMAND_MAX) throw new Error(`Commands are at most ${REPEATER_COMMAND_MAX} bytes`);
     const before = this.cliChains.get(num) ?? Promise.resolve();
-    const p = before.catch(() => {}).then(() => this.sendRepeaterCommand(num, key, line));
+    const p = before.catch(() => {}).then(() => this.sendRepeaterCommand(num, key, line, clockSync));
     const chain = p.catch(() => {});
     this.cliChains.set(num, chain);
     void chain.then(() => { if (this.cliChains.get(num) === chain) this.cliChains.delete(num); });
     return p;
   }
 
-  private async sendRepeaterCommand(num: number, key: Uint8Array, line: string): Promise<string> {
+  private async sendRepeaterCommand(num: number, key: Uint8Array, line: string, clockSync = false): Promise<string> {
     if (this.stopped) throw new Error("Radio is not connected right now");
-    let tag = "";
-    for (let i = 0; i < 256 && (!tag || this.cliPending.has(tag)); i++) tag = `${(this.cliTag++ & 0xff).toString(16).toUpperCase().padStart(2, "0")}|`;
-    const ts = Buffer.alloc(4); ts.writeUInt32LE(Math.floor(this.state.now() / 1000) >>> 0);
-    const frame = Uint8Array.from([2, Constants.TxtTypes.CliData, 0, ...ts, ...key.subarray(0, 6), ...Buffer.from(tag + line, "utf8")]);
     // The radio going away while the command is still being handed over fails it the same way as one waiting for its answer
     const gone = () => new Error("Radio disconnected before the answer arrived");
-    let sent: { estTimeout?: number } | undefined;
+    const what = describeCommand(line), who = this.state.nodes.get(num)?.name ?? `!${(num >>> 0).toString(16).padStart(8, "0")}`;
+    const tags: string[] = [], started = Date.now();
+    let settle!: { resolve: (v: string) => void; reject: (e: Error) => void };
+    const answer = new Promise<string>((resolve, reject) => { settle = { resolve, reject }; });
+    answer.catch(() => {}); // a disconnect while a try is still being sent: thrown when it is awaited
+    const pending: { num: number; resolve: (v: string) => void; reject: (e: Error) => void; timer?: NodeJS.Timeout } =
+      { num, resolve: (v) => settle.resolve(v), reject: (e) => settle.reject(e) };
+    const done = () => { clearTimeout(pending.timer); for (const t of tags) if (this.cliPending.get(t) === pending) this.cliPending.delete(t); };
     try {
-      sent = await this.run("repeater command", () => this.sendExpecting(frame, Constants.ResponseCodes.Sent,
-        { 2: "it isn't in your radio's contacts: add it first" }));
-    } catch (e) { throw this.stopped ? gone() : e; }
-    if (this.stopped) throw gone();
-    // A restarting repeater doesn't answer
-    if (/^reboot\b/i.test(line)) return "Sent: it restarts now, without answering";
-    const ms = Math.min(this.opts.pingMaxWaitMs, (Number(sent?.estTimeout) || 0) + this.opts.pingGraceMs);
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.cliPending.delete(tag);
-        reject(new Error(`No answer within ${Math.round(ms / 1000)}s: it may be out of reach, or no longer have you logged in`));
-      }, ms);
-      timer.unref?.();
-      this.cliPending.set(tag, { num, resolve, reject, timer });
-    });
+      const tries = Math.max(1, this.opts.repeaterTries);
+      let ms = 0;
+      for (let attempt = 0; attempt < tries; attempt++) {
+        let tag = "";
+        for (let i = 0; i < 256 && (!tag || this.cliPending.has(tag)); i++) tag = `${(this.cliTag++ & 0xff).toString(16).toUpperCase().padStart(2, "0")}|`;
+        tags.push(tag); this.cliPending.set(tag, pending);
+        // A clock sync sent again carries the time it is sent at, not the first try's
+        const text = clockSync ? `time ${Math.floor(this.state.now() / 1000)}` : line;
+        const ts = Buffer.alloc(4); ts.writeUInt32LE(Math.floor(this.state.now() / 1000) >>> 0);
+        const frame = Uint8Array.from([2, Constants.TxtTypes.CliData, attempt & 3, ...ts, ...key.subarray(0, 6), ...Buffer.from(tag + text, "utf8")]);
+        let sent: { estTimeout?: number } | undefined;
+        try {
+          sent = await this.run("repeater command", () => this.sendExpecting(frame, Constants.ResponseCodes.Sent,
+            { 2: "it isn't in your radio's contacts: add it first" }));
+        } catch (e) { throw this.stopped ? gone() : e; }
+        if (this.stopped) throw gone();
+        // A restarting repeater doesn't answer
+        if (/^reboot\b/i.test(line)) return "Sent: it restarts now, without answering";
+        // A busy mesh can pass the answer on well after the radio's own estimate: wait as long as for a login
+        ms = Math.min(this.opts.pingMaxWaitMs, Math.max(this.opts.askMinWaitMs, (Number(sent?.estTimeout) || 0) + this.opts.pingGraceMs));
+        clearTimeout(pending.timer);
+        const timedOut = new Promise<"timeout">((resolve) => { pending.timer = setTimeout(() => resolve("timeout"), ms); pending.timer.unref?.(); });
+        const r = await Promise.race([answer, timedOut]);
+        if (r !== "timeout") {
+          console.log(`[meshcore] ${who}: "${what}" answered in ${secs(Date.now() - started)}${attempt ? ` (sent ${attempt + 1} times)` : ""}`);
+          return r;
+        }
+        if (attempt + 1 < tries) console.warn(`[meshcore] ${who}: no answer to "${what}" within ${Math.round(ms / 1000)}s: sending it again`);
+      }
+      console.warn(`[meshcore] ${who}: no answer to "${what}" (sent ${tries} time${tries === 1 ? "" : "s"}, ${secs(Date.now() - started)} in all)`);
+      throw new Error(`No answer within ${Math.round(ms / 1000)}s${tries > 1 ? ` (sent ${tries} times)` : ""}: it may be out of reach, or no longer have you logged in`);
+    } finally { done(); }
   }
 
   /**
-   * A repeater's reply to a command: to the command with its tag (none waiting: a late reply to one that timed out),
+   * A repeater's reply to a command: to the command with its tag (none waiting: a late reply to one that gave up),
    * or, untagged (firmware that doesn't copy tags), to its oldest command waiting.
    */
   private cliReply(num: number, text: string) {
     const m = /^([0-9A-Fa-f]{2}\|)\s?/.exec(text);
-    const tag = m ? (this.cliPending.get(m[1].toUpperCase())?.num === num ? m[1].toUpperCase() : undefined)
-      : [...this.cliPending].find(([, p]) => p.num === num)?.[0];
-    const p = tag ? this.cliPending.get(tag) : undefined;
-    if (!p || !tag) return; // a late reply to a command that timed out
-    clearTimeout(p.timer); this.cliPending.delete(tag);
+    const p = m ? (this.cliPending.get(m[1].toUpperCase())?.num === num ? this.cliPending.get(m[1].toUpperCase()) : undefined)
+      : [...this.cliPending.values()].find((x) => x.num === num);
+    if (!p) return; // a late reply to a command that gave up
     p.resolve(m ? text.slice(m[0].length) : text);
     const s = this.state;
     s.emit({ type: "node", node: s.touch(num) }); s.alerts?.heard(num);
@@ -1604,7 +1641,7 @@ export class MeshCoreDriver implements RadioDriver {
     this.pings.clear();
     for (const w of this.awaiting.values()) { clearTimeout(w.timer); w.reject(new Error("Radio disconnected before the answer arrived")); }
     this.awaiting.clear(); this.logins.clear();
-    for (const p of this.cliPending.values()) { clearTimeout(p.timer); p.reject(new Error("Radio disconnected before the answer arrived")); }
+    for (const p of new Set(this.cliPending.values())) { clearTimeout(p.timer); p.reject(new Error("Radio disconnected before the answer arrived")); }
     this.cliPending.clear(); this.cliChains.clear();
   }
 }
