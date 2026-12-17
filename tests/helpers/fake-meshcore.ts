@@ -115,6 +115,23 @@ export class FakeMeshCore {
   loginReply = (password: string): "admin" | "guest" | "fail" | null => (password === "secret" ? "admin" : password === "" ? "guest" : "fail");
   /** When false, status requests get no answer. */
   statusAnswers = true;
+  /** A repeater's settings, as its text commands read and change them ("get tx" → "> 22"). */
+  repeaterConfig: Record<string, string> = { name: "Ridge Relay", "owner.info": "", lat: "40.1", lon: "-105.2", radio: "910.525,62.5,7,5", tx: "22",
+    repeat: "on", "flood.max": "64", "advert.interval": "120", "flood.advert.interval": "12", "guest.password": "", "allow.read.only": "off" };
+  /** Commands sent to repeaters (without their reply tag), in order. */
+  cliCommands: string[] = [];
+  /** A repeater's reply to a command; null: it doesn't answer. */
+  cliAnswer = (cmd: string): string | null => {
+    const [verb, key, ...rest] = cmd.split(" ");
+    if (verb === "get") return key in this.repeaterConfig ? `> ${this.repeaterConfig[key]}` : "??: unknown config";
+    if (verb === "set" && key in this.repeaterConfig) { this.repeaterConfig[key] = rest.join(" "); return key === "radio" ? "OK - reboot to apply" : "OK"; }
+    if (verb === "ver") return "v1.11.0-fake (Build: 1 Jan 2026)";
+    if (verb === "reboot") return null;
+    if (verb === "time") return "OK - clock set";
+    return "Unknown command";
+  };
+  /** When false, repeaters copy no reply tag (older firmware). */
+  cliTags = true;
   private ack = 0x1000;
   /** The radio's own settings (as in its SelfInfo), changed by the app's set commands. */
   radio = { txPower: 22, maxTxPower: 22, freq: 869525, bw: 250000, sf: 11, cr: 5, manualAdd: 0 };
@@ -292,6 +309,16 @@ export class FakeMeshCore {
       }
       case 2: { // SendTxtMsg: type, attempt, ts(4), prefix(6), text
         const to = Buffer.from(f.slice(7, 13)).toString("hex"), text = new TextDecoder().decode(f.slice(13));
+        if (f[1] === 1) { // a command to a repeater: answered later, as a direct message of the same type
+          const c = (o.contacts ?? []).find((x) => Buffer.from(x.key.slice(0, 6)).toString("hex") === to);
+          if (!c) return reply(Uint8Array.of(1, 2)); // NotFound
+          const [, tag = "", cmd] = /^([0-9A-Fa-f]{2}\|)?([\s\S]*)$/.exec(text)!;
+          this.cliCommands.push(cmd);
+          reply(new W().u8(6).i8(0).u32(0).u32(this.pingEstimate).done());
+          const answer = this.cliAnswer(cmd);
+          if (answer != null) setTimeout(() => this.deliver({ kind: "dm", from: c.key, text: (this.cliTags ? tag : "") + answer, txtType: 1 }), 20);
+          return;
+        }
         this.sent.push({ to, text });
         const ack = this.ack++;
         reply(new W().u8(6).i8(0).u32(ack).u32(1000).done());

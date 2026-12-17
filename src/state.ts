@@ -6,7 +6,8 @@ import type { MeshDb, MessagePath, MessageRow } from "./db.js";
 import type { AlertMonitor } from "./alerts.js";
 import type { TeamInfo } from "./team.js";
 import { MeshtasticDriver } from "./drivers/meshtastic.js";
-import { NotSupportedError, MAX_CHANNEL, isOneEmoji, type RadioDriver, type Reply } from "./drivers/types.js";
+import { NotSupportedError, MAX_CHANNEL, isOneEmoji, type RadioDriver, type Reply, type SettingField } from "./drivers/types.js";
+import { readRepeaterSettings, saveRepeaterSettings, settingCommands } from "./drivers/meshcore-admin.js";
 import "../public/mesh-paths.js"; // defines globalThis.MeshPaths (same path logic as the map)
 const BROADCAST = 0xffffffff;
 
@@ -78,6 +79,8 @@ export class MeshState {
   onMyNode?: (num: number) => void;
   /** The newest messages by mid, so a reply finds what it answers without reading history. */
   private recentMsgs = new Map<number, MessageRow>();
+  /** Repeater settings last read, by node: what changes are checked against and saved over. */
+  private repeaterFields = new Map<number, SettingField[]>();
   /** Message ids when there is no history file (negative, so they never match a saved row). */
   private memMid = 0;
 
@@ -439,6 +442,52 @@ export class MeshState {
       this.emit({ type: "status", num, state: "ok", status: await d.status(num) });
     } catch (e) {
       this.emit({ type: "status", num, state: "fail", error: (e as Error)?.message ?? String(e) });
+    }
+  }
+
+  /**
+   * Managing a repeater or room server logged in to as admin (MeshCore). Its settings as form fields, read one command
+   * at a time: {type:"repeaterSettings", num, state:"loading"|"ok"|"fail", fields?, failed?, read?, of?, error?}.
+   */
+  async repeaterSettings(num: number) {
+    const d = this.driver;
+    if (!d.repeaterCommand) throw new NotSupportedError("Managing a repeater");
+    const cmd = (t: string) => d.repeaterCommand!(num, t);
+    this.emit({ type: "repeaterSettings", num, state: "loading", read: 0 });
+    try {
+      const r = await readRepeaterSettings(cmd, (p, read, of) => this.emit({ type: "repeaterSettings", num, state: "loading", ...p, read, of }));
+      this.repeaterFields.set(num, r.fields);
+      this.emit({ type: "repeaterSettings", num, state: "ok", ...r });
+    } catch (e) {
+      const partial = (e as any)?.partial;
+      if (partial) this.repeaterFields.set(num, partial.fields);
+      this.emit({ type: "repeaterSettings", num, state: "fail", ...partial, error: (e as Error)?.message ?? String(e) });
+    }
+  }
+  /** Save changed repeater settings (read first): {type:"repeaterSaved", num, state:"saving"|"ok"|"fail", results?, error?}. */
+  async saveRepeaterSettings(num: number, changes: Record<string, unknown>) {
+    const d = this.driver;
+    if (!d.repeaterCommand) throw new NotSupportedError("Managing a repeater");
+    const fields = this.repeaterFields.get(num);
+    if (!fields) throw new Error("Read its settings first");
+    settingCommands(fields, changes); // a wrong value: refused before anything is sent
+    this.emit({ type: "repeaterSaved", num, state: "saving" });
+    const results = await saveRepeaterSettings((t) => d.repeaterCommand!(num, t), fields, changes);
+    // What was saved becomes the value shown
+    const saved = new Set(results.filter((r) => r.ok).map((r) => r.key));
+    this.repeaterFields.set(num, fields.map((f) => f.key in changes && (saved.has(f.key) || (saved.has("radio") && f.key.startsWith("radio.")))
+      ? { ...f, value: changes[f.key] as SettingField["value"] } : f));
+    this.emit({ type: "repeaterSaved", num, state: results.every((r) => r.ok) ? "ok" : "fail", results, fields: this.repeaterFields.get(num) });
+  }
+  /** A command typed or a button pressed: {type:"repeaterCmd", num, id, text, state:"sending"|"ok"|"fail", reply?, error?}. */
+  async repeaterCommand(num: number, text: string, id: number) {
+    const d = this.driver;
+    if (!d.repeaterCommand) throw new NotSupportedError("Managing a repeater");
+    this.emit({ type: "repeaterCmd", num, id, text, state: "sending" });
+    try {
+      this.emit({ type: "repeaterCmd", num, id, text, state: "ok", reply: await d.repeaterCommand(num, text) });
+    } catch (e) {
+      this.emit({ type: "repeaterCmd", num, id, text, state: "fail", error: (e as Error)?.message ?? String(e) });
     }
   }
 

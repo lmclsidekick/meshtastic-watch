@@ -186,6 +186,10 @@
  #radios .sf input:disabled,#radios .sf select:disabled{opacity:.6} #radios .sf .u{color:var(--mut);font-size:12px;width:30px;flex:none}
  #radios .sh{color:var(--mut);font-size:11px;margin:2px 0 0;line-height:1.4} #radios .rs{display:block;font-style:normal;color:#ffd166;font-size:10px;margin-top:1px}
  #radios .sf.ch>span{color:var(--acc)} #radios .saved{color:var(--acc);font-size:12px;margin-top:6px} #radios .s-acts{display:flex;gap:6px;margin-top:12px} #radios .s-here{margin:6px 0 2px}
+ #radios h5{margin:12px 0 0;font-size:12px;color:var(--mut);font-weight:600} #radios h4 .act.sm{padding:1px 8px;font-size:11px;margin-left:6px;vertical-align:1px}
+ #radios .r-acts{display:flex;flex-wrap:wrap;gap:6px} #radios .r-acts .act{font-size:12px;padding:4px 9px}
+ #radios .r-log{margin-top:8px;max-height:240px;overflow:auto;font-size:12px} #radios .r-log>div{padding:5px 0;border-top:1px solid #243041}
+ #radios .r-log small{color:var(--mut)} #radios .r-log pre{margin:3px 0 0;white-space:pre-wrap;word-break:break-word;font:12px ui-monospace,monospace;color:var(--fg)} #radios .r-log pre.err{color:#ff8080}
  #radios .s-acts .act{padding:4px 12px;font-size:13px} #radios .s-acts .act:disabled{opacity:.5;cursor:default}
  #radios details.other summary{cursor:pointer;font-size:12px;color:var(--mut);padding:4px 6px} #radios details.other summary small{opacity:.8} #radios .err{color:#ff8080;font-size:12px;margin-top:6px}
  #legend{right:10px;bottom:76px;line-height:1.7;min-width:170px;max-height:calc(100% - 140px);overflow:auto}
@@ -549,6 +553,7 @@ document.addEventListener('click',e=>{
   else if(r){e.stopPropagation();send({type:'refreshNode',num:+r.dataset.refresh})}
   else if(c){e.stopPropagation();setInRadio(+c.dataset.contact,c.dataset.on==='1')}
   else if(e.target.closest('[data-login]')){e.stopPropagation();doLogin(+e.target.closest('[data-login]').dataset.login)}
+  else if(e.target.closest('[data-manage]')){e.stopPropagation();openRepeater(+e.target.closest('[data-manage]').dataset.manage)}
   else if(e.target.closest('[data-status]')){e.stopPropagation();send({type:'nodeStatus',num:+e.target.closest('[data-status]').dataset.status})}
 },true);
 document.getElementById('nodes').onclick=e=>{
@@ -693,6 +698,7 @@ function onLogin(m){
   if(m.state==='ok')status(`Logged in to ${name} as ${m.admin?'admin':'guest'}`);
   else if(m.state==='fail')status(`Could not log in to ${name}: ${m.error}`);
   if(m.num===selected)renderCard();
+  if(picker.view==='repeater'&&picker.rep===m.num)renderPicker();
 }
 function onNodeStatus(m){
   nodeStatus.set(m.num,{state:m.state,status:m.status,error:m.error,at:Date.now()});
@@ -712,7 +718,7 @@ function loginBlock(n){
   if(!caps.login||n.num===me||!['REPEATER','ROOM'].includes(n.role))return '';
   const l=logins.get(n.num), st=nodeStatus.get(n.num);
   if(l?.state==='ok'){const busy=st?.state==='sending';
-    return `<div class="login"><span class="ok">✓ Logged in as ${l.admin?'admin':'guest'}</span> <button class="act" data-status="${n.num}"${busy?' disabled':''}>${busy?'Asking…':'Status'}</button>${statusTiles(st)}</div>`}
+    return `<div class="login"><span class="ok">✓ Logged in as ${l.admin?'admin':'guest'}</span> <button class="act" data-status="${n.num}"${busy?' disabled':''}>${busy?'Asking…':'Status'}</button>${l.admin?` <button class="act" data-manage="${n.num}">Manage</button>`:''}${statusTiles(st)}</div>`}
   const busy=l?.state==='sending';
   return `<div class="login"><input type="password" data-pw="${n.num}" maxlength="15" placeholder="Password (blank: guest)" autocomplete="off"${busy?' disabled':''}> <button class="act" data-login="${n.num}"${busy?' disabled':''}>${busy?'Logging in…':'Log in'}</button>`+
     `${l?.state==='fail'?`<div class="err">${esc(l.error)}</div>`:''}${n.role==='ROOM'?'<div class="note">Log in to get its posts (under Direct). Log in again after the radio reconnects.</div>':''}</div>`;
@@ -817,7 +823,7 @@ function openPicker(){
   fetch('/api/radios').then(r=>r.json()).then(j=>{picker.recent=j.recent||[];renderPicker()}).catch(e=>{picker.err=e.message;renderPicker()});
   if(!picker.serial)loadSerial();
 }
-function closePicker(){$p().classList.remove('show');picker.view=null;setForm.msg='';setForm.err=''}
+function closePicker(){$p().classList.remove('show');picker.view=null;setForm.msg='';setForm.err='';repForm.msg='';repForm.err='';repForm.results=null}
 function loadSerial(){picker.serial='loading';renderPicker();
   fetch('/api/radios/serial').then(r=>r.json().then(j=>r.ok?j:Promise.reject(new Error(j.error)))).then(j=>{picker.serial=j.ports},e=>{picker.serial=[];picker.err=e.message}).finally(renderPicker)}
 function scanBle(){if(picker.scanning)return;picker.scanning=true;picker.ble=null;renderPicker();
@@ -864,12 +870,7 @@ function settingsView(){
   let html='', section=null;
   for(const f of radioSettings.fields){
     if(f.section!==section){section=f.section;html+=`<h4>${esc(section)}</h4>`}
-    const v=f.key in E?E[f.key]:f.value, a=`data-set="${esc(f.key)}" aria-label="${esc(f.label)}"${off}`;
-    const input=f.type==='bool'?`<input type="checkbox" ${a}${v?' checked':''}>`
-      :f.type==='select'?`<select ${a}>${f.options.map(o=>`<option value="${esc(o.value)}"${String(o.value)===String(v)?' selected':''}>${esc(o.label)}</option>`).join('')}</select>`
-      :`<input type="${f.type==='number'?'number':'text'}" ${a} value="${esc(v??'')}"${f.min!=null?` min="${f.min}"`:''}${f.max!=null?` max="${f.max}"`:''}${f.step!=null?` step="${f.step}"`:''}${f.optional?' placeholder="none"':''}>`;
-    html+=`<label class="sf${f.key in E?' ch':''}"><span>${esc(f.label)}${f.restart?'<em class="rs">may restart the radio</em>':''}</span>${input}<span class="u">${esc(f.unit||'')}</span></label>`
-      +(f.help?`<div class="sh">${esc(f.help)}</div>`:'');
+    html+=fieldRow(f,E,`data-set="${esc(f.key)}"`+off,'may restart the radio');
     if(f.key==='position.lon'&&setField('position.lat'))
       html+=`<div class="s-here"><button class="act" id="sHere"${off||setForm.locating?' disabled':''}>${setForm.locating?'Finding this browser’s location…':'Use this browser’s location'}</button></div>`;
   }
@@ -878,12 +879,26 @@ function settingsView(){
     +(canEditSettings?'':'<div class="note">Settings can only be changed on the PC running Meshtastic Watch.</div>')
     +(setForm.msg?`<div class="saved">${esc(setForm.msg)}</div>`:'')+(setForm.err?`<div class="err">${esc(setForm.err)}</div>`:'');
 }
-/** An input changed: keep it as an edit unless it is back to the radio's value. */
-function settingInput(el){
-  const f=setField(el.dataset.set); if(!f)return;
+/** A settings form row: label, input (the edit if there is one, else the value read), unit and help. */
+function fieldRow(f,E,attrs,restartNote){
+  const v=f.key in E?E[f.key]:f.value, a=`${attrs} aria-label="${esc(f.label)}"`;
+  const input=f.type==='bool'?`<input type="checkbox" ${a}${v?' checked':''}>`
+    :f.type==='select'?`<select ${a}>${v==null?'<option value="" selected>—</option>':''}${f.options.map(o=>`<option value="${esc(o.value)}"${String(o.value)===String(v)?' selected':''}>${esc(o.label)}</option>`).join('')}</select>`
+    :`<input type="${f.type==='number'?'number':'text'}" ${a} value="${esc(v??'')}"${f.min!=null?` min="${f.min}"`:''}${f.max!=null?` max="${f.max}"`:''}${f.step!=null?` step="${f.step}"`:''}${f.optional?' placeholder="none"':''}>`;
+  return `<label class="sf${f.key in E?' ch':''}"><span>${esc(f.label)}${f.restart?`<em class="rs">${restartNote}</em>`:''}</span>${input}<span class="u">${esc(f.unit||'')}</span></label>`
+    +(f.help?`<div class="sh">${esc(f.help)}</div>`:'');
+}
+/** An input's value as the field's type: checkbox → boolean, number → number, select → its option's value. */
+function inputValue(f,el){
   let v=el.type==='checkbox'?el.checked:el.value;
   if(f.type==='select')v=f.options.find(o=>String(o.value)===v)?.value??v;
   else if(f.type==='number'&&v!==''&&Number.isFinite(+v))v=+v;
+  return v;
+}
+/** An input changed: keep it as an edit unless it is back to the radio's value. */
+function settingInput(el){
+  const f=setField(el.dataset.set); if(!f)return;
+  const v=inputValue(f,el);
   if(v===f.value)delete setForm.edits[f.key]; else setForm.edits[f.key]=v;
   setForm.msg=''; setForm.err='';
   el.closest('.sf')?.classList.toggle('ch',f.key in setForm.edits);
@@ -897,25 +912,28 @@ function setEdit(k,v){const f=setField(k); if(!f)return; if(v===f.value)delete s
 function useBrowserLocation(){
   setForm.msg=''; setForm.err='';
   if(!navigator.geolocation||!window.isSecureContext){
-    setForm.err='This browser only shares its location on a secure page: open Meshtastic Watch at http://localhost on the PC running it.';
+    setForm.err=NO_SECURE_LOCATION;
     return renderPicker();
   }
   setForm.locating=true; renderPicker();
-  navigator.geolocation.getCurrentPosition(p=>{
+  locate((lat,lon,within)=>{
     setForm.locating=false;
-    const round=v=>Math.round(v*1e6)/1e6;
-    setEdit('position.lat',round(p.coords.latitude)); setEdit('position.lon',round(p.coords.longitude));
+    setEdit('position.lat',lat); setEdit('position.lon',lon);
     if(setField('position.fixed'))setEdit('position.fixed',true);
-    const acc=p.coords.accuracy;
-    setForm.msg=`Filled in this browser’s location${Number.isFinite(acc)?` (within about ${acc<1000?Math.round(acc)+' m':(acc/1000).toFixed(1)+' km'})`:''}. Save to send it to the radio.`;
+    setForm.msg=`Filled in this browser’s location${within}. Save to send it to the radio.`;
     renderPicker();
-  },e=>{
-    setForm.locating=false;
-    setForm.err=e?.code===1?'Location access was blocked: allow it for this page in the browser (the icon by the address), then try again.'
+  },err=>{setForm.locating=false;setForm.err=err;renderPicker()});
+}
+const NO_SECURE_LOCATION='This browser only shares its location on a secure page: open Meshtastic Watch at http://localhost on the PC running it.';
+/** This browser's location (it asks the user first), to 6 decimals, and " (within about N m)"; or why not. */
+function locate(ok,fail){
+  navigator.geolocation.getCurrentPosition(p=>{
+    const round=v=>Math.round(v*1e6)/1e6, acc=p.coords.accuracy;
+    ok(round(p.coords.latitude),round(p.coords.longitude),Number.isFinite(acc)?` (within about ${acc<1000?Math.round(acc)+' m':(acc/1000).toFixed(1)+' km'})`:'');
+  },e=>fail(e?.code===1?'Location access was blocked: allow it for this page in the browser (the icon by the address), then try again.'
       :e?.code===3?'The browser took too long to find its location. Try again.'
-      :'The browser couldn’t find its location (no Wi-Fi or GPS position available).';
-    renderPicker();
-  },{enableHighAccuracy:true,timeout:20000,maximumAge:60000});
+      :'The browser couldn’t find its location (no Wi-Fi or GPS position available).'),
+  {enableHighAccuracy:true,timeout:20000,maximumAge:60000});
 }
 function saveSettings(){
   const E=setForm.edits; if(!Object.keys(E).length||!canEditSettings)return;
@@ -924,9 +942,105 @@ function saveSettings(){
 }
 function onSettings(m){radioSettings=m.settings||null; if(!$p().contains(document.activeElement)||!document.activeElement?.dataset?.set)renderPicker()}
 function onSettingsSaved(){setForm.saving=false;setForm.edits={};setForm.err='';setForm.msg=setForm.restart?'Saved. The radio may restart: it reconnects by itself.':'Saved.';renderPicker()}
+// ---- managing a MeshCore repeater logged in to as admin: settings, actions and a command line, in this panel ----
+const repSettings=new Map(); // num -> {state:'loading'|'ok'|'fail', fields, failed, read, of, error}
+const repCmds=new Map();     // num -> [{id, text, state:'sending'|'ok'|'fail', reply, error, at}], newest first
+const repForm={edits:{},saving:false,msg:'',err:'',results:null,locating:false};
+let repCmdId=1;
+const REP_ACTIONS=[['advert','Send a flood advert','To the whole mesh'],['advert.zerohop','Send a nearby advert','Only to nodes that hear it directly'],
+  ['clock sync','Set its clock','To this PC’s time'],['clear stats','Clear its stats','Its packet and air time counts'],['reboot','Restart it','Asks first']];
+const repField=k=>repSettings.get(picker.rep)?.fields?.find(f=>f.key===k);
+function openRepeater(num){
+  if(picker.rep!==num){repForm.edits={};repForm.msg='';repForm.err='';repForm.results=null}
+  picker.view='repeater'; picker.rep=num; $p().classList.add('show');
+  if(!repSettings.get(num)||repSettings.get(num).state==='fail'&&!repSettings.get(num).fields)send({type:'repeaterSettings',num});
+  renderPicker();
+}
+function repeaterView(){
+  const num=picker.rep, n=nodes.get(num), l=logins.get(num), st=repSettings.get(num), E=repForm.edits;
+  const head=`<div class="rp-hd">${badge(num,n?.short)}<div class="rp-t"><b>Manage ${esc(n?.name||label(num))}</b> <small>${esc(n?.role==='ROOM'?'Room server':'Repeater')} · ${hex(num)}</small></div> <button class="x" id="pClose" title="Close" aria-label="Close">×</button></div>`;
+  if(!(l?.state==='ok'&&l.admin))return head+'<div class="note">Log in to it as admin first, from its card on the map. After the radio reconnects, log in again.</div>';
+  const off=!canEditSettings?' disabled':'', busy=st?.state==='loading', fields=st?.fields||[];
+  let html=`<h4>Settings <button class="act sm" id="rReload"${busy||repForm.saving?' disabled':''}>${busy?'Reading…':'Read again'}</button></h4>`;
+  if(busy)html+=`<div class="note">Reading its settings over the mesh${st.of?`: ${st.read} of ${st.of}`:'…'} (each takes a few seconds)</div>`;
+  if(st?.state==='fail')html+=`<div class="err">Couldn’t read all its settings: ${esc(st.error)}</div>`;
+  else if(st?.failed?.length)html+=`<div class="err">No answer for: ${esc(st.failed.join(', '))}. Read again to try those.</div>`;
+  let section=null;
+  for(const f of fields){
+    if(f.section!==section){section=f.section;html+=`<h5>${esc(section)}</h5>`}
+    html+=fieldRow(f,E,`data-rset="${esc(f.key)}"${off||repForm.saving||busy||f.value==null&&!(f.key in E)&&f.type!=='text'&&f.type!=='number'?' disabled':''}`,'takes effect when it restarts');
+    if(f.key==='lon'&&repField('lat'))html+=`<div class="s-here"><button class="act" id="rHere"${off||repForm.saving||repForm.locating?' disabled':''}>${repForm.locating?'Finding this browser’s location…':'Use this browser’s location'}</button></div>`;
+  }
+  const changed=Object.keys(E).length;
+  if(fields.length)html+=`<div class="s-acts"><button class="act" id="rSave"${!changed||off||repForm.saving||busy?' disabled':''}>${repForm.saving?'Saving…':'Save'}</button><button class="act" id="rReset"${!changed||repForm.saving?' disabled':''}>Reset</button></div>`;
+  if(repForm.results)html+=repForm.results.map(r=>`<div class="${r.ok?'saved':'err'}">${esc(r.label)}: ${esc(r.ok?(r.reply||'saved'):r.reply)}</div>`).join('');
+  if(repForm.msg)html+=`<div class="saved">${esc(repForm.msg)}</div>`;
+  if(repForm.err)html+=`<div class="err">${esc(repForm.err)}</div>`;
+  html+=`<h4>Actions</h4><div class="r-acts">${REP_ACTIONS.map(([c,t,sub])=>`<button class="act" data-rcmd="${esc(c)}" title="${esc(sub)}"${off}>${esc(t)}</button>`).join('')}</div>`;
+  const cmds=repCmds.get(num)||[];
+  html+=`<h4>Command line</h4><div class="wifi"><input id="rCmd" placeholder="e.g. get radio, neighbors, ver" maxlength="150" autocomplete="off" spellcheck="false"${off}><button class="act" id="rSend"${off}>Send</button></div>`
+    +`<div class="sh">Any repeater command. Its reply comes back over the mesh in a few seconds.</div>`
+    +(cmds.length?`<div class="r-log">${cmds.map(c=>`<div><b>&gt; ${esc(c.text)}</b> <small>${hhmm(c.at)}</small><pre class="${c.state==='fail'?'err':''}">${esc(c.state==='sending'?'Waiting for its answer…':c.state==='ok'?c.reply||'(no text)':c.error)}</pre></div>`).join('')}</div>`:'');
+  if(!canEditSettings)html+='<div class="note">A repeater can only be managed on the PC running Meshtastic Watch.</div>';
+  return head+html;
+}
+function repInput(el){
+  const f=repField(el.dataset.rset); if(!f)return;
+  const v=inputValue(f,el);
+  if(v===f.value)delete repForm.edits[f.key]; else repForm.edits[f.key]=v;
+  repForm.msg=''; repForm.err=''; repForm.results=null;
+  el.closest('.sf')?.classList.toggle('ch',f.key in repForm.edits);
+  const n=Object.keys(repForm.edits).length, save=document.getElementById('rSave'), reset=document.getElementById('rReset');
+  if(save)save.disabled=!n||!canEditSettings||repForm.saving; if(reset)reset.disabled=!n||repForm.saving;
+}
+function repCommand(text){
+  const num=picker.rep; text=text.trim(); if(!text||!canEditSettings)return;
+  if(text==='reboot'&&!confirm(`Restart ${nodes.get(num)?.name||label(num)}? It stops repeating for a little while.`))return;
+  const id=repCmdId++, list=repCmds.get(num)||[];
+  repCmds.set(num,[{id,text,state:'sending',at:Date.now()},...list].slice(0,30));
+  send({type:'repeaterCmd',num,text,id}); renderPicker();
+}
+function repUseLocation(){
+  repForm.msg=''; repForm.err=''; repForm.results=null;
+  if(!navigator.geolocation||!window.isSecureContext){repForm.err=NO_SECURE_LOCATION;return renderPicker()}
+  repForm.locating=true; renderPicker();
+  locate((lat,lon,within)=>{
+    repForm.locating=false;
+    for(const [k,v] of [['lat',lat],['lon',lon]]){const f=repField(k); if(f&&v!==f.value)repForm.edits[k]=v; else delete repForm.edits[k]}
+    repForm.msg=`Filled in this browser’s location${within}. Save to send it to the repeater.`; renderPicker();
+  },err=>{repForm.locating=false;repForm.err=err;renderPicker()});
+}
+function repSave(){
+  const E=repForm.edits; if(!Object.keys(E).length||!canEditSettings)return;
+  repForm.saving=true; repForm.msg=''; repForm.err=''; repForm.results=null;
+  send({type:'saveRepeater',num:picker.rep,settings:{...E}}); renderPicker();
+}
+const repTyping=()=>$p().contains(document.activeElement)&&document.activeElement.matches('[data-rset],#rCmd');
+function onRepeaterSettings(m){
+  const prev=repSettings.get(m.num);
+  repSettings.set(m.num,{...m,fields:m.fields||prev?.fields});
+  if(picker.view==='repeater'&&picker.rep===m.num&&!repTyping())renderPicker();
+}
+function onRepeaterSaved(m){
+  if(m.state==='saving')return;
+  if(picker.rep===m.num){
+    repForm.saving=false; repForm.results=m.results||null;
+    for(const r of m.results||[])if(r.ok)for(const k of Object.keys(repForm.edits))if(k===r.key||r.key==='radio'&&k.startsWith('radio.'))delete repForm.edits[k];
+    if(m.results?.some(r=>r.ok&&r.key==='radio'))repForm.msg='The radio settings take effect when it restarts (Actions: Restart it).';
+  }
+  if(m.fields){const st=repSettings.get(m.num); if(st)st.fields=m.fields}
+  if(picker.view==='repeater'&&picker.rep===m.num)renderPicker();
+}
+function onRepeaterCmd(m){
+  if(m.state==='sending')return;
+  const c=(repCmds.get(m.num)||[]).find(x=>x.id===m.id);
+  if(c)Object.assign(c,{state:m.state,reply:m.reply,error:m.error});
+  if(picker.view==='repeater'&&picker.rep===m.num&&!repTyping())renderPicker();
+}
 function renderPicker(){
   const el=$p(); if(!el.classList.contains('show'))return;
   if(picker.view==='settings'){el.innerHTML=settingsView();return}
+  if(picker.view==='repeater'){el.innerHTML=repeaterView();return}
   const ck=radioInfo?.key, mc=picker.kind==='meshcore', key=(mode,target)=>connKeyOf(picker.kind,mode,target);
   const cur=radioHeader();
   if(picker.addOpen==null)picker.addOpen=!radioInfo?.connection;
@@ -963,12 +1077,19 @@ $p().addEventListener('click',e=>{
   if(t.id==='sSave')return saveSettings();
   if(t.id==='sHere')return useBrowserLocation();
   if(t.id==='sReset'){setForm.edits={};setForm.msg='';setForm.err='';renderPicker();return}
+  if(t.id==='rReload'){send({type:'repeaterSettings',num:picker.rep});return}
+  if(t.id==='rSave')return repSave();
+  if(t.id==='rReset'){repForm.edits={};repForm.msg='';repForm.err='';repForm.results=null;renderPicker();return}
+  if(t.id==='rHere')return repUseLocation();
+  if(t.id==='rSend'){const i=document.getElementById('rCmd');repCommand(i.value);return}
+  if(t.closest('[data-rcmd]'))return repCommand(t.closest('[data-rcmd]').dataset.rcmd);
   if(t.closest('#pAdd')){picker.addOpen=!picker.addOpen;renderPicker();return}
   const k=t.closest('.rp-kind [data-kind]'); if(k){if(picker.kind!==k.dataset.kind){picker.kind=k.dataset.kind;if(!picker.scanning)picker.ble=null}renderPicker();return}
   const o=t.closest('.opt[data-mode]'); if(o)connectTo(o.dataset.mode,o.dataset.target,o.dataset.kind);
 });
-$p().addEventListener('input',e=>{if(e.target.dataset?.set)settingInput(e.target)});
-$p().addEventListener('change',e=>{if(e.target.dataset?.set)settingInput(e.target)});
+$p().addEventListener('input',e=>{if(e.target.dataset?.set)settingInput(e.target);else if(e.target.dataset?.rset)repInput(e.target)});
+$p().addEventListener('change',e=>{if(e.target.dataset?.set)settingInput(e.target);else if(e.target.dataset?.rset)repInput(e.target)});
+$p().addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='rCmd'){e.preventDefault();repCommand(e.target.value)}});
 $p().addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();closePicker();return}const o=e.target.closest('.opt[data-mode]');if(o&&(e.key==='Enter'||e.key===' ')){e.preventDefault();connectTo(o.dataset.mode,o.dataset.target,o.dataset.kind)}});
 $p().addEventListener('submit',e=>{e.preventDefault();const h=document.getElementById('pHost').value.trim();if(h)connectTo('tcp',h,picker.kind)});
 
@@ -1755,6 +1876,9 @@ function connect(){
     else if(m.type==='scan')onScan(m);
     else if(m.type==='contact')onContact(m);
     else if(m.type==='login')onLogin(m);
+    else if(m.type==='repeaterSettings')onRepeaterSettings(m);
+    else if(m.type==='repeaterSaved')onRepeaterSaved(m);
+    else if(m.type==='repeaterCmd')onRepeaterCmd(m);
     else if(m.type==='status')onNodeStatus(m);
     else if(m.type==='contactsMax'){contactsMax=m.max;renderNodes()}
     else if(m.type==='nodeRefresh')onNodeRefresh(m);

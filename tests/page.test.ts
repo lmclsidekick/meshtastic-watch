@@ -1731,6 +1731,61 @@ describe("MeshCore radios", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("manages a repeater logged in to as admin: its settings, actions and a command line", async () => {
+    page = await bootPage({ api: mcApi });
+    const rep = { num: B, name: "Ridge Relay", short: "RR", role: "REPEATER", lat: 47.2, lon: -122.2, lastHeard: now, contact: true };
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: { ...MC_CAPS, login: true }, packets: [], links: [], pings: [], neighbors: [], canEditSettings: true,
+      nodes: [{ num: ME, name: "Me", lat: 47, lon: -122, lastHeard: now }, rep], logins: [{ num: B, admin: false }] }));
+    await page.wait(300);
+    page.click(page.$(`#nodes .row[data-n="${B}"]`)); await page.wait(30);
+    expect(page.$("#card [data-manage]")).toBeNull();                        // a guest can't manage it
+    page.send({ type: "login", num: B, state: "ok", admin: true }); await page.wait(30);
+    page.click(page.$("#card [data-manage]")); await page.wait(30);
+    expect(page.sent().at(-1)).toEqual({ type: "repeaterSettings", num: B });
+    expect(text(page.$("#radios .rp-t"))).toMatch(/^Manage Ridge Relay/);
+    const fields = [
+      { key: "name", section: "Repeater", label: "Name", type: "text", value: "Ridge Relay", maxBytes: 31 },
+      { key: "lat", section: "Position it advertises", label: "Latitude", type: "number", value: 47.2 },
+      { key: "lon", section: "Position it advertises", label: "Longitude", type: "number", value: -122.2 },
+      { key: "radio.sf", section: "Radio", label: "Spreading factor", type: "select", value: 7, restart: true, options: [{ value: 7, label: "SF7" }, { value: 8, label: "SF8" }] },
+      { key: "repeat", section: "Repeating", label: "Repeat packets", type: "bool", value: true },
+    ];
+    page.send({ type: "repeaterSettings", num: B, state: "loading", fields: fields.slice(0, 2), read: 2, of: 12 }); await page.wait(30);
+    expect(text(page.$("#radios .note"))).toMatch(/Reading its settings over the mesh: 2 of 12/);
+    page.send({ type: "repeaterSettings", num: B, state: "ok", fields, failed: [] }); await page.wait(30);
+    const f = (k: string) => page!.$(`#radios [data-rset="${k}"]`);
+    expect(f("name").value).toBe("Ridge Relay");
+    expect(text(page.$("#radios .sf .rs"))).toBe("takes effect when it restarts");
+    f("name").value = "Ridge 2"; f("name").dispatchEvent(new page.window.Event("input", { bubbles: true }));
+    f("repeat").checked = false; f("repeat").dispatchEvent(new page.window.Event("change", { bubbles: true }));
+    f("radio.sf").value = "8"; f("radio.sf").dispatchEvent(new page.window.Event("change", { bubbles: true }));
+    page.click(page.$("#rSave"));
+    expect(page.sent().at(-1)).toEqual({ type: "saveRepeater", num: B, settings: { name: "Ridge 2", repeat: false, "radio.sf": 8 } });
+    page.send({ type: "repeaterSaved", num: B, state: "fail", results: [{ key: "name", label: "Name", ok: true, reply: "OK" },
+      { key: "radio", label: "Radio", ok: true, reply: "OK - reboot to apply" }, { key: "repeat", label: "Repeat packets", ok: false, reply: "No answer within 12s" }] });
+    await page.wait(30);
+    expect(page.$$("#radios .err").map(text)).toContain("Repeat packets: No answer within 12s");
+    expect(page.$$("#radios .saved").map(text).join(" ")).toMatch(/take effect when it restarts/);
+    expect(page.$("#rSave").disabled).toBe(false);                            // the one not saved is still changed
+
+    page.click(page.$('#radios [data-rcmd="advert"]'));
+    expect(page.sent().at(-1)).toMatchObject({ type: "repeaterCmd", num: B, text: "advert" });
+    let asked = "";
+    page.window.confirm = (q: string) => { asked = q; return false; };
+    page.click(page.$('#radios [data-rcmd="reboot"]'));
+    expect(asked).toMatch(/^Restart Ridge Relay\?/);
+    expect(page.sent().at(-1)).toMatchObject({ text: "advert" });             // not sent: cancelled
+    page.$("#rCmd").value = "get radio";
+    page.$("#rCmd").dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    const sent = page.sent().at(-1);
+    expect(sent).toMatchObject({ type: "repeaterCmd", num: B, text: "get radio" });
+    expect(text(page.$("#radios .r-log pre"))).toBe("Waiting for its answer…");
+    page.send({ type: "repeaterCmd", num: B, id: sent.id, text: "get radio", state: "ok", reply: "> 910.525,62.5,7,5" }); await page.wait(30);
+    expect(text(page.$("#radios .r-log pre"))).toBe("> 910.525,62.5,7,5");
+    expect(text(page.$("#radios .r-log b"))).toBe("> get radio");
+    expect(page.errors).toEqual([]);
+  });
+
   it("says why a device can't be used, instead of retrying", async () => {
     page = await bootPage({ api: mcApi });
     page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, packets: [], links: [], pings: [], neighbors: [],
