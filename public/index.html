@@ -1849,8 +1849,11 @@ function resend(id){
   send(m.replyTo!=null?{type:'send',text:m.text,replyTo:m.replyTo,...(m.reaction?{reaction:true}:{})}:{type:'send',text:m.text,channel:m.channel||0});
   renderMsgs();
 }
-/** A repeater was heard passing on a channel message we sent (MeshCore). */
-function textHeard(h){const m=msgs.find(x=>x.id===h.id&&x.from===me);if(!m)return;m.heard={copies:h.copies,by:h.by||[]};if(m.status!=='fail')m.status='ok';renderMsgs()}
+/**
+ * A repeater was heard passing on a channel message we sent (MeshCore). That proves it went out, even when the radio's
+ * own "sent" came too late and the message was marked as failed.
+ */
+function textHeard(h){const m=msgs.find(x=>x.id===h.id&&x.from===me);if(!m)return;m.heard={copies:h.copies,by:h.by||[]};m.status='ok';delete m.error;renderMsgs()}
 // Made once: toLocaleTimeString builds a new formatter on every call, which made long lists slow to draw
 const HHMM=new Intl.DateTimeFormat([],{hour:'2-digit',minute:'2-digit'}), MONTH_DAY=new Intl.DateTimeFormat([],{month:'short',day:'numeric'});
 function hhmm(t){const d=new Date(t||Date.now()), now=new Date();

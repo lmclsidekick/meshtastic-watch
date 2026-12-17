@@ -1932,6 +1932,22 @@ describe("MeshCore radios", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("counts a channel message as sent once a repeater passes it on, even after the radio's answer timed out", async () => {
+    page = await bootPage({ api: mcApi });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, links: [], pings: [], neighbors: [], messages: [], packets: [] }));
+    await page.wait(100);
+    page.send({ type: "text", time: Date.now(), from: ME, to: BCAST, channel: 0, text: "Good morning", id: 910 });
+    page.send({ type: "textStatus", id: 910, ok: false, error: "The radio didn't answer (send)" });
+    await page.wait(20);
+    const mine = () => page!.$("#msgs .row.mine");
+    expect(text(mine())).toContain("The radio didn't answer");
+    page.send({ type: "textHeard", id: 910, copies: 1, by: [B] });
+    await page.wait(20);
+    expect(text(mine().querySelector(".st"))).toBe("✓ heard 1 repeat");
+    expect(text(mine())).not.toContain("didn't answer");
+    expect(page.errors).toEqual([]);
+  });
+
   it("says when no repeater passed a MeshCore channel message on, and sends it again", async () => {
     page = await bootPage({ api: mcApi });
     page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, links: [], pings: [], neighbors: [], messages: [], packets: [] }));
