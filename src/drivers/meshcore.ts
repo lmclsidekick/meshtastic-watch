@@ -1352,9 +1352,14 @@ export class MeshCoreDriver implements RadioDriver {
     for (let i = 0; i < 256 && (!tag || this.cliPending.has(tag)); i++) tag = `${(this.cliTag++ & 0xff).toString(16).toUpperCase().padStart(2, "0")}|`;
     const ts = Buffer.alloc(4); ts.writeUInt32LE(Math.floor(this.state.now() / 1000) >>> 0);
     const frame = Uint8Array.from([2, Constants.TxtTypes.CliData, 0, ...ts, ...key.subarray(0, 6), ...Buffer.from(tag + line, "utf8")]);
-    const sent = await this.run("repeater command", () => this.sendExpecting(frame, Constants.ResponseCodes.Sent,
-      { 2: "it isn't in your radio's contacts: add it first" }));
-    if (this.stopped) throw new Error("Radio is not connected right now");
+    // The radio going away while the command is still being handed over fails it the same way as one waiting for its answer
+    const gone = () => new Error("Radio disconnected before the answer arrived");
+    let sent: { estTimeout?: number } | undefined;
+    try {
+      sent = await this.run("repeater command", () => this.sendExpecting(frame, Constants.ResponseCodes.Sent,
+        { 2: "it isn't in your radio's contacts: add it first" }));
+    } catch (e) { throw this.stopped ? gone() : e; }
+    if (this.stopped) throw gone();
     // A restarting repeater doesn't answer
     if (/^reboot\b/i.test(line)) return "Sent: it restarts now, without answering";
     const ms = Math.min(this.opts.pingMaxWaitMs, (Number(sent?.estTimeout) || 0) + this.opts.pingGraceMs);
