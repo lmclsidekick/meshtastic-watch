@@ -225,6 +225,12 @@ describe("switching radios", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(saved).toHaveLength(1);
     expect(away.got.find((m) => m.type === "error")?.text).toBe("Settings not saved: Settings can only be changed on the PC running Meshtastic Watch");
+    away.ws.send(JSON.stringify({ type: "repeaterCmd", num: 5, text: "reboot", id: 1 }));
+    away.ws.send(JSON.stringify({ type: "saveRepeater", num: 5, settings: { tx: 20 } }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(away.got.filter((m) => m.type === "error").map((m) => m.text)).toEqual(expect.arrayContaining([
+      "Command not sent: A repeater can only be managed on the PC running Meshtastic Watch",
+      "Repeater settings not saved: A repeater can only be managed on the PC running Meshtastic Watch"]));
     for (const c of [here, away]) { c.ws.close(); await c.w.close(); }
   });
 

@@ -56,6 +56,8 @@ export interface RadioDriver {
   login?(num: number, password: string): Promise<{ admin: boolean }>;
   /** Ask a repeater or room server (logged in to) for its status. */
   status?(num: number): Promise<NodeStatus>;
+  /** Send a text command to a repeater or room server logged in to as admin; its reply. */
+  repeaterCommand?(num: number, text: string): Promise<string>;
   /** The radio's own settings as form fields; null until the radio has sent them. */
   settings?(): RadioSettings | null;
   /** Change some of them: keys from settings(), checked with checkPatch. Resolves once the radio took them. */

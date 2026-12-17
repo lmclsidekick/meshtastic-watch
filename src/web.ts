@@ -224,6 +224,14 @@ export function createWeb(opts: {
           await state.login(m.num >>> 0, typeof m.password === "string" ? m.password : "");
         } else if (m.type === "nodeStatus" && Number.isInteger(m.num)) {
           await state.nodeStatus(m.num >>> 0);
+        } else if (m.type === "repeaterSettings" && Number.isInteger(m.num)) {
+          await state.repeaterSettings(m.num >>> 0);
+        } else if (m.type === "saveRepeater" && Number.isInteger(m.num) && m.settings && typeof m.settings === "object" && !Array.isArray(m.settings)) {
+          if (!canEditSettings) throw new Error("A repeater can only be managed on the PC running Meshtastic Watch");
+          await state.saveRepeaterSettings(m.num >>> 0, m.settings);
+        } else if (m.type === "repeaterCmd" && Number.isInteger(m.num) && typeof m.text === "string") {
+          if (!canEditSettings) throw new Error("A repeater can only be managed on the PC running Meshtastic Watch");
+          await state.repeaterCommand(m.num >>> 0, m.text, Number.isInteger(m.id) ? m.id : 0);
         } else if (m.type === "connect") {
           if (!opts.radios) throw new Error("Switching radios is not available");
           await opts.radios.connect(validConnection(m));
@@ -242,6 +250,8 @@ export function createWeb(opts: {
           : m.type === "refreshNodes" || m.type === "refreshNode" ? "Could not refresh" : m.type === "scanNodes" ? "Could not scan"
           : m.type === "staleDays" ? "Could not save the setting"
           : m.type === "addContact" || m.type === "removeContact" ? "Could not change the radio's contacts"
+          : m.type === "repeaterSettings" ? "Could not read its settings" : m.type === "saveRepeater" ? "Repeater settings not saved"
+          : m.type === "repeaterCmd" ? "Command not sent"
           : m.type === "login" ? "Could not log in" : m.type === "nodeStatus" ? "Could not ask for its status" : "Request failed";
         reply({ type: "error", text: `${what}: ${routingError(e)}` });
         if (m.type === "favorite") { const n = state.nodes.get(m.num >>> 0); if (n) reply({ type: "node", node: n }); } // undo optimistic star

@@ -1024,6 +1024,100 @@ describe("a MeshCore radio", () => {
       await until(() => mgr.status.state === "connected");
       expect(mgr.state.snapshot()).toMatchObject({ logins: [] });                      // log in again after a reconnect
     });
+
+    describe("managed as admin", () => {
+      const cmd = async (text: string) => {
+        const id = Math.floor(Math.random() * 1e9);
+        await mgr.state.repeaterCommand(RELAY, text, id);
+        return out.filter((m) => m.type === "repeaterCmd" && m.id === id).at(-1);
+      };
+
+      it("takes commands only once logged in as admin", async () => {
+        expect(await cmd("ver")).toMatchObject({ state: "fail", error: expect.stringMatching(/^Log in to it as admin first/) });
+        await mgr.state.login(RELAY, "");                                              // a guest
+        expect(await cmd("ver")).toMatchObject({ state: "fail", error: expect.stringMatching(/^Log in to it as admin first/) });
+        await mgr.state.login(RELAY, "secret");
+        expect(await cmd("ver")).toMatchObject({ state: "ok", text: "ver", reply: "v1.11.0-fake (Build: 1 Jan 2026)" });
+        expect(radio.cliCommands).toEqual(["ver"]);
+        const sent = radio.received.filter((f) => f[0] === 2).at(-1)!;                  // a direct message, of the command type
+        expect(sent[1]).toBe(1);
+        expect(new TextDecoder().decode(sent.slice(13))).toMatch(/^[0-9A-F]{2}\|ver$/);
+        expect(await cmd("   ")).toMatchObject({ state: "fail", error: "Enter a command" });
+        expect(await cmd("x".repeat(151))).toMatchObject({ state: "fail", error: "Commands are at most 150 bytes" });
+      });
+
+      it("sends this PC's time for a clock sync; a restart isn't waited for", async () => {
+        await mgr.state.login(RELAY, "secret");
+        expect(await cmd("clock sync")).toMatchObject({ state: "ok", reply: "OK - clock set" });
+        expect(radio.cliCommands[0]).toMatch(/^time \d{10}$/);
+        expect(Math.abs(Number(radio.cliCommands[0].slice(5)) - Date.now() / 1000)).toBeLessThan(5);
+        expect(await cmd("reboot")).toMatchObject({ state: "ok", reply: "Sent: it restarts now, without answering" });
+      });
+
+      it("matches replies to their command, also a late one; and firmware that doesn't tag replies", async () => {
+        await mgr.state.login(RELAY, "secret");
+        const answer = radio.cliAnswer;
+        let late: (() => void) | undefined;
+        radio.cliAnswer = (c) => {
+          if (c !== "get tx") return answer(c);
+          const tag = /^([0-9A-F]{2}\|)/.exec(new TextDecoder().decode(radio.received.filter((f) => f[0] === 2 && f[1] === 1).at(-1)!.slice(13)))![1];
+          late = () => radio.deliver({ kind: "dm", from: fakeKey(RELAY, 0x33), text: `${tag}> 22`, txtType: 1 });
+          return null;
+        };
+        expect(await cmd("get tx")).toMatchObject({ state: "fail", error: expect.stringMatching(/^No answer within/) });
+        radio.cliAnswer = (c) => { if (c === "get name") late!(); return answer(c); };  // the late "> 22" arrives first
+        expect(await cmd("get name")).toMatchObject({ state: "ok", reply: "> Ridge Relay" });
+        radio.cliAnswer = answer; radio.cliTags = false;
+        expect(await cmd("get repeat")).toMatchObject({ state: "ok", reply: "> on" });
+        expect(out.some((m) => m.type === "text" && /Ridge|> 22|> on/.test(m.text))).toBe(false); // replies aren't chat
+      });
+
+      it("reads its settings, one command each, and leaves out the ones its firmware doesn't have", async () => {
+        await mgr.state.login(RELAY, "secret");
+        delete radio.repeaterConfig["allow.read.only"];
+        await mgr.state.repeaterSettings(RELAY);
+        const msgs = out.filter((m) => m.type === "repeaterSettings"), done = msgs.at(-1);
+        expect(done).toMatchObject({ state: "ok", failed: [] });
+        expect(msgs.filter((m) => m.state === "loading").length).toBeGreaterThan(5);     // progress after each reply
+        expect(radio.cliCommands).toEqual(["get name", "get owner.info", "get lat", "get lon", "get radio", "get tx", "get repeat", "get flood.max",
+          "get advert.interval", "get flood.advert.interval", "get guest.password", "get allow.read.only"]);
+        const v = Object.fromEntries(done.fields.map((f: any) => [f.key, f.value]));
+        expect(v).toEqual({ name: "Ridge Relay", "owner.info": "", lat: 40.1, lon: -105.2, "radio.freq": 910.525, "radio.bw": 62.5, "radio.sf": 7, "radio.cr": 5,
+          tx: 22, repeat: true, "flood.max": 64, "advert.interval": 120, "flood.advert.interval": 12, "guest.password": "" });
+      });
+
+      it("saves only the settings changed, the radio's four in one command, after checking them", async () => {
+        await mgr.state.login(RELAY, "secret");
+        await expect(mgr.state.saveRepeaterSettings(RELAY, { tx: 20 })).rejects.toThrow("Read its settings first");
+        await mgr.state.repeaterSettings(RELAY);
+        radio.cliCommands = [];
+        await expect(mgr.state.saveRepeaterSettings(RELAY, { tx: 99 })).rejects.toThrow("Transmit power: from -9 to 30");
+        await expect(mgr.state.saveRepeaterSettings(RELAY, { "advert.interval": 30 })).rejects.toThrow(/0 \(never\) or 60 to 240/);
+        await expect(mgr.state.saveRepeaterSettings(RELAY, { "radio.sf": 13 })).rejects.toThrow(/choose one of the values/);
+        expect(radio.cliCommands).toEqual([]);                                           // nothing sent
+        await mgr.state.saveRepeaterSettings(RELAY, { "radio.sf": 8, tx: 20, repeat: false, name: "Ridge 2" });
+        expect(radio.cliCommands).toEqual(["set name Ridge 2", "set radio 910.525,62.5,8,5", "set tx 20", "set repeat off"]);
+        const saved = out.filter((m) => m.type === "repeaterSaved").at(-1);
+        expect(saved).toMatchObject({ state: "ok", results: [
+          { key: "name", ok: true, reply: "OK" }, { key: "radio", ok: true, reply: "OK - reboot to apply" }, { key: "tx", ok: true }, { key: "repeat", ok: true }] });
+        expect(saved.fields.find((f: any) => f.key === "radio.sf").value).toBe(8);       // shown as saved
+        expect(radio.repeaterConfig).toMatchObject({ name: "Ridge 2", radio: "910.525,62.5,8,5", tx: "20", repeat: "off" });
+        radio.cliAnswer = (c) => c.startsWith("set tx") ? "Error: out of range" : "OK";
+        await mgr.state.saveRepeaterSettings(RELAY, { tx: 25, "flood.max": 8 });
+        expect(out.filter((m) => m.type === "repeaterSaved").at(-1)).toMatchObject({ state: "fail",
+          results: [{ key: "tx", ok: false, reply: "Error: out of range" }, { key: "flood.max", ok: true }] });
+      });
+
+      it("fails a command still waiting when the radio disconnects", async () => {
+        await mgr.state.login(RELAY, "secret");
+        radio.cliAnswer = () => null;
+        MESHCORE.pingGraceMs = 10_000;
+        const p = cmd("get tx");
+        await until(() => radio.cliCommands.length === 1);
+        await mgr.disconnect(false);
+        expect(await p).toMatchObject({ state: "fail", error: "Radio disconnected before the answer arrived" });
+      });
+    });
   });
 
   it("names the sender by the start of its key when several nodes share it, or it's a node not seen before", async () => {

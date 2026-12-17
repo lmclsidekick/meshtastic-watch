@@ -258,6 +258,19 @@ forgets logins when it reconnects, so log in again after that.
 - **Status** (once logged in) asks a repeater or room server for its battery, uptime, noise floor, the signal of the
   last packet it heard, packets in and out, and air time. Its battery and uptime also go to its history (the battery
   chart on its card).
+- **Manage** (logged in as admin) opens the repeater or room server in the radio panel, over the mesh. Each reading
+  or change is one of its text commands, answered in a few seconds; managing it is only possible on the PC running
+  the app (others see the Manage button but can't send).
+  - **Settings**: its name, owner info, the position it advertises (with *Use this browser's location*), its radio
+    (frequency, bandwidth, spreading factor, coding rate: these take effect when it restarts, and if they no longer
+    match your radio's you lose contact with it), transmit power, repeating on or off, the most hops it passes a
+    flood on, how often it advertises, its guest password, and whether guests need one. They are read when the panel
+    opens (*Read again* to refresh). Only the settings changed are sent; each one's answer is shown, and one that got
+    no answer stays changed to try again. Settings its firmware doesn't have are left out.
+  - **Actions**: send a flood advert or a nearby (zero-hop) advert, set its clock to this PC's time, clear its stats,
+    or restart it (it asks first).
+  - **Command line**: any repeater command (`get radio`, `neighbors`, `ver`, ...), with its reply. Firmware updates,
+    erasing it, its private key, access lists and regions aren't in the panel: use the command line for those.
 
 What's not there: MeshCore has no neighbor reports, so those are hidden, and so is refreshing one node.
 
