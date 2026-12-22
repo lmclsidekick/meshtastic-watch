@@ -152,6 +152,24 @@ describe("without a database", () => {
     } finally { await w.close(); db.close(); }
   });
 
+  it("gives the mesh health report, with or without a history", async () => {
+    const db = new MeshDb(":memory:"), t = Date.now();
+    const s = new MeshState(() => {}, () => undefined, () => t);
+    s.touch(1, { name: "Low", battery: 9 });
+    s.touch(2, { name: "Far" }); s.touch(3, { name: "Near" });
+    db.noteLink(2, 3, t - 60_000, -13);
+    let withDb = true;
+    const w = createWeb({ port: 0, state: () => s, link: () => ({ state: "connected", label: "t", attempt: 0, since: 0 }), db: () => (withDb ? db : undefined) });
+    await w.listen();
+    try {
+      const r = await (await fetch(`http://127.0.0.1:${w.port()}/api/health`)).json() as any;
+      expect(r).toMatchObject({ nodes: 3, issues: [{ kind: "battery", nums: [1], battery: 9 }, { kind: "weak", nums: [2, 3], snr: -13 }] });
+      withDb = false;                                                               // no links or pings, the rest still works
+      const r2 = await (await fetch(`http://127.0.0.1:${w.port()}/api/health`)).json() as any;
+      expect(r2.issues.map((i: any) => i.kind)).toEqual(["battery"]);
+    } finally { await w.close(); db.close(); }
+  });
+
   it("answers 503", async () => {
     const w = createWeb({ port: 0, state: () => new MeshState(() => {}, () => undefined), link: () => ({ state: "connected", label: "t", attempt: 0, since: 0 }) });
     await w.listen();

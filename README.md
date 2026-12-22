@@ -70,6 +70,21 @@ from your radio. The line above the list counts the nodes known and heard in the
   latest sensor reading in the kept history). Only columns some node has reported are shown. Click a column to sort
   (again to reverse; nodes without a value stay last), search by name or id, and click a row to show that node on the
   map. Low batteries (20% or less) are red. It updates as nodes are heard; **Esc** closes it. The sort is remembered.
+- **Health** (Nodes header) lists what in the mesh needs a look, from what your radio has heard:
+  - **Low batteries**: nodes reporting 20% or less.
+  - **Repeaters gone quiet**: repeaters and routers not heard for a day or more while other nodes were (time your
+    radio was away doesn't count), until they count as stale.
+  - **Repeaters sharing a path ID** (MeshCore): routes name repeaters by the first byte of their key, so with
+    hundreds of repeaters some always share one. Listed when the two are within 20 km of each other, where routes
+    through them can get mixed up. Giving one a new key fixes it.
+  - **One-way links**: a node's neighbor report lists another whose own report doesn't list it back.
+  - **Weak links**: hops heard in the last day with a signal under -10 dB.
+  - **Busy nodes**: channel use over 25%, or transmitting over 10% of the time.
+  - **Failed pings**: the latest ping got no answer and the node hasn't been heard since.
+  - **Duplicate names**: different nodes with the same name.
+
+  Click a name to show that node on the map. The report is checked again every minute while it is open (**↻** checks
+  now); **Esc** closes it.
 
 ### Refreshing nodes
 
