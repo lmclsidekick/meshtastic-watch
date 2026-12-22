@@ -154,6 +154,7 @@ describe("switching radios", () => {
     recent: () => [{ mode: "ble", target: "Meshtastic_dd24", nodeNum: 0x8fcbdd24, name: "Motomesh dd24", lastUsed: 2 }],
     connect: async (c) => { calls.push(["connect", c]); },
     disconnect: async () => { calls.push(["disconnect"]); },
+    forget: async (c, deleteHistory) => { calls.push(["forget", c, deleteHistory]); return { deleted: deleteHistory ? "/data/radios/8fcbdd24.db" : null }; },
     listSerial: async () => [{ path: "/dev/tty.usbmodem1101", manufacturer: "RAKwireless" }],
     scanBle: async (ms) => { calls.push(["scan", ms]); await new Promise((r) => setTimeout(r, 50)); return [{ name: "Meshtastic_036c", id: "abc", rssi: -60 }]; },
   };
@@ -172,6 +173,33 @@ describe("switching radios", () => {
     expect((await j("/api/radios/serial")).body.ports[0].path).toBe("/dev/tty.usbmodem1101");
     expect((await j("/api/radios/ble?seconds=3")).body.radios).toEqual([{ name: "Meshtastic_036c", id: "abc", rssi: -60 }]);
     expect(calls).toContainEqual(["scan", 3000]);
+  });
+
+  it("removes a radio from the list over the WebSocket; deleting its history only from this PC", async () => {
+    const talk = async (u: string, msgs: unknown[]) => {
+      const ws = new WebSocket(`ws://${u}`), got: any[] = [];
+      ws.on("message", (d) => got.push(JSON.parse(String(d))));
+      await new Promise((r) => ws.once("open", r));
+      for (const m of msgs) ws.send(JSON.stringify(m));
+      await new Promise((r) => setTimeout(r, 80));
+      ws.close();
+      return got;
+    };
+    let got = await talk(url, [{ type: "forgetRadio", mode: "ble", target: "Meshtastic_dd24", deleteHistory: true }, { type: "forgetRadio", mode: "nope" }]);
+    expect(calls).toEqual([["forget", { mode: "ble", target: "Meshtastic_dd24" }, true]]);
+    expect(got.find((m) => m.type === "radios")).toEqual({ type: "radios", recent: control.recent(), removed: "ble:Meshtastic_dd24", deleted: true });
+    expect(got.find((m) => m.type === "error")?.text).toMatch(/^Could not remove the radio: Connection type must be/);
+
+    // From another device: off the list yes, its history no
+    calls.length = 0;
+    const state = new MeshState(() => {}, () => undefined);
+    const w2 = createWeb({ port: 0, state: () => state, link: () => ({ state: "none", label: "", attempt: 0, since: 0 }), radios: control, thisPc: () => false });
+    await w2.listen();
+    try {
+      got = await talk(`127.0.0.1:${w2.port()}`, [{ type: "forgetRadio", mode: "ble", target: "x", deleteHistory: true }, { type: "forgetRadio", mode: "ble", target: "x" }]);
+      expect(calls).toEqual([["forget", { mode: "ble", target: "x" }, false]]);
+      expect(got.find((m) => m.type === "error")?.text).toMatch(/history can only be deleted on the PC running/);
+    } finally { await w2.close(); }
   });
 
   it("validates the scan and refuses a second scan while one runs", async () => {

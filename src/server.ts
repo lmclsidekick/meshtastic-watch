@@ -64,7 +64,8 @@ const web = createWeb({
   state: () => manager.state, link: () => manager.status, db: () => manager.db, history: () => manager.db?.stats(),
   radios: {
     info: () => manager.info(),
-    recent: () => config.recent(),
+    recent: () => manager.recentRadios(),
+    forget: (c, deleteHistory) => manager.forget(c, deleteHistory),
     connect: (c) => manager.connect(c),
     disconnect: () => manager.disconnect(),
     listSerial: listSerialPorts,

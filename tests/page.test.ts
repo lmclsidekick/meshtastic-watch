@@ -1037,6 +1037,55 @@ describe("radio picker", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("removes an old radio from the list after asking, offering to delete its history", async () => {
+    const recent = [
+      { mode: "ble", target: "Meshtastic_dd24", nodeNum: ME, name: "Motomesh dd24", lastUsed: 3, historyBytes: 5e6, historyShared: true },
+      { mode: "tcp", target: "192.168.1.60", nodeNum: A, name: "Motomesh HomeBase", lastUsed: 2, historyBytes: 3.2e6, historyShared: false },
+      { mode: "serial", target: "COM4", kind: "meshcore", nodeNum: B, name: "Old Bravo", lastUsed: 1, historyBytes: 1e6, historyShared: true }];
+    page = await bootPage({ api: (url) => url.pathname === "/api/radios" ? { body: { current: DD24, recent } } : radiosApi(url) });
+    page.send(snapshot({ radio: DD24, canEditSettings: true }));
+    await page.wait(100);
+    page.click(page.$("#radioBtn"));
+    await page.wait(50);
+    const rows = () => page!.$$("#radios .rp-dev");
+    expect(rows()[0].querySelector("[data-rm]")).toBeNull();                   // not the radio in use
+    page.click(rows()[1].querySelector("[data-rm]"));
+    const confirm = () => page!.$("#radios .rp-confirm");
+    expect(text(confirm())).toContain("Remove Motomesh HomeBase from your radios?");
+    expect(text(confirm())).toContain("Also delete its saved history (3.2 MB)");
+    expect(page.sent().filter((m: any) => m.type === "connect")).toEqual([]);  // the x doesn't switch to it
+    page.click(page.$("#rmNo"));
+    expect(confirm()).toBeNull();
+    page.click(rows()[2].querySelector("[data-rm]"));                           // shared history: kept, no checkbox
+    expect(page.$("#rmHist")).toBeNull();
+    expect(text(confirm())).toContain("Its saved history stays");
+    page.click(page.$("#rmYes"));
+    expect(page.sent().filter((m: any) => m.type === "forgetRadio")).toEqual([{ type: "forgetRadio", mode: "serial", target: "COM4", kind: "meshcore", deleteHistory: false }]);
+    page.click(rows()[1].querySelector("[data-rm]"));
+    page.$("#rmHist").checked = true;
+    page.click(page.$("#rmYes"));
+    expect(page.sent().filter((m: any) => m.type === "forgetRadio").at(-1)).toEqual({ type: "forgetRadio", mode: "tcp", target: "192.168.1.60", deleteHistory: true });
+    page.send({ type: "radios", recent: recent.slice(0, 1), removed: "tcp:192.168.1.60", deleted: true });
+    await page.wait(20);
+    expect(rows().length).toBe(1);
+    expect(text(page.$("#radios .rp-note"))).toBe("Removed, and its saved history deleted.");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("only takes a radio off the list from another device, keeping its history", async () => {
+    const recent = [{ mode: "ble", target: "Meshtastic_dd24", nodeNum: ME, lastUsed: 2 },
+      { mode: "tcp", target: "192.168.1.60", nodeNum: A, name: "Motomesh HomeBase", lastUsed: 1, historyBytes: 3.2e6, historyShared: false }];
+    page = await bootPage({ api: (url) => url.pathname === "/api/radios" ? { body: { current: DD24, recent } } : radiosApi(url) });
+    page.send(snapshot({ radio: DD24, canEditSettings: false }));
+    await page.wait(100);
+    page.click(page.$("#radioBtn"));
+    await page.wait(50);
+    page.click(page.$$("#radios .rp-dev")[1].querySelector("[data-rm]"));
+    expect(page.$("#rmHist")).toBeNull();
+    expect(text(page.$("#radios .rp-confirm"))).toContain("can only be deleted on the PC running Meshtastic Watch");
+    expect(page.errors).toEqual([]);
+  });
+
   it("connects by WiFi address, Bluetooth scan result, recent entry or USB port", async () => {
     page = await bootPage({ api: radiosApi });
     page.send(snapshot({ radio: DD24 }));

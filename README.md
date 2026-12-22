@@ -101,6 +101,12 @@ since each radio hears its own part of the mesh. A radio's history opens as soon
 reconnected; a radio the app hasn't seen before gets its file once it reports its node id. When the radio changes,
 open pages reload so nothing from the previous radio stays on screen. The recent list is in `data/app.json`.
 
+To **remove an old radio** from your radios, point at it and click **✕**, then **Remove**. The radio in use can't be
+removed (switch or disconnect first). The page also offers to **delete its saved history** (its file in
+`data/radios/`, with its size shown). That is only offered on the PC running Meshtastic Watch, and never while another
+entry in the list, or the radio in use, is the same radio (e.g. the same radio over USB and Bluetooth). Otherwise its
+history is kept, and comes back if you connect to it again.
+
 Upgrading: the old single `data/mesh.db` is moved to its radio's file on first start. Stop the old server first.
 `DB_PATH=/path/to/mesh.db` still forces one shared file for every radio; `DATA_DIR` moves the whole `data/` folder.
 

@@ -284,6 +284,40 @@ describe("RadioManager with two fake radios", () => {
     expect(nodeA.sessions).toBe(1);                                // no reconnect after disconnect
   });
 
+  it("removes a radio from the list, and its history only when asked and nothing else uses it", async () => {
+    const fileA = join(dir, "radios", `${hexId(A)}.db`);
+    await mgr.connect(connA());
+    await until(() => mgr.status.state === "connected" && mgr.state.myNode === A);
+    await until(() => existsSync(fileA));
+    await mgr.connect(connB());
+    await until(() => mgr.status.state === "connected" && mgr.state.myNode === B);
+    const a = () => mgr.recentRadios().find((r) => r.target === connA().target);
+    expect(a()).toMatchObject({ nodeNum: A, historyShared: false });
+    expect(a()!.historyBytes).toBeGreaterThan(0);
+    expect(mgr.recentRadios().find((r) => r.target === connB().target)).toMatchObject({ historyShared: true }); // in use
+
+    await expect(mgr.forget(connB(), true)).rejects.toThrow(/in use/);
+    await expect(mgr.forget({ mode: "tcp", target: "10.9.9.9:4403" })).rejects.toThrow(/isn't in your list/);
+
+    // The same radio known by another connection: its history stays
+    const other = { mode: "ble" as const, target: "radio-a-bt" };
+    mgr.config.remember(other, { nodeNum: A, name: "A over Bluetooth" });
+    expect(a()).toMatchObject({ historyShared: true });
+    expect(await mgr.forget(other, true)).toEqual({ deleted: null });
+    expect(existsSync(fileA)).toBe(true);
+    expect(mgr.config.find(other)).toBeUndefined();
+
+    // Kept unless asked
+    mgr.config.remember(other, { nodeNum: A });
+    expect(await mgr.forget(other)).toEqual({ deleted: null });
+    expect(existsSync(fileA)).toBe(true);
+
+    expect(await mgr.forget(connA(), true)).toEqual({ deleted: fileA });
+    expect(existsSync(fileA)).toBe(false);
+    expect(mgr.recentRadios().map((r) => r.target)).toEqual([connB().target]);
+    expect(mgr.status.state).toBe("connected");                     // the radio in use carries on
+  });
+
   it("ignores events from the previous radio after switching", async () => {
     await mgr.connect(connA());
     await until(() => mgr.status.state === "connected");
