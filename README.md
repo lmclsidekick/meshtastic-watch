@@ -399,6 +399,25 @@ The Messages box has a tab for each channel configured on your radio, named like
 primary channel shows its preset, e.g. **LongFast**, when it has no name), plus **Direct** for direct messages in
 both directions. Tabs show how many unread messages arrived since you last opened them.
 
+### Adding channels (MeshCore)
+
+**+** after the tabs opens **Channels**: the channels on your radio, and adding one in a free slot.
+
+- **Hashtag**: type a name like `#seattle`. Everyone who adds the same name is on the same channel: its key comes
+  from the name (A-Z are lowercased, so `#Seattle` and `#seattle` are one channel). Letters, digits, `-` and `_`.
+- **New private**: give it a name, and a new random key is made. Use **Share** to pass the key on.
+- **Join with key**: a private channel someone shared, from its name and its key (32 hex digits; spaces and dashes
+  in a pasted key are ignored).
+- **Paste a link**: a `meshcore://channel/add?name=…&secret=…` link, as the MeshCore apps share a channel (and as a
+  channel QR code holds).
+- **Public**: the well-known channel every radio starts with, when your radio doesn't have it.
+
+Each channel shows its kind (🌐 public, # hashtag, 🔒 private) and slot. **Share** shows its key and a link to pass
+on; **Rename** gives a private channel another name (its key stays, so it stays the same channel); **Remove** takes
+it off the radio after asking (its saved messages stay in the history). Watch won't add a channel the radio already
+has (same key, or same name), and picks a free slot whose old messages aren't in the history when it can, so a new
+channel doesn't show another's messages. Channels can only be changed, and keys shown, on the PC running Watch.
+
 - **Message size:** radios count a message in bytes (letters and digits 1, accented letters 2, emoji 4). As you
   type, the box shows the bytes used and the room left, orange near the limit and red over it; the app won't send a
   message the radio can't. Meshtastic takes 200 bytes. MeshCore takes 160, and on a channel that includes your radio's

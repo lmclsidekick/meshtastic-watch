@@ -113,6 +113,49 @@ describe("a MeshCore radio", () => {
   });
   afterEach(async () => { await mgr.disconnect(false); await radio.close(); rmSync(dir, { recursive: true, force: true }); });
 
+  it("adds a hashtag channel in a free slot, then hears messages on it; renames, shares and removes channels", async () => {
+    const s = mgr.state, { hashtagKey } = await import("../src/channels.js");
+    expect(s.snapshot()).toMatchObject({ caps: { channels: true } });
+    expect(s.channels().map((c) => c.kind)).toEqual(["private", "private"]);       // the fake's keys aren't the public one
+    expect(await s.addChannel({ kind: "hashtag", name: "Trail" })).toEqual({ index: 2, name: "#trail" });
+    expect(radio.opts.channels![2]).toEqual({ name: "#trail", secret: Uint8Array.from(hashtagKey("#trail")) });
+    expect(s.channels().find((c) => c.index === 2)).toMatchObject({ name: "#trail", kind: "hashtag", named: true });
+    expect(out.filter((m) => m.type === "channels").at(-1).channels.map((c: any) => c.name)).toEqual(["Public", "Hikers", "#trail"]);
+    // Messages on the new channel are read with its key
+    radio.deliver({ kind: "channel", channel: 2, text: "Bob: on the ridge" });
+    await until(() => out.some((m) => m.type === "text" && m.text === "on the ridge"));
+    expect(out.find((m) => m.type === "text" && m.text === "on the ridge")).toMatchObject({ channel: 2, fromName: "Bob" });
+    // Already there, or nowhere to put it
+    await expect(s.addChannel({ kind: "hashtag", name: "#TRAIL" })).rejects.toThrow("The radio already has this channel: “#trail”");
+    await expect(s.addChannel({ kind: "private", name: "hikers" })).rejects.toThrow(/already has a channel named “Hikers”/);
+    await expect(s.addChannel({ kind: "private", name: "Family" })).rejects.toThrow("All 3 channel slots on the radio are in use: remove one first");
+    // Share, rename, remove
+    const share = s.shareChannel(1);
+    expect(share).toEqual({ index: 1, name: "Hikers", key: "07".repeat(16), link: `meshcore://channel/add?name=Hikers&secret=${"07".repeat(16)}` });
+    await s.renameChannel(1, "Day hikers");
+    expect(radio.opts.channels![1]).toEqual({ name: "Day hikers", secret: new Uint8Array(16).fill(7) }); // same key
+    await s.removeChannel(2);
+    expect(radio.opts.channels![2]).toEqual({ name: "", secret: new Uint8Array(16) });
+    expect(s.channels().map((c) => c.name)).toEqual(["Public", "Day hikers"]);
+    await expect(s.removeChannel(2)).rejects.toThrow("There is no channel in slot 2");
+    radio.refuseSetChannel = true;
+    await expect(s.addChannel({ kind: "hashtag", name: "other" })).rejects.toThrow(/refused/);
+    expect(s.channels()).toHaveLength(2);
+  });
+
+  it("reads as many channel slots as the radio has, and adds in a slot without old messages when there is one", async () => {
+    await mgr.disconnect(false); await radio.close();
+    const empty = { name: "", secret: new Uint8Array(16) };
+    radio = new FakeMeshCore({ key: fakeKey(ME), name: "Demo Base", channelSlots: 12,           // more than the 8 older firmware has
+      channels: [...Array.from({ length: 9 }, (_, i) => ({ name: `Ch ${i}` })), empty, empty, empty] });
+    port = await radio.listen();
+    await mgr.connect({ kind: "meshcore", mode: "tcp", target: `127.0.0.1:${port}` });
+    await until(() => mgr.status.state === "connected" && mgr.state.channels().length === 9);
+    mgr.state.database!.addMessage({ time: Date.now(), from: 5, to: 0xffffffff, channel: 9, text: "from a channel that was here" });
+    expect(await mgr.state.addChannel({ kind: "hashtag", name: "new" })).toEqual({ index: 10, name: "#new" });
+    expect(mgr.state.driver.channelSlots!().slots).toBe(12);
+  });
+
   it("loads this radio, its contacts, channels and battery into its own history", async () => {
     const s = mgr.state;
     expect(s.myNode).toBe(ME);

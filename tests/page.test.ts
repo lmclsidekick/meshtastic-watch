@@ -1460,6 +1460,97 @@ describe("refreshing nodes", () => {
   });
 });
 
+describe("channels dialog", () => {
+  const CHANS = [{ index: 0, name: "Public", role: "primary", named: true, kind: "public" }, { index: 1, name: "#hikers", role: "secondary", named: true, kind: "hashtag" },
+    { index: 2, name: "Family", role: "secondary", named: true, kind: "private" }];
+  let pg: Page;
+  const open = async (extra: object = {}) => {
+    pg = page = await bootPage({});
+    pg.send(snapshot({ kind: "meshcore", caps: { channels: true }, channels: CHANS, canEditSettings: true, ...extra }));
+    await pg.wait(50);
+    pg.click(pg.$("#chAdd"));
+    await pg.wait(20);
+  };
+  const rows = () => pg.$$("#chdlg .cl li").map((l: any) => text(l.querySelector(".row")));
+  const type = (id: string, v: string) => { const i = pg.$("#" + id); i.value = v; i.dispatchEvent(new pg.window.Event("input", { bubbles: true })); };
+  const submit = () => pg.$("#cdForm").dispatchEvent(new pg.window.Event("submit", { bubbles: true, cancelable: true }));
+
+  it("lists the radio's channels and adds a hashtag channel, then shows it", async () => {
+    await open();
+    expect(pg.$("#chdlg").classList.contains("show")).toBe(true);
+    expect(rows()).toEqual(["🌐Publicslot 0 ShareRemove", "##hikersslot 1 ShareRemove", "🔒Familyslot 2 ShareRenameRemove"]);
+    expect(pg.$$("#chdlg [data-cm]").map((b: any) => text(b))).toEqual(["Hashtag", "New private", "Join with key", "Paste a link"]); // Public is there already
+    type("cdTag", "Trail Crew");
+    expect(text(pg.$("#cdTagHint"))).toContain("Adds #trail crew");
+    type("cdTag", "Trail");
+    submit();
+    expect(pg.sent()).toContainEqual({ type: "addChannel", channel: { kind: "hashtag", name: "Trail" } });
+    expect(text(pg.$("#chdlg .go"))).toBe("Adding…");
+    pg.send({ type: "channels", channels: [...CHANS, { index: 3, name: "#trail", role: "secondary", named: true, kind: "hashtag" }] });
+    pg.send({ type: "channelAdded", index: 3, name: "#trail" });
+    await pg.wait(20);
+    expect(pg.$("#chdlg li.new")).toBeTruthy();
+    expect(text(pg.$("#msgtabs button.on"))).toBe("#trail");                     // its tab opens
+    expect(pg.$("#cdTag").value).toBe("");                                        // ready for another
+    expect(pg.errors).toEqual([]);
+  });
+
+  it("joins with a key or a link, and shows the radio's answer when it refuses", async () => {
+    await open();
+    pg.click(pg.$('[data-cm="join"]'));
+    type("cdName", "Team");
+    submit();
+    expect(text(pg.$("#chdlg .err"))).toMatch(/Paste the channel's key/);         // not sent without a key
+    type("cdKey", "ab".repeat(16));
+    submit();
+    expect(pg.sent()).toContainEqual({ type: "addChannel", channel: { kind: "private", name: "Team", key: "ab".repeat(16) } });
+    pg.send({ type: "error", text: "Channel not added: The radio already has this channel: “Family”" });
+    await pg.wait(10);
+    expect(text(pg.$("#chdlg .err"))).toBe("The radio already has this channel: “Family”");
+    expect(pg.$("#cdKey").value).toBe("ab".repeat(16));                           // what was typed stays
+    pg.click(pg.$('[data-cm="link"]'));
+    type("cdLink", "meshcore://channel/add?name=X&secret=" + "cd".repeat(16));
+    submit();
+    expect(pg.sent()).toContainEqual({ type: "addChannel", channel: { kind: "link", link: "meshcore://channel/add?name=X&secret=" + "cd".repeat(16) } });
+    expect(pg.errors).toEqual([]);
+  });
+
+  it("shares, renames and removes a channel, after asking", async () => {
+    await open();
+    pg.click(pg.$('[data-cd="share"][data-i="2"]'));
+    expect(pg.sent()).toContainEqual({ type: "shareChannel", index: 2 });
+    pg.send({ type: "channelShare", index: 2, name: "Family", key: "11".repeat(16), link: "meshcore://channel/add?name=Family&secret=" + "11".repeat(16) });
+    await pg.wait(10);
+    expect(pg.$$("#chdlg .sub code").map((c: any) => text(c))).toEqual(["11".repeat(16), "meshcore://channel/add?name=Family&secret=" + "11".repeat(16)]);
+    pg.click(pg.$('[data-cd="rename"][data-i="2"]'));
+    type("cdRename", "Kin");
+    pg.click(pg.$('[data-cd="rnyes"]'));
+    expect(pg.sent()).toContainEqual({ type: "renameChannel", index: 2, name: "Kin" });
+    pg.send({ type: "channelSaved", index: 2 });
+    await pg.wait(10);
+    pg.click(pg.$('[data-cd="rm"][data-i="1"]'));
+    expect(text(pg.$("#chdlg .sub"))).toMatch(/^Remove “#hikers” from the radio\? Its saved messages stay/);
+    expect(pg.sent().filter((m: any) => m.type === "removeChannel")).toEqual([]);   // only once confirmed
+    pg.click(pg.$('[data-cd="rmyes"]'));
+    expect(pg.sent()).toContainEqual({ type: "removeChannel", index: 1 });
+    pg.$("#chdlg").dispatchEvent(new pg.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(pg.$("#chdlg").classList.contains("show")).toBe(false);
+    expect(pg.errors).toEqual([]);
+  });
+
+  it("only lists the channels away from the PC running Watch, and has no + on radios whose channels can't change", async () => {
+    await open({ canEditSettings: false });
+    expect(rows()).toEqual(["🌐Publicslot 0", "##hikersslot 1", "🔒Familyslot 2"]);
+    expect(pg.$("#cdForm")).toBeNull();
+    expect(text(pg.$("#chdlg .hint"))).toBe("Channels can only be changed on the PC running Watch.");
+    pg = page = await bootPage({});
+    pg.send(snapshot({ channels: CHANS }));                                       // a Meshtastic radio
+    await pg.wait(50);
+    expect(pg.$("#chAdd")).toBeNull();
+    expect(pg.errors).toEqual([]);
+  });
+});
+
 describe("readings table", () => {
   const readingsApi = (url: URL) => url.pathname === "/api/readings"
     ? { body: { environment: [{ num: B, time: now - 60e3, temperature: 21.5, humidity: 48.2, pressure: 1013.4 }] } } : api([])(url);

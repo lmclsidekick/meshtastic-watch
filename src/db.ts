@@ -386,6 +386,11 @@ export class MeshDb {
         pressure: num(r.pressure), gasResistance: num(r.gas_resistance) }));
   }
 
+  /** The channels with saved messages (by slot). */
+  messageChannels(): Set<number> {
+    return new Set((this.db.prepare("SELECT DISTINCT channel FROM messages WHERE to_num = 4294967295").all() as any[]).map((r) => Number(r.channel)));
+  }
+
   // ---- links (hops our radio actually heard; stored with a < b) ----
   noteLink(x: number, y: number, time: number, snr: number | null = null, radio2 = false) {
     if (x === y) return;

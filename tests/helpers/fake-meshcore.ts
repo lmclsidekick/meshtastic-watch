@@ -84,6 +84,8 @@ export class FakeMeshCore {
   sockets = new Set<Socket>();
   /** Commands received (first byte = command code), in order. */
   received: Uint8Array[] = [];
+  /** Answer SetChannel with an error. */
+  refuseSetChannel = false;
   /** Texts the app asked to send: { to (6-byte key prefix hex) | channel, text }. */
   sent: { to?: string; channel?: number; text: string }[] = [];
   queue: Queued[] = [];
@@ -153,7 +155,7 @@ export class FakeMeshCore {
   savesRegion = true;
   regions = true;
 
-  constructor(public opts: { key: Uint8Array; name: string; lat?: number; lon?: number; contacts?: FakeContact[]; channels?: FakeChannel[];
+  constructor(public opts: { key: Uint8Array; name: string; lat?: number; lon?: number; contacts?: FakeContact[]; channels?: FakeChannel[]; channelSlots?: number;
     model?: string } ) {
     this.server = createServer((s) => {
       this.sockets.add(s);
@@ -255,7 +257,7 @@ export class FakeMeshCore {
     const o = this.opts;
     switch (f[0]) {
       case 22: // DeviceQuery -> DeviceInfo
-        return reply(new W().u8(13).i8(8).u8(this.maxContacts / 2).u8(8).bytes(new Uint8Array(4)).cstr("1 Dec 2026", 12).str(o.model ?? "Heltec V3").done());
+        return reply(new W().u8(13).i8(8).u8(this.maxContacts / 2).u8(o.channelSlots ?? 8).bytes(new Uint8Array(4)).cstr("1 Dec 2026", 12).str(o.model ?? "Heltec V3").done());
       case 1: // AppStart -> SelfInfo
       {
         const r = this.radio;
@@ -300,6 +302,14 @@ export class FakeMeshCore {
         if (!this.contactGapMs) { for (const fr of frames) reply(fr); return; }
         frames.forEach((fr, i) => setTimeout(() => reply(fr), (i + 1) * this.contactGapMs));
         return;
+      }
+      case 32: { // SetChannel: index, name (32 bytes, zero-padded), secret (16)
+        if (this.refuseSetChannel) return reply(Uint8Array.of(1, 1));
+        const chans = (o.channels ??= []);
+        if (f[1] >= chans.length) return reply(Uint8Array.of(1, 2));
+        const raw = f.slice(2, 34), end = raw.indexOf(0);
+        chans[f[1]] = { name: new TextDecoder().decode(end < 0 ? raw : raw.slice(0, end)), secret: Uint8Array.from(f.slice(34, 50)) };
+        return reply(Uint8Array.of(0));
       }
       case 31: { // GetChannel
         const ch = (o.channels ?? [])[f[1]];

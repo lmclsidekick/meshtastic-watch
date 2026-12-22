@@ -114,6 +114,19 @@
  #msgtabs button{background:none;border:0;border-bottom:2px solid transparent;color:var(--mut);padding:4px 8px 5px;font:12px system-ui,sans-serif;cursor:pointer;white-space:nowrap}
  #msgtabs button:hover{color:var(--fg)} #msgtabs button.on{color:var(--fg);border-bottom-color:var(--acc)}
  #msgtabs .badge{display:inline-block;min-width:16px;margin-left:5px;padding:0 4px;border-radius:8px;background:var(--acc);color:#0b1016;font-size:10px;font-weight:700;line-height:16px;text-align:center}
+ #msgtabs .addch{position:sticky;right:0;margin-left:auto;background:var(--panel);color:var(--mut);font-size:15px;line-height:1;padding:2px 8px 4px;box-shadow:-8px 0 8px var(--panel)} #msgtabs .addch:hover{color:var(--acc)}
+ /* channels dialog: the radio's channels, and adding one */
+ #chdlg{right:12px;top:46px;width:400px;max-width:calc(100% - 24px);max-height:calc(100% - 140px);overflow:auto;z-index:1003;display:none;background:var(--panel);padding:12px;border:1px solid #2b3848;box-shadow:0 10px 30px rgba(0,0,0,.45)}
+ #chdlg.show{display:block} #chdlg .cd-hd{display:flex;align-items:center;gap:8px;margin-bottom:8px} #chdlg .cd-hd b{flex:1;font-size:15px}
+ #chdlg .x{background:none;border:0;color:var(--mut);font-size:18px;cursor:pointer;padding:0 4px} #chdlg .x:hover{color:var(--fg)}
+ #chdlg h4{margin:12px 0 6px;font-size:12px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+ #chdlg .cl{list-style:none;margin:0;padding:0} #chdlg .cl li{border-top:1px solid #1f2935;padding:6px 0} #chdlg .cl li.new{background:rgba(61,220,151,.07)}
+ #chdlg .row{display:flex;align-items:center;gap:6px} #chdlg .row .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #chdlg .row small{color:var(--mut)}
+ #chdlg .ki{display:inline-block;width:18px;text-align:center;color:var(--mut)} #chdlg .sm{background:#1e2835;border:1px solid #2b3848;color:var(--fg);border-radius:6px;padding:2px 8px;font-size:12px;cursor:pointer} #chdlg .sm:hover{border-color:var(--acc)}
+ #chdlg .sm.danger{color:#ff8080} #chdlg .sm:disabled{opacity:.5;cursor:default} #chdlg .sub{margin:6px 0 2px 24px;font-size:12px} #chdlg .sub code{display:block;word-break:break-all;background:#111820;padding:4px 6px;border-radius:4px;margin:3px 0;user-select:all}
+ #chdlg .seg{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px} #chdlg .seg button{background:#1e2835;border:1px solid #2b3848;color:var(--mut);border-radius:14px;padding:3px 10px;font-size:12px;cursor:pointer} #chdlg .seg button.on{color:#0b1016;background:var(--acc);border-color:var(--acc)}
+ #chdlg label{display:block;font-size:12px;color:var(--mut);margin:6px 0 2px} #chdlg input[type=text]{width:100%;box-sizing:border-box;background:#111820;border:1px solid #2b3848;color:var(--fg);border-radius:6px;padding:6px 8px;font:13px system-ui,sans-serif}
+ #chdlg .hint{color:var(--mut);font-size:12px;margin:4px 0} #chdlg .err{color:#ff8080;font-size:12px;margin:6px 0} #chdlg .go{margin-top:8px;background:var(--acc);color:#0b1016;border:0;border-radius:6px;padding:6px 14px;font-weight:600;cursor:pointer} #chdlg .go:disabled{opacity:.6;cursor:default}
  #msgs .row.mine{background:rgba(106,183,255,.06)} #msgs .st{margin-left:6px;font-size:11px;color:var(--mut)} #msgs .st.fail{color:#ff8080} #msgs .st.heard{color:#7fd88f}
  #msgs .who small{color:var(--mut);font-weight:400}
  #msgq{margin-left:auto;width:42%;min-width:90px;background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:6px;padding:2px 8px;font:12px system-ui,sans-serif;text-transform:none;letter-spacing:0}
@@ -270,7 +283,7 @@
  <div class="pane" id="nodes"></div>
 </aside>
 <div class="gutter" id="gL" data-col="left" role="separator" aria-orientation="vertical" aria-label="Resize the node list" tabindex="0" title="Drag to resize (double-click: default width)"></div>
-<div id="wrap"><div id="map"></div><button class="edge" id="edgeL" data-edge="left"></button><button class="edge" id="edgeR" data-edge="right"></button><div id="status" class="box">connecting…</div><div id="card" class="box"></div><div id="radios" class="box" role="dialog" aria-label="Choose a radio"></div><div id="legend" class="box"></div><div id="rtable" class="box" role="dialog" aria-label="Node readings"></div>
+<div id="wrap"><div id="map"></div><button class="edge" id="edgeL" data-edge="left"></button><button class="edge" id="edgeR" data-edge="right"></button><div id="status" class="box">connecting…</div><div id="card" class="box"></div><div id="radios" class="box" role="dialog" aria-label="Choose a radio"></div><div id="legend" class="box"></div><div id="rtable" class="box" role="dialog" aria-label="Node readings"></div><div id="chdlg" class="box" role="dialog" aria-label="Channels" tabindex="-1"></div>
  <div id="timeline" class="box" aria-label="Timeline">
   <button id="tlFold" aria-expanded="true" title="Hide the timeline">▾</button>
   <button id="tlLive" class="on" title="Back to live">Live</button>
@@ -939,6 +952,71 @@ document.getElementById('nTable').onclick=()=>rt.open?closeTable():openTable();
     if(e.key==='Escape'){e.preventDefault();closeTable();document.getElementById('nTable').focus();return}
     const r=e.target.closest?.('[data-rtn]'); if(r&&(e.key==='Enter'||e.key===' ')){e.preventDefault();closeTable();selectNode(+r.dataset.rtn,true)}
   });
+}
+
+// ---- channels dialog: the radio's channels (MeshCore), adding a hashtag, private or shared one, renaming, removing ----
+const CH_KINDS={public:['🌐','Public: the well-known key every radio starts with'],hashtag:['#','Hashtag: anyone who types the same name joins it'],private:['🔒','Private: only radios with its key can read it']};
+const CH_MODES=[['hashtag','Hashtag'],['new','New private'],['join','Join with key'],['link','Paste a link'],['public','Public']];
+/** The hashtag a typed name becomes (as the server makes it): "#" in front, A-Z lowercased. */
+const chTag=v=>{const w=String(v||'').trim().replace(/^#+/,'').replace(/[A-Z]/g,c=>c.toLowerCase());return w?'#'+w:''};
+function openChannels(){chd.open=true;chd.err='';chd.fresh=null;renderChannels();renderMsgTabs();const el=document.getElementById('chdlg');el.classList.add('show');(el.querySelector('input')||el).focus()}
+function closeChannels(){chd.open=false;chd.confirm=null;chd.rename=null;chd.share=null;document.getElementById('chdlg').classList.remove('show');renderMsgTabs()}
+function chSend(msg,busy){if(chd.busy)return;chd.busy=busy;chd.err='';renderChannels();send(msg)}
+function renderChannels(){
+  const el=document.getElementById('chdlg'); if(!chd.open)return;
+  if(!caps.channels){el.innerHTML=`<div class="cd-hd"><b>Channels</b><button class="x" data-cd="close" aria-label="Close">×</button></div><div class="hint">This radio's channels can't be changed from Watch.</div>`;return}
+  const edit=canEditSettings&&linkStatus?.state==='connected', mine=channels.filter(c=>c.named||c.kind);
+  const hasPublic=channels.some(c=>c.kind==='public');
+  const row=c=>{const [icon,what]=CH_KINDS[c.kind]||CH_KINDS.private, busy=!!chd.busy;
+    let sub='';
+    if(chd.confirm===c.index)sub=`<div class="sub">Remove “${esc(c.name)}” from the radio? Its saved messages stay in the history.<div class="row" style="margin-top:4px"><button class="sm danger" data-cd="rmyes" data-i="${c.index}" ${busy?'disabled':''}>Remove</button><button class="sm" data-cd="rmno">Cancel</button></div></div>`;
+    else if(chd.rename===c.index)sub=`<div class="sub"><input type="text" id="cdRename" maxlength="31" value="${esc(chd.draft.rename??c.name)}" aria-label="New name"><div class="row" style="margin-top:4px"><button class="sm" data-cd="rnyes" data-i="${c.index}" ${busy?'disabled':''}>Save name</button><button class="sm" data-cd="rnno">Cancel</button></div></div>`;
+    else if(chd.share?.index===c.index)sub=`<div class="sub">Key<code>${esc(chd.share.key)}</code>Link (the MeshCore apps and Watch add the channel from it)<code>${esc(chd.share.link)}</code>${c.kind==='hashtag'?'<div class="hint">For a hashtag channel the name is enough: anyone who adds '+esc(c.name)+' gets this key.</div>':c.kind==='public'?'':'<div class="hint">Anyone with this key can read the channel: share it only with the people meant to.</div>'}<button class="sm" data-cd="copy">Copy link</button> <button class="sm" data-cd="shareno">Hide</button></div>`;
+    return `<li class="${chd.fresh===c.index?'new':''}"><div class="row"><span class="ki" title="${esc(what)}">${icon}</span><span class="nm">${esc(c.name)}</span><small>slot ${c.index}</small>
+      ${edit?`<button class="sm" data-cd="share" data-i="${c.index}" title="Show its key and a link to pass on">Share</button>${c.kind==='private'?`<button class="sm" data-cd="rename" data-i="${c.index}">Rename</button>`:''}<button class="sm danger" data-cd="rm" data-i="${c.index}" title="Take it off the radio">Remove</button>`:''}</div>${sub}</li>`};
+  const d=chd.draft, mode=chd.mode==='public'&&hasPublic?'hashtag':chd.mode;
+  const form={
+    hashtag:`<label for="cdTag">Hashtag</label><input type="text" id="cdTag" placeholder="#seattle" maxlength="32" value="${esc(d.tag||'')}" autocomplete="off"><div class="hint" id="cdTagHint">${d.tag&&chTag(d.tag)?`Adds <b>${esc(chTag(d.tag))}</b>: everyone who adds that name is on the same channel.`:'Public to anyone who knows the name. Letters, digits, - and _.'}</div>`,
+    new:`<label for="cdName">Name</label><input type="text" id="cdName" placeholder="Family" maxlength="31" value="${esc(d.name||'')}" autocomplete="off"><div class="hint">A new random key is made. Use <b>Share</b> afterwards to pass it on.</div>`,
+    join:`<label for="cdName">Name</label><input type="text" id="cdName" placeholder="Family" maxlength="31" value="${esc(d.name||'')}" autocomplete="off"><label for="cdKey">Key (32 hex digits)</label><input type="text" id="cdKey" placeholder="0123456789abcdef0123456789abcdef" value="${esc(d.key||'')}" autocomplete="off" spellcheck="false">`,
+    link:`<label for="cdLink">Channel link</label><input type="text" id="cdLink" placeholder="meshcore://channel/add?name=…&amp;secret=…" value="${esc(d.link||'')}" autocomplete="off" spellcheck="false"><div class="hint">As the MeshCore apps share a channel (also what a channel QR code holds).</div>`,
+    public:`<div class="hint">Adds the Public channel everyone's radio starts with.</div>`}[mode];
+  const focus=document.activeElement?.id, caret=document.activeElement?.selectionStart;
+  el.innerHTML=`<div class="cd-hd"><b>Channels</b><small>${mine.length} on the radio</small><button class="x" data-cd="close" title="Close (Esc)" aria-label="Close">×</button></div>
+    <ul class="cl">${mine.map(row).join('')||'<li class="hint">No channels yet.</li>'}</ul>
+    ${!edit?`<div class="hint">${canEditSettings?'Connect the radio to change its channels.':'Channels can only be changed on the PC running Watch.'}</div>`:`<h4>Add a channel</h4>
+    <div class="seg" role="radiogroup" aria-label="Kind of channel">${CH_MODES.filter(([k])=>k!=='public'||!hasPublic).map(([k,l])=>`<button type="button" role="radio" aria-checked="${k===mode}" class="${k===mode?'on':''}" data-cm="${k}">${l}</button>`).join('')}</div>
+    <form id="cdForm">${form}${chd.err?`<div class="err" role="alert">${esc(chd.err)}</div>`:''}<button class="go" type="submit" ${chd.busy?'disabled':''}>${chd.busy==='add'?'Adding…':'Add channel'}</button></form>`}
+    ${chd.err&&!edit?`<div class="err" role="alert">${esc(chd.err)}</div>`:''}`;
+  if(focus){const f=document.getElementById(focus);if(f){f.focus();if(caret!=null&&f.setSelectionRange)try{f.setSelectionRange(caret,caret)}catch{}}}
+}
+{const el=document.getElementById('chdlg');
+  el.addEventListener('click',e=>{
+    const m=e.target.closest('[data-cm]'); if(m){chd.mode=m.dataset.cm;chd.err='';renderChannels();document.getElementById('chdlg').querySelector('form input')?.focus();return}
+    const b=e.target.closest('[data-cd]'); if(!b)return; const i=+b.dataset.i;
+    switch(b.dataset.cd){
+      case 'close': return closeChannels();
+      case 'rm': chd.confirm=i;chd.rename=null;chd.share=null;break;
+      case 'rmno': chd.confirm=null;break;
+      case 'rmyes': return chSend({type:'removeChannel',index:i},'remove');
+      case 'rename': chd.rename=i;chd.confirm=null;chd.share=null;chd.draft.rename=undefined;break;
+      case 'rnno': chd.rename=null;break;
+      case 'rnyes': return chSend({type:'renameChannel',index:i,name:document.getElementById('cdRename')?.value||''},'rename');
+      case 'share': chd.confirm=null;chd.rename=null;return chSend({type:'shareChannel',index:i},'share');
+      case 'shareno': chd.share=null;break;
+      case 'copy': navigator.clipboard?.writeText(chd.share?.link||'').then(()=>status('Link copied'),()=>{});return;
+    }
+    chd.err='';renderChannels();
+  });
+  el.addEventListener('input',e=>{const t=e.target,d=chd.draft;
+    if(t.id==='cdTag'){d.tag=t.value;const h=document.getElementById('cdTagHint');if(h)h.innerHTML=chTag(t.value)?`Adds <b>${esc(chTag(t.value))}</b>: everyone who adds that name is on the same channel.`:'Public to anyone who knows the name. Letters, digits, - and _.'}
+    else if(t.id==='cdName')d.name=t.value; else if(t.id==='cdKey')d.key=t.value; else if(t.id==='cdLink')d.link=t.value; else if(t.id==='cdRename')d.rename=t.value});
+  el.addEventListener('submit',e=>{e.preventDefault();const d=chd.draft,mode=chd.mode==='public'&&channels.some(c=>c.kind==='public')?'hashtag':chd.mode;
+    const channel=mode==='hashtag'?{kind:'hashtag',name:d.tag||''}:mode==='new'?{kind:'private',name:d.name||''}:mode==='join'?{kind:'private',name:d.name||'',key:d.key||''}:mode==='link'?{kind:'link',link:d.link||''}:{kind:'public'};
+    if(mode==='join'&&!String(d.key||'').trim()){chd.err='Paste the channel\'s key, or choose New private to make one';return renderChannels()}
+    chSend({type:'addChannel',channel},'add')});
+  el.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();closeChannels();document.getElementById('chAdd')?.focus()}
+    else if(e.key==='Enter'&&e.target.id==='cdRename'){e.preventDefault();el.querySelector('[data-cd="rnyes"]')?.click()}});
 }
 
 // ---- radio picker: recent radios, Bluetooth scan, USB ports, WiFi address ----
@@ -1701,6 +1779,7 @@ let lc=0;function renderLegendCounts(){if(lc)return;lc=setTimeout(()=>{lc=0;docu
 
 // ---- messages: one tab per channel on the radio, plus Direct for DMs (both directions) ----
 let channels=[]; const msgs=[];
+const chd={open:false,mode:'hashtag',busy:'',err:'',confirm:null,rename:null,share:null,fresh:null,draft:{}}; // the channels dialog
 let msgTab='ch0'; try{msgTab=localStorage.getItem('msgTab')||'ch0'}catch{}
 let lastRead={}; try{lastRead=JSON.parse(localStorage.getItem('msgRead')||'{}')}catch{}
 const tabOf=m=>m.to!==BROADCAST?'dm':'ch'+(m.channel||0);
@@ -1718,7 +1797,8 @@ function renderMsgTabs(){
   const total=msgsVisible()?0:tabs.reduce((a,t)=>a+unread(t.key),0), mc=document.getElementById('mcount');
   mc.textContent=total?(total>99?'99+':total):''; mc.setAttribute('aria-label',total?`${total} unread`:'');
   document.getElementById('msgtabs').innerHTML=tabs.map(t=>{const n=t.key===msgTab?0:unread(t.key);
-    return `<button role="tab" data-mt="${t.key}" class="${t.key===msgTab?'on':''}" aria-selected="${t.key===msgTab}">${esc(t.name)}${n?`<span class="badge" aria-label="${n} unread">${n>99?'99+':n}</span>`:''}</button>`}).join('');
+    return `<button role="tab" data-mt="${t.key}" class="${t.key===msgTab?'on':''}" aria-selected="${t.key===msgTab}">${esc(t.name)}${n?`<span class="badge" aria-label="${n} unread">${n>99?'99+':n}</span>`:''}</button>`}).join('')
+    +(caps.channels?`<button type="button" class="addch" id="chAdd" title="Add a channel, or rename, remove or share one" aria-label="Channels" aria-expanded="${chd.open}" aria-controls="chdlg">+</button>`:'');
 }
 function msgStatus(m){
   if(m.from===me&&!m.status&&m.path?.copies?.length)return heardTag(m.path.copies.length,[]);  // from history: no live status
@@ -1982,7 +2062,7 @@ document.getElementById('msgs').onclick=e=>{
   const r=e.target.closest('.row[data-peer]');if(!r)return;
   const peer=+r.dataset.peer; if(peer===me)return;
   const t=document.getElementById('txt'); t.dataset.to=peer; selected=peer; renderNodes(); renderCard(); renderComposer(); t.focus()};
-document.getElementById('msgtabs').onclick=e=>{const b=e.target.closest('[data-mt]');if(!b)return;
+document.getElementById('msgtabs').onclick=e=>{if(e.target.closest('#chAdd'))return chd.open?closeChannels():openChannels();const b=e.target.closest('[data-mt]');if(!b)return;
   msgTab=b.dataset.mt;try{localStorage.setItem('msgTab',msgTab)}catch{}replyingTo=null;reactFor=null;markRead();renderMsgs();renderComposer()};
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){markRead();renderMsgTabs()}});
 function text(m,fromHistory=false){
@@ -2076,8 +2156,12 @@ function connect(){
     else if(m.type==='settingsSaved')onSettingsSaved();
     else if(m.type==='radios')onRadios(m);
     else if(m.type==='error'&&/^Settings not saved/.test(m.text)){setForm.saving=false;setForm.err=m.text;renderPicker()}
+    else if(m.type==='error'&&chd.busy&&/^(Channel not|Could not show the channel)/.test(m.text)){chd.busy='';chd.err=m.text.replace(/^[^:]+: /,'');renderChannels()}
+    else if(m.type==='channelAdded'){chd.busy='';chd.err='';chd.fresh=m.index;chd.draft={};status(`Added ${m.name}`);msgTab='ch'+m.index;try{localStorage.setItem('msgTab',msgTab)}catch{};renderMsgs();renderComposer();renderChannels()}
+    else if(m.type==='channelSaved'||m.type==='channelRemoved'){chd.busy='';chd.err='';chd.rename=null;chd.confirm=null;if(chd.share?.index===m.index)chd.share=null;renderChannels()}
+    else if(m.type==='channelShare'){chd.busy='';chd.err='';chd.share=m;renderChannels()}
     else if(m.type==='error'){status(m.text);if(/radio/i.test(m.text)){picker.err=m.text;renderPicker()}}
-    else if(m.type==='channels'){channels=m.channels;renderMsgs();renderComposer();renderAlertCfg()}
+    else if(m.type==='channels'){channels=m.channels;renderMsgs();renderComposer();renderAlertCfg();renderChannels()}
     else if(m.type==='textStatus')textStatus(m);
     else if(m.type==='textHeard')textHeard(m);
     else if(m.type==='messagePath')onMessagePath(m);

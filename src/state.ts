@@ -8,6 +8,7 @@ import type { TeamInfo } from "./team.js";
 import { MeshtasticDriver } from "./drivers/meshtastic.js";
 import { NotSupportedError, MAX_CHANNEL, isOneEmoji, type RadioDriver, type Reply, type SettingField } from "./drivers/types.js";
 import { readRepeaterSettings, saveRepeaterSettings, settingCommands } from "./drivers/meshcore-admin.js";
+import { resolveChannel, privateName, channelLink, type ChannelKind, type ChannelRequest } from "./channels.js";
 import "../public/mesh-paths.js"; // defines globalThis.MeshPaths (same path logic as the map)
 const BROADCAST = 0xffffffff;
 
@@ -40,7 +41,7 @@ export type Emit = (msg: unknown) => void;
 
 const pct1 = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 100 ? Math.round(v * 10) / 10 : undefined);
 
-export interface ChannelInfo { index: number; name: string; role: "primary" | "secondary"; named: boolean }
+export interface ChannelInfo { index: number; name: string; role: "primary" | "secondary"; named: boolean; kind?: ChannelKind }
 /** Display name: the channel's own name, else the preset for the primary channel, else "Channel N". */
 export function channelName(index: number, role: "primary" | "secondary", name: string | undefined, preset: string | undefined) {
   return name || (role === "primary" ? preset ?? "Primary" : `Channel ${index}`);
@@ -65,7 +66,7 @@ export class MeshState {
   firmware?: string;
   private dirty = new Set<number>();
   /** Channels configured on the radio (raw), and the preset name used for an unnamed primary channel. */
-  private rawChannels = new Map<number, { role: "primary" | "secondary"; name?: string }>();
+  private rawChannels = new Map<number, { role: "primary" | "secondary"; name?: string; kind?: ChannelKind }>();
   private preset?: string;
   /** Favorite alerts; set after construction (it reads this state's nodes). */
   alerts?: AlertMonitor;
@@ -127,7 +128,7 @@ export class MeshState {
     if (Number.isInteger(days) && days >= 1 && days <= MAX_STALE_DAYS) this.staleDays = days;
     try {
       const saved = JSON.parse(db.getMeta("channels") ?? "null");
-      if (saved) { this.preset = saved.preset; for (const c of saved.channels) this.rawChannels.set(c.index, { role: c.role, name: c.name }); }
+      if (saved) { this.preset = saved.preset; for (const c of saved.channels) this.rawChannels.set(c.index, { role: c.role, name: c.name, ...(c.kind ? { kind: c.kind } : {}) }); }
     } catch { /* ignore a damaged entry */ }
     for (const r of db.neighborReports(this.now() - globalThis.MeshPaths.NEIGHBOR_MAX_AGE_MS)) {
       this.neighbors.set(r.reporter, { time: r.time, interval: r.interval, neighbors: r.neighbors });
@@ -187,7 +188,7 @@ export class MeshState {
   /** Channels for the page's message tabs, by index. */
   channels(): ChannelInfo[] {
     return [...this.rawChannels].sort((a, b) => a[0] - b[0])
-      .map(([index, c]) => ({ index, role: c.role, named: !!c.name, name: channelName(index, c.role, c.name, this.preset) }));
+      .map(([index, c]) => ({ index, role: c.role, named: !!c.name, name: channelName(index, c.role, c.name, this.preset), ...(c.kind ? { kind: c.kind } : {}) }));
   }
   private channelsChanged() {
     this.save("channels", (db) => db.setMeta("channels", JSON.stringify({ preset: this.preset,
@@ -248,10 +249,56 @@ export class MeshState {
   }
 
   /** One channel slot: its role and own name, or null when it is disabled. */
-  setChannel(index: number, c: { role: "primary" | "secondary"; name?: string } | null) {
+  setChannel(index: number, c: { role: "primary" | "secondary"; name?: string; kind?: ChannelKind } | null) {
     if (c) this.rawChannels.set(index, c); else this.rawChannels.delete(index);
     this.channelsChanged();
   }
+  // ---- adding, renaming and removing the radio's channels (MeshCore) ----
+  private channelDriver() {
+    const d = this.driver;
+    if (!d.channelSlots || !d.writeChannel) throw new NotSupportedError("Changing channels");
+    return d as RadioDriver & Required<Pick<RadioDriver, "channelSlots" | "writeChannel">>;
+  }
+  /**
+   * Add a channel in a free slot: one whose old messages aren't in the history if there is one, so the new channel
+   * doesn't show another's messages. Refuses a channel the radio already has (same key, or same name).
+   */
+  async addChannel(req: ChannelRequest): Promise<{ index: number; name: string }> {
+    const d = this.channelDriver(), { name, key } = resolveChannel(req), { slots, used } = d.channelSlots();
+    const hex = key.toString("hex"), label = (u: { index: number; name?: string }) => `“${u.name || `Channel ${u.index}`}”`;
+    const sameKey = used.find((u) => u.key === hex);
+    if (sameKey) throw new Error(`The radio already has this channel: ${label(sameKey)}`);
+    const sameName = used.find((u) => u.name?.toLowerCase() === name.toLowerCase());
+    if (sameName) throw new Error(`The radio already has a channel named ${label(sameName)} (with another key)`);
+    const free = Array.from({ length: slots }, (_, i) => i).filter((i) => !used.some((u) => u.index === i));
+    if (!free.length) throw new Error(slots ? `All ${slots} channel slots on the radio are in use: remove one first` : "The radio hasn't said which channel slots it has yet");
+    const talked = this.db?.messageChannels() ?? new Set<number>();
+    const index = free.find((i) => !talked.has(i)) ?? free[0];
+    await d.writeChannel(index, name, key);
+    return { index, name };
+  }
+  /** Give a channel another name; its key stays, so it stays the same channel. */
+  async renameChannel(index: number, input: string) {
+    const d = this.channelDriver(), slot = d.channelSlots().used.find((u) => u.index === index);
+    if (!slot) throw new Error(`There is no channel in slot ${index}`);
+    const name = privateName(input);
+    if (d.channelSlots().used.some((u) => u.index !== index && u.name?.toLowerCase() === name.toLowerCase())) throw new Error(`The radio already has a channel named “${name}”`);
+    await d.writeChannel(index, name, Buffer.from(slot.key, "hex"));
+  }
+  /** Take a channel off the radio (its saved messages stay in the history). */
+  async removeChannel(index: number) {
+    const d = this.channelDriver();
+    if (!d.channelSlots().used.some((u) => u.index === index)) throw new Error(`There is no channel in slot ${index}`);
+    await d.writeChannel(index, "", null);
+  }
+  /** A channel's key and the link that adds it, to pass on. */
+  shareChannel(index: number) {
+    const slot = this.channelDriver().channelSlots().used.find((u) => u.index === index);
+    if (!slot) throw new Error(`There is no channel in slot ${index}`);
+    const name = slot.name || `Channel ${index}`;
+    return { index, name, key: slot.key, link: channelLink(name, Buffer.from(slot.key, "hex")) };
+  }
+
   /** The name an unnamed primary channel goes by (e.g. "LongFast"). */
   setPreset(preset: string | undefined) {
     if (preset === this.preset) return;
