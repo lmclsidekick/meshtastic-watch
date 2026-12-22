@@ -171,6 +171,12 @@
  #radios .rp-hw{color:var(--mut);font-size:12px;margin-bottom:8px} #radios .rp-acts{display:flex;gap:6px;margin-bottom:4px}
  #radios .opt span.badge{flex:none} #radios .rp-dev{padding:7px 8px} #radios .rp-dev span b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis} #radios .rp-dev span small{display:block}
  #radios .active{font-style:normal;color:var(--acc);font-size:12px;font-weight:600;flex:none}
+ #radios .rp-rm{flex:none;background:none;border:0;color:var(--mut);font-size:14px;line-height:1;padding:4px 6px;border-radius:5px;cursor:pointer;opacity:0}
+ #radios .rp-dev:hover .rp-rm,#radios .rp-rm:focus-visible{opacity:1} #radios .rp-rm:hover{color:#ff8080;background:#26313f}
+ #radios .rp-confirm{margin:2px 0 6px 8px;padding:8px 10px;border:1px solid #3a4656;border-radius:8px;font-size:13px;display:grid;gap:6px}
+ #radios .rp-confirm small{color:var(--mut)} #radios .rp-confirm label{display:flex;align-items:center;gap:6px;cursor:pointer}
+ #radios .rp-confirm div{display:flex;gap:6px} #radios .rp-confirm #rmYes{background:#5c2630;border-color:#7a3340}
+ #radios .rp-note{color:var(--acc);font-size:12px;margin:4px 0}
  #radios .rp-add{display:block;width:100%;margin:10px 0 4px;padding:10px;border:1px dashed #3a4656;border-radius:8px;background:transparent;color:var(--fg);font:600 13px system-ui,sans-serif;cursor:pointer}
  #radios .rp-add:hover{border-color:var(--acc);color:var(--acc)} #radios .rp-add[aria-expanded=true]{border-style:solid;color:var(--mut)}
  #radios .rp-new{border-left:2px solid #26313f;padding-left:10px;margin:6px 0 4px} #radios .rp-new[hidden]{display:none}
@@ -864,7 +870,7 @@ const picker={recent:[],ble:null,serial:null,scanning:false,err:'',kind:'meshtas
 const connKeyOf=(kind,mode,target)=>`${kind==='meshcore'?'meshcore:':''}${mode}:${target}`;
 const $p=()=>document.getElementById('radios');
 function openPicker(){
-  $p().classList.add('show'); picker.err=''; renderPicker();
+  $p().classList.add('show'); picker.err=''; picker.note=''; picker.removing=null; renderPicker();
   fetch('/api/radios').then(r=>r.json()).then(j=>{picker.recent=j.recent||[];renderPicker()}).catch(e=>{picker.err=e.message;renderPicker()});
   if(!picker.serial)loadSerial();
 }
@@ -882,10 +888,29 @@ function connectTo(mode,target,kind='meshtastic'){
 const bleTarget=r=>r.name&&r.name!=='(no name)'?r.name:r.id;
 const optRow=(mode,target,title,sub,cur)=>`<div class="opt${cur?' cur':''}" data-mode="${mode}" data-target="${esc(target)}" data-kind="${picker.kind}" role="button" tabindex="0"><span>${esc(title)}${sub?` <small>${esc(sub)}</small>`:''}</span>${cur?'<small>current</small>':''}</div>`;
 const KIND_NAME={ble:'Bluetooth',serial:'USB',tcp:'WiFi'}, KIND_BADGE={ble:'BT',serial:'USB',tcp:'IP'};
-/** A radio you have used: its badge, name and how it connects; "Active" for the one in use. */
-const deviceRow=(r,cur)=>`<div class="opt rp-dev${cur?' cur':''}" data-mode="${r.mode}" data-target="${esc(r.target)}" data-kind="${r.kind||'meshtastic'}" role="button" tabindex="0" title="${cur?'In use':'Switch to this radio'}">
+const radioName=r=>r.name||r.target||'(first radio found)';
+const mb=b=>b>=1e9?(b/1e9).toFixed(1)+' GB':b>=1e6?(b/1e6).toFixed(1)+' MB':Math.max(1,Math.round(b/1e3))+' kB';
+/** A radio you have used: its badge, name and how it connects; "Active" for the one in use, else a remove button. */
+const deviceRow=(r,cur)=>{const k=connKeyOf(r.kind,r.mode,r.target);
+  return `<div class="opt rp-dev${cur?' cur':''}" data-mode="${r.mode}" data-target="${esc(r.target)}" data-kind="${r.kind||'meshtastic'}" role="button" tabindex="0" title="${cur?'In use':'Switch to this radio'}">
   ${r.nodeNum!=null?badge(r.nodeNum,nodes.get(r.nodeNum>>>0)?.short):badge(null,KIND_BADGE[r.mode])}
-  <span><b>${esc(r.name||r.target||'(first radio found)')}</b> <small>${r.kind==='meshcore'?'MeshCore ':''}${KIND_NAME[r.mode]} ${esc(r.target||'')}</small></span>${cur?'<em class="active">Active</em>':''}</div>`;
+  <span><b>${esc(radioName(r))}</b> <small>${r.kind==='meshcore'?'MeshCore ':''}${KIND_NAME[r.mode]} ${esc(r.target||'')}</small></span>${cur?'<em class="active">Active</em>'
+    :`<button class="rp-rm" data-rm="${esc(k)}" title="Remove from your radios" aria-label="Remove ${esc(radioName(r))} from your radios">✕</button>`}</div>`
+  +(picker.removing===k?removeConfirm(r):'')};
+/** Asks before removing a radio from the list; offers to delete its saved history when nothing else uses it. */
+function removeConfirm(r){
+  const h=!r.historyBytes?''
+    :r.historyShared?'<small>Its saved history stays: another entry in the list, or the radio in use, is the same radio.</small>'
+    :canEditSettings?`<label><input type="checkbox" id="rmHist"> Also delete its saved history (${mb(r.historyBytes)})</label>`
+    :'<small>Its saved history stays: it can only be deleted on the PC running Meshtastic Watch.</small>';
+  return `<div class="rp-confirm" role="group" aria-label="Remove ${esc(radioName(r))}"><span>Remove <b>${esc(radioName(r))}</b> from your radios? You can add it again any time.</span>${h}
+    <div><button class="act" id="rmYes">Remove</button><button class="act" id="rmNo">Cancel</button></div></div>`;
+}
+/** The server removed a radio from the list. */
+function onRadios(m){
+  picker.recent=m.recent||[]; picker.removing=null; picker.note=m.deleted?'Removed, and its saved history deleted.':'Removed.';
+  renderPicker();
+}
 let firmware=null;
 /** The radio in use: badge, name, link state, and its power, firmware, channel use and air time. */
 function radioHeader(){
@@ -1098,7 +1123,7 @@ function renderPicker(){
     :(likely.length?likely.map(usbRow).join(''):'<div class="note">No radio found on USB. Plug it in, then Refresh.</div>')+
      (other.length?`<details class="other"><summary>Other ports (${other.length}) <small>built into this computer, not a radio</small></summary>${other.map(usbRow).join('')}</details>`:'');
   el.innerHTML=`${cur}
-    <h4>Your radios</h4>${recent}
+    <h4>Your radios</h4>${recent}${picker.note?`<div class="rp-note" role="status">${esc(picker.note)}</div>`:''}
     <button class="rp-add" id="pAdd" aria-expanded="${picker.addOpen}" aria-controls="pNew">${picker.addOpen?'Connect another device':'＋ Connect another device'}</button>
     <div class="rp-new" id="pNew"${picker.addOpen?'':' hidden'}>
       <div class="rp-kind" role="radiogroup" aria-label="Radio firmware">${[['meshtastic','Meshtastic'],['meshcore','MeshCore']].map(([k,t])=>
@@ -1128,6 +1153,13 @@ $p().addEventListener('click',e=>{
   if(t.id==='rHere')return repUseLocation();
   if(t.id==='rSend'){const i=document.getElementById('rCmd');repCommand(i.value);return}
   if(t.closest('[data-rcmd]'))return repCommand(t.closest('[data-rcmd]').dataset.rcmd);
+  if(t.closest('[data-rm]')){const k=t.closest('[data-rm]').dataset.rm;picker.removing=picker.removing===k?null:k;picker.note='';renderPicker();return}
+  if(t.id==='rmNo'){picker.removing=null;renderPicker();return}
+  if(t.id==='rmYes'){
+    const r=picker.recent.find(x=>connKeyOf(x.kind,x.mode,x.target)===picker.removing); if(!r)return;
+    send({type:'forgetRadio',mode:r.mode,target:r.target,...(r.kind==='meshcore'?{kind:'meshcore'}:{}),deleteHistory:!!document.getElementById('rmHist')?.checked});
+    return}
+  if(t.closest('.rp-confirm'))return; // its checkbox and text: not a click on the row
   if(t.closest('#pAdd')){picker.addOpen=!picker.addOpen;renderPicker();return}
   const k=t.closest('.rp-kind [data-kind]'); if(k){if(picker.kind!==k.dataset.kind){picker.kind=k.dataset.kind;if(!picker.scanning)picker.ble=null}renderPicker();return}
   const o=t.closest('.opt[data-mode]'); if(o)connectTo(o.dataset.mode,o.dataset.target,o.dataset.kind);
@@ -1135,7 +1167,7 @@ $p().addEventListener('click',e=>{
 $p().addEventListener('input',e=>{if(e.target.dataset?.set)settingInput(e.target);else if(e.target.dataset?.rset)repInput(e.target)});
 $p().addEventListener('change',e=>{if(e.target.dataset?.set)settingInput(e.target);else if(e.target.dataset?.rset)repInput(e.target)});
 $p().addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='rCmd'){e.preventDefault();repCommand(e.target.value)}});
-$p().addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();closePicker();return}const o=e.target.closest('.opt[data-mode]');if(o&&(e.key==='Enter'||e.key===' ')){e.preventDefault();connectTo(o.dataset.mode,o.dataset.target,o.dataset.kind)}});
+$p().addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();closePicker();return}const o=e.target.closest('.opt[data-mode]');if(o&&!e.target.closest('[data-rm]')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();connectTo(o.dataset.mode,o.dataset.target,o.dataset.kind)}});
 $p().addEventListener('submit',e=>{e.preventDefault();const h=document.getElementById('pHost').value.trim();if(h)connectTo('tcp',h,picker.kind)});
 
 // ---- favorite alerts (raised by the server; settings are stored there too) ----
@@ -1957,6 +1989,7 @@ function connect(){
     else if(m.type==='neighbors'){setNeighborReport(m);if(selected===m.reporter||m.neighbors.some(v=>v.num===selected))renderCard()}
     else if(m.type==='settings')onSettings(m);
     else if(m.type==='settingsSaved')onSettingsSaved();
+    else if(m.type==='radios')onRadios(m);
     else if(m.type==='error'&&/^Settings not saved/.test(m.text)){setForm.saving=false;setForm.err=m.text;renderPicker()}
     else if(m.type==='error'){status(m.text);if(/radio/i.test(m.text)){picker.err=m.text;renderPicker()}}
     else if(m.type==='channels'){channels=m.channels;renderMsgs();renderComposer();renderAlertCfg()}

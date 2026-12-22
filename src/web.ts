@@ -10,7 +10,7 @@ import { rm } from "node:fs/promises";
 import { nodesCsv, nodesGpx, messagesCsv, packetsCsv, namesFrom, exportName } from "./export.js";
 import type { LinkStatus } from "./device.js";
 import type { MeshDb } from "./db.js";
-import { validConnection, type Connection } from "./connections.js";
+import { connKey, validConnection, type Connection } from "./connections.js";
 import type { RecentRadio } from "./app-config.js";
 import { createAccess, fromThisPc } from "./access.js";
 
@@ -18,6 +18,8 @@ import { createAccess, fromThisPc } from "./access.js";
 export interface RadioControl {
   info: () => unknown;
   recent: () => RecentRadio[];
+  /** Take a radio off the recent list (deleteHistory: and its saved history, when no other entry uses it). */
+  forget?: (c: Connection, deleteHistory: boolean) => Promise<{ deleted: string | null }>;
   connect: (c: Connection) => Promise<void>;
   disconnect: () => Promise<void>;
   listSerial: () => Promise<{ path: string; manufacturer?: string; vendorId?: string; likely?: boolean }[]>;
@@ -237,6 +239,12 @@ export function createWeb(opts: {
         } else if (m.type === "connect") {
           if (!opts.radios) throw new Error("Switching radios is not available");
           await opts.radios.connect(validConnection(m));
+        } else if (m.type === "forgetRadio") {
+          if (!opts.radios?.forget) throw new Error("Removing radios is not available");
+          // Deleting history is for the PC running this only, like changing settings
+          if (m.deleteHistory === true && !canEditSettings) throw new Error("A radio's history can only be deleted on the PC running Meshtastic Watch");
+          const { deleted } = await opts.radios.forget(validConnection(m), m.deleteHistory === true);
+          reply({ type: "radios", recent: opts.radios.recent(), removed: connKey(validConnection(m)), deleted: !!deleted });
         } else if (m.type === "disconnect") {
           await opts.radios?.disconnect();
         } else if (m.type === "snapshot") {
@@ -248,7 +256,7 @@ export function createWeb(opts: {
       } catch (e) {
         const what = m.type === "favorite" ? "Could not update favorite" : m.type === "send" ? "Message not sent"
           : m.type === "saveSettings" ? "Settings not saved"
-          : m.type === "alertSettings" || m.type === "radioAlerts" ? "Could not save alert settings" : m.type === "connect" ? "Could not switch radio"
+          : m.type === "alertSettings" || m.type === "radioAlerts" ? "Could not save alert settings" : m.type === "connect" ? "Could not switch radio" : m.type === "forgetRadio" ? "Could not remove the radio"
           : m.type === "refreshNodes" || m.type === "refreshNode" ? "Could not refresh" : m.type === "scanNodes" ? "Could not scan"
           : m.type === "staleDays" ? "Could not save the setting"
           : m.type === "addContact" || m.type === "removeContact" ? "Could not change the radio's contacts"
