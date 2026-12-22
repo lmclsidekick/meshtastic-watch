@@ -137,6 +137,21 @@ describe("GET /api/nodes/:num/history", () => {
 });
 
 describe("without a database", () => {
+  it("gives each node's latest sensor reading for the readings table", async () => {
+    const db = new MeshDb(":memory:");
+    db.addEnvironment({ time: 1000, num: 7, temperature: 20, humidity: 40 });
+    db.addEnvironment({ time: 3000, num: 7, temperature: 22, humidity: 41, pressure: 1010 });
+    db.addEnvironment({ time: 2000, num: 9, temperature: 15 });
+    const w = createWeb({ port: 0, state: () => new MeshState(() => {}, () => undefined), link: () => ({ state: "connected", label: "t", attempt: 0, since: 0 }), db: () => db });
+    await w.listen();
+    try {
+      const r = await (await fetch(`http://127.0.0.1:${w.port()}/api/readings`)).json() as any;
+      expect(r.environment.sort((a: any, b: any) => a.num - b.num)).toMatchObject([
+        { time: 3000, num: 7, temperature: 22, humidity: 41, pressure: 1010 }, { time: 2000, num: 9, temperature: 15 }]);
+      expect(r.environment.length).toBe(2);                                         // one per node: its latest
+    } finally { await w.close(); db.close(); }
+  });
+
   it("answers 503", async () => {
     const w = createWeb({ port: 0, state: () => new MeshState(() => {}, () => undefined), link: () => ({ state: "connected", label: "t", attempt: 0, since: 0 }) });
     await w.listen();

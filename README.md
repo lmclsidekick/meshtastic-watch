@@ -65,6 +65,11 @@ from your radio. The line above the list counts the nodes known and heard in the
 - **Sort** by last heard (favorites first), name, hops, signal, distance or battery. Your radio always stays on top.
 - **Search** by name, short name or node id. The filter and sort are remembered.
 - Point at a node (or select it) for its **Ping** button; it is always on the node card too.
+- **Table** (Nodes header) shows every node's latest readings in one table over the map: role, last heard, hops,
+  signal, distance, battery, voltage, channel use, air time, and temperature, humidity and pressure (each node's
+  latest sensor reading in the kept history). Only columns some node has reported are shown. Click a column to sort
+  (again to reverse; nodes without a value stay last), search by name or id, and click a row to show that node on the
+  map. Low batteries (20% or less) are red. It updates as nodes are heard; **Esc** closes it. The sort is remembered.
 
 ### Refreshing nodes
 

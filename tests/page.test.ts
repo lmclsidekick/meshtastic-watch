@@ -1460,6 +1460,70 @@ describe("refreshing nodes", () => {
   });
 });
 
+describe("readings table", () => {
+  const readingsApi = (url: URL) => url.pathname === "/api/readings"
+    ? { body: { environment: [{ num: B, time: now - 60e3, temperature: 21.5, humidity: 48.2, pressure: 1013.4 }] } } : api([])(url);
+  const cells = (p: Page) => p.$$("#rtable tbody tr").map((r: any) => [...r.children].map((td: any) => text(td)));
+  const heads = (p: Page) => p.$$("#rtable th").map((t: any) => text(t).replace(/ [▴▾]$/, ""));
+
+  it("shows every node's readings in a table over the map, sorted by a clicked column and remembered", async () => {
+    page = await bootPage({ api: readingsApi });
+    page.send(snapshot({ nodes: [
+      { num: ME, name: "Base", short: "BASE", lastHeard: now, battery: 101, voltage: 4.9, lat: 47.0, lon: -122.0 },
+      { num: A, name: "Alpha", short: "AL", lastHeard: now - 3600e3, battery: 15, voltage: 3.5, snr: 6.25, hopsAway: 0, role: "ROUTER", lat: 47.1, lon: -122.0 },
+      { num: B, name: "Bravo", short: "BR", lastHeard: now - 60e3, battery: 80, snr: -4, hopsAway: 2, channelUtil: 12.5 },
+    ] }));
+    await page.wait(100);
+    page.click(page.$("#nTable"));
+    await page.wait(50);
+    expect(page.$("#rtable").classList.contains("show")).toBe(true);
+    expect(page.$("#nTable").getAttribute("aria-expanded")).toBe("true");
+    // Only columns something reported (no air time here); sensor values from the history
+    expect(heads(page)).toEqual(["Node", "Role", "Heard", "Hops", "Signal", "Distance", "Battery", "Voltage", "Ch. use", "Temp.", "Humidity", "Pressure"]);
+    expect(cells(page).map((r: string[]) => r[0])).toEqual(["BASEBase", "BRBravo", "ALAlpha"]); // most recently heard first
+    const bravo = cells(page)[1];
+    expect(bravo.slice(2, 5)).toEqual(["1m ago", "2", "-4 dB"]);
+    expect(bravo.slice(-3)).toEqual([expect.stringMatching(/^(21\.5 °C|70\.7 °F)$/), "48%", "1013 hPa"]);
+    expect(cells(page)[2][5]).toBe("11 km");
+    expect(page.$$("#rtable tbody tr")[2].children[6].classList.contains("low")).toBe(true); // 15%: low battery in red
+    page.click(page.$('[data-rts="battery"]'));                                    // most first
+    expect(cells(page).map((r: string[]) => r[6])).toEqual(["Plugged in", "80%", "15%"]);
+    page.click(page.$('[data-rts="battery"]'));                                    // again: least first
+    expect(cells(page).map((r: string[]) => r[6])).toEqual(["15%", "80%", "Plugged in"]);
+    page.click(page.$('[data-rts="snr"]'));                                        // this radio has none: always last
+    expect(cells(page).map((r: string[]) => r[4])).toEqual(["6.25 dB", "-4 dB", "—"]);
+    expect(JSON.parse(page.window.localStorage.getItem("readingsSort"))).toEqual({ key: "snr", dir: -1 });
+    expect(page.$("#rtable th.on").getAttribute("aria-sort")).toBe("descending");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("filters by name or ID, follows node updates, and opens a node's card from its row", async () => {
+    page = await bootPage({ api: readingsApi });
+    page.send(snapshot());
+    await page.wait(100);
+    page.click(page.$("#nTable"));
+    await page.wait(50);
+    const n = cells(page).length;
+    const q = page.$("#rtq");
+    q.value = "alp"; q.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+    expect(cells(page).map((r: string[]) => r[0])).toEqual([expect.stringContaining("Alpha")]);
+    expect(text(page.$("#rtable .rt-hd small"))).toBe(`1 of ${n} nodes`);
+    page.send({ type: "node", node: { num: A, name: "Alpha", short: "AL", lastHeard: Date.now(), battery: 42 } });
+    await page.wait(50);
+    expect(cells(page)[0]).toContain("42%");
+    page.click(page.$$("#rtable tbody tr")[0]);
+    expect(page.$("#rtable").classList.contains("show")).toBe(false);              // closes, and shows the node
+    expect(page.$("#card").classList.contains("show")).toBe(true);
+    expect(text(page.$("#card"))).toContain("Alpha");
+    page.click(page.$("#nTable"));
+    await page.wait(20);
+    expect(page.$("#rtq").value).toBe("alp");                                       // the search is kept
+    page.$("#rtable").dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(page.$("#rtable").classList.contains("show")).toBe(false);
+    expect(page.errors).toEqual([]);
+  });
+});
+
 describe("panel layout", () => {
   const saved = (p: Page) => JSON.parse(p.window.localStorage.getItem("layout") || "{}");
 
