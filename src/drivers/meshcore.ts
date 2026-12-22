@@ -8,6 +8,7 @@ import { Constants } from "@liamcottle/meshcore.js";
 import type { MeshState, NodeState, TelemetryReading } from "../state.js";
 import { Stages, secs } from "../stages.js";
 import type { MessagePath, PathHop } from "../db.js";
+import { channelKind } from "../channels.js";
 import { TEAM_DATA_TYPE, parseTeamData, parseTeamTel, type TeamAlert, type TeamInfo, type TeamPosition } from "../team.js";
 import { isOneEmoji, checkPatch, tooLong, type Caps, type NodeStatus, type RadioDriver, type Reply, type RadioSettings, type SettingField } from "./types.js";
 
@@ -31,7 +32,7 @@ export const MESHCORE = {
   ackGraceMs: 15_000,
   /** Adverts from nodes not in the list yet are collected for this long, then the contacts are read once. */
   contactsDebounceMs: 3_000,
-  /** Channel slots read from the radio (the app shows up to 8 channels). */
+  /** Channel slots read from a radio that doesn't say how many it has (newer firmware does: usually 40). */
   channels: 8,
   /** Copies of the same packet heard within this time (repeaters passing it on) count as one packet. */
   repeatWindowMs: 60_000,
@@ -69,6 +70,8 @@ export const keyBytes = (hex: string) => new Uint8Array(Buffer.from(hex, "hex"))
 /** A node's number: the first 4 bytes of its public key (or of a 6-byte key prefix). */
 export const numOfKey = (k: ArrayLike<number>) => ((k[0] << 24) | (k[1] << 16) | (k[2] << 8) | k[3]) >>> 0;
 
+/** The most channel slots read, whatever the radio says it has. */
+const MAX_CHANNEL_SLOTS = 64;
 const ROLES: Record<number, string> = { 1: "COMPANION", 2: "REPEATER", 3: "ROOM", 4: "SENSOR" };
 /** MeshCore has no short names: the first 4 characters of the name (spaces removed), for the node's badge. */
 /**
@@ -313,7 +316,10 @@ type Ping = { t0: number; timer?: NodeJS.Timeout; tag?: number; prefix?: string;
 export class MeshCoreDriver implements RadioDriver {
   readonly kind = "meshcore" as const;
   readonly caps: Caps = { traffic: true, neighbors: false, ping: true, favorites: false, refresh: false, scan: true, login: true, settings: true,
-    text: { maxBytes: MESHCORE_TEXT_MAX, prefix: true } };
+    channels: true, text: { maxBytes: MESHCORE_TEXT_MAX, prefix: true } };
+  /** How many channel slots the radio answered for (read on connect), and how many it says it has. */
+  private slotCount = 0;
+  private channelMax?: number;
   /** The radio's own details as it last sent them (name, radio settings, position), for the settings form. */
   private self?: any;
   /** Repeaters and room servers logged in to this session (passwords are never kept). */
@@ -455,6 +461,8 @@ export class MeshCoreDriver implements RadioDriver {
       if (info?.manufacturerModel) s.updateOwn({ hw: String(info.manufacturerModel).trim() });
       const max = Number(info?.reserved?.[0]) * 2; // the firmware sends its contact capacity halved, to fit a byte
       if (max > 0) { this.contactsMax = max; s.emit({ type: "contactsMax", max }); }
+      const chans = Number(info?.reserved?.[1]);                // how many channel slots it has (8 on older firmware, 40 now)
+      if (chans > 0) this.channelMax = Math.min(chans, MAX_CHANNEL_SLOTS);
     } catch { /* older firmware: no device info */ }
     await st.run("region", () => this.loadRegion());
     await st.run("clock", () => this.syncClock());
@@ -691,16 +699,36 @@ export class MeshCoreDriver implements RadioDriver {
 
   /** Read the radio's channel slots; how many it answered for. */
   private async loadChannels() {
-    for (let i = 0; i < this.opts.channels; i++) {
+    const slots = this.channelMax ?? this.opts.channels;
+    for (let i = 0; i < slots; i++) {
       let ch: any;
       try { ch = await this.run(`channel ${i}`, () => this.conn.getChannel(i)); }
-      catch { for (let j = i; j < this.opts.channels; j++) this.state.setChannel(j, null); return i; } // no more slots
-      const unused = !ch.name && !(ch.secret as Uint8Array).some((b) => b !== 0);
-      this.state.setChannel(i, unused ? null : { role: i === 0 ? "primary" : "secondary", name: ch.name || undefined });
-      this.channelKeys = this.channelKeys.filter((k) => k.index !== i);
-      if (!unused && ch.secret?.length) this.channelKeys.push(channelKey(i, ch.secret));
+      catch { for (let j = i; j < slots; j++) this.state.setChannel(j, null); return this.slotCount = i; } // no more slots
+      this.useSlot(i, ch);
     }
-    return this.opts.channels;
+    return this.slotCount = slots;
+  }
+  /** A channel slot as the radio sent it: the channel list and the keys messages are opened with. */
+  private useSlot(i: number, ch: { name?: string; secret?: Uint8Array }) {
+    const secret = ch.secret ?? new Uint8Array(16), unused = !ch.name && !secret.some((b) => b !== 0);
+    this.state.setChannel(i, unused ? null : { role: i === 0 ? "primary" : "secondary", name: ch.name || undefined, kind: channelKind(ch.name, secret) });
+    this.channelKeys = this.channelKeys.filter((k) => k.index !== i);
+    if (!unused && secret.length) this.channelKeys.push(channelKey(i, secret));
+  }
+
+  channelSlots() {
+    const names = new Map(this.state.channels().map((c) => [c.index, c.named ? c.name : undefined]));
+    return { slots: this.slotCount, used: this.channelKeys.map((k) => ({ index: k.index, name: names.get(k.index), key: k.secret.toString("hex") }))
+      .sort((a, b) => a.index - b.index) };
+  }
+
+  async writeChannel(index: number, name: string, key: Uint8Array | null) {
+    if (!Number.isInteger(index) || index < 0 || index >= this.slotCount) throw new Error(`The radio has no channel slot ${index}`);
+    try { await this.run(`setting channel ${index}`, () => this.conn.setChannel(index, key ? name : "", key ?? new Uint8Array(16))); }
+    catch (e) { throw e instanceof Error && e.message ? e : new Error("The radio refused the channel"); }
+    // Read it back, so the list shows what the radio really keeps
+    try { this.useSlot(index, await this.run(`channel ${index}`, () => this.conn.getChannel(index))); }
+    catch { this.useSlot(index, { name: key ? name : "", secret: key ?? new Uint8Array(16) }); }
   }
 
   /**

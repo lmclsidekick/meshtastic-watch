@@ -19,6 +19,8 @@ export type Caps = {
   login?: boolean;
   /** view and change the radio's own settings (name, radio, ...) */
   settings?: boolean;
+  /** add, rename and remove the radio's channels (MeshCore) */
+  channels?: boolean;
   /**
    * The longest message the radio sends, in UTF-8 bytes. prefix: MeshCore counts "<radio name>: " before channel text,
    * and "@[<name>] " before a reply, inside the same limit.
@@ -64,6 +66,10 @@ export interface RadioDriver {
   settings?(): RadioSettings | null;
   /** Change some of them: keys from settings(), checked with checkPatch. Resolves once the radio took them. */
   saveSettings?(patch: Record<string, unknown>): Promise<void>;
+  /** The radio's channel slots: how many it has, and the ones in use with their keys (hex). */
+  channelSlots?(): { slots: number; used: { index: number; name?: string; key: string }[] };
+  /** Put a channel in a slot (null key: empty the slot). Resolves once the radio took it and it was read back. */
+  writeChannel?(index: number, name: string, key: Uint8Array | null): Promise<void>;
 }
 
 /** One of the radio's settings, described for the page's form (so the page knows nothing about either radio kind). */

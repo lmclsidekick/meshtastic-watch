@@ -292,6 +292,16 @@ describe("switching radios", () => {
     expect(away.got.filter((m) => m.type === "error").map((m) => m.text)).toEqual(expect.arrayContaining([
       "Command not sent: A repeater can only be managed on the PC running Meshtastic Watch",
       "Repeater settings not saved: A repeater can only be managed on the PC running Meshtastic Watch"]));
+    away.ws.send(JSON.stringify({ type: "addChannel", channel: { kind: "hashtag", name: "x" } }));
+    away.ws.send(JSON.stringify({ type: "shareChannel", index: 1 }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(away.got.filter((m) => m.type === "error").map((m) => m.text)).toEqual(expect.arrayContaining([
+      "Channel not added: Channels can only be changed on the PC running Meshtastic Watch",
+      "Could not show the channel's key: Channels can only be changed on the PC running Meshtastic Watch"]));
+    here.ws.send(JSON.stringify({ type: "addChannel", channel: { kind: "hashtag", name: "x" } })); // a radio whose channels can't be changed
+    await new Promise((r) => setTimeout(r, 50));
+    expect(here.got.find((m) => m.type === "error")?.text).toBe("Channel not added: Changing channels isn't available on this kind of radio");
+    here.got.length = 0;
     here.ws.send(JSON.stringify({ type: "repeaterRoute", num: 5, mode: "flood" }));         // a radio that has no routes to choose
     await new Promise((r) => setTimeout(r, 50));
     expect(here.got.find((m) => m.type === "error")?.text).toMatch(/^Route not changed: /);

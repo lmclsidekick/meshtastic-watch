@@ -261,6 +261,15 @@ export function createWeb(opts: {
           await opts.radios?.disconnect();
         } else if (m.type === "snapshot") {
           reply({ type: "snapshot", ...state.snapshot(), link: opts.link(), radio: opts.radios?.info(), canEditSettings }); // the page returning to Live
+        } else if (m.type === "addChannel" || m.type === "renameChannel" || m.type === "removeChannel" || m.type === "shareChannel") {
+          if (!canEditSettings) throw new Error("Channels can only be changed on the PC running Meshtastic Watch");
+          if (m.type === "addChannel") {
+            if (!m.channel || typeof m.channel !== "object") throw new Error("Choose what kind of channel to add");
+            reply({ type: "channelAdded", ...(await state.addChannel(m.channel)) });
+          } else if (!Number.isInteger(m.index)) throw new Error("Which channel?");
+          else if (m.type === "renameChannel") { await state.renameChannel(m.index, String(m.name ?? "")); reply({ type: "channelSaved", index: m.index }); }
+          else if (m.type === "removeChannel") { await state.removeChannel(m.index); reply({ type: "channelRemoved", index: m.index }); }
+          else reply({ type: "channelShare", ...state.shareChannel(m.index) });
         } else if (m.type === "saveSettings" && m.settings && typeof m.settings === "object" && !Array.isArray(m.settings)) {
           if (!canEditSettings) throw new Error("Settings can only be changed on the PC running Meshtastic Watch");
           await state.saveSettings(m.settings);
@@ -271,6 +280,8 @@ export function createWeb(opts: {
           : m.type === "alertSettings" || m.type === "radioAlerts" ? "Could not save alert settings" : m.type === "connect" ? "Could not switch radio" : m.type === "forgetRadio" ? "Could not remove the radio"
           : m.type === "refreshNodes" || m.type === "refreshNode" ? "Could not refresh" : m.type === "scanNodes" ? "Could not scan"
           : m.type === "staleDays" ? "Could not save the setting"
+          : m.type === "addChannel" ? "Channel not added" : m.type === "renameChannel" ? "Channel not renamed"
+          : m.type === "removeChannel" ? "Channel not removed" : m.type === "shareChannel" ? "Could not show the channel's key"
           : m.type === "addContact" || m.type === "removeContact" ? "Could not change the radio's contacts"
           : m.type === "repeaterSettings" ? "Could not read its settings" : m.type === "saveRepeater" ? "Repeater settings not saved"
           : m.type === "repeaterCmd" ? "Command not sent" : m.type === "repeaterRoute" ? "Route not changed"
