@@ -378,6 +378,13 @@ export class MeshDb {
       .map((r) => ({ time: Number(r.time), num: u32(r.num), temperature: num(r.temperature), humidity: num(r.humidity),
         pressure: num(r.pressure), gasResistance: num(r.gas_resistance) }));
   }
+  /** Each node's latest sensor reading in the kept history (for the readings table). */
+  latestEnvironment(): EnvironmentRow[] {
+    return (this.db.prepare(`SELECT e.* FROM environment e JOIN (SELECT num, MAX(time) AS t FROM environment GROUP BY num) m
+      ON e.num = m.num AND e.time = m.t GROUP BY e.num`).all() as any[])
+      .map((r) => ({ time: Number(r.time), num: u32(r.num), temperature: num(r.temperature), humidity: num(r.humidity),
+        pressure: num(r.pressure), gasResistance: num(r.gas_resistance) }));
+  }
 
   // ---- links (hops our radio actually heard; stored with a < b) ----
   noteLink(x: number, y: number, time: number, snr: number | null = null, radio2 = false) {

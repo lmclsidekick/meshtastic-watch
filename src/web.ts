@@ -141,6 +141,11 @@ export function createWeb(opts: {
     res.json({ num, hours, since, telemetry: db.telemetryFor(num, since), environment: db.environmentFor(num, since),
       activity: db.nodeActivity(num, since, HOUR) });
   });
+  /** GET /api/readings : each node's latest sensor reading (the readings table; the rest comes with the nodes). */
+  app.get("/api/readings", (_req, res) => {
+    const db = needDb(res); if (!db) return;
+    res.json({ environment: db.latestEnvironment() });
+  });
   // ---- downloads: nodes (CSV, GPX), messages and packets (CSV), and a backup of the whole history ----
   const download = (res: express.Response, type: string, name: string, body: string) => {
     res.setHeader("Content-Type", type);
