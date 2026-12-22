@@ -70,11 +70,14 @@ describe("map page", () => {
     expect(page.errors).toEqual([]);
   });
 
-  it("hides the legend down to its title, and remembers that", async () => {
-    page = await bootPage();
+  it("starts with the legend folded to its title, opens and folds it, and remembers that", async () => {
+    page = await bootPage({ localStorage: { legendHidden: undefined } });
     page.send(snapshot());
     await page.wait(50);
+    expect(text(page.$("#legend"))).toBe("Legend▸");                              // folded at first: it covers the map
+    page.click(page.$("#legend [data-legend]"));
     expect(page.$("#legend .lt").getAttribute("aria-expanded")).toBe("true");
+    expect(page.window.localStorage.getItem("legendHidden")).toBe("0");
     page.click(page.$("#legend [data-legend]"));
     expect(text(page.$("#legend"))).toBe("Legend▸");
     expect(page.$("#legend .dl")).toBeNull();
@@ -1411,18 +1414,51 @@ describe("refreshing nodes", () => {
 describe("panel layout", () => {
   const saved = (p: Page) => JSON.parse(p.window.localStorage.getItem("layout") || "{}");
 
-  it("folds a section from its title and remembers it", async () => {
+  const shownTab = (p: Page) => p.$$("#right .sec:not(.off)").map((e: any) => e.dataset.sec);
+  const tab = (p: Page, s: string) => p.$(`#sideTabs [data-side="${s}"]`);
+
+  it("shows one of Messages, Alerts and Traffic at a time, from its tab, and remembers it", async () => {
     page = await bootPage();
     page.send(snapshot());
     await page.wait(200);
-    page.click(page.$('button.fold[data-fold="traffic"]'));
-    expect(page.$("#trafficBox").classList.contains("folded")).toBe(true);
-    expect(page.$('button.fold[data-fold="traffic"]').getAttribute("aria-expanded")).toBe("false");
-    expect(saved(page).fold).toEqual({ traffic: true });
-    expect(page.$$("#right .vgut").length).toBe(1);              // one divider left, between Alerts and Messages
-    page.click(page.$('button.fold[data-fold="traffic"]'));
-    expect(page.$("#trafficBox").classList.contains("folded")).toBe(false);
-    expect(page.$$("#right .vgut").length).toBe(2);
+    expect(shownTab(page)).toEqual(["messages"]);                 // Messages first
+    expect(tab(page, "messages").getAttribute("aria-selected")).toBe("true");
+    page.click(tab(page, "traffic"));
+    expect(shownTab(page)).toEqual(["traffic"]);
+    expect(tab(page, "traffic").classList.contains("on")).toBe(true);
+    expect(tab(page, "messages").getAttribute("aria-selected")).toBe("false");
+    expect(saved(page).tab).toBe("traffic");
+    expect(page.window.location.hash).toBe("#traffic");           // can be bookmarked
+    page.click(tab(page, "alerts"));
+    expect(shownTab(page)).toEqual(["alerts"]);
+    expect(page.$$("#right .vgut, #right button.fold").length).toBe(0);
+    expect(page.errors).toEqual([]);
+  });
+
+  it("opens the tab the address names", async () => {
+    page = await bootPage({ url: "http://localhost:3000/#alerts" });
+    page.send(snapshot());
+    await page.wait(200);
+    expect(shownTab(page)).toEqual(["alerts"]);
+    expect(page.errors).toEqual([]);
+  });
+
+  it("counts packets and alerts on their tabs, and flashes Alerts when one comes in on another tab", async () => {
+    page = await bootPage();
+    page.send(snapshot({ packets: [] }));
+    await page.wait(200);
+    page.send({ type: "packet", time: Date.now(), from: A, to: BCAST, relay: null, hops: 0, port: "TEXT_MESSAGE_APP", mqtt: false });
+    page.send({ type: "alert", alert: { id: 1, time: Date.now(), num: A, kind: "back", text: "Alpha is back" } });
+    await page.wait(50);
+    expect(text(page.$("#fcount"))).toBe("1");
+    expect(text(page.$("#acount"))).toBe("1");
+    expect(tab(page, "alerts").classList.contains("ping")).toBe(true);
+    page.click(tab(page, "alerts"));
+    expect(tab(page, "alerts").classList.contains("ping")).toBe(false);
+    page.send({ type: "alert", alert: { id: 2, time: Date.now(), num: A, kind: "quiet", text: "Alpha went quiet" } });
+    await page.wait(50);
+    expect(tab(page, "alerts").classList.contains("ping")).toBe(false);  // already looking at them
+    expect(text(page.$("#acount"))).toBe("2");
     expect(page.errors).toEqual([]);
   });
 
@@ -1444,11 +1480,11 @@ describe("panel layout", () => {
   });
 
   it("restores a saved layout on a fresh page", async () => {
-    page = await bootPage({ localStorage: { layout: JSON.stringify({ right: false, rw: 420, fold: { alerts: true }, timeline: false }) } });
+    page = await bootPage({ localStorage: { layout: JSON.stringify({ right: false, rw: 420, tab: "alerts", timeline: false }) } });
     page.send(snapshot());
     await page.wait(200);
     expect(page.window.document.body.classList.contains("noRight")).toBe(true);
-    expect(page.$("#alertsBox").classList.contains("folded")).toBe(true);
+    expect(shownTab(page)).toEqual(["alerts"]);
     expect(page.$("#timeline").classList.contains("folded")).toBe(true);
     expect(text(page.$("#tlFold"))).toBe("Timeline ▸");
     page.click(page.$("#edgeR"));
@@ -1464,31 +1500,32 @@ describe("panel layout", () => {
     page.send(snapshot());
     await page.wait(200);
     expect(page.window.document.body.classList.contains("noLeft")).toBe(false);
-    expect(page.$$("#right .sec.folded").length).toBe(0);
+    expect(shownTab(page)).toEqual(["messages"]);
     expect(page.errors).toEqual([]);
   });
 
-  it("counts unread messages on the Messages title while it is folded", async () => {
+  it("counts unread messages on the Messages tab while another tab is open", async () => {
     page = await bootPage();
     page.send(snapshot());
     await page.wait(200);
     expect(text(page.$("#mcount"))).toBe("");
-    page.click(page.$('button.fold[data-fold="messages"]'));
-    page.send({ type: "text", time: Date.now(), from: A, to: BCAST, channel: 0, text: "while folded" });
+    page.click(tab(page, "traffic"));
+    page.send({ type: "text", time: Date.now(), from: A, to: BCAST, channel: 0, text: "while on Traffic" });
     await page.wait(100);
     expect(text(page.$("#mcount"))).toBe("1");
-    page.click(page.$('button.fold[data-fold="messages"]'));      // opening it reads them
+    page.click(tab(page, "messages"));                             // opening it reads them
     await page.wait(50);
     expect(text(page.$("#mcount"))).toBe("");
     expect(page.errors).toEqual([]);
   });
 
-  it("drops the Traffic section for a radio without traffic", async () => {
-    page = await bootPage();
+  it("drops the Traffic tab for a radio without traffic, showing Messages if Traffic was open", async () => {
+    page = await bootPage({ localStorage: { layout: JSON.stringify({ tab: "traffic" }) } });
     page.send(snapshot({ caps: { traffic: false, neighbors: false, ping: false, favorites: false, refresh: false, scan: false } }));
     await page.wait(200);
     expect(page.$("#trafficBox").style.display).toBe("none");
-    expect(page.$$("#right .vgut").length).toBe(1);
+    expect(tab(page, "traffic").hidden).toBe(true);
+    expect(shownTab(page)).toEqual(["messages"]);
     expect(page.errors).toEqual([]);
   });
 });

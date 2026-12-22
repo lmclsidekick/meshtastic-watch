@@ -34,7 +34,7 @@ export interface Page {
 export type Api = (url: URL) => { status?: number; body: unknown } | undefined;
 
 export async function bootPage(opts: {
-  localStorage?: Record<string, string>; api?: Api;
+  localStorage?: Record<string, string | undefined>; api?: Api; url?: string;
   /** Browser notification permission; "unsupported" removes the Notification API. Default "default". */
   notification?: "default" | "granted" | "denied" | "unsupported";
 } = {}): Promise<Page> {
@@ -52,10 +52,11 @@ export async function bootPage(opts: {
   const notifications: Page["notifications"] = [];
 
   const dom = new JSDOM(html, {
-    runScripts: "dangerously", pretendToBeVisual: true, url: "http://localhost:3000/", virtualConsole: vc,
+    runScripts: "dangerously", pretendToBeVisual: true, url: opts.url ?? "http://localhost:3000/", virtualConsole: vc,
     beforeParse(w: any) {
       w.TextEncoder = TextEncoder; // every browser has it; jsdom doesn't
-      for (const [k, v] of Object.entries(opts.localStorage ?? {})) w.localStorage.setItem(k, v);
+      // the legend starts folded; tests have it open unless they unset legendHidden
+      for (const [k, v] of Object.entries({ legendHidden: "0", ...opts.localStorage })) if (v !== undefined) w.localStorage.setItem(k, v);
       w.SVGSVGElement.prototype.createSVGRect = () => ({}); // Leaflet's SVG support check
       w.HTMLCanvasElement.prototype.getContext = function () {
         return new Proxy({}, { get: (t: any, k) => (k in t ? t[k] : () => ({})), set: (t: any, k, v) => ((t[k] = v), true) });

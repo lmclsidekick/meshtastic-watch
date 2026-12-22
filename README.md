@@ -39,15 +39,18 @@ see [Docker](#docker).
 
 ## Page layout
 
-The page has the node list on the left, the map in the middle, and Alerts, Traffic and Messages on the right. You can
+The page has the node list on the left, the map in the middle, and Messages, Alerts and Traffic on the right. You can
 arrange it to suit your screen, and the page remembers your layout on that browser:
 
 - **Hide a side column**: click the ‹ or › tab on the map's edge. Click it again to bring the column back.
 - **Resize a column**: drag the thin divider between it and the map, or focus the divider and use the arrow keys.
   Double-click the divider to go back to the default width. The map always keeps at least 320 pixels.
-- **Fold a section**: click its title (Alerts, Traffic or Messages). A folded section shows only its title. While
-  Messages is folded or the right column is hidden, its title shows how many messages are unread.
-- **Resize sections**: drag the divider between two open sections. Double-click it to go back to the default sizes.
+- **Switch between Messages, Alerts and Traffic**: click their tabs at the top of the right column, or use the arrow
+  keys on a focused tab. The one open fills the column. The tabs show how many messages are unread, how many alerts
+  aren't marked read, and how many packets were heard. The Alerts tab flashes when an alert comes in while another tab
+  is open. Each tab has its own address (`#messages`, `#alerts`, `#traffic`), so you can bookmark one.
+- **Show the legend**: it starts folded to its title at the bottom right of the map, so it doesn't cover the map. Click
+  **Legend** to open it; it stays open until you fold it again.
 - **Hide the timeline**: click ▾ at the left of the timeline bar. Click **Timeline ▸** to show it again.
 
 On a narrow screen (a phone) the columns stack and the dividers are hidden.
