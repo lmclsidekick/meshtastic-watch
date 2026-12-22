@@ -10,17 +10,21 @@
  #wrap{position:relative;min-height:0;min-width:0} #map{height:100%;background:#0b1016}
  aside{display:flex;flex-direction:column;background:var(--panel);min-height:0;min-width:0}
  #left{grid-column:1} #gL{grid-column:2} #wrap{grid-column:3} #gR{grid-column:4} #right{grid-column:5} #left,#right{overflow:hidden}
- /* layout: drag the dividers to resize, ‹ › on the map's edges hide a column, ▾ folds a section (all remembered) */
+ /* layout: drag the dividers to resize, ‹ › on the map's edges hide a column (remembered) */
  .gutter{cursor:col-resize;background:linear-gradient(90deg,transparent 2px,#26313f 2px 3px,transparent 3px);touch-action:none;outline:0}
- .vgut{flex:none;height:5px;cursor:row-resize;background:linear-gradient(transparent 2px,#26313f 2px 3px,transparent 3px);touch-action:none;outline:0}
- .gutter:hover,.gutter.drag,.gutter:focus-visible,.vgut:hover,.vgut.drag,.vgut:focus-visible{background:var(--acc)}
- body.dragging{user-select:none} body.dragging.col{cursor:col-resize} body.dragging.row{cursor:row-resize}
+ .gutter:hover,.gutter.drag,.gutter:focus-visible{background:var(--acc)}
+ body.dragging{user-select:none} body.dragging.col{cursor:col-resize}
  .edge{position:absolute;top:50%;transform:translateY(-50%);z-index:1000;width:16px;height:46px;padding:0;border:1px solid #2b3848;background:rgba(24,32,43,.92);color:var(--mut);cursor:pointer;font-size:12px}
  .edge:hover{color:var(--fg);background:#26313f} #edgeL{left:0;border-left:0;border-radius:0 6px 6px 0} #edgeR{right:0;border-right:0;border-radius:6px 0 0 6px}
- .sec{display:flex;flex-direction:column;min-height:0;overflow:hidden} .sec.folded{flex:0 0 auto!important} .sec.folded>:not(h3){display:none!important}
- #right h3 button.fold{margin:0;padding:0;background:none;border:0;color:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit;cursor:pointer;display:flex;align-items:center;gap:5px}
- #right h3 button.fold:hover{color:var(--fg)} #right h3 button.fold b{font-size:9px;width:9px}
- #mcount{background:var(--acc);color:#10151c;border-radius:9px;padding:0 6px;font-weight:700} #mcount:empty{display:none}
+ .sec{display:flex;flex-direction:column;min-height:0;overflow:hidden;flex:1} .sec.off{display:none}
+ /* the right column: one of Messages, Alerts, Traffic at a time, chosen by its tab (remembered, and in the address: #alerts) */
+ #sideTabs{display:flex;gap:2px;padding:6px 8px 0;border-bottom:1px solid #26313f;flex:none}
+ #sideTabs button{display:flex;align-items:center;gap:6px;background:none;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;color:var(--mut);padding:7px 10px 8px;font:600 12px system-ui,sans-serif;letter-spacing:.04em;text-transform:uppercase;cursor:pointer;white-space:nowrap}
+ #sideTabs button:hover{color:var(--fg)} #sideTabs button.on{color:var(--fg);border-bottom-color:var(--acc)} #sideTabs button[hidden]{display:none}
+ #sideTabs .cnt{border-radius:9px;padding:0 6px;font-size:11px;letter-spacing:0;font-variant-numeric:tabular-nums} #sideTabs .cnt:empty{display:none}
+ #mcount{background:var(--acc);color:#10151c;font-weight:700} #acount{background:#ff6b6b;color:#10151c;font-weight:700} #fcount{color:var(--mut);font-weight:500}
+ #sideTabs button.ping{animation:tabPing 1s ease-out 2} @keyframes tabPing{50%{background:rgba(255,107,107,.25)}}
+ #right .sec>h3{padding-top:8px} #right .sec>h3:not(:has(> :not([hidden]))){display:none}
  h3{margin:0;padding:12px 14px 8px;font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);display:flex;align-items:center;gap:8px}
  h3 .n{margin-left:auto;font-weight:500;letter-spacing:0;font-variant-numeric:tabular-nums}
  h3 .hb{background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 7px;font:11px system-ui,sans-serif;cursor:pointer;text-transform:none;letter-spacing:0;white-space:nowrap}
@@ -89,8 +93,7 @@
  #card .btns .act{padding:4px 10px;font-size:13px} .hop{color:var(--mut);font-size:12px;margin-top:4px;line-height:1.6}
  .hop span{color:var(--fg)} .hop em{font-style:normal;color:var(--mut)}
  #alertsBox{min-height:0}
- #alertsBox h3 .n{background:#ff6b6b;color:#10151c;border-radius:9px;padding:0 6px;font-weight:700;margin-left:4px}
- #alertsBox h3 .n:empty{display:none} #alertsBox h3 button{margin-left:auto;background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 7px;font:11px system-ui,sans-serif;cursor:pointer;text-transform:none;letter-spacing:0}
+ #alertsBox h3 button{margin-left:auto;background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 7px;font:11px system-ui,sans-serif;cursor:pointer;text-transform:none;letter-spacing:0}
  #alertsBox h3 button+button{margin-left:4px} #alertsBox h3 button[hidden]{display:none}
  #alertsBox h3 label{margin-left:auto;font:11px system-ui,sans-serif;text-transform:none;letter-spacing:0;color:var(--mut);cursor:pointer;white-space:nowrap} #alertsBox h3 label input{vertical-align:-2px;margin:0 3px 0 0}
  #alertsBox h3 label+button{margin-left:6px}
@@ -258,11 +261,16 @@
  </div></div>
 <div class="gutter" id="gR" data-col="right" role="separator" aria-orientation="vertical" aria-label="Resize the right column" tabindex="0" title="Drag to resize (double-click: default width)"></div>
 <aside id="right">
- <section id="alertsBox" class="sec" data-sec="alerts"><h3><button class="fold" data-fold="alerts" aria-expanded="true"><b>▾</b>Alerts</button> <span class="n" id="acount"></span><label title="Alert when a node this radio has never heard before shows up"><input type="checkbox" id="newNodesBox" checked>New nodes</label><button id="alertCfgBtn" title="Alerts about the radio and the whole mesh" aria-expanded="false" aria-controls="alertCfg">⚙</button><button id="notifyBtn" hidden>Turn on notifications</button><button id="seenBtn" hidden>Mark read</button></h3>
+ <nav id="sideTabs" role="tablist" aria-label="Messages, alerts and traffic">
+  <button role="tab" data-side="messages" aria-controls="msgBox">Messages<span class="cnt" id="mcount" title="Unread messages"></span></button>
+  <button role="tab" data-side="alerts" aria-controls="alertsBox">Alerts<span class="cnt" id="acount" title="Alerts not marked read"></span></button>
+  <button role="tab" data-side="traffic" aria-controls="trafficBox">Traffic<span class="cnt" id="fcount" title="Packets heard since this page opened"></span></button>
+ </nav>
+ <section id="alertsBox" class="sec" data-sec="alerts" role="tabpanel"><h3><label title="Alert when a node this radio has never heard before shows up"><input type="checkbox" id="newNodesBox" checked>New nodes</label><button id="alertCfgBtn" title="Alerts about the radio and the whole mesh" aria-expanded="false" aria-controls="alertCfg">⚙</button><button id="notifyBtn" hidden>Turn on notifications</button><button id="seenBtn" hidden>Mark read</button></h3>
   <div id="alertCfg" hidden></div>
   <div class="pane" id="alerts"><div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you.</div></div></section>
- <section id="trafficBox" class="sec" data-sec="traffic"><h3 id="feedHd"><button class="fold" data-fold="traffic" aria-expanded="true"><b>▾</b>Traffic</button> <span class="n" id="fcount"></span><select id="feedRadio" hidden aria-label="Show packets heard on" title="Show packets heard on the main radio, the MediaMesh second radio, or both"><option value="">All radios</option><option value="r1">Main radio</option><option value="r2">MediaMesh</option></select></h3><div class="pane" id="feed"><div class="empty">Waiting for packets…</div></div></section>
- <section id="msgBox" class="sec" data-sec="messages"><h3><button class="fold" data-fold="messages" aria-expanded="true"><b>▾</b>Messages</button> <span id="mcount" title="Unread messages"></span><input id="msgq" type="search" placeholder="Search messages…" aria-label="Search saved messages" autocomplete="off" maxlength="100"></h3><div id="msgtabs" role="tablist" aria-label="Channels"></div><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
+ <section id="trafficBox" class="sec" data-sec="traffic" role="tabpanel"><h3 id="feedHd"><select id="feedRadio" hidden aria-label="Show packets heard on" title="Show packets heard on the main radio, the MediaMesh second radio, or both"><option value="">All radios</option><option value="r1">Main radio</option><option value="r2">MediaMesh</option></select></h3><div class="pane" id="feed"><div class="empty">Waiting for packets…</div></div></section>
+ <section id="msgBox" class="sec" data-sec="messages" role="tabpanel"><h3><input id="msgq" type="search" placeholder="Search messages…" aria-label="Search saved messages" autocomplete="off" maxlength="100"></h3><div id="msgtabs" role="tablist" aria-label="Channels"></div><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
  <div id="replyBar" hidden></div><form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><span id="room" aria-live="polite"></span><button id="send">Send</button></form><div id="pace" hidden></div><div id="longNote" hidden></div></section>
 </aside>
 <script>
@@ -373,19 +381,24 @@ function renderLegend(){
       .map(([f,t,title])=>`<a href="/api/export/${f}" download title="${title}">${t}</a>`).join('')+`</div>`;
   if(!caps.traffic)document.querySelectorAll('#legend > :not(.dl):not(.lt)').forEach(e=>e.remove()); // nothing to show but the downloads
 }
-let legendHidden=false; try{legendHidden=localStorage.getItem('legendHidden')==='1'}catch{}
-// ---- layout: hide a side column (‹ › on the map's edges), fold a section (its title), drag the dividers. Remembered ----
-const SECS=['alerts','traffic','messages'], SEC_MIN={alerts:60,traffic:60,messages:150};
+// Folded until opened: it covers much of the map
+let legendHidden=true; try{legendHidden=localStorage.getItem('legendHidden')!=='0'}catch{}
+// ---- layout: hide a side column (‹ › on the map's edges), drag its edge, pick the right column's tab. Remembered ----
+const SECS=['messages','alerts','traffic'];
 const COL={left:{key:'lw',min:180,max:520,def:()=>innerWidth<=1000?240:280,name:'the node list'},
-  right:{key:'rw',min:260,max:640,def:()=>innerWidth<=1000?300:340,name:'alerts, traffic and messages'}};
-const LAYOUT_W={alerts:25,traffic:33,messages:42};
-let layout={left:true,right:true,lw:null,rw:null,fold:{},w:{...LAYOUT_W},timeline:true};
-try{const s=JSON.parse(localStorage.getItem('layout')||'null');if(s&&typeof s==='object')layout={...layout,...s,fold:{...s.fold},w:{...LAYOUT_W,...s.w}}}catch{}
+  right:{key:'rw',min:260,max:640,def:()=>innerWidth<=1000?300:340,name:'messages, alerts and traffic'}};
+let layout={left:true,right:true,lw:null,rw:null,tab:'messages',timeline:true};
+try{const s=JSON.parse(localStorage.getItem('layout')||'null');if(s&&typeof s==='object')layout={...layout,...s};delete layout.fold;delete layout.w}catch{}
+// The address picks the tab (…/#alerts), so each can be bookmarked
+{const h=location.hash.slice(1);if(SECS.includes(h))layout.tab=h}
+if(!SECS.includes(layout.tab))layout.tab='messages';
 const saveLayout=()=>{try{localStorage.setItem('layout',JSON.stringify(layout))}catch{}};
 const secEl=s=>document.querySelector(`#right .sec[data-sec="${s}"]`);
 const secShown=s=>secEl(s).style.display!=='none';
-/** Whether the messages can be read right now (not folded away or in a hidden column). */
-const msgsVisible=()=>layout.right&&!layout.fold.messages;
+/** The tab shown: the one chosen, unless this radio has no such section (no traffic). */
+const sideTab=()=>secShown(layout.tab)?layout.tab:'messages';
+/** Whether the messages can be read right now (their tab open, in a shown column). */
+const msgsVisible=()=>layout.right&&sideTab()==='messages';
 const colWidth=side=>layout[COL[side].key]??COL[side].def();
 function applyLayout(){
   const b=document.body;
@@ -396,20 +409,11 @@ function applyLayout(){
     const e=document.getElementById(side==='left'?'edgeL':'edgeR'), open=layout[side], toLeft=(side==='left')===open;
     e.textContent=toLeft?'‹':'›'; e.title=(open?'Hide ':'Show ')+COL[side].name; e.setAttribute('aria-label',e.title); e.setAttribute('aria-expanded',open);
   }
+  const tab=sideTab();
   for(const s of SECS){
-    const el=secEl(s), f=!!layout.fold[s], btn=el.querySelector('.fold');
-    el.classList.toggle('folded',f); el.style.flex=`${layout.w[s]} 1 0px`;
-    btn.setAttribute('aria-expanded',!f); btn.title=f?'Show this section':'Fold this section'; btn.querySelector('b').textContent=f?'▸':'▾';
-  }
-  // a divider between each pair of sections that are both open
-  document.querySelectorAll('#right .vgut').forEach(g=>g.remove());
-  const open=SECS.filter(s=>secShown(s)&&!layout.fold[s]);
-  for(let i=1;i<open.length;i++){
-    const g=document.createElement('div');
-    Object.assign(g,{className:'vgut',tabIndex:0,title:'Drag to resize (double-click: default sizes)'});
-    g.setAttribute('role','separator'); g.setAttribute('aria-orientation','horizontal');
-    g.dataset.a=open[i-1]; g.dataset.b=open[i]; g.setAttribute('aria-label',`Resize ${open[i-1]} and ${open[i]}`);
-    secEl(open[i]).before(g);
+    secEl(s).classList.toggle('off',s!==tab);
+    const b=document.querySelector(`#sideTabs [data-side="${s}"]`);
+    b.classList.toggle('on',s===tab); b.setAttribute('aria-selected',s===tab); b.tabIndex=s===tab?0:-1; b.hidden=!secShown(s);
   }
   const tl=document.getElementById('timeline'), tf=document.getElementById('tlFold');
   tl.classList.toggle('folded',!layout.timeline); document.getElementById('wrap').classList.toggle('tlFolded',!layout.timeline);
@@ -422,12 +426,13 @@ function setCol(side,w){
   layout[c.key]=Math.round(Math.min(max,Math.max(c.min,w))); applyLayout();
 }
 function toggleCol(side){layout[side]=!layout[side];saveLayout();applyLayout();if(side==='right'&&layout.right){markRead();renderMsgTabs()}}
-function toggleSec(s){layout.fold[s]=!layout.fold[s];saveLayout();applyLayout();if(s==='messages'&&!layout.fold[s]){markRead();renderMsgTabs()}}
-/** Resize two neighbouring sections: the open sections' heights (in px) become their shares of the column. */
-function setSecs(a,b,ha){
-  const A=secEl(a), B=secEl(b), total=A.getBoundingClientRect().height+B.getBoundingClientRect().height;
-  for(const s of SECS)if(secShown(s)&&!layout.fold[s])layout.w[s]=Math.max(1,Math.round(secEl(s).getBoundingClientRect().height));
-  ha=Math.min(total-SEC_MIN[b],Math.max(SEC_MIN[a],ha)); layout.w[a]=Math.round(ha); layout.w[b]=Math.round(total-ha); applyLayout();
+/** Show one of the right column's tabs (and the column, if hidden). */
+function showSide(s){
+  if(!SECS.includes(s))return;
+  layout.tab=s; if(!layout.right)layout.right=true; saveLayout(); applyLayout();
+  if(location.hash!=='#'+s)try{history.replaceState(null,'','#'+s)}catch{}
+  document.querySelector(`#sideTabs [data-side="${s}"]`).classList.remove('ping');
+  if(s==='messages'){markRead();renderMsgTabs()}
 }
 function dragWith(e,kind,onMove){
   e.preventDefault(); const g=e.target; g.classList.add('drag'); document.body.classList.add('dragging',kind);
@@ -440,18 +445,14 @@ for(const g of document.querySelectorAll('.gutter')){
   g.addEventListener('dblclick',()=>{layout[COL[side].key]=null;saveLayout();applyLayout()});
   g.addEventListener('keydown',e=>{const d={ArrowLeft:-20,ArrowRight:20}[e.key];if(!d)return;e.preventDefault();setCol(side,colWidth(side)+sign*d);saveLayout()});
 }
-document.getElementById('right').addEventListener('pointerdown',e=>{
-  const g=e.target.closest('.vgut'); if(!g)return;
-  const {a,b}=g.dataset, y0=e.clientY, h0=secEl(a).getBoundingClientRect().height;
-  dragWith(e,'row',ev=>setSecs(a,b,h0+ev.clientY-y0));
+const sideTabs=document.getElementById('sideTabs');
+sideTabs.addEventListener('click',e=>{const b=e.target.closest('[data-side]');if(b)showSide(b.dataset.side)});
+sideTabs.addEventListener('keydown',e=>{ // arrow keys move between the tabs
+  const d={ArrowLeft:-1,ArrowRight:1}[e.key]; if(!d)return; e.preventDefault();
+  const open=SECS.filter(secShown), i=open.indexOf(sideTab()), next=open[(i+d+open.length)%open.length];
+  showSide(next); sideTabs.querySelector(`[data-side="${next}"]`).focus();
 });
-document.getElementById('right').addEventListener('dblclick',e=>{if(e.target.closest('.vgut')){layout.w={...LAYOUT_W};saveLayout();applyLayout()}});
-document.getElementById('right').addEventListener('keydown',e=>{
-  const g=e.target.closest?.('.vgut'), d={ArrowUp:-20,ArrowDown:20}[e.key]; if(!g||!d)return;
-  e.preventDefault(); setSecs(g.dataset.a,g.dataset.b,secEl(g.dataset.a).getBoundingClientRect().height+d); saveLayout();
-  document.querySelector(`#right .vgut[data-a="${g.dataset.a}"]`)?.focus();
-});
-document.getElementById('right').addEventListener('click',e=>{const f=e.target.closest('button.fold');if(f)toggleSec(f.dataset.fold)});
+addEventListener('hashchange',()=>{const h=location.hash.slice(1);if(SECS.includes(h)&&h!==layout.tab)showSide(h)});
 for(const e of document.querySelectorAll('.edge'))e.onclick=()=>toggleCol(e.dataset.edge);
 document.getElementById('tlFold').onclick=()=>{layout.timeline=!layout.timeline;saveLayout();applyLayout()};
 if(window.ResizeObserver)new ResizeObserver(()=>map.invalidateSize({pan:false})).observe(document.getElementById('map'));
@@ -1202,6 +1203,8 @@ document.getElementById('seenBtn').onclick=()=>{const ids=alertList.map(a=>a.id)
 document.getElementById('notifyBtn').onclick=()=>{if(typeof Notification!=='undefined')Promise.resolve(Notification.requestPermission()).then(renderAlerts)};
 function onAlert(a){
   alertList.push(a); if(alertList.length>100)alertList.shift(); renderAlerts();
+  // on another tab: flash the Alerts tab so it is noticed
+  if(sideTab()!=='alerts'){const b=document.querySelector('#sideTabs [data-side="alerts"]');b.classList.remove('ping');void b.offsetWidth;b.classList.add('ping')}
   if(typeof Notification!=='undefined'&&Notification.permission==='granted'){
     try{const n=new Notification('Meshtastic Watch',{body:a.text,tag:`${a.kind}-${a.num}`});n.onclick=()=>{window.focus();selectNode(a.num,true)}}catch{}
   }
