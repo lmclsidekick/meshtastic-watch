@@ -1524,6 +1524,69 @@ describe("readings table", () => {
   });
 });
 
+describe("mesh health report", () => {
+  const report = { time: now, nodes: 3, issues: [
+    { kind: "battery", nums: [A], battery: 15 },
+    { kind: "quiet", nums: [B], lastHeard: now - 30 * 3600e3, quietMs: 30 * 3600e3 },
+    { kind: "weak", nums: [A, B], snr: -12.5, last: now - 120e3 },
+    { kind: "name", nums: [A, 0x7777], name: "Alpha" },
+    { kind: "future", nums: [A] },                                                // a kind this page doesn't know: left out
+  ] };
+  let calls = 0, answer: any = report;
+  const healthApi = (url: URL) => {
+    if (url.pathname === "/api/health") { calls++; return answer instanceof Error ? { status: 500, body: {} } : { body: answer }; }
+    return api([])(url);
+  };
+
+  it("lists what needs a look, grouped, with names that open the node", async () => {
+    calls = 0; answer = report;
+    page = await bootPage({ api: healthApi });
+    page.send(snapshot());
+    await page.wait(100);
+    expect(calls).toBe(0);                                                          // only checked when opened
+    page.click(page.$("#nHealth"));
+    await page.wait(50);
+    expect(page.$("#health").classList.contains("show")).toBe(true);
+    expect(page.$("#nHealth").getAttribute("aria-expanded")).toBe("true");
+    expect(calls).toBe(1);
+    expect(page.$$("#health h4").map((h: any) => text(h))).toEqual(["Low batteries 1", "Repeaters gone quiet 1", "Weak links 1", "Duplicate names 1"]);
+    expect(text(page.$("#health .rt-hd small"))).toMatch(/^4 to look at · checked /);
+    const items = page.$$("#health li").map((l: any) => text(l));
+    expect(items[0]).toBe("Alpha 15%");
+    expect(items[1]).toMatch(/^Bravo not heard for 30 h, last /);
+    expect(items[2]).toBe("Alpha ↔ Bravo -12.5 dB 2m ago");
+    expect(items[3]).toContain("!00007777");                                        // an unknown node shows by its ID
+    page.click(page.$("#nTable"));                                                  // the table takes its place
+    expect(page.$("#health").classList.contains("show")).toBe(false);
+    page.click(page.$("#nHealth"));
+    expect(page.$("#rtable").classList.contains("show")).toBe(false);
+    await page.wait(50);
+    page.click(page.$$('#health [data-hn]')[1]);                                    // Bravo
+    expect(page.$("#health").classList.contains("show")).toBe(false);
+    expect(text(page.$("#card"))).toContain("Bravo");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("says when all is clear, checks again on request, and closes with Esc", async () => {
+    calls = 0; answer = { time: now, nodes: 3, issues: [] };
+    page = await bootPage({ api: healthApi });
+    page.send(snapshot());
+    await page.wait(100);
+    page.click(page.$("#nHealth"));
+    await page.wait(50);
+    expect(text(page.$("#health .ok"))).toBe("✓ Nothing to report across 3 nodes.");
+    answer = new Error("down");
+    page.click(page.$("#hlRefresh"));
+    await page.wait(50);
+    expect(calls).toBe(2);
+    expect(text(page.$("#health .rt-hd"))).toContain("Could not check the mesh");  // the last report stays
+    expect(page.$("#health .ok")).toBeTruthy();
+    page.$("#health").dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(page.$("#health").classList.contains("show")).toBe(false);
+    expect(page.errors).toEqual([]);
+  });
+});
+
 describe("panel layout", () => {
   const saved = (p: Page) => JSON.parse(p.window.localStorage.getItem("layout") || "{}");
 

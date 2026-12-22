@@ -255,13 +255,22 @@
  #rtable tbody tr{cursor:pointer} #rtable tbody tr:hover{background:#1e2835} #rtable tbody tr:focus-visible{outline:1px solid var(--acc);outline-offset:-1px}
  #rtable tr.me td{background:rgba(61,220,151,.06)} #rtable .nm{gap:8px} #rtable .nm .badge{height:22px;min-width:40px;font-size:11px}
  #rtable td.low{color:#ff8080} #rtable .rt-foot{color:var(--mut);font-size:12px;padding:6px 12px;border-top:1px solid #26313f}
+ /* mesh health report: problems worth a look, over the map */
+ #health{left:50px;right:12px;top:46px;bottom:70px;z-index:1002;display:none;flex-direction:column;background:var(--panel);border:1px solid #2b3848;box-shadow:0 10px 30px rgba(0,0,0,.45);padding:10px 0 0;max-width:860px}
+ #health.show{display:flex} #health .rt-hd{display:flex;align-items:center;gap:10px;padding:0 12px 8px} #health .rt-hd b{font-size:15px} #health .rt-hd small{color:var(--mut)}
+ #health .x,#health .re{background:none;border:0;color:var(--mut);font-size:18px;cursor:pointer} #health .re{margin-left:auto;font-size:15px} #health .x:hover,#health .re:hover{color:var(--fg)}
+ #health .hl-body{overflow:auto;flex:1;min-height:0;border-top:1px solid #26313f;padding:4px 12px 12px}
+ #health h4{margin:14px 0 2px;font-size:13px} #health h4 .n{color:var(--mut);font-weight:400} #health .why{color:var(--mut);font-size:12px;margin:0 0 6px}
+ #health ul{list-style:none;margin:0;padding:0} #health li{padding:5px 0;border-top:1px solid #1f2935;font-size:13px;line-height:1.7} #health li .mut{color:var(--mut)}
+ #health .hn{all:unset;cursor:pointer;color:var(--fg);border-bottom:1px dotted #5b6b7d} #health .hn:hover{color:var(--acc)} #health .hn:focus-visible{outline:1px solid var(--acc)}
+ #health .bad{color:#ff8080} #health .ok{padding:30px 0;text-align:center;color:var(--acc)} #health .rt-foot{color:var(--mut);font-size:12px;padding:6px 12px;border-top:1px solid #26313f}
  @media(max-width:800px){body{height:auto;grid-template-columns:1fr!important;grid-template-rows:55vh auto auto}
   #left,#right,#wrap{grid-column:auto} .gutter,.edge{display:none} body.noLeft #left,body.noRight #right{display:flex}
   #wrap{order:1} #left{order:2;height:45vh} #right{order:3;height:70vh} #left,#right{border:0;border-top:1px solid #26313f} #legend{bottom:64px;font-size:12px}
   #timeline{bottom:8px;gap:5px;padding:5px 6px} #tlSpeed{display:none} #tlTime{min-width:0}}
 </style></head><body>
 <aside id="left">
- <h3>Nodes <span class="n" id="ncount"></span><button class="hb" id="nRefresh" title="Refresh the node list from the radio">↻</button><button class="hb" id="nScan">Scan</button><button class="hb" id="nTable" title="Every node's readings in one table: battery, signal, sensors…" aria-expanded="false" aria-controls="rtable">Table</button></h3>
+ <h3>Nodes <span class="n" id="ncount"></span><button class="hb" id="nRefresh" title="Refresh the node list from the radio">↻</button><button class="hb" id="nScan">Scan</button><button class="hb" id="nTable" title="Every node's readings in one table: battery, signal, sensors…" aria-expanded="false" aria-controls="rtable">Table</button><button class="hb" id="nHealth" title="Mesh health: low batteries, quiet repeaters, weak or one-way links…" aria-expanded="false" aria-controls="health">Health</button></h3>
  <div class="nsum" id="nsum"></div>
  <input id="nfilter" class="search" placeholder="Search by name, short name or node ID" aria-label="Search nodes" autocomplete="off">
  <div class="chips" id="chips" role="group" aria-label="Show"></div>
@@ -270,7 +279,7 @@
  <div class="pane" id="nodes"></div>
 </aside>
 <div class="gutter" id="gL" data-col="left" role="separator" aria-orientation="vertical" aria-label="Resize the node list" tabindex="0" title="Drag to resize (double-click: default width)"></div>
-<div id="wrap"><div id="map"></div><button class="edge" id="edgeL" data-edge="left"></button><button class="edge" id="edgeR" data-edge="right"></button><div id="status" class="box">connecting…</div><div id="card" class="box"></div><div id="radios" class="box" role="dialog" aria-label="Choose a radio"></div><div id="legend" class="box"></div><div id="rtable" class="box" role="dialog" aria-label="Node readings"></div>
+<div id="wrap"><div id="map"></div><button class="edge" id="edgeL" data-edge="left"></button><button class="edge" id="edgeR" data-edge="right"></button><div id="status" class="box">connecting…</div><div id="card" class="box"></div><div id="radios" class="box" role="dialog" aria-label="Choose a radio"></div><div id="legend" class="box"></div><div id="rtable" class="box" role="dialog" aria-label="Node readings"></div><div id="health" class="box" role="dialog" aria-label="Mesh health"></div>
  <div id="timeline" class="box" aria-label="Timeline">
   <button id="tlFold" aria-expanded="true" title="Hide the timeline">▾</button>
   <button id="tlLive" class="on" title="Back to live">Live</button>
@@ -891,7 +900,7 @@ const RT_COLS=[
   ['hum','Humidity',n=>rtEnv(n)?.humidity??null,n=>rtEnv(n)?.humidity!=null?Math.round(rtEnv(n).humidity)+'%':null,false,'Sensor humidity (latest kept)'],
   ['press','Pressure',n=>rtEnv(n)?.pressure??null,n=>rtEnv(n)?.pressure!=null?Math.round(rtEnv(n).pressure)+' hPa':null,false,'Sensor air pressure (latest kept)']];
 function openTable(){
-  rt.open=true; document.getElementById('rtable').classList.add('show'); document.getElementById('nTable').setAttribute('aria-expanded','true');
+  if(hl.open)closeHealth(); rt.open=true; document.getElementById('rtable').classList.add('show'); document.getElementById('nTable').setAttribute('aria-expanded','true');
   loadReadings(); clearInterval(rt.timer); rt.timer=setInterval(loadReadings,60e3); drawTable(true);
 }
 function closeTable(){
@@ -939,6 +948,74 @@ document.getElementById('nTable').onclick=()=>rt.open?closeTable():openTable();
     if(e.key==='Escape'){e.preventDefault();closeTable();document.getElementById('nTable').focus();return}
     const r=e.target.closest?.('[data-rtn]'); if(r&&(e.key==='Enter'||e.key===' ')){e.preventDefault();closeTable();selectNode(+r.dataset.rtn,true)}
   });
+}
+
+// ---- mesh health report: problems worth a look (the server finds them; names come from the node list) ----
+const hl={open:false,report:null,timer:0,error:''};
+/** [heading, why it matters] by kind, in the server's order. */
+const HL_KINDS={
+  battery:['Low batteries','Nodes reporting 20% or less.'],
+  quiet:['Repeaters gone quiet','Repeaters and routers heard this week but not in the last day, while other nodes were.'],
+  pathid:['Repeaters sharing a path ID','MeshCore names repeaters in routes by the first byte of their key. These pairs are within 20 km of each other, so routes through them can get mixed up. Giving one a new key fixes it.'],
+  oneway:['One-way links','One node reports hearing the other, but the other\'s neighbor report doesn\'t list it back.'],
+  weak:['Weak links','Hops heard in the last day with a signal under −10 dB: messages over them may not get through.'],
+  busy:['Busy nodes','Channel use over 25% or transmitting over 10% of the time: the mesh is crowded around them.'],
+  ping:['Failed pings','The latest ping got no answer and the node hasn\'t been heard since.'],
+  name:['Duplicate names','Different nodes with the same name are easy to mix up.']};
+const hlName=num=>{const n=nodes.get(num);return `<button class="hn" data-hn="${num}" title="Show ${esc(hex(num))} on the map">${esc(n?.name||n?.short||hex(num))}</button>`};
+function hlDur(ms){const h=ms/3600e3;return h<1?Math.max(1,Math.round(ms/60e3))+' min':h<48?Math.round(h)+' h':Math.round(h/24)+' days'}
+function hlLine(i){
+  const [a,b]=i.nums, n=nodes.get(a);
+  switch(i.kind){
+    case 'battery': return `${hlName(a)} <span class="bad">${Math.round(i.battery)}%</span>`;
+    case 'quiet': return `${hlName(a)} <span class="mut">not heard for ${hlDur(i.quietMs)}, last ${esc(hhmm(i.lastHeard))}</span>`;
+    case 'pathid': return `${hlName(a)} and ${hlName(b)} <span class="mut">ID ${esc(i.id)}, ${i.km} km apart</span>`;
+    case 'oneway': return `${hlName(a)} hears ${hlName(b)}, but not the other way round`;
+    case 'weak': return `${hlName(a)} ↔ ${hlName(b)} <span class="bad">${i.snr} dB</span> <span class="mut">${ago(i.last)==='now'?'just now':ago(i.last)+' ago'}</span>`;
+    case 'busy': return `${hlName(a)} <span class="mut">${[i.channelUtil!=null?`channel use ${i.channelUtil}%`:'',i.airUtilTx!=null?`transmitting ${i.airUtilTx}%`:''].filter(Boolean).join(', ')}</span>`;
+    case 'ping': return `${hlName(a)} <span class="mut">${ago(i.time)==='now'?'just now':ago(i.time)+' ago'}${i.error?': '+esc(i.error):''}</span>`;
+    case 'name': return `“${esc(i.name)}”: ${i.nums.map(x=>`${hlName(x)} <span class="mut">${esc(hex(x))}</span>`).join(', ')}`;
+  }
+  return n?hlName(a):'';
+}
+function openHealth(){
+  if(rt.open)closeTable();
+  hl.open=true; document.getElementById('health').classList.add('show'); document.getElementById('nHealth').setAttribute('aria-expanded','true');
+  drawHealth(); loadHealth(); clearInterval(hl.timer); hl.timer=setInterval(loadHealth,60e3);
+  document.getElementById('health').focus();
+}
+function closeHealth(){
+  hl.open=false; clearInterval(hl.timer); document.getElementById('health').classList.remove('show'); document.getElementById('nHealth').setAttribute('aria-expanded','false');
+}
+function loadHealth(){
+  fetch('/api/health').then(r=>r.ok?r.json():Promise.reject(new Error('status '+r.status)))
+    .then(j=>{hl.report=j;hl.error='';drawHealth()})
+    .catch(()=>{hl.error='Could not check the mesh. Is Watch still running?';drawHealth()});
+}
+function drawHealth(){
+  const el=document.getElementById('health'); if(!hl.open)return;
+  const r=hl.report, issues=r?.issues||[], groups=new Map();
+  for(const i of issues){if(!HL_KINDS[i.kind])continue;if(!groups.has(i.kind))groups.set(i.kind,[]);groups.get(i.kind).push(i)}
+  const shown=[...groups.values()].reduce((t,g)=>t+g.length,0);
+  const body=!r?`<div class="empty">${hl.error?esc(hl.error):'Checking the mesh…'}</div>`
+    :!shown?`<div class="ok">✓ Nothing to report across ${r.nodes} node${r.nodes===1?'':'s'}.</div>`
+    :[...groups].map(([k,g])=>`<h4>${HL_KINDS[k][0]} <span class="n">${g.length}</span></h4><p class="why">${HL_KINDS[k][1]}</p><ul>${g.map(i=>`<li>${hlLine(i)}</li>`).join('')}</ul>`).join('');
+  const scroll=el.querySelector('.hl-body')?.scrollTop||0;
+  el.innerHTML=`<div class="rt-hd"><b>Mesh health</b> <small>${r?`${shown?shown+' to look at':'all clear'} · checked ${esc(hhmm(r.time))}`:''}${r&&hl.error?' · <span class="bad">'+esc(hl.error)+'</span>':''}</small>
+    <button class="re" id="hlRefresh" title="Check again" aria-label="Check again">↻</button>
+    <button class="x" id="hlClose" title="Close (Esc)" aria-label="Close">×</button></div>
+    <div class="hl-body">${body}</div>
+    <div class="rt-foot">Click a name to show the node on the map. Checked every minute while open, from what this radio has heard.</div>`;
+  el.querySelector('.hl-body').scrollTop=scroll;
+}
+document.getElementById('nHealth').onclick=()=>hl.open?closeHealth():openHealth();
+{const el=document.getElementById('health'); el.tabIndex=-1;
+  el.addEventListener('click',e=>{
+    if(e.target.id==='hlClose')return closeHealth();
+    if(e.target.id==='hlRefresh')return loadHealth();
+    const b=e.target.closest('[data-hn]'); if(b){closeHealth();selectNode(+b.dataset.hn,true)}
+  });
+  el.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();closeHealth();document.getElementById('nHealth').focus()}});
 }
 
 // ---- radio picker: recent radios, Bluetooth scan, USB ports, WiFi address ----

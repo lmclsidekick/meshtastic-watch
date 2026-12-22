@@ -10,6 +10,7 @@ import { rm } from "node:fs/promises";
 import { nodesCsv, nodesGpx, messagesCsv, packetsCsv, namesFrom, exportName } from "./export.js";
 import type { LinkStatus } from "./device.js";
 import type { MeshDb } from "./db.js";
+import { meshHealth, HEALTH } from "./health.js";
 import { connKey, validConnection, type Connection } from "./connections.js";
 import type { RecentRadio } from "./app-config.js";
 import { createAccess, fromThisPc } from "./access.js";
@@ -145,6 +146,12 @@ export function createWeb(opts: {
   app.get("/api/readings", (_req, res) => {
     const db = needDb(res); if (!db) return;
     res.json({ environment: db.latestEnvironment() });
+  });
+  /** GET /api/health : the mesh health report (low batteries, quiet repeaters, weak or one-way links...). */
+  app.get("/api/health", (_req, res) => {
+    const s = opts.state(), db = opts.db?.(), t = now();
+    res.json(meshHealth({ nodes: s.nodes.values(), myNode: s.myNode, now: t, meshcore: s.driver.kind === "meshcore", neighbors: s.neighbors, staleDays: s.staleDays,
+      links: db?.recentLinks(t - HEALTH.linkWindowMs), pings: db?.latestPings() }));
   });
   // ---- downloads: nodes (CSV, GPX), messages and packets (CSV), and a backup of the whole history ----
   const download = (res: express.Response, type: string, name: string, body: string) => {
