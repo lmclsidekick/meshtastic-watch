@@ -72,6 +72,43 @@ describe("GET /api/messages/search", () => {
   });
 });
 
+describe("GET /api/media", () => {
+  const SID = 0x1a2b3c4d, B36 = SID.toString(36);
+  beforeEach(() => {
+    db.addMessage({ time: NOW - 5 * HOUR, from: 5, to: 0xffffffff, channel: 0, text: "just words" });
+    db.addMessage({ time: NOW - 4 * HOUR, from: 5, to: 0xffffffff, channel: 0, text: "VE3:1ps9wxb:1:5:5 on my way" });
+    db.addMessage({ time: NOW - 3 * HOUR, from: BIG, to: 0xffffffff, channel: 4, text: `VI1:${B36}:14:3:64 IMAGE camp` });
+    db.addMessage({ time: NOW - 2 * HOUR, from: 5, to: BIG, channel: 0, text: "m:47.6062,-122.3321|Rally point|" });
+    db.addMessage({ time: NOW - 1 * HOUR, from: 5, to: 0xffffffff, channel: 0, text: "#TEL:HGr2AbmKcwDsZA" });    // a beacon: not media
+    db.addMessage({ time: NOW - 1 * HOUR, from: 5, to: 0xffffffff, channel: 0, text: "VE3: is my callsign prefix" });
+    db.addMediaPiece("1a2b3c4d", 0, Uint8Array.of(2, 1, 7), NOW);
+    db.addMediaPiece("1a2b3c4d", 2, Uint8Array.of(9), NOW);
+  });
+
+  it("lists media messages newest first, with how much of each photo has been heard", async () => {
+    const { status, body } = await get("/api/media");
+    expect(status).toBe(200);
+    expect(body.truncated).toBe(false);
+    expect(body.messages.map((m: any) => [m.kind, m.label])).toEqual([
+      ["marker", "📍 Map marker: Rally point"], ["photo", "📷 Photo: camp"], ["voice", "🎤 Voice message: on my way"]]);
+    expect(body.messages[0]).toMatchObject({ lat: 47.6062, lon: -122.3321, to: BIG });
+    expect(body.messages[1]).toMatchObject({ from: BIG, channel: 4, clip: { sid: "1a2b3c4d", pieces: 3, have: 2 } });
+    expect(body.messages[2].clip).toBeUndefined();                                     // voice clips aren't caught
+    const one = (await get("/api/media?limit=1")).body;
+    expect([one.messages.length, one.truncated]).toEqual([1, true]);
+    expect((await get("/api/media?limit=0")).status).toBe(400);
+  });
+
+  it("gives a clip's leading pieces joined, and whether all of it is here", async () => {
+    const half = (await get("/api/media/1a2b3c4d")).body;
+    expect(half).toEqual({ sid: "1a2b3c4d", kind: "photo", pieces: 3, have: 2, complete: false, data: Buffer.from([2, 1, 7]).toString("base64") });
+    db.addMediaPiece("1a2b3c4d", 1, Uint8Array.of(8), NOW);
+    expect((await get("/api/media/1a2b3c4d")).body).toMatchObject({ have: 3, complete: true, data: Buffer.from([2, 1, 7, 8, 9]).toString("base64") });
+    expect((await get("/api/media/ffffffff")).status).toBe(404);                      // nothing announced it
+    expect((await get("/api/media/xyz")).status).toBe(400);
+  });
+});
+
 describe("GET /api/packets", () => {
   it("defaults to the last 24 hours, oldest first", async () => {
     const { status, body } = await get("/api/packets");

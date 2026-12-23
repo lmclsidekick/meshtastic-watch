@@ -6,13 +6,13 @@ import { dirname } from "node:path";
 import type { NodeState } from "./state.js";
 import type { TeamInfo } from "./team.js";
 
-export const SCHEMA_VERSION = 15; // 2: neighbor reports, 3: favorite alerts, 4: environment (sensor) telemetry, 5: node role, hardware, channel use, 6: altitude,
+export const SCHEMA_VERSION = 16; // 2: neighbor reports, 3: favorite alerts, 4: environment (sensor) telemetry, 5: node role, hardware, channel use, 6: altitude,
 // 7: node public keys (MeshCore) and sender names on messages, 8: MeshCore packets: sender name, copies heard, fingerprint,
 // 9: replies and reactions on messages (the radio's packet id, the message answered, a reaction flag), 10: message routes,
 // 11: MeshCore packet routes (the repeaters a flooded packet passed), 12: MeshCore packet regions,
 // 13: MeshCore packets heard on a MediaMesh radio's second radio, and the key start of a sender or recipient not known,
 // 14: what a node's team beacons say, 15: when a node was last heard on a MediaMesh radio's second radio, and which
-// radio heard each link
+// radio heard each link, 16: pieces of photos and videos heard on a channel
 export const DEFAULT_RETENTION_DAYS = 7;
 
 export interface PacketRow {
@@ -172,6 +172,9 @@ export class MeshDb {
       CREATE INDEX IF NOT EXISTS environment_num_time ON environment(num, time);
       -- v7: a node's full public key (MeshCore identifies nodes by key; num is its first 4 bytes)
       CREATE TABLE IF NOT EXISTS node_keys (num INTEGER PRIMARY KEY, pubkey TEXT NOT NULL);
+      -- v16: pieces of photos and videos flooded on a channel (media.ts), by clip session id; kept like messages
+      CREATE TABLE IF NOT EXISTS media_pieces (sid TEXT NOT NULL, idx INTEGER NOT NULL, data BLOB NOT NULL, time INTEGER NOT NULL,
+        PRIMARY KEY (sid, idx));
     `);
     // v5: columns added to an existing nodes table (CREATE TABLE IF NOT EXISTS doesn't add columns)
     const have = new Set((this.db.prepare("PRAGMA table_info(nodes)").all() as any[]).map((c) => c.name));
@@ -384,6 +387,33 @@ export class MeshDb {
       ON e.num = m.num AND e.time = m.t GROUP BY e.num`).all() as any[])
       .map((r) => ({ time: Number(r.time), num: u32(r.num), temperature: num(r.temperature), humidity: num(r.humidity),
         pressure: num(r.pressure), gasResistance: num(r.gas_resistance) }));
+  }
+
+  /**
+   * Saved messages that carry media or a place (voice clips, photos, videos, GIFs, map markers, waypoints), newest
+   * first: every message starting the way those do (the caller checks each with codedMessage).
+   */
+  mediaMessages(limit: number): MessageRow[] {
+    return (this.db.prepare(`${WITH_QUOTE}
+      WHERE m.reaction IS NULL AND (m.text GLOB 'V[EMIV][1-3]:*' OR m.text GLOB 'im[34]:*' OR m.text GLOB 'g:*' OR m.text GLOB 'm:*' OR m.text GLOB '#WAY:*')
+      ORDER BY m.time DESC, m.id DESC LIMIT ?`).all(limit) as any[]).map(messageFromRow);
+  }
+  /** The newest message announcing the photo or video with this session id (8 hex digits). */
+  mediaAnnouncement(sid: string): MessageRow | undefined {
+    const b36 = parseInt(sid, 16).toString(36);
+    const r = this.db.prepare(`${WITH_QUOTE} WHERE m.text GLOB 'VI1:' || ?1 || ':*' OR m.text GLOB 'VV1:' || ?1 || ':*' ORDER BY m.id DESC LIMIT 1`).get(b36);
+    return r ? messageFromRow(r) : undefined;
+  }
+  /** Keeps one piece of a clip. @returns false when it was already here. */
+  addMediaPiece(sid: string, idx: number, data: Uint8Array, time: number): boolean {
+    return Number(this.db.prepare("INSERT OR IGNORE INTO media_pieces(sid, idx, data, time) VALUES(?, ?, ?, ?)").run(sid, idx, data, time).changes) > 0;
+  }
+  mediaPieces(sid: string): Map<number, Uint8Array> {
+    return new Map((this.db.prepare("SELECT idx, data FROM media_pieces WHERE sid = ?").all(sid) as any[]).map((r) => [Number(r.idx), new Uint8Array(r.data)]));
+  }
+  /** How many pieces are here for each of these clips. */
+  mediaPieceCounts(): Map<string, number> {
+    return new Map((this.db.prepare("SELECT sid, COUNT(*) AS n FROM media_pieces GROUP BY sid").all() as any[]).map((r) => [String(r.sid), Number(r.n)]));
   }
 
   /** The channels with saved messages (by slot). */

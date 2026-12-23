@@ -340,9 +340,28 @@ Watch only listens: it never sends team traffic. Markers, reports and drawings a
 
 Some phone apps send voice clips, photos, GIFs and map markers as coded text in an ordinary message. The Messages
 list shows what each one is instead of the code: **🎤 Voice message**, **🎤 Push-to-talk**, **📷 Photo**,
-**🎬 Video** or **GIF**, with any caption. Watch can't play or show the clip itself: open it in the app. Hover one
-to see the code it was sent as. A **📍 Map marker** or **📍 Waypoint** shows on the map when you click it.
+**🎬 Video** or **GIF**, with any caption. Watch can't play voice clips, videos or GIFs: open them in the app. Hover
+one to see the code it was sent as. A **📍 Map marker** or **📍 Waypoint** shows on the map when you click it.
 Alerts and keyword alerts use the same labels.
+
+**🖼 Media**, next to the message search, lists every photo, voice clip, video, GIF and map marker in the saved
+messages, newest first, with who sent it and where. Click one to open its conversation at that message; click a
+marker's label to see it on the map. **Close** (or 🖼 Media again) goes back to the channel.
+
+#### Photos caught by listening (MeshCore)
+
+A photo message (`VI1:`) only announces the photo: each phone that wants it asks for it, and the sender sends it in
+pieces. When the sender can't be reached directly, the request and the pieces are flooded on the channel the photo
+was posted in, so every radio with that channel hears them. Watch keeps those pieces (only for photos and videos a
+message announced) and shows the photo under its message once all of them are in:
+
+- From the first pieces, a small blurry preview shows while the rest is on its way, with how many pieces are in
+  (**📥 12 of 31 pieces heard**). Click the photo to see it larger.
+- A video (`VV1:`) shows only its preview: Watch can't play videos.
+- Watch never asks for a photo itself: you see it when someone else on the channel fetches it that way. Photos sent
+  straight from one phone to another (not flooded) never reach Watch.
+- The photos are AV1 pictures, decoded by the browser (WebCodecs): current Chrome and Edge can, some other browsers
+  can't. The pieces are kept in the history with the messages.
 
 Team beacons and the apps' own requests (`#TEL:`, `#T:`, `#CAP:`, `#WRC:`, `VR3:`) aren't chat, so they're hidden
 from the Messages list and don't count as unread. A line at the bottom of a channel says how many are hidden;

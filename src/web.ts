@@ -11,6 +11,8 @@ import { nodesCsv, nodesGpx, messagesCsv, packetsCsv, namesFrom, exportName } fr
 import type { LinkStatus } from "./device.js";
 import type { MeshDb } from "./db.js";
 import { meshHealth, HEALTH } from "./health.js";
+import { codedMessage } from "./msg-label.js";
+import { joinPieces, mediaAnnouncement } from "./media.js";
 import { connKey, validConnection, type Connection } from "./connections.js";
 import type { RecentRadio } from "./app-config.js";
 import { createAccess, fromThisPc } from "./access.js";
@@ -130,6 +132,35 @@ export function createWeb(opts: {
     const capped = Math.min(limit, API_LIMITS.maxSearchResults);
     const found = db.searchMessages(q, capped + 1);
     res.json({ q, truncated: found.length > capped, messages: found.slice(0, capped) });
+  });
+
+  /**
+   * GET /api/media?limit= : saved messages with media or a place (voice clips, photos, videos, GIFs, map markers,
+   * waypoints), newest first. Photos and videos say how many of their pieces Watch has heard.
+   */
+  app.get("/api/media", (req, res) => {
+    const db = needDb(res); if (!db) return;
+    const limit = qint(req.query.limit) ?? 200;
+    if (Number.isNaN(limit) || limit < 1) return bad(res, "limit must be a positive number");
+    const capped = Math.min(limit, API_LIMITS.maxSearchResults), counts = db.mediaPieceCounts();
+    const found = db.mediaMessages(capped * 2 + 1).flatMap((m) => {
+      const c = codedMessage(m.text);
+      if (!c || c.kind === "beacon") return [];
+      const clip = mediaAnnouncement(m.text);
+      return [{ ...m, kind: c.kind, label: c.label, ...("lat" in c ? { lat: c.lat, lon: c.lon } : {}),
+        ...(clip && clip.kind !== "voice" ? { clip: { sid: clip.sid, pieces: clip.pieces, have: Math.min(counts.get(clip.sid) ?? 0, clip.pieces) } } : {}) }];
+    });
+    res.json({ truncated: found.length > capped, messages: found.slice(0, capped) });
+  });
+  /** GET /api/media/:sid : how much of a photo or video Watch has heard, and its leading pieces joined (base64). */
+  app.get("/api/media/:sid", (req, res) => {
+    const db = needDb(res); if (!db) return;
+    const sid = String(req.params.sid);
+    if (!/^[0-9a-f]{8}$/.test(sid)) return bad(res, "sid must be 8 hex digits");
+    const m = db.mediaAnnouncement(sid), clip = m ? mediaAnnouncement(m.text) : null;
+    if (!clip) return void res.status(404).json({ error: "No message announced that clip" });
+    const j = joinPieces(db.mediaPieces(sid), clip.pieces);
+    res.json({ sid, kind: clip.kind, pieces: clip.pieces, have: j.have, complete: j.complete, data: Buffer.from(j.prefix).toString("base64") });
   });
 
   /** GET /api/nodes/:num/history?hours= : telemetry, sensor readings and per-hour activity for one node (default 24 h). */

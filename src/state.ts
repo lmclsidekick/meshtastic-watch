@@ -9,6 +9,7 @@ import { MeshtasticDriver } from "./drivers/meshtastic.js";
 import { NotSupportedError, MAX_CHANNEL, isOneEmoji, type RadioDriver, type Reply, type SettingField } from "./drivers/types.js";
 import { readRepeaterSettings, saveRepeaterSettings, settingCommands } from "./drivers/meshcore-admin.js";
 import { resolveChannel, privateName, channelLink, type ChannelKind, type ChannelRequest } from "./channels.js";
+import { mediaAnnouncement, type MediaAnnouncement, type MediaPiece } from "./media.js";
 import "../public/mesh-paths.js"; // defines globalThis.MeshPaths (same path logic as the map)
 const BROADCAST = 0xffffffff;
 
@@ -82,6 +83,8 @@ export class MeshState {
   onMyNode?: (num: number) => void;
   /** The newest messages by mid, so a reply finds what it answers without reading history. */
   private recentMsgs = new Map<number, MessageRow>();
+  /** Photos and videos announced in messages, by session id (null: none was), so pieces heard can be matched. */
+  private clips = new Map<string, MediaAnnouncement | null>();
   /** Repeater settings last read, by node: what changes are checked against and saved over. */
   private repeaterFields = new Map<number, SettingField[]>();
   /** Message ids when there is no history file (negative, so they never match a saved row). */
@@ -327,9 +330,37 @@ export class MeshState {
     this.recentMsgs.set(m.mid, m);
     if (this.recentMsgs.size > 500) this.recentMsgs.delete(this.recentMsgs.keys().next().value!);
     this.emit({ type: "text", ...m, id });
+    const clip = mediaAnnouncement(m.text);
+    if (clip && clip.kind !== "voice") this.noteClip(clip.sid, clip);
     // A reply or reaction to one of this radio's messages counts as a message to it
     this.alerts?.message(m, q != null && q.from === this.myNode && m.from !== this.myNode);
     return m;
+  }
+
+  private noteClip(sid: string, clip: MediaAnnouncement | null) {
+    this.clips.delete(sid); this.clips.set(sid, clip);
+    if (this.clips.size > 500) this.clips.delete(this.clips.keys().next().value!);
+  }
+  /** The photo or video a message announced with this session id. */
+  announcedClip(sid: string): MediaAnnouncement | undefined {
+    if (!this.clips.has(sid)) {
+      const m = this.db?.mediaAnnouncement(sid), clip = m ? mediaAnnouncement(m.text) : null;
+      this.noteClip(sid, clip && clip.kind !== "voice" ? clip : null);
+    }
+    return this.clips.get(sid) ?? undefined;
+  }
+  /**
+   * A piece of a photo or video heard on one of the radio's channels (someone fetching it there): kept when a
+   * message announced that clip, and the page told how much of it is here.
+   */
+  mediaPiece(p: MediaPiece) {
+    const clip = this.db ? this.announcedClip(p.sid) : undefined;
+    if (!clip || p.index >= clip.pieces) return;
+    let added = false;
+    this.save("media piece", (db) => { added = db.addMediaPiece(p.sid, p.index, p.data, this.now()); });
+    if (!added) return;
+    const have = this.db!.mediaPieces(p.sid).size;
+    this.emit({ type: "media", sid: p.sid, have, pieces: clip.pieces });
   }
 
   /** A message's route changed (copies of our own channel message heard): saved, and sent to the page. */

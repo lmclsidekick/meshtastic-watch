@@ -858,6 +858,33 @@ describe("a MeshCore radio", () => {
     expect(mgr.state.nodes.get(ECHO)?.team).toMatchObject({ callsign: "Echo-2", color: "#00bcd4" });
   });
 
+  it("keeps the pieces of an announced photo that someone fetches on a channel, and nothing else", async () => {
+    const s = mgr.state, pub = new Uint8Array(16).fill(7), db = s.database!, SID = 0x1a2b3c4d;
+    const piece = (index: number, data: number[], { sid = SID, magic = 0x56, secret = pub } = {}) => rawPacket({ type: 6,
+      payload: sealChannelData(secret, 0x5643, Uint8Array.from([magic, sid >>> 24, (sid >> 16) & 255, (sid >> 8) & 255, sid & 255, index, ...data, ...(magic === 0x56 ? [] : [0x42])])) });
+    const media = () => out.filter((m) => m.type === "media");
+    radio.hear(piece(0, [1, 2]));                                          // before any message announced it: not kept
+    await until(() => out.filter((m) => m.type === "packet").length === 1);
+    radio.deliver({ kind: "channel", channel: 0, text: `Bob: VI1:${SID.toString(36)}:14:3:64 IMAGE camp` });
+    await until(() => out.some((m) => m.type === "text" && m.text.startsWith("VI1:")));
+    radio.hear(piece(0, [1, 2]));
+    radio.hear(piece(0, [1, 2], { magic: 0x57 }));                         // the same piece again, salted: no news
+    radio.hear(piece(2, [5], { magic: 0x58 }));
+    radio.hear(piece(1, [0x72]));
+    radio.hear(piece(7, [9]));                                             // past the clip's 3 pieces
+    radio.hear(piece(1, [6], { sid: SID ^ 0x0f0dec0d }));                  // a repair piece (another session id)
+    radio.hear(piece(1, [6], { secret: new Uint8Array(16).fill(3) }));     // not one of our channels
+    radio.hear(rawPacket({ type: 6, payload: sealChannelData(pub, 0x5643, Uint8Array.from([0x72, 0x1a, 0x2b, 0x3c, 0x4d, 1, 1, 2, 3, 4, 5, 6, 0])) })); // a request
+    await until(() => out.filter((m) => m.type === "packet").length === 9);
+    expect(media()).toEqual([
+      { type: "media", sid: "1a2b3c4d", have: 1, pieces: 3 },
+      { type: "media", sid: "1a2b3c4d", have: 2, pieces: 3 },
+      { type: "media", sid: "1a2b3c4d", have: 3, pieces: 3 },
+    ]);
+    expect([...db.mediaPieces("1a2b3c4d")].sort((a, b) => a[0] - b[0])).toEqual([[0, Uint8Array.of(1, 2)], [1, Uint8Array.of(0x72)], [2, Uint8Array.of(5)]]);
+    expect(db.mediaPieceCounts()).toEqual(new Map([["1a2b3c4d", 3]]));
+  });
+
   it("explains a full contact list once, and quietly takes notice of contacts the radio drops (newer firmware)", async () => {
     const log = vi.spyOn(console, "log");
     try {
