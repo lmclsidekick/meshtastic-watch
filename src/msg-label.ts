@@ -42,7 +42,7 @@ export function codedMessage(text: string): CodedMessage | undefined {
     return { kind: "voice", label: withCaption("🎤 Voice message", caption) };
   }
   if (/^im[34]:\S+$/.test(t)) return { kind: "photo", label: "📷 Photo" };
-  if (/^g:[A-Za-z0-9_]+$/.test(t)) return { kind: "gif", label: "GIF" };
+  if (/^g:[A-Za-z0-9_-]+$/.test(t)) return { kind: "gif", label: "GIF" };
   const mk = /^m:([-0-9.]+),([-0-9.]+)\|([^|]*)\|([\s\S]*)$/.exec(t);
   if (mk) {
     const lat = num(mk[1]), lon = num(mk[2]);

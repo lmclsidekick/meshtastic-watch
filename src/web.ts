@@ -16,6 +16,7 @@ import { joinPieces, mediaAnnouncement } from "./media.js";
 import { connKey, validConnection, type Connection } from "./connections.js";
 import type { RecentRadio } from "./app-config.js";
 import { createAccess, fromThisPc } from "./access.js";
+import { GIPHY_KEY, type Gifs } from "./gifs.js";
 
 /** Switching radios from the page. */
 export interface RadioControl {
@@ -57,6 +58,8 @@ export function createWeb(opts: {
   thisPcOnly?: boolean;
   /** Whether a connection comes from the PC running this (can change the radio's settings); for tests. */
   thisPc?: (remoteAddress: string | undefined) => boolean;
+  /** GIF search (gifs.ts); setKey saves a GIPHY API key set on the page (none: it comes from GIPHY_API_KEY). */
+  gifs?: Gifs; setGifKey?: (key: string | undefined) => void;
 }): Web {
   const now = opts.now ?? (() => Date.now());
   const bind = opts.bind ?? "127.0.0.1";
@@ -174,6 +177,15 @@ export function createWeb(opts: {
       activity: db.nodeActivity(num, since, HOUR) });
   });
   /** GET /api/readings : each node's latest sensor reading (the readings table; the rest comes with the nodes). */
+  // GIPHY search for the GIF panel: { configured, results, next? }
+  app.get("/api/gifs", async (req, res) => {
+    const g = opts.gifs;
+    if (!g?.configured) return res.json({ configured: false, results: [] });
+    const offset = qint(req.query.offset);
+    if (Number.isNaN(offset)) return res.status(400).json({ error: "offset must be a whole number" });
+    try { res.json({ configured: true, ...(await g.search(typeof req.query.q === "string" ? req.query.q : "", offset ?? 0)) }); }
+    catch (e) { res.status(502).json({ error: (e as Error).message }); }
+  });
   app.get("/api/readings", (_req, res) => {
     const db = needDb(res); if (!db) return;
     res.json({ environment: db.latestEnvironment() });
@@ -301,13 +313,20 @@ export function createWeb(opts: {
           else if (m.type === "renameChannel") { await state.renameChannel(m.index, String(m.name ?? "")); reply({ type: "channelSaved", index: m.index }); }
           else if (m.type === "removeChannel") { await state.removeChannel(m.index); reply({ type: "channelRemoved", index: m.index }); }
           else reply({ type: "channelShare", ...state.shareChannel(m.index) });
+        } else if (m.type === "giphyKey" && (typeof m.key === "string" || m.key === null)) {
+          if (!canEditSettings) throw new Error("The GIPHY key can only be set on the PC running Meshtastic Watch");
+          if (!opts.setGifKey) throw new Error("This copy of Watch takes its GIPHY key from GIPHY_API_KEY");
+          const key = (m.key ?? "").trim();
+          if (key && !GIPHY_KEY.test(key)) throw new Error("That doesn't look like a GIPHY API key (letters and digits, from developers.giphy.com)");
+          opts.setGifKey(key || undefined); opts.gifs?.keyChanged();
+          broadcast({ type: "gifConfig", configured: !!opts.gifs?.configured });
         } else if (m.type === "saveSettings" && m.settings && typeof m.settings === "object" && !Array.isArray(m.settings)) {
           if (!canEditSettings) throw new Error("Settings can only be changed on the PC running Meshtastic Watch");
           await state.saveSettings(m.settings);
         }
       } catch (e) {
         const what = m.type === "favorite" ? "Could not update favorite" : m.type === "send" ? "Message not sent"
-          : m.type === "saveSettings" ? "Settings not saved"
+          : m.type === "saveSettings" ? "Settings not saved" : m.type === "giphyKey" ? "GIPHY key not saved"
           : m.type === "alertSettings" || m.type === "radioAlerts" ? "Could not save alert settings" : m.type === "connect" ? "Could not switch radio" : m.type === "forgetRadio" ? "Could not remove the radio"
           : m.type === "refreshNodes" || m.type === "refreshNode" ? "Could not refresh" : m.type === "scanNodes" ? "Could not scan"
           : m.type === "staleDays" ? "Could not save the setting"
