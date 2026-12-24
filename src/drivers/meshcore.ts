@@ -9,6 +9,7 @@ import type { MeshState, NodeState, TelemetryReading } from "../state.js";
 import { Stages, secs } from "../stages.js";
 import type { MessagePath, PathHop } from "../db.js";
 import { channelKind } from "../channels.js";
+import { MEDIA_DATA_TYPE, mediaPiece } from "../media.js";
 import { TEAM_DATA_TYPE, parseTeamData, parseTeamTel, type TeamAlert, type TeamInfo, type TeamPosition } from "../team.js";
 import { isOneEmoji, checkPatch, tooLong, type Caps, type NodeStatus, type RadioDriver, type Reply, type RadioSettings, type SettingField } from "./types.js";
 
@@ -864,6 +865,9 @@ export class MeshCoreDriver implements RadioDriver {
         const opened = repeat ? null : openChannelData(pl, this.channelKeys);
         const team = opened?.type === TEAM_DATA_TYPE ? parseTeamData(opened.data) : null;
         if (team && opened) from = this.teamMessage(team, opened.channel);
+        // a piece of a photo or video someone is fetching on the channel: kept when its clip was announced
+        const piece = opened?.type === MEDIA_DATA_TYPE ? mediaPiece(opened.data) : null;
+        if (piece) s.mediaPiece(piece);
         break;
       }
       case "ANON_REQ":

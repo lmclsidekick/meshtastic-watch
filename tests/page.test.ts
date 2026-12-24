@@ -762,6 +762,98 @@ describe("message channel tabs", () => {
   });
 });
 
+describe("media", () => {
+  const CH = [{ index: 0, name: "LongFast", role: "primary", named: false }, { index: 4, name: "#mediamesh", role: "secondary", named: true }];
+  const SID = "1a2b3c4d", PHOTO = `VI1:${parseInt(SID, 16).toString(36)}:14:3:64 IMAGE camp`;
+  const msg = (from: number, channel: number, txt: string, mid: number) => ({ type: "text", time: now - 60e3 + mid, from, to: BCAST, channel, text: txt, mid });
+  const b64 = (b: number[]) => Buffer.from(b).toString("base64");
+  // [2][thumbnail length 3][thumbnail: 7 7 7][photo: 9 9]
+  const clipApi = (answers: { have: number; complete: boolean; data: number[] }[]) => (url: URL) => {
+    if (url.pathname === `/api/media/${SID}`) { const a = answers.length > 1 ? answers.shift()! : answers[0]!; return { body: { sid: SID, kind: "photo", pieces: 3, ...a, data: b64(a.data) } }; }
+    if (url.pathname === "/api/media") return { body: { truncated: false, messages: [
+      { time: now - 10e3, from: A, to: BCAST, channel: 4, text: PHOTO, mid: 12, kind: "photo", label: "📷 Photo: camp", clip: { sid: SID, pieces: 3, have: 1 } },
+      { time: now - 20e3, from: B, to: BCAST, channel: 0, text: "m:47.6,-122.3|Rally point|", mid: 11, kind: "marker", label: "📍 Map marker: Rally point", lat: 47.6, lon: -122.3 },
+    ] } };
+    return undefined;
+  };
+  /** A stand-in for the browser's AV1 decoder: a picture as wide as the bytes it was given. */
+  const fakeDecoder = (p: Page, decoded: number[]) => {
+    p.window.EncodedVideoChunk = class { data: Uint8Array; constructor(o: any) { this.data = o.data; } };
+    p.window.VideoDecoder = class {
+      out: any; constructor(o: any) { this.out = o.output; }
+      configure() {} close() {}
+      decode(c: any) { decoded.push(c.data.length); this.out({ displayWidth: c.data.length, displayHeight: 1, close() {} }); }
+      flush() { return Promise.resolve(); }
+    };
+    p.window.HTMLCanvasElement.prototype.toDataURL = function (this: any) { return `data:image/png;base64,W${this.width}`; };
+  };
+  let pg: Page;
+
+  it("lists every media message, and opens the conversation at the one clicked", async () => {
+    pg = page = await bootPage({ api: clipApi([{ have: 1, complete: false, data: [2, 3, 7] }]) });
+    pg.send(snapshot({ channels: CH, messages: [msg(A, 4, PHOTO, 12), msg(B, 0, "m:47.6,-122.3|Rally point|", 11), msg(A, 0, "hi", 13)] }));
+    await pg.wait(100);
+    pg.click(pg.$("#mediaBtn"));
+    await pg.wait(50);
+    expect(pg.fetched).toContain("/api/media");
+    expect(pg.$("#mediaBtn").getAttribute("aria-pressed")).toBe("true");
+    expect(text(pg.$("#msgs .sr-head"))).toContain("2 media messages · click one to see it in its conversation");
+    const rows = pg.$$("#msgs .row.media").map(text);
+    expect(rows[0]).toMatch(/AL\s*#mediamesh\s*📷 Photo: camp/);
+    expect(rows[1]).toMatch(/Bravo\s*LongFast\s*📍 Map marker: Rally point/);
+    pg.click(pg.$$("#msgs .row.media")[1].querySelector("[data-latlon]"));   // a marker shows where it is, and stays in the list
+    expect(text(pg.$(".leaflet-popup-content"))).toBe("📍 Map marker: Rally point");
+    expect(pg.$$("#msgs .row.media")).toHaveLength(2);
+    pg.click(pg.$$("#msgs .row.media")[0]);                                   // the photo's conversation, at the photo
+    await pg.wait(20);
+    expect(pg.$("#msgtabs .on").dataset.mt).toBe("ch4");
+    expect(pg.$("#mediaBtn").getAttribute("aria-pressed")).toBe("false");
+    expect(pg.$('#msgs .row[data-mid="12"]').classList.contains("flash")).toBe(true);
+    pg.click(pg.$("#mediaBtn"));
+    await pg.wait(50);
+    pg.click(pg.$("#msgs [data-media-close]"));
+    expect(pg.$$("#msgs .row.media")).toHaveLength(0);
+    expect(pg.errors).toEqual([]);
+  });
+
+  it("shows a photo's preview from its first pieces, then the photo once every piece is heard", async () => {
+    const decoded: number[] = [];
+    pg = page = await bootPage({ api: clipApi([{ have: 2, complete: false, data: [2, 3, 7, 7, 7] }, { have: 3, complete: true, data: [2, 3, 7, 7, 7, 9, 9] }]) });
+    fakeDecoder(pg, decoded);
+    pg.send(snapshot({ channels: CH, messages: [msg(A, 4, PHOTO, 12)] }));
+    pg.click(pg.$('#msgtabs [data-mt="ch4"]'));
+    await pg.wait(100);
+    expect(pg.fetched.filter((u) => u === `/api/media/${SID}`)).toHaveLength(1);
+    expect(decoded).toEqual([3]);                                              // the thumbnail
+    const slot = () => pg.$(`#msgs .mimg[data-sid="${SID}"]`);
+    expect(slot().querySelector("img").className).toBe("thumb");
+    expect(text(slot())).toBe("📥 2 of 3 pieces heard");
+    pg.send({ type: "media", sid: SID, have: 3, pieces: 3 });                  // the last piece
+    await pg.wait(50);
+    expect(decoded).toEqual([3, 2]);                                           // then the photo
+    expect(slot().querySelector("img").getAttribute("src")).toBe("data:image/png;base64,W2");
+    expect(slot().querySelector("img").className).toBe("");
+    expect(text(slot())).toBe("");
+    pg.click(slot().querySelector("img"));                                     // larger
+    expect(pg.$("#mview").hidden).toBe(false);
+    expect(pg.$("#mview img").getAttribute("src")).toBe("data:image/png;base64,W2");
+    pg.click(pg.$("#mview"));
+    expect(pg.$("#mview").hidden).toBe(true);
+    expect(pg.errors).toEqual([]);
+  });
+
+  it("says so when the browser can't decode it, and shows nothing for a photo with no pieces heard", async () => {
+    pg = page = await bootPage({ api: (url) => url.pathname === `/api/media/${SID}` ? { body: { sid: SID, kind: "photo", pieces: 3, have: 3, complete: true, data: b64([1, 9, 9]) } }
+      : url.pathname.startsWith("/api/media/") ? { body: { sid: "00000001", kind: "photo", pieces: 3, have: 0, complete: false, data: "" } } : undefined });
+    pg.send(snapshot({ channels: CH, messages: [msg(A, 4, PHOTO, 12), msg(B, 4, "VI1:1:14:3:64 IMAGE", 13)] }));
+    pg.click(pg.$('#msgtabs [data-mt="ch4"]'));
+    await pg.wait(100);
+    expect(text(pg.$(`#msgs .mimg[data-sid="${SID}"]`))).toBe("All pieces heard, but this browser can't decode it (no WebCodecs): try Chrome or Edge");
+    expect(text(pg.$('#msgs .mimg[data-sid="00000001"]'))).toBe("");
+    expect(pg.errors).toEqual([]);
+  });
+});
+
 describe("message search", () => {
   const found = [
     { time: now - 10e3, from: A, to: BCAST, channel: 0, text: "Storm warning for <Seattle>" },

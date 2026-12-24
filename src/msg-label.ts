@@ -4,7 +4,8 @@
 //   VM1:… VOICE [caption]                            a voice clip in another codec
 //   VI1:… IMAGE [caption]                            a photo
 //   VV1:… VIDEO [caption]                            a video clip
-//     (fields base36; the clip itself is fetched over the radio by the apps that play it)
+//     (fields base36; the clip itself is fetched over the radio by the apps that play it; Watch catches the pieces
+//      of photos and videos fetched on a channel: media.ts)
 //   im3:<base91> / im4:<base91>                      a small photo sent as text
 //   g:<id>                                           a GIF
 //   m:<lat>,<lon>|<label>|<flags>                    a map marker

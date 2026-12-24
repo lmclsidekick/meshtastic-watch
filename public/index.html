@@ -148,6 +148,12 @@
  #msgs .mpath .rt{color:var(--fg)} #msgs .mpath .rt em{font-style:normal;color:var(--mut)} #msgs .mpath .unk{color:var(--mut);cursor:help}
  #msgs .mpath button{margin-top:3px;font-size:11px} #msgs .acts button.on{color:var(--ping)}
  #msgs .quote{display:block;margin:2px 0 1px;padding:1px 7px;border-left:2px solid #3a4a5c;color:var(--mut);font-size:12px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ #mediaBtn.on{background:var(--acc);color:#0b1016}
+ #msgs .mimg{display:block;margin-top:4px;font-size:11px;color:var(--mut);font-style:normal} #msgs .mimg:empty{display:none}
+ #msgs .mimg img{display:block;max-width:min(240px,100%);max-height:240px;border-radius:6px;cursor:zoom-in;background:#111820} #msgs .mimg img.thumb{filter:blur(1px);width:160px;image-rendering:auto}
+ #msgs .row.media .where{margin-right:4px} #msgs .sr-head [data-media-close]{float:right;margin-left:6px;background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 7px;font:11px system-ui,sans-serif;cursor:pointer}
+ #mview{position:fixed;inset:0;z-index:3000;background:rgba(5,8,12,.88);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:8px;cursor:zoom-out} #mview[hidden]{display:none}
+ #mview img{max-width:94vw;max-height:86vh;border-radius:6px} #mview div{color:var(--fg);font-size:13px}
  #msgs .coded{font-style:italic;color:#c8d6e5} #msgs .coded[data-latlon]{cursor:pointer;text-decoration:underline dotted} #msgs .coded[data-latlon]:hover{color:var(--fg)}
  #msgs .beacons{font-size:12px} #msgs .beacons button{background:none;border:0;color:var(--acc);cursor:pointer;padding:0;font:inherit;text-decoration:underline}
  #msgs .quote:hover{color:var(--fg)} #msgs .row.flash{background:rgba(106,183,255,.18);transition:background .3s}
@@ -292,6 +298,7 @@
  <div class="pane" id="nodes"></div>
 </aside>
 <div class="gutter" id="gL" data-col="left" role="separator" aria-orientation="vertical" aria-label="Resize the node list" tabindex="0" title="Drag to resize (double-click: default width)"></div>
+<div id="mview" hidden role="dialog" aria-label="Photo"><img alt=""><div></div></div>
 <div id="wrap"><div id="map"></div><button class="edge" id="edgeL" data-edge="left"></button><button class="edge" id="edgeR" data-edge="right"></button><div id="status" class="box">connecting…</div><div id="card" class="box"></div><div id="radios" class="box" role="dialog" aria-label="Choose a radio"></div><div id="legend" class="box"></div><div id="rtable" class="box" role="dialog" aria-label="Node readings"></div><div id="health" class="box" role="dialog" aria-label="Mesh health"></div><div id="chdlg" class="box" role="dialog" aria-label="Channels" tabindex="-1"></div>
  <div id="timeline" class="box" aria-label="Timeline">
   <button id="tlFold" aria-expanded="true" title="Hide the timeline">▾</button>
@@ -312,7 +319,7 @@
   <div id="alertCfg" hidden></div>
   <div class="pane" id="alerts"><div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you.</div></div></section>
  <section id="trafficBox" class="sec" data-sec="traffic" role="tabpanel"><h3 id="feedHd"><select id="feedRadio" hidden aria-label="Show packets heard on" title="Show packets heard on the main radio, the MediaMesh second radio, or both"><option value="">All radios</option><option value="r1">Main radio</option><option value="r2">MediaMesh</option></select></h3><div class="pane" id="feed"><div class="empty">Waiting for packets…</div></div></section>
- <section id="msgBox" class="sec" data-sec="messages" role="tabpanel"><h3><input id="msgq" type="search" placeholder="Search messages…" aria-label="Search saved messages" autocomplete="off" maxlength="100"></h3><div id="msgtabs" role="tablist" aria-label="Channels"></div><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
+ <section id="msgBox" class="sec" data-sec="messages" role="tabpanel"><h3><input id="msgq" type="search" placeholder="Search messages…" aria-label="Search saved messages" autocomplete="off" maxlength="100"><button type="button" id="mediaBtn" class="hb" aria-pressed="false" title="Media: every photo, voice clip, video, GIF and map marker in the saved messages">🖼 Media</button></h3><div id="msgtabs" role="tablist" aria-label="Channels"></div><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
  <div id="replyBar" hidden></div><form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><span id="room" aria-live="polite"></span><button id="send">Send</button></form><div id="pace" hidden></div><div id="longNote" hidden></div></section>
 </aside>
 <script>
@@ -1959,6 +1966,7 @@ function renderSearch(){
 }
 function runSearch(q){
   q=q.trim(); clearTimeout(msgSearchTimer);
+  if(q)mediaList=null;
   if(!q){msgSearch=null;renderMsgs();return}
   msgSearch={q,loading:true}; renderMsgs();
   const mine=msgSearch;
@@ -1973,6 +1981,8 @@ $q.addEventListener('keydown',e=>{if(e.key==='Escape'){$q.value='';runSearch('')
 $q.addEventListener('search',()=>{if(!$q.value)runSearch('')}); // the clear (x) button of a search field
 function renderMsgs(){
   renderMsgTabs();
+  const mb=document.getElementById('mediaBtn'); mb.classList.toggle('on',!!mediaList); mb.setAttribute('aria-pressed',mediaList?'true':'false');
+  if(mediaList){renderMedia();fillClips();return}
   if(msgSearch){renderSearch();return}
   const el=document.getElementById('msgs'), all=msgs.filter(m=>tabOf(m)===msgTab), list=showBeacons?all:all.filter(m=>!isBeacon(m));
   const hidden=all.length-list.length, nBeacons=showBeacons?all.filter(isBeacon).length:hidden;
@@ -1993,6 +2003,7 @@ function renderMsgs(){
     const picker=reactFor===m.mid?`<span class="picker">${REACTIONS.map(e=>`<button type="button" data-emoji="${e}" data-for="${m.mid}" aria-label="React ${e}">${e}</button>`).join('')}</span>`:'';
     const route=pathOpen===m.mid&&m.path?pathView(m):'';
     return `<div class="row${m.from===me?' mine':''}"${dmAttr}${midAttr}><time>${hhmm(m.time)}</time>${acts}<b class="who">${who}</b>${msgStatus(m)}${quote}${msgBody(m)}${route}${chips}${picker}</div>`}).join('')+foot;
+  fillClips();
   if(msgTab==='dm')renderComposer();
 }
 // ---- replies and reactions: a reply goes where the message it answers was (its channel, or that person) ----
@@ -2031,8 +2042,111 @@ function msgBody(m){
   if(c.kind==='beacon')return `<span class="coded" title="A team beacon: apps send these to share positions; they aren't chat">${esc(m.text)}</span>`;
   const raw=` (sent as “${clip(m.text,60)}”)`;
   if(c.lat!=null)return `<span class="coded" data-latlon="${c.lat},${c.lon}" title="Show it on the map${esc(raw)}">${esc(c.label)}</span>`;
+  const cl=clipOf(m.text);
+  if(cl)return `<span class="coded" title="A ${cl.kind} sent from a phone app. The apps fetch it on request; Watch shows it once it hears its pieces, when someone fetches it on this channel${esc(raw)}">${esc(c.label)}</span>${clipSlot(cl)}`;
   return `<span class="coded" title="${c.kind==='gif'?'A GIF':'A clip'} sent from a phone app. Watch can't ${c.kind==='photo'||c.kind==='gif'?'show':'play'} it: open it in the app${esc(raw)}">${esc(c.label)}</span>`;
 }
+// ---- media: photos and videos caught by listening (src/media.ts), and the list of every media message ----
+/** The photo or video a message announces (VI1:/VV1:): its session id and how many pieces it has. */
+function clipOf(text){
+  const m=/^(VI1|VV1):([0-9a-z]+):([0-9a-z]+):([0-9a-z]+):([0-9a-z]+)(?:\s|$)/.exec(String(text||'').trim()); if(!m)return null;
+  const sid=parseInt(m[2],36), n=parseInt(m[4],36);
+  if(!(sid<=0xffffffff)||!(n>=1&&n<=255)||m[2].length>7)return null;
+  return {kind:m[1]==='VI1'?'photo':'video', sid:sid.toString(16).padStart(8,'0'), pieces:n};
+}
+const clips=new Map(); // sid -> {state:'loading'|'done'|'none', have, pieces, complete, thumb, photo (image URLs), why, stale}
+const clipSlot=c=>`<span class="mimg" data-sid="${c.sid}" data-kind="${c.kind}" data-pieces="${c.pieces}">${clipHtml(c.sid,c.kind,c.pieces)}</span>`;
+function clipHtml(sid,kind,pieces){
+  const c=clips.get(sid); if(!c||c.state==='none')return '';
+  if(c.state==='loading'&&!c.thumb&&!c.photo)return '';
+  const img=c.photo||c.thumb, of=`${c.have} of ${c.pieces||pieces} pieces heard`;
+  const pic=img?`<img src="${img}" data-view="${sid}" class="${c.photo?'':'thumb'}" alt="${kind==='video'?'Video preview':'Photo'}" title="${c.photo?'Show it larger':kind==='video'?'The video\'s preview: Watch can\'t play videos':'A preview, while the rest is on its way'}">`:'';
+  const note=c.photo?'':c.why?esc(c.why):kind==='video'&&c.thumb?'Video preview (Watch can\'t play videos)':c.have?`📥 ${of}`:'';
+  return pic+(note?`<span title="Pieces are heard when someone fetches the ${kind} on this channel">${note}</span>`:'');
+}
+const b64bytes=s=>Uint8Array.from(atob(s||''),ch=>ch.charCodeAt(0));
+/** A clip's parts: [1][photo] or [2][thumbnail length][thumbnail][photo]; videos start [3 or 4][length][thumbnail]. */
+function clipParts(d,complete){
+  if(d.length<2)return{};
+  if(d[0]===1)return complete?{photo:d.subarray(1)}:{};
+  if(d[0]<2||d[0]>4)return{};
+  const n=d[1], thumb=n&&d.length>=2+n?d.subarray(2,2+n):null;
+  return {thumb, photo:d[0]===2&&complete&&d.length>2+n?d.subarray(2+n):null};
+}
+/** One AV1 picture (its OBUs) as an image URL, decoded by the browser (WebCodecs). */
+async function av1Image(obus){
+  if(typeof VideoDecoder==='undefined')throw new Error('This browser can\'t decode it (no WebCodecs): try Chrome or Edge');
+  let last;
+  for(const codec of ['av01.0.08M.08','av01.1.08H.08','av01.0.08M.10']){
+    try{return await new Promise((ok,fail)=>{
+      let done=false; const timer=setTimeout(()=>{if(!done){done=true;fail(new Error('timed out'))}},5000);
+      const dec=new VideoDecoder({output:f=>{if(done){f.close();return}done=true;clearTimeout(timer);
+          const cv=document.createElement('canvas'); cv.width=f.displayWidth; cv.height=f.displayHeight;
+          cv.getContext('2d').drawImage(f,0,0); f.close(); try{dec.close()}catch{} ok(cv.toDataURL('image/png'))},
+        error:e=>{if(!done){done=true;clearTimeout(timer);fail(e)}}});
+      dec.configure({codec,optimizeForLatency:true});
+      dec.decode(new EncodedVideoChunk({type:'key',timestamp:0,data:obus}));
+      dec.flush().catch(e=>{if(!done){done=true;clearTimeout(timer);fail(e)}});
+    })}catch(e){last=e}
+  }
+  throw new Error('Watch couldn\'t decode it'+(last?.message?': '+last.message:''));
+}
+async function loadClip(sid){
+  const c=clips.get(sid)||{}; c.state='loading'; c.stale=false; clips.set(sid,c);
+  try{
+    const r=await fetch('/api/media/'+sid); const j=await r.json();
+    if(!r.ok){c.state='none';return}
+    Object.assign(c,{have:j.have,pieces:j.pieces,complete:j.complete});
+    const parts=clipParts(b64bytes(j.data),j.complete);
+    try{
+      if(parts.thumb&&!c.thumb)c.thumb=await av1Image(parts.thumb);
+      if(parts.photo&&!c.photo)c.photo=await av1Image(parts.photo);
+      c.why='';
+    }catch(e){c.why=`${j.complete?'All':j.have+' of '+j.pieces} pieces heard, but ${e.message[0].toLowerCase()+e.message.slice(1)}`}
+    if(j.complete&&!parts.photo&&!parts.thumb&&!c.why)c.why=`All ${j.pieces} pieces heard, in a form Watch doesn't know`;
+    c.state='done';
+  }catch{c.state='none'}
+  finally{paintClip(sid); if(c.stale)loadClip(sid)}
+}
+function paintClip(sid){for(const el of document.querySelectorAll(`#msgs .mimg[data-sid="${sid}"]`))el.innerHTML=clipHtml(sid,el.dataset.kind,+el.dataset.pieces)}
+/** After the messages are drawn: fetch what Watch has of each photo or video shown. */
+function fillClips(){for(const el of document.querySelectorAll('#msgs .mimg[data-sid]')){const sid=el.dataset.sid;if(!clips.has(sid))loadClip(sid)}}
+/** More pieces of a clip were heard. */
+function onMedia(u){
+  if(mediaList?.items)for(const it of mediaList.items)if(it.clip?.sid===u.sid)it.clip.have=u.have;
+  const c=clips.get(u.sid); if(!c)return;
+  c.have=u.have; if(c.state==='loading'){c.stale=true;return}
+  loadClip(u.sid);
+}
+let mediaList=null; // {loading, error, items, truncated}
+function openMedia(){
+  $q.value=''; msgSearch=null; clearTimeout(msgSearchTimer);
+  mediaList={loading:true}; renderMsgs();
+  const mine=mediaList;
+  fetch('/api/media').then(r=>r.json().then(j=>r.ok?j:Promise.reject(new Error(j.error||('HTTP '+r.status)))))
+    .then(j=>{if(mediaList!==mine)return;mine.loading=false;mine.items=j.messages;mine.truncated=j.truncated},
+          e=>{if(mediaList!==mine)return;mine.loading=false;mine.error=e.message})
+    .finally(()=>{if(mediaList===mine)renderMsgs()});
+}
+function closeMedia(){if(!mediaList)return;mediaList=null;renderMsgs()}
+function renderMedia(){
+  const el=document.getElementById('msgs'), s=mediaList, x='<button type="button" class="hb" data-media-close>Close</button>';
+  if(s.loading){el.innerHTML=`<div class="sr-head">Looking through the saved messages…</div>`;return}
+  if(s.error){el.innerHTML=`<div class="sr-head">${x}Couldn't list the media: ${esc(s.error)}</div>`;return}
+  if(!s.items.length){el.innerHTML=`<div class="sr-head">${x}No photos, voice clips, videos, GIFs or map markers in the saved messages.</div>`;return}
+  const n=s.items.length;
+  el.innerHTML=`<div class="sr-head">${x}${n}${s.truncated?'+':''} media message${n===1?'':'s'}${s.truncated?' (newest shown)':''} · click one to see it in its conversation</div>`+
+    s.items.map((m,i)=>{
+      const c=m.clip, latlon=m.lat!=null?` data-latlon="${m.lat},${m.lon}"`:'';
+      return `<div class="row hit media" data-mhit="${i}" title="Show it in its conversation"><time>${hhmm(m.time)}</time><b class="who">${m.from===me?'You':esc(sender(m))}</b><span class="where">${esc(whereLabel(m))}</span><br><span class="coded"${latlon}${latlon?' title="Show it on the map"':''}>${esc(m.label)}</span>${c?clipSlot({sid:c.sid,kind:m.kind,pieces:c.pieces}):''}</div>`}).join('');
+  for(const m of s.items)if(m.clip&&!m.clip.have)clips.set(m.clip.sid,clips.get(m.clip.sid)||{state:'done',have:0,pieces:m.clip.pieces});
+}
+document.getElementById('mediaBtn').onclick=()=>mediaList?closeMedia():openMedia();
+const $mv=document.getElementById('mview');
+function viewClip(sid){const c=clips.get(sid);if(!c?.photo&&!c?.thumb)return;$mv.querySelector('img').src=c.photo||c.thumb;
+  $mv.querySelector('div').textContent=c.photo?'':'A preview: the rest hasn\'t been heard yet';$mv.hidden=false}
+$mv.onclick=()=>{$mv.hidden=true};
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$mv.hidden){e.preventDefault();$mv.hidden=true}});
 const quoteWho=q=>q.from===me&&!q.fromName?'You':(q.fromName||label(q.from));
 function reactionChips(list){
   const by=new Map(); for(const r of list){if(!by.has(r.text))by.set(r.text,[]);by.get(r.text).push(r.from===me?'You':sender(r))}
@@ -2116,6 +2230,14 @@ function notePace(){
   el.hidden=false; clearTimeout(paceTimer); paceTimer=setTimeout(()=>{el.hidden=true},20e3);
 }
 document.getElementById('msgs').onclick=e=>{
+  const pic=e.target.closest('img[data-view]'); if(pic){viewClip(pic.dataset.view);return}
+  if(e.target.closest('[data-media-close]')){closeMedia();return}
+  const mh=e.target.closest('.row[data-mhit]');
+  if(mh&&mediaList?.items&&!e.target.closest('[data-latlon]')){ // open the conversation the media message is in, at that message
+    const m=mediaList.items[+mh.dataset.mhit]; if(!m)return;
+    msgTab=tabOf(m); try{localStorage.setItem('msgTab',msgTab)}catch{}
+    mediaList=null; markRead(); renderMsgs(); renderComposer(); gotoMsg(m.mid); return;
+  }
   const hit=e.target.closest('.row[data-hit]');
   if(hit&&msgSearch?.results){ // open the conversation the match came from, and leave the search
     const m=msgSearch.results[+hit.dataset.hit]; if(!m)return;
@@ -2242,6 +2364,7 @@ function connect(){
     else if(m.type==='textStatus')textStatus(m);
     else if(m.type==='textHeard')textHeard(m);
     else if(m.type==='messagePath')onMessagePath(m);
+    else if(m.type==='media')onMedia(m);
     else if(m.type==='packet')traffic(m); else if(m.type==='text')text(m)};
 }
 document.getElementById('chat').onsubmit=()=>{
