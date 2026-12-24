@@ -28,20 +28,20 @@ tables if that test fails.
 
 `mcoimg-v4.js` is MeshCore Open's own MCOimg v4 decoder (`lib/helpers/mcoimg/`, with the MCOtxt text compression it
 uses, `lib/MCOtxt/`), compiled from Dart to JavaScript **without changes**. Watch uses it to show the drawings
-MeshCore Open sends (`im4:` text). MCOimg has no JavaScript v4 codec of its own.
+MeshCore Open sends (`im4:` text), and to encode the ones drawn in Watch. MCOimg has no JavaScript v4 codec of its own.
 
 - Upstream: https://github.com/zjs81/meshcore-open, revision `57c07f5c3ea315882a41f05419d0b6f121810cff` (`dev`).
   The SHA-256 of every source file used is in `tools/mcoimg-v4/upstream.sha256`.
 - Build: `tools/mcoimg-v4/build.sh` downloads those files, checks them, and compiles them with Dart 3.14.5
   (`dart compile js -O2`). The only code that is Watch's own is a stand-in for the two Flutter types the codec
-  imports (`flutter_stub/`) and the step that hands the decoded drawing to the page as JSON (`lib/watch/`,
-  `web/main.dart`). The build is reproducible: SHA-256 `dd6c38c0890f0f8a0d118bcfcd292d80378b48dba20aac6d3c634b0f26d7f5a9`,
+  imports (`flutter_stub/`) and the step that passes drawings between it and the page as JSON (`lib/watch/`,
+  `web/main.dart`). The build is reproducible: SHA-256 `3c8bf257caff4f9d373922ae80b832e626f745e62b51c4dda37f60629034f41f`,
   checked by `tests/mcoimg-v4.test.ts`.
 - License: MIT, the same `LICENSE` (MeshCore Open's, "Copyright (c) 2025 zjs81").
 
 `tests/fixtures/mcoimg/v4-fixtures.json` is made by the same build: drawings encoded by MeshCore Open's v4 encoder,
-with what its decoder makes of them in the Dart VM, and damaged texts it refuses. The tests check the compiled file
-gives exactly the same answers.
+with what its decoder makes of them in the Dart VM, what its encoder makes of them again, and damaged texts it
+refuses. The tests check the compiled file gives exactly the same answers.
 
 `public/mcoimg-v4-render.js` is Watch's port of MeshCore Open's drawing painter (`McoimgVectorPainter` in
 `lib/widgets/mcoimg/mcoimg_renderer.dart`, same revision) to the browser canvas.

@@ -239,6 +239,21 @@ void main(List<String> args) {
   bad('tail-unknown-flag', 'im4:'+b91(Uint8List.fromList([...body, 0x04])));
   bad('tail-trailing', 'im4:'+b91(Uint8List.fromList([...body, 0x02, 1, 2, 3, 4, 9])));
 
+  // Encoding: each drawing (no raster layers: the page never makes them) as JSON, encoded again by the same code.
+  var encoded = 0;
+  bool hasRaster(List figs) => figs.any((f) => f['type'] == 'raster' || (f['type'] == 'group' && hasRaster(f['figures'] as List)));
+  for (final f in out) {
+    final e = f['expect'] as Map;
+    if (e['ok'] != true || hasRaster((e['document'] as Map)['figures'] as List)) continue;
+    final r = jsonDecode(encodeDocumentJson(jsonEncode(e['document']), nonce: e['nonce'] as int)) as Map;
+    if (r['ok'] != true) throw 'encode ${f['name']}: ${r['error']}';
+    final back = jsonDecode(decodeTextJson(r['text'] as String)) as Map;
+    if (jsonEncode(back['document']) != jsonEncode(e['document'])) throw 'round trip ${f['name']}';
+    f['encoded'] = {'text': r['text'], 'app': r['app']};
+    encoded++;
+  }
+  stderr.writeln('encoded again: $encoded');
+
   File(args.isEmpty ? 'v4-fixtures.json' : args[0]).writeAsStringSync(jsonEncode({
     'source': 'MeshCore Open (zjs81/meshcore-open dev 57c07f5c3ea315882a41f05419d0b6f121810cff) MCOImageV4Codec, Dart VM',
     'profiles': [for (var i = 0; i < 9; i++) profileRgb(i)],
