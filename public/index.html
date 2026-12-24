@@ -188,18 +188,22 @@
  #gifdlg .gp-foot{display:flex;gap:8px;align-items:center;color:var(--mut);font-size:11px} #gifdlg .gp-foot span{flex:1}
  #gifdlg .gp-foot button,#gifdlg form button,#gifdlg .more{background:#26313f;color:var(--fg);border:0;border-radius:4px;padding:2px 9px;font:12px system-ui,sans-serif;cursor:pointer}
  #gifdlg form{display:flex;gap:6px}
- #chat #picBtn{background:#26313f;color:var(--fg);padding:0 8px;font-size:14px} #chat #picBtn[aria-expanded="true"]{background:#334155;box-shadow:inset 0 0 0 1px var(--acc)} #chat #picBtn[hidden]{display:none}
- #picdlg{border-top:1px solid #26313f;padding:8px 10px 8px;display:flex;flex-direction:column;gap:6px} #picdlg[hidden]{display:none}
- #picdlg .pd-hd{display:flex;align-items:center;gap:6px} #picdlg .pd-hd b{flex:1} #picdlg .x{background:none;border:0;color:var(--mut);font-size:18px;cursor:pointer;padding:0 4px}
- #picdlg .pd-body{display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap}
- #picdlg .pd-prev{min-width:96px;min-height:72px;display:flex;align-items:center;justify-content:center;border-radius:6px;background:repeating-conic-gradient(#2a3340 0 25%,#1c242e 0 50%) 0 0/12px 12px;color:var(--mut);font-size:12px;padding:4px}
- #picdlg .pd-prev img{image-rendering:pixelated;display:block;max-width:100%}
- #picdlg .pd-ctl{display:grid;grid-template-columns:auto auto;gap:4px 8px;align-items:center;font-size:12px;color:var(--mut)}
- #picdlg select{background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:5px;padding:2px 4px;font:12px system-ui,sans-serif}
- #picdlg .pd-fit{font-size:12px;color:var(--mut)} #picdlg .pd-fit.ok{color:#7fd88f} #picdlg .pd-fit.over{color:#ff8080} #picdlg .err{color:#ff8080;font-size:12px}
- #picdlg .pd-acts{display:flex;gap:6px;align-items:center} #picdlg .pd-acts span{flex:1;font-size:11px;color:var(--mut)}
- #picdlg .pd-acts button{background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:4px 12px;font:600 12px system-ui,sans-serif;cursor:pointer}
- #picdlg .pd-acts button.go{background:var(--acc);color:#0b1016} #picdlg .pd-acts button:disabled{opacity:.45;cursor:default}
+ #chat :is(#picBtn,#drawBtn){background:#26313f;color:var(--fg);padding:0 8px;font-size:14px} #chat :is(#picBtn,#drawBtn)[aria-expanded="true"]{background:#334155;box-shadow:inset 0 0 0 1px var(--acc)} #chat :is(#picBtn,#drawBtn)[hidden]{display:none}
+ #drawdlg .dr-tools{display:flex;flex-wrap:wrap;gap:3px;align-items:center} #drawdlg .dr-tools button{background:#26313f;color:var(--fg);border:0;border-radius:5px;min-width:28px;height:26px;cursor:pointer;font:14px system-ui,sans-serif} #drawdlg .dr-tools button[aria-pressed="true"]{box-shadow:inset 0 0 0 2px var(--acc)}
+ #drawdlg .dr-tools .dr-col{min-width:18px;width:18px;height:18px;padding:0;border-radius:4px;box-shadow:inset 0 0 0 1px #0006} #drawdlg .dr-tools .dr-col[aria-pressed="true"]{box-shadow:0 0 0 2px var(--acc)} #drawdlg .dr-sep{width:6px}
+ #drawdlg .dr-opts{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;font-size:12px;color:var(--mut)} #drawdlg .dr-opts input#drText{background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:5px;padding:2px 6px;font:12px system-ui,sans-serif;width:180px}
+ #drawdlg canvas{display:block;border-radius:4px;touch-action:none;cursor:crosshair;max-width:100%;background:#fff}
+ :is(#picdlg,#drawdlg){border-top:1px solid #26313f;padding:8px 10px 8px;display:flex;flex-direction:column;gap:6px} :is(#picdlg,#drawdlg)[hidden]{display:none}
+ :is(#picdlg,#drawdlg) .pd-hd{display:flex;align-items:center;gap:6px} :is(#picdlg,#drawdlg) .pd-hd b{flex:1} :is(#picdlg,#drawdlg) .x{background:none;border:0;color:var(--mut);font-size:18px;cursor:pointer;padding:0 4px}
+ :is(#picdlg,#drawdlg) .pd-body{display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap}
+ :is(#picdlg,#drawdlg) .pd-prev{min-width:96px;min-height:72px;display:flex;align-items:center;justify-content:center;border-radius:6px;background:repeating-conic-gradient(#2a3340 0 25%,#1c242e 0 50%) 0 0/12px 12px;color:var(--mut);font-size:12px;padding:4px}
+ :is(#picdlg,#drawdlg) .pd-prev img{image-rendering:pixelated;display:block;max-width:100%}
+ :is(#picdlg,#drawdlg) .pd-ctl{display:grid;grid-template-columns:auto auto;gap:4px 8px;align-items:center;font-size:12px;color:var(--mut)}
+ :is(#picdlg,#drawdlg) select{background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:5px;padding:2px 4px;font:12px system-ui,sans-serif}
+ :is(#picdlg,#drawdlg) .pd-fit{font-size:12px;color:var(--mut)} :is(#picdlg,#drawdlg) .pd-fit.ok{color:#7fd88f} :is(#picdlg,#drawdlg) .pd-fit.over{color:#ff8080} :is(#picdlg,#drawdlg) .err{color:#ff8080;font-size:12px}
+ :is(#picdlg,#drawdlg) .pd-acts{display:flex;gap:6px;align-items:center} :is(#picdlg,#drawdlg) .pd-acts span{flex:1;font-size:11px;color:var(--mut)}
+ :is(#picdlg,#drawdlg) .pd-acts button{background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:4px 12px;font:600 12px system-ui,sans-serif;cursor:pointer}
+ :is(#picdlg,#drawdlg) .pd-acts button.go{background:var(--acc);color:#0b1016} :is(#picdlg,#drawdlg) .pd-acts button:disabled{opacity:.45;cursor:default}
  #radioBtn{margin-left:8px;background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 8px;font:12px system-ui,sans-serif;cursor:pointer;vertical-align:1px}
  #radioBtn:hover{background:#33415a}
  #radios{left:50px;top:46px;width:360px;max-width:calc(100% - 66px);max-height:calc(100% - 140px);overflow:auto;z-index:1001;display:none;background:var(--panel);padding:12px;border:1px solid #2b3848;box-shadow:0 10px 30px rgba(0,0,0,.45)}
@@ -345,7 +349,7 @@
   <div class="pane" id="alerts"><div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you.</div></div></section>
  <section id="trafficBox" class="sec" data-sec="traffic" role="tabpanel"><h3 id="feedHd"><select id="feedRadio" hidden aria-label="Show packets heard on" title="Show packets heard on the main radio, the MediaMesh second radio, or both"><option value="">All radios</option><option value="r1">Main radio</option><option value="r2">MediaMesh</option></select></h3><div class="pane" id="feed"><div class="empty">Waiting for packets…</div></div></section>
  <section id="msgBox" class="sec" data-sec="messages" role="tabpanel"><h3><input id="msgq" type="search" placeholder="Search messages…" aria-label="Search saved messages" autocomplete="off" maxlength="100"><button type="button" id="mediaBtn" class="hb" aria-pressed="false" title="Media: every photo, voice clip, video, GIF and map marker in the saved messages">🖼 Media</button></h3><div id="msgtabs" role="tablist" aria-label="Channels"></div><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
- <div id="gifdlg" role="dialog" aria-label="GIFs" hidden></div><div id="picdlg" role="dialog" aria-label="Send a picture" hidden></div><div id="replyBar" hidden></div><form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><span id="room" aria-live="polite"></span><button type="button" id="picBtn" title="Send a small picture (as MeshCore Open sends them)" aria-label="Send a picture" aria-expanded="false" aria-controls="picdlg" hidden>📷</button><input type="file" id="picFile" accept="image/*" hidden><button type="button" id="gifBtn" title="Send a GIF" aria-label="Send a GIF" aria-expanded="false" aria-controls="gifdlg">GIF</button><button id="send">Send</button></form><div id="pace" hidden></div><div id="longNote" hidden></div></section>
+ <div id="gifdlg" role="dialog" aria-label="GIFs" hidden></div><div id="picdlg" role="dialog" aria-label="Send a picture" hidden></div><div id="drawdlg" role="dialog" aria-label="Send a drawing" hidden></div><div id="replyBar" hidden></div><form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><span id="room" aria-live="polite"></span><button type="button" id="picBtn" title="Send a small picture (as MeshCore Open sends them)" aria-label="Send a picture" aria-expanded="false" aria-controls="picdlg" hidden>📷</button><button type="button" id="drawBtn" title="Draw something small and send it (as MeshCore Open sends drawings)" aria-label="Send a drawing" aria-expanded="false" aria-controls="drawdlg" hidden>✏️</button><input type="file" id="picFile" accept="image/*" hidden><button type="button" id="gifBtn" title="Send a GIF" aria-label="Send a GIF" aria-expanded="false" aria-controls="gifdlg">GIF</button><button id="send">Send</button></form><div id="pace" hidden></div><div id="longNote" hidden></div></section>
 </aside>
 <script>
 const BROADCAST=0xffffffff, SEG_MS=900, FADE_MS=1600, MAX_ANIMS=80, LINK_TTL=30*60e3;
@@ -2168,7 +2172,7 @@ function picTry(){pic.busy='try';pic.err='';renderPic();picRun({src:pic.src,opts
 async function openPic(file){
   if(!file||!/^image\//.test(file.type)){status('That isn\'t a picture');return}
   if(file.size>40e6){status('That picture file is too big');return}
-  closeGifs(); pic.open=true; pic.name=file.name||'Pasted picture'; pic.src=null; pic.result=null; pic.err=''; pic.busy='read'; pic.opts=null;
+  closeGifs(); if(draw.open)closeDraw(); pic.open=true; pic.name=file.name||'Pasted picture'; pic.src=null; pic.result=null; pic.err=''; pic.busy='read'; pic.opts=null;
   document.getElementById('picdlg').hidden=false; document.getElementById('picBtn').setAttribute('aria-expanded','true'); renderPic();
   try{
     const bmp=await createImageBitmap(file), k=Math.min(1,512/Math.max(bmp.width,bmp.height));
@@ -2205,14 +2209,16 @@ function renderPic(){
     <div class="pd-acts"><span>${how} MeshCore Open shows it; so does Watch.</span><button type="button" id="pdFit" ${pic.busy||!pic.src?'disabled':''} title="Find the largest, most faithful version that fits">Best fit</button><button type="button" class="go" id="pdSend" ${!fits||pic.busy?'disabled':''}>Send</button></div>`;
 }
 /** Send the fitted picture where the message box would: as channel data on a channel (when the radio can), else as text. */
+/** MeshCore Open shows a picture or drawing only when it's the whole message: a reply would put "@[name] " before it. */
+function dropReplyForPicture(){if(!replyingTo)return false;replyingTo=null;renderComposer();return true}
 function sendPic(){
-  const r=pic.result, b=picBudget();
+  const dropped=dropReplyForPicture(), r=pic.result, b=picBudget();
   if(!picFits(r,b)){pic.err='It no longer fits where it would go: try Best fit again';return renderPic()}
   if(document.getElementById('send').disabled){status(linkStatus?.state==='connected'?'Choose who to send it to first':'Connect the radio to send a picture');return}
   if(b.how==='data'){const tab=msgTabs().find(x=>x.key===msgTab); if(!tab)return;
     send({type:'sendPicture',data:btoa(String.fromCharCode(...r.enc.app)),channel:tab.index})}
   else{const t=document.getElementById('txt'), kept=t.value; t.value=r.enc.text; document.getElementById('chat').onsubmit(); t.value=kept; renderRoom()}
-  closePic(); document.getElementById('txt').focus();
+  closePic(); document.getElementById('txt').focus(); if(dropped)status('Sent as its own message, not as a reply: MeshCore Open shows pictures only that way');
 }
 document.getElementById('picBtn').onclick=()=>pic.open?closePic():document.getElementById('picFile').click();
 document.getElementById('picFile').onchange=e=>{const f=e.target.files?.[0]; e.target.value=''; if(f)openPic(f)};
@@ -2226,7 +2232,140 @@ document.getElementById('txt').addEventListener('paste',e=>{if(radioKind!=='mesh
     picTry()});
   el.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();closePic();document.getElementById('picBtn').focus()}});
 }
-function showPicBtn(){document.getElementById('picBtn').hidden=radioKind!=='meshcore';if(radioKind!=='meshcore'&&pic.open)closePic()}
+// ---- drawing one and sending it (MeshCore radios): encoded by MeshCore Open's own v4 encoder (vendor/mcoimg/mcoimg-v4.js) ----
+const DRAW_PROFILE=3, DRAW_SIZES=[[64,48],[96,72],[128,96]]; // the 16-colour palette; canvas sizes (smaller costs fewer bytes)
+const DRAW_COLORS=[2,0,1,3,4,5,6,7,8,9,10,11,12,13,14,15], DRAW_FONTS=[8,12,16,24];
+const DRAW_TOOLS=[['pen','✏️','Pen: draw freehand'],['line','╱','Line'],['rect','▭','Box'],['ellipse','◯','Oval'],['text','T','Text: type it, then click where it goes']];
+const draw={open:false,ready:false,err:'',figs:[],undone:[],size:1,tool:'pen',color:2,width:1,fill:false,font:12,text:'',drag:null,live:null,enc:null};
+const drawDims=()=>DRAW_SIZES[draw.size];
+/** Figures (colours as palette colours) as the document MCOimg encodes: its own palette, white first, on white. */
+function drawDoc(figs){
+  const pal=[0,2], at=c=>{if(c==null)return null;let i=pal.indexOf(c);if(i<0){i=pal.length;pal.push(c)}return i};
+  const figures=figs.map(f=>({...f,visible:true,style:{fill:at(f.style.fill),stroke:at(f.style.stroke),width:f.style.width}}));
+  const [width,height]=drawDims(); return {width,height,profile:DRAW_PROFILE,palette:pal,background:0,initialStroke:1,figures};
+}
+function drawEncode(){
+  draw.enc=null; if(!draw.figs.length)return true;
+  let r; try{r=JSON.parse(window.MCOImgV4.encode(JSON.stringify(drawDoc(draw.figs))))}catch(e){r={ok:false,error:e?.message||String(e)}}
+  if(r.ok){draw.enc={text:r.text,app:r.app};return true}
+  draw.err=r.error; return false;
+}
+/** Add a figure; one MCOimg refuses (text it can't carry, say) is left out, with why. */
+function drawAdd(fig){
+  draw.err=''; draw.figs.push(fig); draw.undone=[];
+  if(!drawEncode()){const why=draw.err;draw.figs.pop();drawEncode();draw.err=`Couldn't add that (${why})`}
+  renderDraw();
+}
+function drawUndo(){if(!draw.figs.length)return;draw.undone.push(draw.figs.pop());draw.err='';drawEncode();renderDraw()}
+function drawRedo(){if(!draw.undone.length)return;draw.figs.push(draw.undone.pop());draw.err='';drawEncode();renderDraw()}
+const drawStroke=()=>({fill:null,stroke:draw.color,width:draw.width});
+const drawArea=()=>({fill:draw.fill?draw.color:null,stroke:draw.color,width:draw.width});
+/** A line, box or oval dragged from a to b; a drag that goes nowhere is a dot, a flat box or oval a line. */
+function drawShape(tool,a,b){
+  if(a[0]===b[0]&&a[1]===b[1])return{type:'dot',point:a,style:drawStroke()};
+  if(tool==='line'||a[0]===b[0]||a[1]===b[1])return{type:'line',start:a,end:b,style:drawStroke()};
+  if(tool==='rect')return{type:'rect',first:a,second:b,third:[a[0],b[1]],style:drawArea()};
+  // an oval filling the box: its long axis across the middle, the third point on the box's edge (as MeshCore Open's editor does)
+  const x0=Math.min(a[0],b[0]),x1=Math.max(a[0],b[0]),y0=Math.min(a[1],b[1]),y1=Math.max(a[1],b[1]);
+  if(x1-x0>=y1-y0){const cy=Math.round((y0+y1)/2);return{type:'ellipse',first:[x0,cy],second:[x1,cy],third:[x0,y1===cy?y0:y1],style:drawArea()}}
+  const cx=Math.round((x0+x1)/2); return{type:'ellipse',first:[cx,y0],second:[cx,y1],third:[x1===cx?x0:x1,y0],style:drawArea()};
+}
+/** Fewer points along a freehand line (Ramer–Douglas–Peucker): each point costs bytes. */
+function drawSimplify(pts,eps){
+  if(pts.length<3)return pts;
+  const a=pts[0], b=pts[pts.length-1], dx=b[0]-a[0], dy=b[1]-a[1], len=Math.hypot(dx,dy);
+  let far=-1, at=0;
+  for(let i=1;i<pts.length-1;i++){const p=pts[i], d=len?Math.abs(dy*(p[0]-a[0])-dx*(p[1]-a[1]))/len:Math.hypot(p[0]-a[0],p[1]-a[1]); if(d>far){far=d;at=i}}
+  return far>eps?[...drawSimplify(pts.slice(0,at+1),eps).slice(0,-1),...drawSimplify(pts.slice(at),eps)]:[a,b];
+}
+function drawPen(pts,done){
+  const p=done?drawSimplify(pts,0.9):pts;
+  if(p.length<2)return{type:'dot',point:p[0],style:drawStroke()};
+  const closed=draw.fill&&p.length>2;
+  return{type:'path',points:p,closed,style:closed?drawArea():drawStroke()};
+}
+function drawPt(e,c){
+  const r=c.getBoundingClientRect(), [w,h]=drawDims(), k=v=>Number.isFinite(v)?v:0;
+  return [Math.max(0,Math.min(w-1,Math.floor(k((e.clientX-r.left)/r.width*w)))),Math.max(0,Math.min(h-1,Math.floor(k((e.clientY-r.top)/r.height*h))))];
+}
+function drawPaint(){
+  const c=document.getElementById('drCanvas'); if(!c||!window.MCOImgV4Render)return;
+  const g=c.getContext('2d'); g.setTransform?.(1,0,0,1,0,0); g.clearRect(0,0,c.width,c.height);
+  try{window.MCOImgV4Render.draw(g,drawDoc(draw.live?[...draw.figs,draw.live]:draw.figs),c.width,c.height)}catch{}
+}
+function openDraw(){
+  closeGifs(); if(pic.open)closePic(); draw.open=true; draw.err='';
+  document.getElementById('drawdlg').hidden=false; document.getElementById('drawBtn').setAttribute('aria-expanded','true'); renderDraw();
+  loadMco4().then(()=>{draw.ready=true;drawEncode();renderDraw()},()=>{draw.err='Watch couldn\'t load its drawing encoder';renderDraw()});
+}
+function closeDraw(){draw.open=false;draw.drag=null;draw.live=null;document.getElementById('drawdlg').hidden=true;document.getElementById('drawBtn').setAttribute('aria-expanded','false')}
+function renderDraw(){
+  const el=document.getElementById('drawdlg'); if(!draw.open)return;
+  const [w,h]=drawDims(), b=picBudget(), e=draw.enc, room=b.app??b.text, used=e?(b.app!=null?e.app.length:e.text.length):0, fits=!!e&&used<=room;
+  const rgb=i=>{const c=window.MCOImgView?.FIXED?.[DRAW_PROFILE]?.[i];return c==null?'#888':'#'+c.toString(16).padStart(6,'0')};
+  const fit=!draw.figs.length?'<span class="pd-fit">Draw something</span>':!e?'':fits?`<span class="pd-fit ok">${used} of ${room} bytes: fits</span>`
+    :`<span class="pd-fit over">${used-room} bytes too big: undo something, or draw it simpler or smaller</span>`;
+  const how=b.how==='data'?'Goes out as channel data, as MeshCore Open sends drawings.':'Goes out as an im4: message.';
+  const cw=Math.min(384,Math.max(160,(el.clientWidth||400)-20)), dpr=Math.min(3,Math.max(1,window.devicePixelRatio||1));
+  el.innerHTML=`<div class="pd-hd"><b>Send a drawing</b><small>${w}×${h}</small><button type="button" class="x" id="drX" title="Close (Esc)" aria-label="Close">×</button></div>
+    <div class="dr-tools" role="toolbar" aria-label="Drawing tools">${DRAW_TOOLS.map(([k,i,t])=>`<button type="button" data-tool="${k}" aria-pressed="${draw.tool===k}" title="${t}" aria-label="${t}">${i}</button>`).join('')}
+      <span class="dr-sep"></span>${DRAW_COLORS.map(c=>`<button type="button" class="dr-col" data-color="${c}" aria-pressed="${draw.color===c}" style="background:${rgb(c)}" title="Colour ${rgb(c)}" aria-label="Colour ${rgb(c)}"></button>`).join('')}</div>
+    <div class="dr-opts"><label>Line <select id="drWidth">${[1,2,3,5].map(x=>`<option value="${x}"${x===draw.width?' selected':''}>${x}</option>`).join('')}</select></label>
+      <label><input type="checkbox" id="drFill"${draw.fill?' checked':''}> Fill</label>
+      <label>Canvas <select id="drSize"${draw.figs.length?' disabled title="Clear the drawing to change its size"':''}>${DRAW_SIZES.map(([a,c],i)=>`<option value="${i}"${i===draw.size?' selected':''}>${a}×${c}</option>`).join('')}</select></label>
+      ${draw.tool==='text'?`<label>Text <input id="drText" maxlength="80" placeholder="type, then click the drawing" value="${esc(draw.text)}"></label><label>Size <select id="drFont">${DRAW_FONTS.map(x=>`<option value="${x}"${x===draw.font?' selected':''}>${x}</option>`).join('')}</select></label>`:''}</div>
+    <canvas id="drCanvas" width="${Math.round(cw*dpr)}" height="${Math.round(cw*h/w*dpr)}" style="width:${cw}px;height:${Math.round(cw*h/w)}px" aria-label="Drawing, ${w}×${h}"></canvas>
+    <div class="pd-fit">${draw.ready?fit:'Loading MeshCore Open\'s encoder…'}</div>${draw.err?`<div class="err" role="alert">${esc(draw.err)}</div>`:''}
+    <div class="pd-acts"><span>${how} MeshCore Open shows it; so does Watch.</span><button type="button" id="drUndo" ${draw.figs.length?'':'disabled'} title="Undo (Ctrl+Z)">Undo</button><button type="button" id="drClear" ${draw.figs.length?'':'disabled'}>Clear</button><button type="button" class="go" id="drSend" ${fits?'':'disabled'}>Send</button></div>`;
+  const c=document.getElementById('drCanvas');
+  const on=(t,f)=>c.addEventListener(t,f);
+  on('pointerdown',ev=>{if(!draw.ready||ev.button>0)return; ev.preventDefault(); const p=drawPt(ev,c);
+    if(draw.tool==='text'){const t=draw.text.trim(); if(!t){draw.err='Type the text first, then click where it goes';return renderDraw()}
+      draw.text=''; return drawAdd({type:'text',origin:p,width:null,fontSize:Math.min(draw.font,Math.max(w,h)),align:'left',text:t,style:{fill:null,stroke:draw.color,width:1}})}
+    try{c.setPointerCapture?.(ev.pointerId)}catch{}
+    draw.drag={start:p,pts:[p]}; draw.live=draw.tool==='pen'?drawPen([p]):drawShape(draw.tool,p,p); drawPaint()});
+  on('pointermove',ev=>{const d=draw.drag; if(!d)return; const p=drawPt(ev,c);
+    if(draw.tool==='pen'){const l=d.pts[d.pts.length-1]; if(l[0]===p[0]&&l[1]===p[1])return; d.pts.push(p); draw.live=drawPen(d.pts)}
+    else draw.live=drawShape(draw.tool,d.start,p);
+    drawPaint()});
+  const up=ev=>{const d=draw.drag; if(!d)return; draw.drag=null; draw.live=null;
+    if(ev.type==='pointercancel')return drawPaint();
+    const p=drawPt(ev,c); if(draw.tool==='pen'){const l=d.pts[d.pts.length-1]; if(l[0]!==p[0]||l[1]!==p[1])d.pts.push(p)}
+    drawAdd(draw.tool==='pen'?drawPen(d.pts,true):drawShape(draw.tool,d.start,p))};
+  on('pointerup',up); on('pointercancel',up);
+  drawPaint();
+}
+/** Send the drawing where the message box would: as channel data on a channel (when the radio can), else as text. */
+function sendDraw(){
+  const dropped=dropReplyForPicture(), e=draw.enc, b=picBudget();
+  if(!e||(b.app!=null?e.app.length>b.app:e.text.length>b.text)){draw.err='It doesn\'t fit where it would go: undo something';return renderDraw()}
+  if(document.getElementById('send').disabled){status(linkStatus?.state==='connected'?'Choose who to send it to first':'Connect the radio to send a drawing');return}
+  if(b.how==='data'){const tab=msgTabs().find(x=>x.key===msgTab); if(!tab)return;
+    send({type:'sendPicture',data:btoa(String.fromCharCode(...e.app)),channel:tab.index})}
+  else{const t=document.getElementById('txt'), kept=t.value; t.value=e.text; document.getElementById('chat').onsubmit(); t.value=kept; renderRoom()}
+  draw.figs=[]; draw.undone=[]; draw.enc=null; draw.err=''; closeDraw(); document.getElementById('txt').focus();
+  if(dropped)status('Sent as its own message, not as a reply: MeshCore Open shows drawings only that way');
+}
+document.getElementById('drawBtn').onclick=()=>draw.open?closeDraw():openDraw();
+{const el=document.getElementById('drawdlg');
+  el.addEventListener('click',e=>{const t=e.target.closest('button'); if(!t)return;
+    if(t.dataset.tool){draw.tool=t.dataset.tool;draw.err='';renderDraw();if(draw.tool==='text')document.getElementById('drText')?.focus();return}
+    if(t.dataset.color){draw.color=+t.dataset.color;return renderDraw()}
+    if(t.id==='drX'){closeDraw();document.getElementById('drawBtn').focus()} else if(t.id==='drUndo')drawUndo();
+    else if(t.id==='drClear'){draw.undone=[...draw.figs].reverse();draw.figs=[];draw.err='';drawEncode();renderDraw()} else if(t.id==='drSend')sendDraw()});
+  el.addEventListener('change',e=>{const id=e.target.id;
+    if(id==='drWidth')draw.width=+e.target.value; else if(id==='drFill')draw.fill=e.target.checked; else if(id==='drFont')draw.font=+e.target.value;
+    else if(id==='drSize'&&!draw.figs.length){draw.size=+e.target.value;draw.undone=[]} else return;
+    renderDraw()});
+  el.addEventListener('input',e=>{if(e.target.id==='drText')draw.text=e.target.value});
+  el.addEventListener('keydown',e=>{
+    if(e.key==='Escape'){e.preventDefault();closeDraw();document.getElementById('drawBtn').focus();return}
+    if(e.target.id==='drText'){if(e.key==='Enter')e.preventDefault();return}
+    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?drawRedo():drawUndo()}
+    else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='y'){e.preventDefault();drawRedo()}});
+}
+function showPicBtn(){const mc=radioKind==='meshcore';document.getElementById('picBtn').hidden=!mc;document.getElementById('drawBtn').hidden=!mc;
+  if(!mc&&pic.open)closePic();if(!mc&&draw.open)closeDraw()}
 // ---- GIFs: GIPHY search (the server asks GIPHY, src/gifs.ts); sent as "g:<id>" on MeshCore, as MeshCore Open does, or as its link ----
 const GIF_PATTERNS=[/^g:([A-Za-z0-9_-]{1,64})$/,
   /^https?:\/\/(?:media\d?|i)\.giphy\.com\/media\/(?:v1\.[A-Za-z0-9_.-]+\/)?([A-Za-z0-9_-]{1,64})\/[A-Za-z0-9_.-]+\.(?:gif|webp)(?:\?\S*)?$/,
@@ -2236,7 +2375,7 @@ const GIF_PATTERNS=[/^g:([A-Za-z0-9_-]{1,64})$/,
 function gifIdOf(text){const t=String(text||'').trim();for(const re of GIF_PATTERNS){const m=re.exec(t);if(m)return m[1]}return null}
 const gifUrl=id=>`https://media.giphy.com/media/${id}/giphy.gif`;
 const gifP={open:false,q:'',results:[],next:null,busy:false,err:'',configured:null,setKey:false,keyErr:'',seq:0,timer:0};
-function openGifs(){if(pic.open)closePic();gifP.open=true;const el=document.getElementById('gifdlg');el.hidden=false;document.getElementById('gifBtn').setAttribute('aria-expanded','true');
+function openGifs(){if(pic.open)closePic();if(draw.open)closeDraw();gifP.open=true;const el=document.getElementById('gifdlg');el.hidden=false;document.getElementById('gifBtn').setAttribute('aria-expanded','true');
   renderGifs();if(!gifP.results.length&&!gifP.busy)loadGifs(false);(document.getElementById('gifQ')||document.getElementById('gifKey'))?.focus()}
 function closeGifs(){gifP.open=false;gifP.setKey=false;document.getElementById('gifdlg').hidden=true;document.getElementById('gifBtn').setAttribute('aria-expanded','false')}
 function loadGifs(more){
@@ -2596,7 +2735,7 @@ function connect(){
     else if(m.type==='repeaterCmd')onRepeaterCmd(m);
     else if(m.type==='status')onNodeStatus(m);
     else if(m.type==='contactsMax'){contactsMax=m.max;renderNodes()}
-    else if(m.type==='channelData'){channelData=!!m.on;renderPic()}
+    else if(m.type==='channelData'){channelData=!!m.on;renderPic();renderDraw()}
     else if(m.type==='nodeRefresh')onNodeRefresh(m);
     else if(m.type==='nodesRemoved')removeNodes(m.nums);
     else if(m.type==='alert')onAlert(m.alert);

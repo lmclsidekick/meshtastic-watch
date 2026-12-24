@@ -7,7 +7,7 @@ import vm from "node:vm";
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
 const DECODER = "public/vendor/mcoimg/mcoimg-v4.js";
 const F = JSON.parse(read("tests/fixtures/mcoimg/v4-fixtures.json"));
-const fixtures: { name: string; text: string; expect: any }[] = F.fixtures;
+const fixtures: { name: string; text: string; expect: any; encoded?: { text: string; app: number[] } }[] = F.fixtures;
 const doc = (name: string) => fixtures.find((f) => f.name === name)!.expect.document;
 
 function load() {
@@ -21,11 +21,11 @@ function load() {
 const ctx = load();
 const decode = (t: string) => JSON.parse(ctx.MCOImgV4.decodeText(t));
 
-describe("the compiled MCOimg v4 decoder", () => {
+describe("the compiled MCOimg v4 codec", () => {
   it("is the file tools/mcoimg-v4/build.sh makes from MeshCore Open's sources", () => {
     expect(createHash("sha256").update(readFileSync(new URL(`../${DECODER}`, import.meta.url))).digest("hex"))
-      .toBe("dd6c38c0890f0f8a0d118bcfcd292d80378b48dba20aac6d3c634b0f26d7f5a9");
-    expect(read("public/vendor/mcoimg/NOTICE.md")).toContain("dd6c38c0890f0f8a0d118bcfcd292d80378b48dba20aac6d3c634b0f26d7f5a9");
+      .toBe("3c8bf257caff4f9d373922ae80b832e626f745e62b51c4dda37f60629034f41f");
+    expect(read("public/vendor/mcoimg/NOTICE.md")).toContain("3c8bf257caff4f9d373922ae80b832e626f745e62b51c4dda37f60629034f41f");
     expect(read("tools/mcoimg-v4/build.sh")).toContain("57c07f5c3ea315882a41f05419d0b6f121810cff");
   });
 
@@ -42,6 +42,22 @@ describe("the compiled MCOimg v4 decoder", () => {
     expect(decode(fixtures.find((f) => f.name === "tail-both")!.text)).toMatchObject({ targetName: "Ålice ✓", replyTimestamp: 0xffffffff, nonce: 255 });
     expect(doc("text-ru").figures[0].text).toBe("Привет, как дела?");
     expect(fixtures.filter((f) => !f.expect.ok).length).toBeGreaterThan(5);
+  });
+
+  it("encodes drawings exactly as MeshCore Open's encoder does (what the drawing panel sends)", () => {
+    const enc = fixtures.filter((f) => f.encoded);
+    expect(enc.length).toBeGreaterThan(300);
+    for (const f of enc) {
+      const r = JSON.parse(ctx.MCOImgV4.encodeWithNonce(JSON.stringify(f.expect.document), f.expect.nonce));
+      expect(r, f.name).toEqual({ ok: true, ...f.encoded });
+      expect(r.app[0]).toBe(0x14);
+    }
+    const one = JSON.stringify(doc("rects")), a = JSON.parse(ctx.MCOImgV4.encode(one)), b = JSON.parse(ctx.MCOImgV4.encode(one));
+    expect(decode(a.text).document).toEqual(doc("rects"));                    // a fresh nonce each time, as MeshCore Open sends
+    expect(a.app.length).toBe(b.app.length);
+    expect(JSON.parse(ctx.MCOImgV4.encode("{bad")).ok).toBe(false);
+    expect(JSON.parse(ctx.MCOImgV4.encode(JSON.stringify({ ...doc("rects"), figures: [{ type: "rect", first: [1, 1], second: [1, 1], third: [1, 1], style: { stroke: 1 } }] }))))
+      .toEqual({ ok: false, error: "MCOimg v4 area figure has duplicate control points" });
   });
 
   it("refuses what isn't a drawing without throwing", () => {

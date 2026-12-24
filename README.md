@@ -379,7 +379,7 @@ these under their message, drawn bigger pixel by pixel when they're tiny:
   its Dart source to JavaScript unchanged (`tools/mcoimg-v4/build.sh`), and draws them the way MeshCore Open's
   painter does. Text in a drawing uses Inter when the computer has it, otherwise a similar font, so line breaks
   can differ slightly from the app. Hover a drawing to see its size, and who it was drawn for if the sender named
-  someone. Watch can't send drawings.
+  someone.
 
 **📷**, next to **GIF** (MeshCore radios only), sends one. Choose a picture, or paste one into the message box, and
 Watch fits it into a single message:
@@ -393,6 +393,18 @@ Watch fits it into a single message:
   show it.
 - Expect something small, about 24 to 48 px: the format squeezes a picture into one radio packet. Simple pictures
   (logos, icons, a few flat colours) come out larger and sharper than photos.
+
+**✏️**, next to **📷** (MeshCore radios only), draws one to send, as MeshCore Open's drawings are made:
+
+- Tools: **✏️** pen (freehand), **╱** line, **▭** box, **◯** oval and **T** text (type it, then click where it goes),
+  in 16 colours, with a line width and **Fill** for boxes, ovals and closed pen shapes. **Undo** (Ctrl+Z, redo
+  Ctrl+Shift+Z), **Clear**. The canvas is 96×72; choose 64×48 (fewer bytes) or 128×96 before you start.
+- Each change is encoded with MeshCore Open's own encoder, and the byte count says whether it still fits in one
+  message. A drawing costs bytes per shape and per point, not per pixel: a few shapes and a short word fit easily.
+  Freehand lines are simplified as you draw them.
+- It goes out like a picture: as channel data on a channel when the firmware can, otherwise as `im4:` text.
+- A picture or drawing sent while replying goes out as its own message: MeshCore Open shows it only when it's the
+  whole message, and a reply would start with `@[name]`.
 
 Team beacons and the apps' own requests (`#TEL:`, `#T:`, `#CAP:`, `#WRC:`, `VR3:`) aren't chat, so they're hidden
 from the Messages list and don't count as unread. A line at the bottom of a channel says how many are hidden;

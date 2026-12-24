@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { bootPage, type Page } from "./helpers/page.js";
+import { mcoimgText } from "../src/mcoimg.js";
 
 const ME = 0x11111111, A = 0x222222aa, B = 0x333333bb, BCAST = 0xffffffff;
 const now = Date.now();
@@ -2677,6 +2678,105 @@ describe("GIFs and pictures in chat", () => {
     page.send(snapshot({ channels: CH }));
     await page.wait(100);
     expect(page.$("#picBtn").hidden).toBe(true);
+    expect(page.$("#drawBtn").hidden).toBe(true);
+  });
+
+  describe("drawing one and sending it", () => {
+    const open = async (): Promise<Page> => {
+      const page = await bootPage();
+      const w = page.window;
+      w.HTMLCanvasElement.prototype.getBoundingClientRect = () => ({ left: 0, top: 0, width: 384, height: 288, right: 384, bottom: 288 });
+      page.send(snapshot({ channels: CH, kind: "meshcore", caps: { traffic: true, text: { maxBytes: 160, prefix: true } } }));
+      await page.wait(100);
+      expect(page.$("#drawBtn").hidden).toBe(false);
+      page.click(page.$("#drawBtn"));
+      await until(() => !!page.$("#drawdlg .dr-col"));
+      await until(() => /Draw something/.test(text(page.$("#drawdlg"))));
+      return page;
+    };
+    // a drag across the 96×72 canvas, shown 384×288: 4 screen pixels to a drawing pixel
+    const drag = (pts: [number, number][]) => {
+      const fire = (type: string, [x, y]: [number, number]) =>
+        page!.$("#drCanvas").dispatchEvent(new page!.window.MouseEvent(type, { clientX: x * 4 + 1, clientY: y * 4 + 1, bubbles: true }));
+      fire("pointerdown", pts[0]!); pts.slice(1).forEach((p) => fire("pointermove", p)); fire("pointerup", pts.at(-1)!);
+    };
+    const tool = (k: string) => page!.click(page!.$(`#drawdlg [data-tool="${k}"]`));
+    const decode = (t: string) => JSON.parse(page!.evalInPage<string>(`MCOImgV4.decodeText(${JSON.stringify(t)})`));
+
+    it("draws with each tool, undoes, and sends it as an im4: message MeshCore Open reads", async () => {
+      page = await open();
+      expect(page.$$("#drawdlg [data-tool]").map((b: any) => b.dataset.tool)).toEqual(["pen", "line", "rect", "ellipse", "text"]);
+      expect(page.$("#drSend").disabled).toBe(true);
+      drag([[2, 2], [3, 5], [4, 9], [6, 12], [9, 14], [9, 14]]);                // freehand
+      tool("line"); drag([[10, 60], [50, 60]]);
+      page.click(page.$('#drawdlg [data-color="3"]'));                         // red
+      const fill = page.$("#drFill"); fill.checked = true; fill.dispatchEvent(new page.window.Event("change", { bubbles: true }));
+      tool("rect"); drag([[60, 10], [80, 30]]);
+      tool("ellipse"); drag([[20, 30], [50, 45]]);
+      tool("text");
+      page.click(page.$("#drCanvas")); drag([[5, 50], [5, 50]]);
+      expect(text(page.$("#drawdlg .err"))).toContain("Type the text first");
+      const input = page.$("#drText"); input.value = "Hi!"; input.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+      drag([[5, 20], [5, 20]]);
+      expect(text(page.$("#drawdlg"))).toMatch(/\d+ of 156 bytes: fits/);   // as text: 160 minus "Me: "
+      expect(page.evalInPage("drawDoc(draw.figs).figures.every(f=>f.visible===true)")).toBe(true);   // the painter shows only visible ones
+      tool("pen"); drag([[90, 70], [90, 70]]);                                  // a click: a dot
+      page.$("#drawdlg").dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true }));
+      page.click(page.$("#drSend"));
+      const sent = page.sent().filter((m: any) => m.type === "send").at(-1);
+      expect(sent).toMatchObject({ type: "send", channel: 0 });
+      expect(sent.text).toMatch(/^im4:\S+$/);
+      const d = decode(sent.text).document;
+      expect([d.width, d.height, d.profile, d.background]).toEqual([96, 72, 3, 0]);
+      expect(d.figures.map((f: any) => f.type)).toEqual(["path", "line", "rect", "ellipse", "text"]);
+      const [pen, line, rect, oval, words] = d.figures, colour = (i: number | null) => (i == null ? null : d.palette[i]);
+      expect(pen.points[0]).toEqual([2, 2]); expect(pen.points.at(-1)).toEqual([9, 14]);
+      expect(pen.points.length).toBeLessThan(6);                                // simplified
+      expect([line.start, line.end, colour(line.style.stroke)]).toEqual([[10, 60], [50, 60], 2]);   // black
+      expect([rect.first, rect.second, rect.third, colour(rect.style.fill)]).toEqual([[60, 10], [80, 30], [60, 30], 3]);
+      expect([oval.first, oval.second, oval.third]).toEqual([[20, 38], [50, 38], [20, 45]]);
+      expect([words.text, words.origin, words.fontSize, colour(words.style.stroke)]).toEqual(["Hi!", [5, 20], 12, 3]);
+      expect(page.$("#drawdlg").hidden).toBe(true);
+      expect(page.errors).toEqual([]);
+    }, 30_000);
+
+    it("sends it as channel data when the radio can, and not as a reply", async () => {
+      page = await open();
+      page.send({ type: "channelData", on: true });
+      await page.wait(20);
+      tool("rect"); drag([[10, 10], [40, 30]]);
+      expect(text(page.$("#drawdlg"))).toMatch(/\d+ of 160 bytes: fits.*channel data/);   // 163 - 1 - "Me"
+      expect(page.$("#drSize").disabled).toBe(true);                           // the canvas size is fixed once there's a drawing
+      page.evalInPage("replyingTo={mid:1,from:0,channel:0,text:'hi',time:Date.now()}");
+      page.click(page.$("#drSend"));
+      const m = page.sent().filter((x: any) => x.type === "sendPicture").at(-1);
+      expect(m.channel).toBe(0);
+      const app = Buffer.from(m.data, "base64");
+      expect(app[0]).toBe(0x14);
+      const d = decode(mcoimgText(app)!).document;                            // as the server keeps it
+      expect(d.figures).toMatchObject([{ type: "rect", first: [10, 10], second: [40, 30] }]);
+      expect(page.evalInPage("replyingTo")).toBeNull();
+      expect(text(page.$("#status"))).toContain("not as a reply");
+      expect(page.errors).toEqual([]);
+    }, 30_000);
+
+    it("says when it's too big to send, and starts again on Clear", async () => {
+      page = await open();
+      tool("text");
+      const input = page.$("#drText");
+      input.value = "A long line of text that keeps on going and going well past what one radio message can carry, honestly";
+      input.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+      drag([[1, 1], [1, 1]]);
+      for (let y = 10; y < 70; y += 6) {                                        // the box is drawn again after each one
+        const box = page.$("#drText"); box.value = "more words here, and more"; box.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+        drag([[1, y], [1, y]]);
+      }
+      expect(text(page.$("#drawdlg"))).toMatch(/\d+ bytes too big/);
+      expect(page.$("#drSend").disabled).toBe(true);
+      page.click(page.$("#drClear"));
+      expect(text(page.$("#drawdlg"))).toContain("Draw something");
+      expect(page.errors).toEqual([]);
+    }, 30_000);
   });
 
   it("shows pictures, drawings and GIFs in the Media list too", async () => {
