@@ -223,6 +223,8 @@ export class AlertMonitor {
     for (const [num, t] of this.waitingForName) { clearTimeout(t); this.raiseNewNode(num); }
     this.waitingForName.clear();
   }
+  /** Stop using the history before it closes: a late alert is still sent to pages and phones, just not saved. */
+  releaseDb() { this.d.db = undefined; }
 
   /** Periodic check: a radio outage that has lasted long enough, and favorites that went quiet. */
   check() {

@@ -86,6 +86,8 @@ export class FakeMeshCore {
   received: Uint8Array[] = [];
   /** Answer SetChannel with an error. */
   refuseSetChannel = false;
+  /** Never answer GetChannel (a radio that stops replying partway through setup). */
+  silentChannels = false;
   /** Texts the app asked to send: { to (6-byte key prefix hex) | channel, text }. */
   sent: { to?: string; channel?: number; text: string }[] = [];
   queue: Queued[] = [];
@@ -312,6 +314,7 @@ export class FakeMeshCore {
         return reply(Uint8Array.of(0));
       }
       case 31: { // GetChannel
+        if (this.silentChannels) return;
         const ch = (o.channels ?? [])[f[1]];
         if (!ch) return reply(Uint8Array.of(1, 2)); // Err NotFound
         return reply(new W().u8(18).u8(f[1]).cstr(ch.name, 32).bytes(ch.secret ?? new Uint8Array(16).fill(7)).done());
