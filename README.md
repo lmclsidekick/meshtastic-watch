@@ -340,7 +340,7 @@ Watch only listens: it never sends team traffic. Markers, reports and drawings a
 
 Some phone apps send voice clips, photos, GIFs and map markers as coded text in an ordinary message. The Messages
 list shows what each one is instead of the code: **🎤 Voice message**, **🎤 Push-to-talk**, **📷 Photo**,
-**🎬 Video** or **GIF**, with any caption. Watch can't play voice clips or videos: open them in the app. GIFs play
+**✏️ Drawing**, **🎬 Video** or **GIF**, with any caption. Watch can't play voice clips or videos: open them in the app. GIFs play
 in the list (see [GIFs and pictures](#gifs-and-pictures)). Hover
 one to see the code it was sent as. A **📍 Map marker** or **📍 Waypoint** shows on the map when you click it.
 Alerts and keyword alerts use the same labels.
@@ -374,7 +374,12 @@ these under their message, drawn bigger pixel by pixel when they're tiny:
   message. Sent as a direct message, they arrive as that text anyway.
 - Watch uses MCOimg's own decoder (MIT, vendored unchanged in `public/vendor/mcoimg/`, see its `NOTICE.md`). The
   page loads it the first time a picture shows.
-- Drawings (`im4:`, MCOimg v4: shapes, text and layers) show as **📷 Photo**: Watch can't draw them yet.
+- Drawings (`im4:`, **✏️ Drawing**: MCOimg v4, made of lines, shapes, text and small picture layers) show under
+  their message too, drawn sharp at about 160 px. Watch decodes them with MeshCore Open's own decoder, compiled from
+  its Dart source to JavaScript unchanged (`tools/mcoimg-v4/build.sh`), and draws them the way MeshCore Open's
+  painter does. Text in a drawing uses Inter when the computer has it, otherwise a similar font, so line breaks
+  can differ slightly from the app. Hover a drawing to see its size, and who it was drawn for if the sender named
+  someone. Watch can't send drawings.
 
 **📷**, next to **GIF** (MeshCore radios only), sends one. Choose a picture, or paste one into the message box, and
 Watch fits it into a single message:

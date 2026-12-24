@@ -71,6 +71,7 @@ export async function bootPage(opts: {
       // the legend starts folded; tests have it open unless they unset legendHidden
       for (const [k, v] of Object.entries({ legendHidden: "0", ...opts.localStorage })) if (v !== undefined) w.localStorage.setItem(k, v);
       w.SVGSVGElement.prototype.createSVGRect = () => ({}); // Leaflet's SVG support check
+      w.Path2D ??= class { moveTo() {} lineTo() {} closePath() {} ellipse() {} quadraticCurveTo() {} arc() {} };
       w.HTMLCanvasElement.prototype.getContext = function () {
         return new Proxy({}, { get: (t: any, k) => (k in t ? t[k] : () => ({})), set: (t: any, k, v) => ((t[k] = v), true) });
       };

@@ -9,7 +9,7 @@ describe("coded chat messages", () => {
     expect(codedMessage("VM1:1ps9wxb:w:5:5 VOICE")).toEqual({ kind: "voice", label: "🎤 Voice message" });
     expect(codedMessage("VI1:11um4ka:14:h:3p IMAGE Where I want to camp")).toEqual({ kind: "photo", label: "📷 Photo: Where I want to camp" });
     expect(codedMessage("VV1:1ps9wxb:15:6v:a VIDEO")).toEqual({ kind: "video", label: "🎬 Video" });
-    expect(codedMessage("im4:Zx8#qP}a")).toEqual({ kind: "photo", label: "📷 Photo" });
+    expect(codedMessage("im4:Zx8#qP}a")).toEqual({ kind: "photo", label: "✏️ Drawing" });
     expect(codedMessage("g:3o7TKSjRrfIPjeiVyM")).toEqual({ kind: "gif", label: "GIF" });
   });
 

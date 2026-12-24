@@ -6,7 +6,8 @@
 //   VV1:… VIDEO [caption]                            a video clip
 //     (fields base36; the clip itself is fetched over the radio by the apps that play it; Watch catches the pieces
 //      of photos and videos fetched on a channel: media.ts)
-//   im3:<base91> / im4:<base91>                      a small photo sent as text
+//   im3:<base91>                                     a small photo sent as text (MeshCore Open)
+//   im4:<base91>                                     a drawing sent as text (MeshCore Open)
 //   g:<id>                                           a GIF
 //   m:<lat>,<lon>|<label>|<flags>                    a map marker
 //   #WAY:[<id>|]<name>|<lat>|<lon>|…                 a waypoint
@@ -41,7 +42,8 @@ export function codedMessage(text: string): CodedMessage | undefined {
     if (caption === "PTT") return { kind: "talk", label: "🎤 Push-to-talk" };
     return { kind: "voice", label: withCaption("🎤 Voice message", caption) };
   }
-  if (/^im[34]:\S+$/.test(t)) return { kind: "photo", label: "📷 Photo" };
+  if (/^im3:\S+$/.test(t)) return { kind: "photo", label: "📷 Photo" };
+  if (/^im4:\S+$/.test(t)) return { kind: "photo", label: "✏️ Drawing" };
   if (/^g:[A-Za-z0-9_-]+$/.test(t)) return { kind: "gif", label: "GIF" };
   const mk = /^m:([-0-9.]+),([-0-9.]+)\|([^|]*)\|([\s\S]*)$/.exec(t);
   if (mk) {
