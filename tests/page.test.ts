@@ -19,6 +19,7 @@ const snapshot = (extra: object = {}) => ({
   neighbors: [{ reporter: A, time: now - 3600e3, interval: 10800, neighbors: [{ num: B, snr: -16.5 }] }],
   ...extra,
 });
+const until = async (ok: () => unknown, ms = 5000) => { const end = Date.now() + ms; while (!ok()) { if (Date.now() > end) throw new Error("timed out"); await new Promise((r) => setTimeout(r, 25)); } };
 const text = (el: any) => el.textContent.replace(/\s+/g, " ").trim();
 
 let page: Page | undefined;
@@ -2607,6 +2608,51 @@ describe("GIFs and pictures in chat", () => {
     await page.wait(20);
     expect(page.$$("#msgs .mimg.mco img")).toHaveLength(3);
     expect(page.errors).toEqual([]);
+  });
+
+  it("fits a picture into one message and sends it as text, or as channel data when the radio can", async () => {
+    page = await bootPage();
+    const w = page.window, W = 40, H = 30, data = new Uint8ClampedArray(W * H * 4);
+    for (let i = 0; i < W * H; i++) data.set(i % W < 20 ? [200, 40, 40, 255] : [40, 40, 200, 255], i * 4);   // red | blue
+    w.createImageBitmap = async () => ({ width: W, height: H });               // jsdom can't read picture files
+    const draw = w.HTMLCanvasElement.prototype.getContext;
+    w.HTMLCanvasElement.prototype.getContext = function (this: any, ...a: any[]) {    // the picture's pixels, as read back
+      const ctx = draw.apply(this, a);
+      return new Proxy(ctx, { get: (t: any, k) => (k === "getImageData" ? () => ({ width: W, height: H, data }) : t[k]) });
+    };
+    page.send(snapshot({ channels: CH, kind: "meshcore", caps: { traffic: true, text: { maxBytes: 160, prefix: true } } }));
+    await page.wait(100);
+    expect(page.$("#picBtn").hidden).toBe(false);
+    page.evalInPage("openPic(new File(['x'], 'trail.png', { type: 'image/png' }))");
+    await until(() => page!.$("#pdSend") && !page!.$("#pdSend").disabled, 20_000);
+    expect(text(page.$("#picdlg"))).toMatch(/\d+×\d+, \d+ colours · \d+ of 156 bytes: fits/);   // 160 minus "Me: "
+    expect(page.$("#picdlg .pd-prev img")).not.toBeNull();
+    page.click(page.$("#pdSend"));
+    const sent = page.sent().filter((m: any) => m.type === "send").at(-1);
+    expect(sent).toMatchObject({ type: "send", channel: 0 });
+    expect(sent.text).toMatch(/^im3:\S+$/);
+    expect(page.$("#picdlg").hidden).toBe(true);
+
+    // a radio that sends channel data: the same picture goes out as it
+    page.send({ type: "channelData", on: true });
+    page.evalInPage("openPic(new File(['x'], 'trail.png', { type: 'image/png' }))");
+    await until(() => page!.$("#pdSend") && !page!.$("#pdSend").disabled, 20_000);
+    expect(text(page.$("#picdlg"))).toMatch(/of 160 bytes: fits.*channel data/);  // 163 - 1 - "Me"
+    const size = page.$("#pdSize"); size.value = "8"; size.dispatchEvent(new w.Event("change", { bubbles: true }));
+    await until(() => page!.$("#picdlg .pd-fit")?.textContent.startsWith("8×6"), 20_000);
+    page.click(page.$("#pdSend"));
+    const pic = page.sent().filter((m: any) => m.type === "sendPicture").at(-1);
+    expect(pic.channel).toBe(0);
+    expect(Buffer.from(pic.data, "base64")[0]).toBe(0x13);
+    w.HTMLCanvasElement.prototype.getContext = draw;
+    expect(page.errors).toEqual([]);
+  }, 60_000);
+
+  it("offers pictures only on MeshCore radios", async () => {
+    page = await bootPage();
+    page.send(snapshot({ channels: CH }));
+    await page.wait(100);
+    expect(page.$("#picBtn").hidden).toBe(true);
   });
 
   it("shows pictures and GIFs in the Media list too", async () => {

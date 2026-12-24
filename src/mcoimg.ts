@@ -25,6 +25,25 @@ export function base91(bytes: Uint8Array): string {
   return out;
 }
 
+/** The most channel data the radio sends in one packet, as MeshCore Open counts it (its spec says 165). */
+export const MCOIMG_CHANNEL_DATA_MAX = 163;
+/** Channel data with pictures: firmware version code 11 and newer (as MeshCore Open checks). */
+export const CHANNEL_DATA_MIN_FIRMWARE = 11;
+
+/** The channel data for a picture: the sender's name, then the app payload (0x13 | body or 0x14 | body). */
+export function mcoimgChannelData(sender: string, app: Uint8Array): Uint8Array {
+  const name = Buffer.from(sender, "utf8"), len: number[] = [];
+  let n = name.length;
+  do { len.push((n & 0x7f) | (n > 0x7f ? 0x80 : 0)); n >>>= 7; } while (n);
+  return Uint8Array.from([...len, ...name, ...app]);
+}
+
+/** The picture an app payload carries, as its im3:/im4: text; null when it isn't one. */
+export function mcoimgText(app: Uint8Array): string | null {
+  if (app.length < 5) return null;
+  return app[0] === V3 ? "im3:" + base91(app) : app[0] === V4 ? "im4:" + base91(app.subarray(1)) : null;
+}
+
 /** A picture sent as channel data: who sent it (the name their radio uses) and its text form. Null for anything else. */
 export function mcoimgFromChannelData(data: Uint8Array): { sender: string; text: string } | null {
   let at = 0, len = 0;

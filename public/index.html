@@ -188,6 +188,18 @@
  #gifdlg .gp-foot{display:flex;gap:8px;align-items:center;color:var(--mut);font-size:11px} #gifdlg .gp-foot span{flex:1}
  #gifdlg .gp-foot button,#gifdlg form button,#gifdlg .more{background:#26313f;color:var(--fg);border:0;border-radius:4px;padding:2px 9px;font:12px system-ui,sans-serif;cursor:pointer}
  #gifdlg form{display:flex;gap:6px}
+ #chat #picBtn{background:#26313f;color:var(--fg);padding:0 8px;font-size:14px} #chat #picBtn[aria-expanded="true"]{background:#334155;box-shadow:inset 0 0 0 1px var(--acc)} #chat #picBtn[hidden]{display:none}
+ #picdlg{border-top:1px solid #26313f;padding:8px 10px 8px;display:flex;flex-direction:column;gap:6px} #picdlg[hidden]{display:none}
+ #picdlg .pd-hd{display:flex;align-items:center;gap:6px} #picdlg .pd-hd b{flex:1} #picdlg .x{background:none;border:0;color:var(--mut);font-size:18px;cursor:pointer;padding:0 4px}
+ #picdlg .pd-body{display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap}
+ #picdlg .pd-prev{min-width:96px;min-height:72px;display:flex;align-items:center;justify-content:center;border-radius:6px;background:repeating-conic-gradient(#2a3340 0 25%,#1c242e 0 50%) 0 0/12px 12px;color:var(--mut);font-size:12px;padding:4px}
+ #picdlg .pd-prev img{image-rendering:pixelated;display:block;max-width:100%}
+ #picdlg .pd-ctl{display:grid;grid-template-columns:auto auto;gap:4px 8px;align-items:center;font-size:12px;color:var(--mut)}
+ #picdlg select{background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:5px;padding:2px 4px;font:12px system-ui,sans-serif}
+ #picdlg .pd-fit{font-size:12px;color:var(--mut)} #picdlg .pd-fit.ok{color:#7fd88f} #picdlg .pd-fit.over{color:#ff8080} #picdlg .err{color:#ff8080;font-size:12px}
+ #picdlg .pd-acts{display:flex;gap:6px;align-items:center} #picdlg .pd-acts span{flex:1;font-size:11px;color:var(--mut)}
+ #picdlg .pd-acts button{background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:4px 12px;font:600 12px system-ui,sans-serif;cursor:pointer}
+ #picdlg .pd-acts button.go{background:var(--acc);color:#0b1016} #picdlg .pd-acts button:disabled{opacity:.45;cursor:default}
  #radioBtn{margin-left:8px;background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 8px;font:12px system-ui,sans-serif;cursor:pointer;vertical-align:1px}
  #radioBtn:hover{background:#33415a}
  #radios{left:50px;top:46px;width:360px;max-width:calc(100% - 66px);max-height:calc(100% - 140px);overflow:auto;z-index:1001;display:none;background:var(--panel);padding:12px;border:1px solid #2b3848;box-shadow:0 10px 30px rgba(0,0,0,.45)}
@@ -333,7 +345,7 @@
   <div class="pane" id="alerts"><div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you.</div></div></section>
  <section id="trafficBox" class="sec" data-sec="traffic" role="tabpanel"><h3 id="feedHd"><select id="feedRadio" hidden aria-label="Show packets heard on" title="Show packets heard on the main radio, the MediaMesh second radio, or both"><option value="">All radios</option><option value="r1">Main radio</option><option value="r2">MediaMesh</option></select></h3><div class="pane" id="feed"><div class="empty">Waiting for packets…</div></div></section>
  <section id="msgBox" class="sec" data-sec="messages" role="tabpanel"><h3><input id="msgq" type="search" placeholder="Search messages…" aria-label="Search saved messages" autocomplete="off" maxlength="100"><button type="button" id="mediaBtn" class="hb" aria-pressed="false" title="Media: every photo, voice clip, video, GIF and map marker in the saved messages">🖼 Media</button></h3><div id="msgtabs" role="tablist" aria-label="Channels"></div><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
- <div id="gifdlg" role="dialog" aria-label="GIFs" hidden></div><div id="replyBar" hidden></div><form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><span id="room" aria-live="polite"></span><button type="button" id="gifBtn" title="Send a GIF" aria-label="Send a GIF" aria-expanded="false" aria-controls="gifdlg">GIF</button><button id="send">Send</button></form><div id="pace" hidden></div><div id="longNote" hidden></div></section>
+ <div id="gifdlg" role="dialog" aria-label="GIFs" hidden></div><div id="picdlg" role="dialog" aria-label="Send a picture" hidden></div><div id="replyBar" hidden></div><form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><span id="room" aria-live="polite"></span><button type="button" id="picBtn" title="Send a small picture (as MeshCore Open sends them)" aria-label="Send a picture" aria-expanded="false" aria-controls="picdlg" hidden>📷</button><input type="file" id="picFile" accept="image/*" hidden><button type="button" id="gifBtn" title="Send a GIF" aria-label="Send a GIF" aria-expanded="false" aria-controls="gifdlg">GIF</button><button id="send">Send</button></form><div id="pace" hidden></div><div id="longNote" hidden></div></section>
 </aside>
 <script>
 const BROADCAST=0xffffffff, SEG_MS=900, FADE_MS=1600, MAX_ANIMS=80, LINK_TTL=30*60e3;
@@ -2101,6 +2113,105 @@ function loadMco(){return mco.load||=addScript('vendor/mcoimg/mcoimg-v3-codec.gl
 /** A picture shown in the Media list: MeshCore Open's own, or a GIF. */
 function mediaPic(text){const t=String(text||'').trim(), g=gifIdOf(t);
   return /^im3:/.test(t)?mcoSlot(t):g?`<span class="mimg gif"><img src="${gifUrl(g)}" alt="GIF" loading="lazy" referrerpolicy="no-referrer" data-gif="${g}"></span>`:''}
+// ---- sending a small picture (MeshCore radios): shrunk and fitted into one packet by mcoimg-view.js, in a worker ----
+let channelData=false; // the radio sends channel data: on a channel, pictures go out as it (more room), as MeshCore Open sends them
+const PIC_DATA_MAX=163; // channel data in one packet, as MeshCore Open counts it (src/mcoimg.ts)
+const pic={open:false,src:null,name:'',busy:'',tries:0,opts:null,result:null,err:'',worker:null,seq:0,dither:false};
+/** How the picture will go and how much room it has: channel data on a channel (not a reply), else text. */
+function picBudget(){
+  const onChannel=!replyingTo&&dmTarget()==null&&msgTab!=='dm';
+  if(onChannel&&channelData){const nb=utf8Len(nodes.get(me)?.name||'');return{app:PIC_DATA_MAX-nb-(nb>127?2:1),how:'data'}}
+  return{text:textRoom()??0,how:'text'};
+}
+const picFits=(r,b=picBudget())=>!!r&&(b.app!=null?r.enc.appBytes<=b.app:r.enc.textBytes<=b.text);
+const picUsed=(r,b=picBudget())=>b.app!=null?r.enc.appBytes:r.enc.textBytes;
+function picWorker(){ // the fitting runs off the page's thread; inline where there are no workers
+  if(pic.worker!==null)return pic.worker;
+  try{pic.worker=typeof Worker==='function'?new Worker('mcoimg-worker.js'):false}catch{pic.worker=false}
+  if(pic.worker)pic.worker.onmessage=e=>picReply(e.data);
+  return pic.worker;
+}
+function picRun(job){
+  const id=++pic.seq, w=picWorker(); job={...job,id};
+  if(w){w.postMessage(job);return}
+  loadMco().then(async()=>{const V=window.MCOImgView;
+    try{if(job.opts){const img=V.makeImage(job.src,job.opts);picReply({id,result:{opts:job.opts,img,enc:V.encode(img)}})}
+      else picReply({id,result:await V.autoFit(job.src,V.fitsBudget(job.budget),{dither:job.dither,progress:n=>picReply({id,progress:n})})})}
+    catch(e){picReply({id,error:String(e?.message||e)})}},()=>picReply({id,error:'Watch couldn\'t load its picture encoder'}));
+}
+function picReply(m){
+  if(m.id!==pic.seq)return; // an answer to an older request
+  if(m.progress!=null){pic.tries=m.progress;return renderPic()}
+  pic.busy='';
+  if(m.error){pic.err=m.error;return renderPic()}
+  if(!m.result){pic.result=null;pic.err='Even the smallest version doesn\'t fit in one message';return renderPic()}
+  pic.result=m.result; pic.opts={...m.result.opts}; pic.err=''; pic.preview=null; renderPic();
+}
+function picFit(){pic.busy='fit';pic.tries=0;pic.err='';renderPic();picRun({src:pic.src,budget:picBudget(),dither:pic.dither})}
+function picTry(){pic.busy='try';pic.err='';renderPic();picRun({src:pic.src,opts:{...pic.opts,dither:pic.dither}})}
+/** A picture file (or one pasted): read at up to 512 pixels, then fitted. */
+async function openPic(file){
+  if(!file||!/^image\//.test(file.type)){status('That isn\'t a picture');return}
+  if(file.size>40e6){status('That picture file is too big');return}
+  closeGifs(); pic.open=true; pic.name=file.name||'Pasted picture'; pic.src=null; pic.result=null; pic.err=''; pic.busy='read'; pic.opts=null;
+  document.getElementById('picdlg').hidden=false; document.getElementById('picBtn').setAttribute('aria-expanded','true'); renderPic();
+  try{
+    const bmp=await createImageBitmap(file), k=Math.min(1,512/Math.max(bmp.width,bmp.height));
+    const c=document.createElement('canvas'); c.width=Math.max(1,Math.round(bmp.width*k)); c.height=Math.max(1,Math.round(bmp.height*k));
+    const g=c.getContext('2d'); g.drawImage(bmp,0,0,c.width,c.height);
+    const d=g.getImageData(0,0,c.width,c.height); pic.src={width:c.width,height:c.height,rgba:d.data};
+    loadMco().then(picFit,()=>{pic.busy='';pic.err='Watch couldn\'t load its picture encoder';renderPic()});
+  }catch{pic.busy='';pic.err='Couldn\'t read that picture';renderPic()}
+}
+function closePic(){pic.open=false;pic.seq++;pic.busy='';document.getElementById('picdlg').hidden=true;document.getElementById('picBtn').setAttribute('aria-expanded','false')}
+function picPreview(r){ // the picture as the other side will see it, drawn bigger pixel by pixel
+  if(pic.preview?.r===r)return pic.preview.html;
+  let html='';
+  try{const rgba=window.MCOImgView.toRgba(r.img), c=document.createElement('canvas'); c.width=r.img.width; c.height=r.img.height;
+    c.getContext('2d').putImageData(new ImageData(rgba,r.img.width,r.img.height),0,0);
+    const z=Math.max(1,Math.min(8,Math.floor(160/Math.max(r.img.width,r.img.height))));
+    html=`<img src="${c.toDataURL('image/png')}" width="${r.img.width*z}" height="${r.img.height*z}" alt="Preview, ${r.img.width}×${r.img.height}">`}catch{}
+  pic.preview={r,html}; return html;
+}
+function renderPic(){
+  const el=document.getElementById('picdlg'); if(!pic.open)return;
+  const b=picBudget(), r=pic.result, fits=picFits(r,b), V=window.MCOImgView;
+  const sizes=(V?.SIZES||[64,48,32,24,16,8]), colors=(V?.COLORS||[16,8,4,2]);
+  const working=pic.busy==='read'?'Reading the picture…':pic.busy==='fit'?`Finding the best fit… (${pic.tries} tried)`:pic.busy==='try'?'Encoding…':'';
+  const fit=!r?'':fits?`<span class="pd-fit ok">${picUsed(r,b)} of ${b.app??b.text} bytes: fits</span>`:`<span class="pd-fit over">${picUsed(r,b)-(b.app??b.text)} bytes too big: make it smaller or use fewer colours</span>`;
+  const ctl=pic.opts?`<label for="pdSize">Size</label><select id="pdSize">${sizes.map(x=>`<option value="${x}"${x===pic.opts.longest?' selected':''}>${x} px</option>`).join('')}</select>
+    <label for="pdColors">Colours</label><select id="pdColors">${colors.map(x=>`<option value="${x}"${x===pic.opts.colors?' selected':''}>${x}</option>`).join('')}</select>
+    <label for="pdDither">Dither</label><input type="checkbox" id="pdDither"${pic.dither?' checked':''}>`:'';
+  const how=b.how==='data'?'Goes out as channel data, as MeshCore Open sends pictures.':'Goes out as an im3: message.';
+  el.innerHTML=`<div class="pd-hd"><b>Send a picture</b><small>${esc(pic.name)}</small><button type="button" class="x" id="pdX" title="Close (Esc)" aria-label="Close">×</button></div>
+    <div class="pd-body"><div class="pd-prev">${r?picPreview(r):working||'—'}</div><div class="pd-ctl">${ctl}</div></div>
+    ${r&&r.img?`<div class="pd-fit">${r.img.width}×${r.img.height}, ${pic.opts.colors} colours · ${fit}</div>`:''}
+    ${working&&r?`<div class="pd-fit">${working}</div>`:''}${pic.err?`<div class="err" role="alert">${esc(pic.err)}</div>`:''}
+    <div class="pd-acts"><span>${how} MeshCore Open shows it; so does Watch.</span><button type="button" id="pdFit" ${pic.busy||!pic.src?'disabled':''} title="Find the largest, most faithful version that fits">Best fit</button><button type="button" class="go" id="pdSend" ${!fits||pic.busy?'disabled':''}>Send</button></div>`;
+}
+/** Send the fitted picture where the message box would: as channel data on a channel (when the radio can), else as text. */
+function sendPic(){
+  const r=pic.result, b=picBudget();
+  if(!picFits(r,b)){pic.err='It no longer fits where it would go: try Best fit again';return renderPic()}
+  if(document.getElementById('send').disabled){status(linkStatus?.state==='connected'?'Choose who to send it to first':'Connect the radio to send a picture');return}
+  if(b.how==='data'){const tab=msgTabs().find(x=>x.key===msgTab); if(!tab)return;
+    send({type:'sendPicture',data:btoa(String.fromCharCode(...r.enc.app)),channel:tab.index})}
+  else{const t=document.getElementById('txt'), kept=t.value; t.value=r.enc.text; document.getElementById('chat').onsubmit(); t.value=kept; renderRoom()}
+  closePic(); document.getElementById('txt').focus();
+}
+document.getElementById('picBtn').onclick=()=>pic.open?closePic():document.getElementById('picFile').click();
+document.getElementById('picFile').onchange=e=>{const f=e.target.files?.[0]; e.target.value=''; if(f)openPic(f)};
+document.getElementById('txt').addEventListener('paste',e=>{if(radioKind!=='meshcore')return;
+  const f=[...(e.clipboardData?.files||[])].find(x=>/^image\//.test(x.type)); if(f){e.preventDefault();openPic(f)}});
+{const el=document.getElementById('picdlg');
+  el.addEventListener('click',e=>{const id=e.target.id;
+    if(id==='pdX'){closePic();document.getElementById('picBtn').focus()} else if(id==='pdFit')picFit(); else if(id==='pdSend')sendPic()});
+  el.addEventListener('change',e=>{const id=e.target.id; if(!pic.opts)return;
+    if(id==='pdSize')pic.opts.longest=+e.target.value; else if(id==='pdColors')pic.opts.colors=+e.target.value; else if(id==='pdDither')pic.dither=e.target.checked; else return;
+    picTry()});
+  el.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();closePic();document.getElementById('picBtn').focus()}});
+}
+function showPicBtn(){document.getElementById('picBtn').hidden=radioKind!=='meshcore';if(radioKind!=='meshcore'&&pic.open)closePic()}
 // ---- GIFs: GIPHY search (the server asks GIPHY, src/gifs.ts); sent as "g:<id>" on MeshCore, as MeshCore Open does, or as its link ----
 const GIF_PATTERNS=[/^g:([A-Za-z0-9_-]{1,64})$/,
   /^https?:\/\/(?:media\d?|i)\.giphy\.com\/media\/(?:v1\.[A-Za-z0-9_.-]+\/)?([A-Za-z0-9_-]{1,64})\/[A-Za-z0-9_.-]+\.(?:gif|webp)(?:\?\S*)?$/,
@@ -2110,7 +2221,7 @@ const GIF_PATTERNS=[/^g:([A-Za-z0-9_-]{1,64})$/,
 function gifIdOf(text){const t=String(text||'').trim();for(const re of GIF_PATTERNS){const m=re.exec(t);if(m)return m[1]}return null}
 const gifUrl=id=>`https://media.giphy.com/media/${id}/giphy.gif`;
 const gifP={open:false,q:'',results:[],next:null,busy:false,err:'',configured:null,setKey:false,keyErr:'',seq:0,timer:0};
-function openGifs(){gifP.open=true;const el=document.getElementById('gifdlg');el.hidden=false;document.getElementById('gifBtn').setAttribute('aria-expanded','true');
+function openGifs(){if(pic.open)closePic();gifP.open=true;const el=document.getElementById('gifdlg');el.hidden=false;document.getElementById('gifBtn').setAttribute('aria-expanded','true');
   renderGifs();if(!gifP.results.length&&!gifP.busy)loadGifs(false);(document.getElementById('gifQ')||document.getElementById('gifKey'))?.focus()}
 function closeGifs(){gifP.open=false;gifP.setKey=false;document.getElementById('gifdlg').hidden=true;document.getElementById('gifBtn').setAttribute('aria-expanded','false')}
 function loadGifs(more){
@@ -2452,7 +2563,7 @@ function connect(){
   const ws=sock=new WebSocket('ws://'+location.host);
   ws.onopen=renderStatus; ws.onclose=()=>{renderStatus();checkSignedIn();setTimeout(connect,2000)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);
-    if(m.type==='snapshot'){if(m.radio&&onRadio(m.radio))return;applyCaps(m);if(TL.mode==='history')leaveHistory();loadAlerts(m);if('firmware' in m)firmware=m.firmware??null;if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);if('staleDays' in m)staleDays=m.staleDays;if('scanReadyAt' in m)scanReadyAt=m.scanReadyAt||0;contactsMax=m.contactsMax??null;contactBusy.clear();logins.clear();nodeStatus.clear();(m.logins||[]).forEach(l=>logins.set(l.num,{state:'ok',admin:l.admin}));repRoutes.clear();routeDraft.clear();(m.repeaterRoutes||[]).forEach(r=>repRoutes.set(r.num,{mode:r.mode,path:r.path}));renderRefreshBtns();linkStatus=m.link||null;radioSettings=m.settings||null;if('canEditSettings' in m)canEditSettings=!!m.canEditSettings;setForm.edits={};setForm.saving=false;renderStatus();renderPicker();loadHistory(m)}
+    if(m.type==='snapshot'){if(m.radio&&onRadio(m.radio))return;applyCaps(m);if(TL.mode==='history')leaveHistory();loadAlerts(m);if('firmware' in m)firmware=m.firmware??null;if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);if('staleDays' in m)staleDays=m.staleDays;if('scanReadyAt' in m)scanReadyAt=m.scanReadyAt||0;contactsMax=m.contactsMax??null;channelData=!!m.channelData;showPicBtn();contactBusy.clear();logins.clear();nodeStatus.clear();(m.logins||[]).forEach(l=>logins.set(l.num,{state:'ok',admin:l.admin}));repRoutes.clear();routeDraft.clear();(m.repeaterRoutes||[]).forEach(r=>repRoutes.set(r.num,{mode:r.mode,path:r.path}));renderRefreshBtns();linkStatus=m.link||null;radioSettings=m.settings||null;if('canEditSettings' in m)canEditSettings=!!m.canEditSettings;setForm.edits={};setForm.saving=false;renderStatus();renderPicker();loadHistory(m)}
     else if(m.type==='link'){linkStatus=m.link;if(m.link?.state!=='connected'&&logins.size){logins.clear();if(selected!=null)renderCard()}renderStatus();renderPicker()}
     else if(m.type==='firmware'){firmware=m.firmware;renderPicker()}
     else if(m.type==='me')setMe(m.num);
@@ -2470,6 +2581,7 @@ function connect(){
     else if(m.type==='repeaterCmd')onRepeaterCmd(m);
     else if(m.type==='status')onNodeStatus(m);
     else if(m.type==='contactsMax'){contactsMax=m.max;renderNodes()}
+    else if(m.type==='channelData'){channelData=!!m.on;renderPic()}
     else if(m.type==='nodeRefresh')onNodeRefresh(m);
     else if(m.type==='nodesRemoved')removeNodes(m.nums);
     else if(m.type==='alert')onAlert(m.alert);

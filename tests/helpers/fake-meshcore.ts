@@ -155,7 +155,7 @@ export class FakeMeshCore {
   savesRegion = true;
   regions = true;
 
-  constructor(public opts: { key: Uint8Array; name: string; lat?: number; lon?: number; contacts?: FakeContact[]; channels?: FakeChannel[]; channelSlots?: number;
+  constructor(public opts: { key: Uint8Array; name: string; lat?: number; lon?: number; contacts?: FakeContact[]; channels?: FakeChannel[]; channelSlots?: number; firmwareVer?: number;
     model?: string } ) {
     this.server = createServer((s) => {
       this.sockets.add(s);
@@ -257,7 +257,7 @@ export class FakeMeshCore {
     const o = this.opts;
     switch (f[0]) {
       case 22: // DeviceQuery -> DeviceInfo
-        return reply(new W().u8(13).i8(8).u8(this.maxContacts / 2).u8(o.channelSlots ?? 8).bytes(new Uint8Array(4)).cstr("1 Dec 2026", 12).str(o.model ?? "Heltec V3").done());
+        return reply(new W().u8(13).i8(o.firmwareVer ?? 8).u8(this.maxContacts / 2).u8(o.channelSlots ?? 8).bytes(new Uint8Array(4)).cstr("1 Dec 2026", 12).str(o.model ?? "Heltec V3").done());
       case 1: // AppStart -> SelfInfo
       {
         const r = this.radio;
@@ -343,6 +343,8 @@ export class FakeMeshCore {
         if (this.confirm) setTimeout(() => this.push(new W().u8(0x82).u32(ack).u32(800).done()), 20);
         return;
       }
+      case 62: // SendChannelData: channel, path length, path, data type (2), data
+        return reply(Uint8Array.of(this.refuse.has(62) ? 1 : 0));
       case 3: { // SendChannelTxtMsg: type, channel, ts(4), text
         this.sent.push({ channel: f[2], text: new TextDecoder().decode(f.slice(7)) });
         return reply(Uint8Array.of(0));

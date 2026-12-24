@@ -487,6 +487,13 @@ export class MeshState {
     await this.driver.sendText(text, to, channel, reply);
   }
 
+  /** A small picture sent as channel data, the way MeshCore Open sends them (only radios whose firmware can). */
+  async sendPicture(app: Uint8Array, channel = 0) {
+    if (!this.driver.sendPicture) throw new NotSupportedError("Sending pictures as channel data");
+    if (!Number.isInteger(channel) || channel < 0 || channel > MAX_CHANNEL) throw new Error(`Channel must be 0 to ${MAX_CHANNEL}`);
+    await this.driver.sendPicture(app, channel);
+  }
+
   /** Ask the radio to send its node list again; optionally clear stale nodes afterwards. */
   refreshNodes(clearStale = false) {
     if (!this.driver.refreshNodes) throw new NotSupportedError("Refreshing the node list");

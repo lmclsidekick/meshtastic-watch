@@ -903,6 +903,33 @@ describe("a MeshCore radio", () => {
     expect(s.database!.mediaMessages(10).map((x) => x.text)).toEqual([fx.text, fx.text]);
   });
 
+  it("sends a picture as channel data after the radio's name, on firmware that can", async () => {
+    const s = mgr.state;
+    const fx = JSON.parse(readFileSync(new URL("./fixtures/mcoimg/v3-js-decoder-fixtures.json", import.meta.url), "utf8")).fixtures[3];
+    const app = Uint8Array.from(Buffer.from(fx.appPayloadBase64, "base64"));
+    expect(s.snapshot()).toMatchObject({ channelData: false });            // the fake says firmware 8
+    await expect(s.sendPicture(app, 1)).rejects.toThrow(/can't send channel data/);
+
+    radio.opts.firmwareVer = 11;
+    radio.drop();
+    await until(() => mgr.status.state === "reconnecting");
+    await until(() => mgr.status.state === "connected" && (s.snapshot() as { channelData?: boolean }).channelData === true);
+    expect(out).toContainEqual({ type: "channelData", on: true });
+    const before = radio.received.length;
+    await s.sendPicture(app, 1);
+    await until(() => out.some((m) => m.type === "textStatus" && m.ok));
+    const frame = radio.received.slice(before).find((f) => f[0] === 62)!;
+    const name = Buffer.from("Demo Base");
+    expect(Array.from(frame)).toEqual([62, 1, 0xff, 0x20, 0x01, name.length, ...name, ...app]); // flood, type 0x0120
+    expect(out.find((m) => m.type === "text" && m.text.startsWith("im3:"))).toMatchObject({ from: ME, channel: 1, text: fx.text });
+
+    await expect(s.sendPicture(Uint8Array.from([0x13, ...new Uint8Array(160)]), 1)).rejects.toThrow(/bytes too big/);
+    await expect(s.sendPicture(Uint8Array.of(0x21, 1, 2, 3, 4), 1)).rejects.toThrow("That isn't a picture");
+    radio.refuse.add(62);
+    await s.sendPicture(app, 0);
+    await until(() => out.some((m) => m.type === "textStatus" && m.ok === false));
+  });
+
   it("explains a full contact list once, and quietly takes notice of contacts the radio drops (newer firmware)", async () => {
     const log = vi.spyOn(console, "log");
     try {
