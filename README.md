@@ -340,7 +340,8 @@ Watch only listens: it never sends team traffic. Markers, reports and drawings a
 
 Some phone apps send voice clips, photos, GIFs and map markers as coded text in an ordinary message. The Messages
 list shows what each one is instead of the code: **🎤 Voice message**, **🎤 Push-to-talk**, **📷 Photo**,
-**🎬 Video** or **GIF**, with any caption. Watch can't play voice clips, videos or GIFs: open them in the app. Hover
+**🎬 Video** or **GIF**, with any caption. Watch can't play voice clips or videos: open them in the app. GIFs play
+in the list (see [GIFs and pictures](#gifs-and-pictures)). Hover
 one to see the code it was sent as. A **📍 Map marker** or **📍 Waypoint** shows on the map when you click it.
 Alerts and keyword alerts use the same labels.
 
@@ -432,6 +433,28 @@ favorites), `src/db.ts` (history), `src/alerts.ts` (favorite alerts), `src/web.t
 The Messages box has a tab for each channel configured on your radio, named like the Meshtastic apps do (the
 primary channel shows its preset, e.g. **LongFast**, when it has no name), plus **Direct** for direct messages in
 both directions. Tabs show how many unread messages arrived since you last opened them.
+
+### GIFs and pictures
+
+**GIF**, next to **Send**, searches GIPHY (an empty search shows what's trending). Click a GIF to send it where the
+message box would: the open channel, the person you're writing to, or as a reply. Whatever you were typing stays
+in the box.
+
+- On a MeshCore radio a GIF goes out as `g:<GIPHY id>`, the way MeshCore Open sends them, so MeshCore Open shows
+  it as the GIF. On Meshtastic it goes out as its GIPHY link, which the Meshtastic apps show as a link.
+- The Messages list plays GIFs sent either way, and GIPHY links pasted by hand. Showing them needs the computer
+  viewing the page to be online.
+- Links in messages can be clicked (they open in a new tab). A link to a picture (`.jpg`, `.png`, `.gif`, `.webp`)
+  gets a **🖼 Show picture** button. The picture loads only when you click it, because loading it tells that site
+  this computer's address, and anyone on the mesh can send a link.
+
+GIF search needs a free GIPHY API key. The first time you click **GIF** on the PC running Watch, the panel says how
+to get one at [developers.giphy.com](https://developers.giphy.com/dashboard/): paste it there and it's kept in
+`data/app.json`. **GIPHY key** in the panel changes it, and saving an empty key removes it. Pages on other devices
+can search once the key is set, but never see it: the search goes through Watch. You can also set the key with the
+`GIPHY_API_KEY` environment variable (handy with Docker); it then can't be changed from the page.
+
+A free key allows only so many searches an hour, so Watch keeps each search's results for 10 minutes.
 
 ### Adding channels (MeshCore)
 

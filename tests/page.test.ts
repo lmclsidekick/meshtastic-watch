@@ -2513,3 +2513,98 @@ describe("MeshCore radios", () => {
     expect(page.errors).toEqual([]);
   });
 });
+
+describe("GIFs and pictures in chat", () => {
+  const CH = [{ index: 0, name: "Public", role: "primary", named: true }];
+  const msg = (txt: string, mid: number) => ({ type: "text", time: now - 60e3 + mid, from: A, to: BCAST, channel: 0, text: txt, mid });
+  const gifs = (configured: boolean) => (u: URL) => u.pathname === "/api/gifs"
+    ? { body: configured ? { configured: true, results: [{ id: "cat1", title: "A cat", preview: "https://media2.giphy.com/media/cat1/100.gif", width: 150, height: 100 }], next: 24 }
+      : { configured: false, results: [] } } : undefined;
+
+  it("shows MeshCore Open's g: GIFs and GIPHY links as the GIF, and links as links", async () => {
+    page = await bootPage();
+    page.send(snapshot({ channels: CH, messages: [msg("g:abc-123", 1), msg("https://giphy.com/gifs/funny-cat-XyZ789", 2),
+      msg("map at https://example.com/x?a=1&b=2. ok", 3), msg("javascript:alert(1)", 4)] }));
+    await page.wait(100);
+    const imgs = page.$$("#msgs img[data-gif]").map((i) => i.getAttribute("src"));
+    expect(imgs).toEqual(["https://media.giphy.com/media/XyZ789/giphy.gif", "https://media.giphy.com/media/abc-123/giphy.gif"]);
+    const a = page.$("#msgs a[href]");
+    expect(a.getAttribute("href")).toBe("https://example.com/x?a=1&b=2");   // the full stop after it isn't part of it
+    expect(a.getAttribute("rel")).toContain("noopener");
+    expect(page.$$("#msgs a[href]")).toHaveLength(1);                          // not javascript:
+    expect(page.$$("#msgs .showpic")).toHaveLength(0);                         // not a picture
+    expect(page.errors).toEqual([]);
+  });
+
+  it("shows a picture link only when asked", async () => {
+    page = await bootPage();
+    page.send(snapshot({ channels: CH, messages: [msg("look https://pics.example.org/trail.JPG", 1)] }));
+    await page.wait(100);
+    expect(page.$$("#msgs img")).toHaveLength(0);                              // nothing loaded from that site yet
+    const b = page.$("#msgs .showpic");
+    expect(b.title).toContain("pics.example.org");
+    page.click(b);
+    const img = page.$("#msgs img[data-pic]");
+    expect(img.getAttribute("src")).toBe("https://pics.example.org/trail.JPG");
+    expect(img.getAttribute("referrerpolicy")).toBe("no-referrer");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("searches GIPHY and sends the GIF the way the radio's apps show it", async () => {
+    page = await bootPage({ api: gifs(true) });
+    page.send(snapshot({ channels: CH, kind: "meshcore", caps: { traffic: true, text: { maxBytes: 160, prefix: true } } }));
+    await page.wait(100);
+    page.$("#txt").value = "half typed";
+    page.click(page.$("#gifBtn"));
+    await page.wait(20);
+    expect(page.$("#gifdlg").hidden).toBe(false);
+    expect(page.fetched).toContain("/api/gifs?q=");
+    const q = page.$("#gifQ"); q.value = "cat"; q.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+    await page.wait(500);
+    expect(page.fetched).toContain("/api/gifs?q=cat");
+    page.click(page.$("#gifMore"));
+    await page.wait(20);
+    expect(page.fetched).toContain("/api/gifs?q=cat&offset=24");
+    page.click(page.$('#gifdlg [data-gid="cat1"]'));
+    expect(page.sent()).toContainEqual({ type: "send", text: "g:cat1", channel: 0 });   // as MeshCore Open sends them
+    expect(page.$("#txt").value).toBe("half typed");                                     // what was being typed stays
+    expect(page.$("#gifdlg").hidden).toBe(true);
+    expect(page.errors).toEqual([]);
+  });
+
+  it("sends a GIPHY link on Meshtastic", async () => {
+    page = await bootPage({ api: gifs(true) });
+    page.send(snapshot({ channels: CH }));
+    await page.wait(100);
+    page.click(page.$("#gifBtn"));
+    await page.wait(20);
+    page.click(page.$('#gifdlg [data-gid="cat1"]'));
+    expect(page.sent()).toContainEqual({ type: "send", text: "https://media.giphy.com/media/cat1/giphy.gif", channel: 0 });
+    expect(page.errors).toEqual([]);
+  });
+
+  it("asks for a GIPHY key on this PC, and only says how elsewhere", async () => {
+    page = await bootPage({ api: gifs(false) });
+    page.send(snapshot({ channels: CH, canEditSettings: true }));
+    await page.wait(100);
+    page.click(page.$("#gifBtn"));
+    await page.wait(20);
+    expect(text(page.$("#gifdlg"))).toContain("developers.giphy.com");
+    page.$("#gifKey").value = " abcdefghij0123456789 ";
+    page.$("#gifKeyForm").dispatchEvent(new page.window.Event("submit", { bubbles: true, cancelable: true }));
+    expect(page.sent()).toContainEqual({ type: "giphyKey", key: "abcdefghij0123456789" });
+    page.send({ type: "error", text: "GIPHY key not saved: That doesn't look like a GIPHY API key" });
+    await page.wait(20);
+    expect(text(page.$("#gifdlg .err"))).toBe("That doesn't look like a GIPHY API key");
+    page.close();
+
+    page = await bootPage({ api: gifs(false) });
+    page.send(snapshot({ channels: CH, canEditSettings: false }));
+    await page.wait(100);
+    page.click(page.$("#gifBtn"));
+    await page.wait(20);
+    expect(page.$("#gifKey")).toBeNull();
+    expect(text(page.$("#gifdlg"))).toContain("on the PC running Watch");
+    expect(page.errors).toEqual([]);
+  });
+});

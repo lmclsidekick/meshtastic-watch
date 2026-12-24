@@ -175,6 +175,19 @@
  #pace,#longNote{padding:0 12px 8px;color:var(--fair);font-size:12px} #pace[hidden],#longNote[hidden]{display:none} #longNote{color:var(--mut)}
  #msgs .st.unheard{color:var(--fair)} #msgs button.resend{margin-left:6px;background:#26313f;color:var(--fg);border:0;border-radius:4px;padding:0 7px;font:11px system-ui,sans-serif;cursor:pointer}
  #msgs button.resend:hover{background:#334155}
+ #msgs .mimg.gif img{cursor:default;max-height:200px} #msgs .mimg .nogif{font-style:italic}
+ #msgs a{color:var(--acc);word-break:break-all} #msgs .showpic{display:inline-block;margin:3px 0 0;background:#26313f;color:var(--fg);border:0;border-radius:4px;padding:1px 8px;font:12px system-ui,sans-serif;cursor:pointer} #msgs .showpic:hover{background:#334155}
+ #chat #gifBtn{background:#26313f;color:var(--fg);padding:0 9px;font-size:12px} #chat #gifBtn[aria-expanded="true"]{background:#334155;box-shadow:inset 0 0 0 1px var(--acc)}
+ #gifdlg{border-top:1px solid #26313f;padding:8px 10px 6px;display:flex;flex-direction:column;gap:6px;max-height:340px;min-height:0} #gifdlg[hidden]{display:none}
+ #gifdlg .gp-hd{display:flex;gap:6px;align-items:center} #gifdlg input{flex:1;min-width:0;background:var(--bg);color:var(--fg);border:1px solid #2b3848;padding:6px 8px;border-radius:6px;font:inherit}
+ #gifdlg .x{background:none;border:0;color:var(--mut);font-size:18px;cursor:pointer;padding:0 4px} #gifdlg .x:hover{color:var(--fg)}
+ #gifdlg .gp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:4px;overflow-y:auto;min-height:0}
+ #gifdlg .gp-it{padding:0;border:0;border-radius:5px;overflow:hidden;background:#111820;cursor:pointer;height:84px} #gifdlg .gp-it img{width:100%;height:100%;object-fit:cover;display:block}
+ #gifdlg .gp-it:hover,#gifdlg .gp-it:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
+ #gifdlg .gp-note{color:var(--mut);font-size:12px} #gifdlg .gp-note a{color:var(--acc)} #gifdlg .err{color:#ff8080;font-size:12px}
+ #gifdlg .gp-foot{display:flex;gap:8px;align-items:center;color:var(--mut);font-size:11px} #gifdlg .gp-foot span{flex:1}
+ #gifdlg .gp-foot button,#gifdlg form button,#gifdlg .more{background:#26313f;color:var(--fg);border:0;border-radius:4px;padding:2px 9px;font:12px system-ui,sans-serif;cursor:pointer}
+ #gifdlg form{display:flex;gap:6px}
  #radioBtn{margin-left:8px;background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 8px;font:12px system-ui,sans-serif;cursor:pointer;vertical-align:1px}
  #radioBtn:hover{background:#33415a}
  #radios{left:50px;top:46px;width:360px;max-width:calc(100% - 66px);max-height:calc(100% - 140px);overflow:auto;z-index:1001;display:none;background:var(--panel);padding:12px;border:1px solid #2b3848;box-shadow:0 10px 30px rgba(0,0,0,.45)}
@@ -320,7 +333,7 @@
   <div class="pane" id="alerts"><div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you.</div></div></section>
  <section id="trafficBox" class="sec" data-sec="traffic" role="tabpanel"><h3 id="feedHd"><select id="feedRadio" hidden aria-label="Show packets heard on" title="Show packets heard on the main radio, the MediaMesh second radio, or both"><option value="">All radios</option><option value="r1">Main radio</option><option value="r2">MediaMesh</option></select></h3><div class="pane" id="feed"><div class="empty">Waiting for packets…</div></div></section>
  <section id="msgBox" class="sec" data-sec="messages" role="tabpanel"><h3><input id="msgq" type="search" placeholder="Search messages…" aria-label="Search saved messages" autocomplete="off" maxlength="100"><button type="button" id="mediaBtn" class="hb" aria-pressed="false" title="Media: every photo, voice clip, video, GIF and map marker in the saved messages">🖼 Media</button></h3><div id="msgtabs" role="tablist" aria-label="Channels"></div><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
- <div id="replyBar" hidden></div><form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><span id="room" aria-live="polite"></span><button id="send">Send</button></form><div id="pace" hidden></div><div id="longNote" hidden></div></section>
+ <div id="gifdlg" role="dialog" aria-label="GIFs" hidden></div><div id="replyBar" hidden></div><form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><span id="room" aria-live="polite"></span><button type="button" id="gifBtn" title="Send a GIF" aria-label="Send a GIF" aria-expanded="false" aria-controls="gifdlg">GIF</button><button id="send">Send</button></form><div id="pace" hidden></div><div id="longNote" hidden></div></section>
 </aside>
 <script>
 const BROADCAST=0xffffffff, SEG_MS=900, FADE_MS=1600, MAX_ANIMS=80, LINK_TTL=30*60e3;
@@ -2026,7 +2039,7 @@ function codedLabel(text){
     if(c==='PTT')return{kind:'talk',label:'🎤 Push-to-talk'};
     return{kind:'voice',label:cap('🎤 Voice message',c)}}
   if(/^im[34]:\S+$/.test(t))return{kind:'photo',label:'📷 Photo'};
-  if(/^g:[A-Za-z0-9_]+$/.test(t))return{kind:'gif',label:'GIF'};
+  if(/^g:[A-Za-z0-9_-]+$/.test(t))return{kind:'gif',label:'GIF'};
   const mk=/^m:([-0-9.]+),([-0-9.]+)\|([^|]*)\|([\s\S]*)$/.exec(t);
   if(mk){const lat=num(mk[1]),lon=num(mk[2]);if(place(lat,lon))return{kind:'marker',label:cap('📍 Map marker',mk[3].trim()),lat,lon}}
   if(t.startsWith('#WAY:')){const f=t.slice(5).split('|');
@@ -2037,8 +2050,10 @@ const isBeacon=m=>codedLabel(m.text)?.kind==='beacon';
 const plainText=t=>codedLabel(t)?.label??t;  // for quotes and previews
 let showBeacons=false;try{showBeacons=localStorage.getItem('showBeacons')==='1'}catch{}
 function msgBody(m){
+  const gid=gifIdOf(m.text);
+  if(gid)return `<span class="coded" title="A GIF from GIPHY (sent as “${esc(clip(m.text,60))}”)">GIF</span><span class="mimg gif"><img src="${gifUrl(gid)}" alt="GIF" loading="lazy" referrerpolicy="no-referrer" data-gif="${gid}"></span>`;
   const c=codedLabel(m.text);
-  if(!c)return esc(m.text);
+  if(!c)return linkify(m.text);
   if(c.kind==='beacon')return `<span class="coded" title="A team beacon: apps send these to share positions; they aren't chat">${esc(m.text)}</span>`;
   const raw=` (sent as “${clip(m.text,60)}”)`;
   if(c.lat!=null)return `<span class="coded" data-latlon="${c.lat},${c.lon}" title="Show it on the map${esc(raw)}">${esc(c.label)}</span>`;
@@ -2046,6 +2061,91 @@ function msgBody(m){
   if(cl)return `<span class="coded" title="A ${cl.kind} sent from a phone app. The apps fetch it on request; Watch shows it once it hears its pieces, when someone fetches it on this channel${esc(raw)}">${esc(c.label)}</span>${clipSlot(cl)}`;
   return `<span class="coded" title="${c.kind==='gif'?'A GIF':'A clip'} sent from a phone app. Watch can't ${c.kind==='photo'||c.kind==='gif'?'show':'play'} it: open it in the app${esc(raw)}">${esc(c.label)}</span>`;
 }
+// ---- links in messages; a link to a picture shows it on a click (loading it tells that site this computer's address) ----
+const URL_RE=/\bhttps?:\/\/[^\s<>"'`]+[^\s<>"'`.,;:!?)\]]/g;
+const isPicUrl=u=>/^https?:\/\/[^/]+\/\S*\.(?:png|jpe?g|gif|webp|avif)(?:[?#]\S*)?$/i.test(u);
+const shownPics=new Set(); // picture links shown since the page opened
+function linkify(text){
+  let out='',at=0; const pics=[];
+  for(const mt of String(text).matchAll(URL_RE)){
+    const u=mt[0]; out+=esc(text.slice(at,mt.index))+`<a href="${esc(u)}" target="_blank" rel="noopener noreferrer nofollow">${esc(u)}</a>`; at=mt.index+u.length;
+    if(isPicUrl(u)&&!pics.includes(u))pics.push(u);
+  }
+  out+=esc(text.slice(at));
+  return out+pics.slice(0,3).map(u=>{const host=new URL(u).host;
+    return shownPics.has(u)?`<span class="mimg"><img src="${esc(u)}" alt="Picture from ${esc(host)}" loading="lazy" referrerpolicy="no-referrer" data-pic></span>`
+      :`<button type="button" class="showpic" data-showpic="${esc(u)}" title="Loads it from ${esc(host)}, which then sees this computer's address">🖼 Show picture</button>`}).join(' ');
+}
+// ---- GIFs: GIPHY search (the server asks GIPHY, src/gifs.ts); sent as "g:<id>" on MeshCore, as MeshCore Open does, or as its link ----
+const GIF_PATTERNS=[/^g:([A-Za-z0-9_-]{1,64})$/,
+  /^https?:\/\/(?:media\d?|i)\.giphy\.com\/media\/(?:v1\.[A-Za-z0-9_.-]+\/)?([A-Za-z0-9_-]{1,64})\/[A-Za-z0-9_.-]+\.(?:gif|webp)(?:\?\S*)?$/,
+  /^https?:\/\/i\.giphy\.com\/([A-Za-z0-9_-]{1,64})\.(?:gif|webp)$/,
+  /^https?:\/\/giphy\.com\/gifs\/(?:[^\s/?]*-)?([A-Za-z0-9_]{1,64})\/?(?:\?\S*)?$/];
+/** The GIPHY id a whole message is: "g:<id>" or a GIPHY link. */
+function gifIdOf(text){const t=String(text||'').trim();for(const re of GIF_PATTERNS){const m=re.exec(t);if(m)return m[1]}return null}
+const gifUrl=id=>`https://media.giphy.com/media/${id}/giphy.gif`;
+const gifP={open:false,q:'',results:[],next:null,busy:false,err:'',configured:null,setKey:false,keyErr:'',seq:0,timer:0};
+function openGifs(){gifP.open=true;const el=document.getElementById('gifdlg');el.hidden=false;document.getElementById('gifBtn').setAttribute('aria-expanded','true');
+  renderGifs();if(!gifP.results.length&&!gifP.busy)loadGifs(false);(document.getElementById('gifQ')||document.getElementById('gifKey'))?.focus()}
+function closeGifs(){gifP.open=false;gifP.setKey=false;document.getElementById('gifdlg').hidden=true;document.getElementById('gifBtn').setAttribute('aria-expanded','false')}
+function loadGifs(more){
+  const seq=++gifP.seq; gifP.busy=true; gifP.err=''; if(!more){gifP.results=[];gifP.next=null}
+  renderGifs();
+  fetch(`/api/gifs?q=${encodeURIComponent(gifP.q)}${more&&gifP.next?'&offset='+gifP.next:''}`).then(r=>r.json().then(j=>({ok:r.ok,j})))
+    .then(({ok,j})=>{if(seq!==gifP.seq)return;gifP.busy=false;
+      if(!ok){gifP.err=j?.error||'Search failed';return renderGifs()}
+      gifP.configured=!!j.configured; gifP.results=more?gifP.results.concat(j.results||[]):(j.results||[]); gifP.next=j.next??null; renderGifs()})
+    .catch(()=>{if(seq!==gifP.seq)return;gifP.busy=false;gifP.err='Could not search. Is Watch still running?';renderGifs()});
+}
+function renderGifs(){
+  const el=document.getElementById('gifdlg'); if(!gifP.open)return;
+  const keyForm=`<form id="gifKeyForm"><input id="gifKey" type="text" placeholder="GIPHY API key" autocomplete="off" spellcheck="false" aria-label="GIPHY API key"><button type="submit">Save</button>${gifP.configured?'<button type="button" id="gifKeyX">Cancel</button>':''}</form>${gifP.keyErr?`<div class="err" role="alert">${esc(gifP.keyErr)}</div>`:''}`;
+  const setup=canEditSettings?`<div class="gp-note">GIF search uses GIPHY, which needs a free API key: sign in at <a href="https://developers.giphy.com/dashboard/" target="_blank" rel="noopener noreferrer">developers.giphy.com</a>, choose <b>Create an API key</b>, and paste it here. It stays on this PC.</div>${keyForm}`
+    :`<div class="gp-note">GIF search isn't set up yet: add a GIPHY key in this panel on the PC running Watch.</div>`;
+  const paste='<div class="gp-note">You can also paste a GIF or picture link into the message box.</div>';
+  if(gifP.configured===false||gifP.setKey){
+    el.innerHTML=`<div class="gp-hd"><b>GIFs</b><span style="flex:1"></span><button type="button" class="x" id="gifX" title="Close (Esc)" aria-label="Close">×</button></div>${setup}${gifP.setKey?'':paste}`;
+    return;
+  }
+  const focus=document.activeElement?.id==='gifQ', caret=focus?document.activeElement.selectionStart:null;
+  const scroll=el.querySelector('.gp-grid')?.scrollTop||0;
+  const items=gifP.results.map(r=>`<button type="button" class="gp-it" data-gid="${esc(r.id)}" title="${esc(r.title||'GIF')}"><img src="${esc(r.preview)}" alt="${esc(r.title||'GIF')}" loading="lazy" referrerpolicy="no-referrer"></button>`).join('');
+  el.innerHTML=`<div class="gp-hd"><input id="gifQ" type="search" placeholder="Search GIPHY (empty: trending)" value="${esc(gifP.q)}" maxlength="50" autocomplete="off" aria-label="Search GIFs"><button type="button" class="x" id="gifX" title="Close (Esc)" aria-label="Close">×</button></div>
+    ${gifP.err?`<div class="err" role="alert">${esc(gifP.err)}</div>`:''}
+    ${items?`<div class="gp-grid">${items}</div>`:`<div class="gp-note">${gifP.busy||gifP.configured==null?'Searching…':gifP.err?'':'No GIFs found.'}</div>`}
+    ${gifP.next&&items?`<button type="button" class="more" id="gifMore" ${gifP.busy?'disabled':''}>${gifP.busy?'Loading…':'More'}</button>`:''}
+    <div class="gp-foot"><span>Powered by GIPHY · click one to send it${radioKind==='meshcore'?' (as MeshCore Open sends GIFs)':' as a link'}</span>${canEditSettings?'<button type="button" id="gifKeySet">GIPHY key</button>':''}</div>`;
+  const g=el.querySelector('.gp-grid'); if(g)g.scrollTop=scroll;
+  if(focus){const q=document.getElementById('gifQ');q.focus();if(caret!=null)try{q.setSelectionRange(caret,caret)}catch{}}
+}
+/** Send a GIF where the message box would send: the channel, the person, or as a reply. */
+function sendGif(id){
+  if(document.getElementById('send').disabled){status(linkStatus?.state==='connected'?'Choose who to send it to first':'Connect the radio to send a GIF');return}
+  const t=document.getElementById('txt'), kept=t.value;
+  t.value=radioKind==='meshcore'?'g:'+id:gifUrl(id);
+  document.getElementById('chat').onsubmit();
+  t.value=kept; renderRoom(); closeGifs(); t.focus();
+}
+document.getElementById('gifBtn').onclick=()=>gifP.open?closeGifs():openGifs();
+{const el=document.getElementById('gifdlg');
+  el.addEventListener('click',e=>{
+    const it=e.target.closest('[data-gid]'); if(it)return sendGif(it.dataset.gid);
+    const id=e.target.id;
+    if(id==='gifX'){closeGifs();document.getElementById('gifBtn').focus()}
+    else if(id==='gifMore')loadGifs(true);
+    else if(id==='gifKeySet'){gifP.setKey=true;gifP.keyErr='';renderGifs();document.getElementById('gifKey')?.focus()}
+    else if(id==='gifKeyX'){gifP.setKey=false;gifP.keyErr='';renderGifs()}
+  });
+  el.addEventListener('input',e=>{if(e.target.id!=='gifQ')return;gifP.q=e.target.value;clearTimeout(gifP.timer);gifP.timer=setTimeout(()=>loadGifs(false),450)});
+  el.addEventListener('submit',e=>{e.preventDefault();if(e.target.id!=='gifKeyForm')return;gifP.keyErr='';send({type:'giphyKey',key:document.getElementById('gifKey').value.trim()||null})});
+  el.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();closeGifs();document.getElementById('gifBtn').focus()}
+    else if(e.key==='Enter'&&e.target.id==='gifQ'){e.preventDefault();clearTimeout(gifP.timer);loadGifs(false)}});
+}
+function onGifConfig(m){gifP.configured=!!m.configured;gifP.setKey=false;gifP.keyErr='';gifP.results=[];if(gifP.open){renderGifs();if(m.configured)loadGifs(false)}}
+// a GIF that won't load (offline, or GIPHY took it down): say so instead of a broken picture
+document.getElementById('msgs').addEventListener('error',e=>{const i=e.target;if(i?.tagName!=='IMG')return;
+  if(i.dataset.gif!=null)i.outerHTML='<span class="nogif">Couldn\'t load it: is this computer online?</span>';
+  else if(i.dataset.pic!=null)i.outerHTML='<span class="nogif">Couldn\'t load the picture.</span>'},true);
 // ---- media: photos and videos caught by listening (src/media.ts), and the list of every media message ----
 /** The photo or video a message announces (VI1:/VV1:): its session id and how many pieces it has. */
 function clipOf(text){
@@ -2231,6 +2331,8 @@ function notePace(){
 }
 document.getElementById('msgs').onclick=e=>{
   const pic=e.target.closest('img[data-view]'); if(pic){viewClip(pic.dataset.view);return}
+  if(e.target.closest('a[href]'))return; // a link opens in a new tab, and doesn't pick the person to answer
+  const sp=e.target.closest('[data-showpic]'); if(sp){shownPics.add(sp.dataset.showpic);renderMsgs();return}
   if(e.target.closest('[data-media-close]')){closeMedia();return}
   const mh=e.target.closest('.row[data-mhit]');
   if(mh&&mediaList?.items&&!e.target.closest('[data-latlon]')){ // open the conversation the media message is in, at that message
@@ -2354,6 +2456,8 @@ function connect(){
     else if(m.type==='settings')onSettings(m);
     else if(m.type==='settingsSaved')onSettingsSaved();
     else if(m.type==='radios')onRadios(m);
+    else if(m.type==='gifConfig')onGifConfig(m);
+    else if(m.type==='error'&&/^GIPHY key not saved/.test(m.text)){gifP.keyErr=m.text.replace(/^[^:]+: /,'');renderGifs()}
     else if(m.type==='error'&&/^Settings not saved/.test(m.text)){setForm.saving=false;setForm.err=m.text;renderPicker()}
     else if(m.type==='error'&&chd.busy&&/^(Channel not|Could not show the channel)/.test(m.text)){chd.busy='';chd.err=m.text.replace(/^[^:]+: /,'');renderChannels()}
     else if(m.type==='channelAdded'){chd.busy='';chd.err='';chd.fresh=m.index;chd.draft={};status(`Added ${m.name}`);msgTab='ch'+m.index;try{localStorage.setItem('msgTab',msgTab)}catch{};renderMsgs();renderComposer();renderChannels()}

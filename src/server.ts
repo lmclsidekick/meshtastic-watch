@@ -11,6 +11,7 @@ import { AppConfig } from "./app-config.js";
 import { RadioManager, migrateLegacyDb } from "./radios.js";
 import { MODES, connLabel, validConnection, listSerialPorts, scanBluetooth, type Connection } from "./connections.js";
 import { Notifier, channelsFor, notifyConfigFromEnv, describe as describeNotify } from "./notify.js";
+import { Gifs } from "./gifs.js";
 
 const DATA_DIR = process.env.DATA_DIR ?? "data";
 const PORT = Number(process.env.PORT ?? 3000);
@@ -58,8 +59,13 @@ try {
 }
 if (notifier.enabled) console.log(`Phone alerts: ${describeNotify(notifyConfigFromEnv())}`);
 
+// GIF search: the GIPHY key from GIPHY_API_KEY, or else the one set in the page's GIF panel (kept in app.json)
+const ENV_GIPHY_KEY = process.env.GIPHY_API_KEY?.trim() || undefined;
+const gifs = new Gifs(() => ENV_GIPHY_KEY ?? config.giphyKey());
+
 let manager: RadioManager;
 const web = createWeb({
+  gifs, ...(ENV_GIPHY_KEY ? {} : { setGifKey: (k: string | undefined) => config.setGiphyKey(k) }),
   port: PORT, bind: BIND, accessToken: ACCESS_TOKEN, thisPcOnly: THIS_PC_ONLY,
   state: () => manager.state, link: () => manager.status, db: () => manager.db, history: () => manager.db?.stats(),
   radios: {
