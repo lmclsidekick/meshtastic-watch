@@ -1,0 +1,6 @@
+# Downloaded by build.sh (MeshCore Open's sources at the pinned commit) and Dart's own files
+lib/helpers/
+lib/MCOtxt/
+.dart_tool/
+pubspec.lock
+out/

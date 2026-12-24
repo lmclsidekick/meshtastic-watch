@@ -2595,18 +2595,42 @@ describe("GIFs and pictures in chat", () => {
     page.send({ ...msg(fx[0].text, 1), type: "text" });
     page.send({ ...msg(big.text, 2), type: "text" });
     page.send({ ...msg("im3:AAAAAAAA", 3), type: "text" });                   // damaged
-    page.send({ ...msg("im4:AAAAAAAA", 4), type: "text" });
     await page.wait(400);
     const imgs = page.$$("#msgs .mimg.mco img");
     expect(imgs.map((i) => [i.getAttribute("src"), i.getAttribute("width")])).toEqual([
       [`data:image/png;base64,${big.width}x${big.height}`, String(big.width * Math.max(1, Math.min(8, Math.floor(160 / Math.max(big.width, big.height)))))],
       ["data:image/png;base64,4x2", "32"]]);                                    // tiny: drawn 8× as big
-    expect(text(page.$$("#msgs .row")[1])).toContain("Can't show this picture");
-    expect(page.$$("#msgs .row")[0].querySelector(".coded").title).toContain("can't show these yet"); // v4 drawings
+    expect(text(page.$$("#msgs .row")[0])).toContain("Can't show this picture");
     expect(page.$$('script[src*="mcoimg"]').map((e) => e.getAttribute("src"))).toEqual(["vendor/mcoimg/mcoimg-v3-codec.global.js", "mcoimg-view.js"]);
     page.send({ ...msg(fx[0].text, 5), type: "text" });                        // the same picture again: drawn already
     await page.wait(20);
     expect(page.$$("#msgs .mimg.mco img")).toHaveLength(3);
+    expect(page.errors).toEqual([]);
+  });
+
+  it("draws MeshCore Open's im4: drawings with its own decoder, loaded only when one shows", async () => {
+    const fx: any[] = JSON.parse(readFileSync(new URL("./fixtures/mcoimg/v4-fixtures.json", import.meta.url), "utf8")).fixtures;
+    const of = (name: string) => fx.find((f) => f.name === name).text;
+    page = await bootPage();
+    page.window.devicePixelRatio = 2;
+    page.send(snapshot({ channels: CH }));
+    await page.wait(100);
+    page.send({ ...msg(fx[0].text.replace(/^im4:/, "im3:"), 1), type: "text" });   // not a picture: v3 only, no v4 decoder yet
+    await page.wait(300);
+    expect(page.$$('script[src*="mcoimg"]').map((e) => e.getAttribute("src"))).toEqual(["vendor/mcoimg/mcoimg-v3-codec.global.js", "mcoimg-view.js"]);
+    page.send({ ...msg(of("rects"), 2), type: "text" });                        // 64×48
+    page.send({ ...msg(of("tail-target"), 3), type: "text" });                  // addressed to Bob
+    page.send({ ...msg(of("truncated-1"), 4), type: "text" });                  // damaged
+    await until(() => page!.$$("#msgs .mimg.mco img.drawing").length === 2);
+    const rows = page.$$("#msgs .row");
+    expect(text(rows[0])).toContain("✏️ Drawing");
+    expect(text(rows[0])).toContain("Can't show this drawing");
+    const [bob, rects] = page.$$("#msgs .mimg.mco img.drawing");
+    expect([rects.getAttribute("width"), rects.getAttribute("height"), rects.getAttribute("src")]).toEqual(["160", "120", "data:image/png;base64,320x240"]);
+    expect(rects.title).toBe("64×48 drawing from MeshCore Open");
+    expect(bob.title).toBe("64×48 drawing from MeshCore Open, for Bob");
+    expect(page.$$('script[src*="mcoimg"]').map((e) => e.getAttribute("src"))).toEqual(
+      ["vendor/mcoimg/mcoimg-v3-codec.global.js", "mcoimg-view.js", "vendor/mcoimg/mcoimg-v4.js", "mcoimg-v4-render.js"]);
     expect(page.errors).toEqual([]);
   });
 
@@ -2655,16 +2679,20 @@ describe("GIFs and pictures in chat", () => {
     expect(page.$("#picBtn").hidden).toBe(true);
   });
 
-  it("shows pictures and GIFs in the Media list too", async () => {
+  it("shows pictures, drawings and GIFs in the Media list too", async () => {
     const fx = JSON.parse(readFileSync(new URL("./fixtures/mcoimg/v3-js-decoder-fixtures.json", import.meta.url), "utf8")).fixtures;
+    const v4 = JSON.parse(readFileSync(new URL("./fixtures/mcoimg/v4-fixtures.json", import.meta.url), "utf8")).fixtures;
     page = await bootPage({ api: (u) => u.pathname === "/api/media" ? { body: { truncated: false, messages: [
-      { ...msg(fx[0].text, 1), kind: "photo", label: "📷 Photo" }, { ...msg("g:cat1", 2), kind: "gif", label: "GIF" }] } } : undefined });
+      { ...msg(fx[0].text, 1), kind: "photo", label: "📷 Photo" }, { ...msg("g:cat1", 2), kind: "gif", label: "GIF" },
+      { ...msg(v4.find((f: any) => f.name === "tiny").text, 3), kind: "photo", label: "✏️ Drawing" }] } } : undefined });
     page.send(snapshot({ channels: CH }));
     await page.wait(100);
     page.click(page.$("#mediaBtn"));
     await page.wait(400);
     expect(page.$("#msgs .row.media .mimg.mco img").getAttribute("src")).toBe("data:image/png;base64,4x2");
     expect(page.$("#msgs .row.media img[data-gif]").getAttribute("src")).toBe("https://media.giphy.com/media/cat1/giphy.gif");
+    await until(() => !!page!.$("#msgs .row.media img.drawing"));
+    expect(page.$("#msgs .row.media img.drawing").getAttribute("width")).toBe("8");   // 1×1, drawn at most 8× as big
     expect(page.errors).toEqual([]);
   });
 
