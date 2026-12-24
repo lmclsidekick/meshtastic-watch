@@ -10,7 +10,7 @@ import { Stages, secs } from "../stages.js";
 import type { MessagePath, PathHop } from "../db.js";
 import { channelKind } from "../channels.js";
 import { MEDIA_DATA_TYPE, mediaPiece } from "../media.js";
-import { MCOIMG_DATA_TYPE, mcoimgFromChannelData } from "../mcoimg.js";
+import { MCOIMG_DATA_TYPE, MCOIMG_CHANNEL_DATA_MAX, CHANNEL_DATA_MIN_FIRMWARE, mcoimgChannelData, mcoimgFromChannelData, mcoimgText } from "../mcoimg.js";
 import { TEAM_DATA_TYPE, parseTeamData, parseTeamTel, type TeamAlert, type TeamInfo, type TeamPosition } from "../team.js";
 import { isOneEmoji, checkPatch, tooLong, type Caps, type NodeStatus, type RadioDriver, type Reply, type RadioSettings, type SettingField } from "./types.js";
 
@@ -158,6 +158,8 @@ export const regionKey = (name: string) => createHash("sha256").update(`#${name}
 /** Command codes for the region: 54 set it for this connection (v8+), 63 save it on the radio, 64 read the saved one. */
 const SET_FLOOD_SCOPE = 54, SET_DEFAULT_FLOOD_SCOPE = 63, GET_DEFAULT_FLOOD_SCOPE = 64, DEFAULT_FLOOD_SCOPE = 28;
 const ERR_UNSUPPORTED = 1;
+/** Send channel data (pictures): [62][channel][path length, 0xFF: flood][data type u16 LE][data]. */
+const SEND_CHANNEL_DATA = 62, FLOOD = 0xff;
 /**
  * The longest message text, in bytes (firmware MAX_TEXT_LEN). On a channel it includes the "<radio name>: " the radio
  * puts in front, and the radio silently cuts off the rest; a longer direct message is refused.
@@ -353,6 +355,8 @@ export class MeshCoreDriver implements RadioDriver {
   private regionSaved = false;
   /** How many contacts the radio can keep (newer firmware says). */
   contactsMax?: number;
+  /** Whether the radio's firmware sends channel data: pictures then go out as it, as MeshCore Open sends them. */
+  channelData = false;
   /** The route the radio knows to each contact (repeater key prefixes); missing: none known, the radio floods. */
   private routes = new Map<number, Uint8Array[]>();
   /**
@@ -413,7 +417,7 @@ export class MeshCoreDriver implements RadioDriver {
   constructor(private state: MeshState, private conn: MeshCoreConnection, private opts = MESHCORE) {}
 
   snapshot() {
-    return { scanReadyAt: this.scanReadyAt, contactsMax: this.contactsMax, logins: [...this.logins].map(([num, l]) => ({ num, ...l })),
+    return { scanReadyAt: this.scanReadyAt, contactsMax: this.contactsMax, channelData: this.channelData, logins: [...this.logins].map(([num, l]) => ({ num, ...l })),
       repeaterRoutes: [...this.savedRepeaterRoutes()].map(([num, r]) => ({ num, ...r })) };
   }
 
@@ -460,6 +464,8 @@ export class MeshCoreDriver implements RadioDriver {
     try {
       const info = await st.run("device info", () => this.run("device info", () => c.deviceQuery(Constants.SupportedCompanionProtocolVersion)));
       if (info?.firmware_build_date) s.setFirmware(`v${info.firmwareVer} ${info.firmware_build_date}`.trim());
+      this.channelData = Number(info?.firmwareVer) >= CHANNEL_DATA_MIN_FIRMWARE;
+      s.emit({ type: "channelData", on: this.channelData });
       if (info?.manufacturerModel) s.updateOwn({ hw: String(info.manufacturerModel).trim() });
       const max = Number(info?.reserved?.[0]) * 2; // the firmware sends its contact capacity halved, to fit a byte
       if (max > 0) { this.contactsMax = max; s.emit({ type: "contactsMax", max }); }
@@ -1078,6 +1084,26 @@ export class MeshCoreDriver implements RadioDriver {
     this.heardTexts.delete(key);
     const path = heardPath ?? (heard && s.now() - heard.at < HEARD_TEXT_MS ? heard.path : arrived(m));
     s.recordMessage({ from, to: BROADCAST, channel, ...(from ? {} : name ? { fromName: name } : {}), ...this.mention(text, { channel }), path });
+  }
+
+  /**
+   * A MeshCore Open picture on a channel, as channel data (type 0x0120) after this radio's name: the way the app
+   * sends them when the radio can. It shows right away as its im3: text, then {type:"textStatus", id, ok}.
+   */
+  async sendPicture(app: Uint8Array, channel: number) {
+    const s = this.state, me = s.myNode ?? 0, id = this.nextId++, name = this.self?.name ?? s.nodes.get(me)?.name ?? "";
+    const text = mcoimgText(app);
+    if (!text) throw new Error("That isn't a picture");
+    if (!this.channelData) throw new Error("This radio's firmware can't send channel data: send the picture as text");
+    if (!name) throw new Error("The radio's name isn't known yet");
+    const data = mcoimgChannelData(name, app);
+    if (data.length > MCOIMG_CHANNEL_DATA_MAX) throw new Error(`The picture is ${data.length - MCOIMG_CHANNEL_DATA_MAX} bytes too big to send in one packet`);
+    s.recordMessage({ from: me, to: BROADCAST, channel, text }, id);
+    this.sending.set(id, "Radio disconnected before it sent the picture");
+    const frame = Uint8Array.from([SEND_CHANNEL_DATA, channel, FLOOD, MCOIMG_DATA_TYPE & 0xff, MCOIMG_DATA_TYPE >> 8, ...data]);
+    this.run("send picture", () => this.sendExpecting(frame, Constants.ResponseCodes.Ok, { 2: "no such channel on the radio", 3: "the radio is busy" })).then(
+      () => { if (this.sending.delete(id)) s.emit({ type: "textStatus", id, ok: true }); },
+      (e) => { if (this.sending.delete(id)) s.emit({ type: "textStatus", id, ok: false, error: e?.message ?? "The radio refused the picture" }); });
   }
 
   /**

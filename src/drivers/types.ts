@@ -47,6 +47,8 @@ export interface RadioDriver {
   nodeAdded?(): void;
   /** @param reply answering a saved message: the reply goes where it was (the state has already set `to` and `channel`) */
   sendText(text: string, to: number | undefined, channel: number, reply?: Reply): Promise<void>;
+  /** A MeshCore Open picture (MCOimg app payload: 0x13 | body) sent as channel data on `channel` (src/mcoimg.ts). */
+  sendPicture?(app: Uint8Array, channel: number): Promise<void>;
   ping?(num: number): void;
   setFavorite?(num: number, fav: boolean): Promise<void>;
   refreshNodes?(clearStale: boolean): void;

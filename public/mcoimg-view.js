@@ -1,6 +1,7 @@
-// Shows MeshCore Open's small pictures (MCOimg v3, "im3:" text) in Watch's Messages list.
-// The decoder is MCOimg's own JavaScript codec, vendored unchanged in vendor/mcoimg/ (MIT; see its NOTICE.md).
-// This file only turns decoded palette indexes into colours; it is loaded with the codec the first time a picture shows.
+// MeshCore Open's small pictures (MCOimg v3, "im3:" text): shown in Watch's Messages list, and made from a photo to send.
+// The codec is MCOimg's own JavaScript one, vendored unchanged in vendor/mcoimg/ (MIT; see its NOTICE.md). This file
+// turns decoded palette indexes into colours and, to send, shrinks a picture and picks its colours before the codec
+// encodes it. It is loaded with the codec the first time a picture shows or is sent.
 //
 // The colour tables are copied from vendor/mcoimg/mcoimg-v3-codec.global.js (PALETTE_RGB, DYNAMIC_GLOBAL512_RGB),
 // which keeps them private. tests/mcoimg.test.ts checks the copies stay the same.
@@ -53,5 +54,134 @@
     return { width: img.width, height: img.height, rgba: toRgba(img) };
   }
 
-  global.MCOImgView = Object.freeze({ decodeText, toRgba, rgbOf, FIXED, DYNAMIC });
+  // ---- making a picture to send: shrink it, choose up to `colors` colours of the 512, encode (Normal: High takes ~30 s) ----
+  const ALL = 15; // dynamicGlobal512: any of the 512 colours, pixel = its index (the encoder keeps only those used)
+  const rgb3 = (c) => [c >> 16, (c >> 8) & 255, c & 255];
+  const DYN_RGB = DYNAMIC.map(rgb3);
+  /** MeshCore Open's colour distance (weighted RGB). */
+  const dist = (r, g, b, c) => 2 * (c[0] - r) ** 2 + 4 * (c[1] - g) ** 2 + 3 * (c[2] - b) ** 2;
+  const nearestOf = (list, r, g, b) => { let best = 0, bd = Infinity; for (let i = 0; i < list.length; i++) { const d = dist(r, g, b, list[i]); if (d < bd) { bd = d; best = i; } } return best; };
+
+  /** Output size with `longest` pixels on the longer side (each side 1..256). */
+  function sizeFor(w, h, longest) {
+    const k = longest / Math.max(w, h);
+    return { width: Math.max(1, Math.min(256, Math.round(w * k))), height: Math.max(1, Math.min(256, Math.round(h * k))) };
+  }
+
+  /** src ({width, height, rgba}) shrunk to width × height by area average, on white where it's see-through: RGB floats. */
+  function shrink(src, width, height) {
+    const out = new Float64Array(width * height * 3), sx = src.width / width, sy = src.height / height;
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      const x0 = x * sx, x1 = (x + 1) * sx, y0 = y * sy, y1 = (y + 1) * sy;
+      let r = 0, g = 0, b = 0, wt = 0;
+      for (let yy = Math.floor(y0); yy < Math.min(src.height, Math.ceil(y1)); yy++) {
+        const fy = Math.min(y1, yy + 1) - Math.max(y0, yy);
+        for (let xx = Math.floor(x0); xx < Math.min(src.width, Math.ceil(x1)); xx++) {
+          const f = fy * (Math.min(x1, xx + 1) - Math.max(x0, xx)), i = (yy * src.width + xx) * 4, a = src.rgba[i + 3] / 255;
+          r += f * (src.rgba[i] * a + 255 * (1 - a)); g += f * (src.rgba[i + 1] * a + 255 * (1 - a)); b += f * (src.rgba[i + 2] * a + 255 * (1 - a)); wt += f;
+        }
+      }
+      const o = (y * width + x) * 3; out[o] = r / wt; out[o + 1] = g / wt; out[o + 2] = b / wt;
+    }
+    return out;
+  }
+
+  /** Up to `k` colours for these pixels (median cut), each the nearest of the 512: their indexes. */
+  function chooseColors(px, k) {
+    const n = px.length / 3, idx = Array.from({ length: n }, (_, i) => i);
+    let boxes = [idx];
+    while (boxes.length < k) {
+      let bi = -1, bc = 0, br = 0;
+      boxes.forEach((bx, i) => {
+        if (bx.length < 2) return;
+        for (let c = 0; c < 3; c++) {
+          let lo = 255, hi = 0; for (const p of bx) { const v = px[p * 3 + c]; if (v < lo) lo = v; if (v > hi) hi = v; }
+          if (hi - lo > br) { br = hi - lo; bi = i; bc = c; }
+        }
+      });
+      if (bi < 0 || br < 1) break;
+      const bx = boxes[bi].sort((a, b) => px[a * 3 + bc] - px[b * 3 + bc]), mid = bx.length >> 1;
+      boxes.splice(bi, 1, bx.slice(0, mid), bx.slice(mid));
+    }
+    // then a few rounds of k-means, so the colours settle on the picture's real colour groups
+    let centres = boxes.map((bx) => { let r = 0, g = 0, b = 0; for (const p of bx) { r += px[p * 3]; g += px[p * 3 + 1]; b += px[p * 3 + 2]; } return [r / bx.length, g / bx.length, b / bx.length]; });
+    for (let round = 0; round < 6; round++) {
+      const sum = centres.map(() => [0, 0, 0, 0]);
+      for (let p = 0; p < n; p++) { const j = nearestOf(centres, px[p * 3], px[p * 3 + 1], px[p * 3 + 2]), t = sum[j]; t[0] += px[p * 3]; t[1] += px[p * 3 + 1]; t[2] += px[p * 3 + 2]; t[3]++; }
+      centres = sum.map((t, j) => (t[3] ? [t[0] / t[3], t[1] / t[3], t[2] / t[3]] : centres[j]));
+    }
+    return [...new Set(centres.map((c) => nearestOf(DYN_RGB, c[0], c[1], c[2])))];
+  }
+
+  /**
+   * A picture to send: src shrunk to `longest` pixels, in at most `colors` colours, optionally dithered.
+   * Returns an MCOimg image ({width, height, paletteProfile, pixels, transparentColor}).
+   */
+  function makeImage(src, { longest, colors, dither = false }) {
+    const { width, height } = sizeFor(src.width, src.height, longest), px = shrink(src, width, height);
+    const pal = chooseColors(px, Math.max(2, colors)), palRgb = pal.map((i) => DYN_RGB[i]), pixels = new Array(width * height);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      const o = (y * width + x) * 3, [r, g, b] = [px[o], px[o + 1], px[o + 2]], j = nearestOf(palRgb, r, g, b);
+      pixels[y * width + x] = pal[j];
+      if (!dither) continue;
+      const c = palRgb[j], e = [r - c[0], g - c[1], b - c[2]];
+      for (const [dx, dy, f] of [[1, 0, 7 / 16], [-1, 1, 3 / 16], [0, 1, 5 / 16], [1, 1, 1 / 16]]) {
+        const xx = x + dx, yy = y + dy; if (xx < 0 || xx >= width || yy >= height) continue;
+        const q = (yy * width + xx) * 3; px[q] += e[0] * f; px[q + 1] += e[1] * f; px[q + 2] += e[2] * f;
+      }
+    }
+    return { width, height, paletteProfile: ALL, pixels, transparentColor: null };
+  }
+
+  /** An image encoded: its im3: text, its app payload (0x13 | body) for channel data, and their sizes. */
+  function encode(img) {
+    if (!global.MCOImgV3) throw new Error('the MCOimg codec is not loaded');
+    codec = codec || new global.MCOImgV3.MCOImageV3Codec();
+    const e = codec.encode(img, { compressionLevel: 'normal' }), app = Uint8Array.from(e.appPayloadWithoutSender);
+    return { text: e.text, app, textBytes: e.text.length, appBytes: app.length };
+  }
+
+  const SIZES = [64, 56, 48, 40, 32, 28, 24, 20, 16, 12, 8]; // larger pictures don't fit one radio packet
+  const COLORS = [16, 8, 4, 2];
+  const pause = () => new Promise((r) => setTimeout(r, 0));
+  const REF = 64; // pictures are compared with the original at this size
+  /** How far a picture looks from the original: mean colour distance, the picture scaled up to the reference size. */
+  function difference(img, ref) {
+    let sum = 0;
+    for (let y = 0; y < ref.height; y++) for (let x = 0; x < ref.width; x++) {
+      const px = img.pixels[Math.floor(y * img.height / ref.height) * img.width + Math.floor(x * img.width / ref.width)];
+      const o = (y * ref.width + x) * 3;
+      sum += Math.sqrt(dist(ref.px[o], ref.px[o + 1], ref.px[o + 2], DYN_RGB[px]) / 9);
+    }
+    return sum / (ref.width * ref.height);
+  }
+  /**
+   * The best picture that fits: for each colour count, the largest size whose encoding `fits` (found by halving the
+   * list of sizes), then the one that looks closest to the original. Null when not even the smallest fits.
+   */
+  async function autoFit(src, fits, { dither = false, progress } = {}) {
+    const top = SIZES.filter((s) => s <= Math.max(src.width, src.height) || s === SIZES.at(-1));
+    const rs = sizeFor(src.width, src.height, Math.min(REF, Math.max(src.width, src.height)));
+    const ref = { ...rs, px: shrink(src, rs.width, rs.height) };
+    let best = null, tries = 0;
+    for (const colors of COLORS) {
+      // fewer colours only look better when the picture is larger than the best so far
+      const limit = best ? top.indexOf(best.opts.longest) - 1 : top.length - 1;
+      let lo = 0, hi = limit, found = null; // top[] is largest first: find the first index that fits
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1, opts = { longest: top[mid], colors, dither }, img = makeImage(src, opts), enc = encode(img);
+        tries++; if (progress) progress(tries);
+        await pause();
+        if (fits(enc)) { found = { opts, img, enc }; hi = mid - 1; } else lo = mid + 1;
+      }
+      if (!found) continue;
+      found.difference = difference(found.img, ref);
+      if (!best || found.difference < best.difference) best = found;
+    }
+    return best;
+  }
+  /** fits() for a budget: {app: most app-payload bytes} for channel data, or {text: most text bytes}. */
+  const fitsBudget = (b) => (enc) => (b.app != null ? enc.appBytes <= b.app : enc.textBytes <= b.text);
+
+  global.MCOImgView = Object.freeze({ decodeText, toRgba, rgbOf, FIXED, DYNAMIC, sizeFor, makeImage, encode, autoFit, fitsBudget, SIZES, COLORS });
 })(typeof window !== 'undefined' ? window : globalThis);

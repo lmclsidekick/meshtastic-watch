@@ -375,7 +375,19 @@ these under their message, drawn bigger pixel by pixel when they're tiny:
 - Watch uses MCOimg's own decoder (MIT, vendored unchanged in `public/vendor/mcoimg/`, see its `NOTICE.md`). The
   page loads it the first time a picture shows.
 - Drawings (`im4:`, MCOimg v4: shapes, text and layers) show as **📷 Photo**: Watch can't draw them yet.
-- Watch can't send these pictures yet.
+
+**📷**, next to **GIF** (MeshCore radios only), sends one. Choose a picture, or paste one into the message box, and
+Watch fits it into a single message:
+
+- **Best fit** tries sizes up to 64 px and 16, 8, 4 or 2 colours, and keeps the version that looks closest to the
+  original. That takes a few seconds, in the background. Then change **Size**, **Colours** or **Dither** to taste:
+  the preview and the byte count update, and **Send** works once it fits.
+- On a channel, with firmware that sends channel data (version code 11 and newer), it goes out as channel data,
+  the way MeshCore Open sends pictures. That leaves room for about 160 bytes of picture. Otherwise, in a direct
+  message, or as a reply, it goes out as `im3:` text, which holds fewer bytes. Either way MeshCore Open and Watch
+  show it.
+- Expect something small, about 24 to 48 px: the format squeezes a picture into one radio packet. Simple pictures
+  (logos, icons, a few flat colours) come out larger and sharper than photos.
 
 Team beacons and the apps' own requests (`#TEL:`, `#T:`, `#CAP:`, `#WRC:`, `VR3:`) aren't chat, so they're hidden
 from the Messages list and don't count as unread. A line at the bottom of a channel says how many are hidden;
