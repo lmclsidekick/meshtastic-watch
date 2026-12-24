@@ -1,5 +1,6 @@
 // The map page in a simulated browser: it must boot, render server messages and react to controls without errors.
 import { afterEach, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 import { bootPage, type Page } from "./helpers/page.js";
 
 const ME = 0x11111111, A = 0x222222aa, B = 0x333333bb, BCAST = 0xffffffff;
@@ -2580,6 +2581,44 @@ describe("GIFs and pictures in chat", () => {
     await page.wait(20);
     page.click(page.$('#gifdlg [data-gid="cat1"]'));
     expect(page.sent()).toContainEqual({ type: "send", text: "https://media.giphy.com/media/cat1/giphy.gif", channel: 0 });
+    expect(page.errors).toEqual([]);
+  });
+
+  it("draws MeshCore Open's im3: pictures with the codec, loaded only when one shows", async () => {
+    const fx = JSON.parse(readFileSync(new URL("./fixtures/mcoimg/v3-js-decoder-fixtures.json", import.meta.url), "utf8")).fixtures;
+    const big = fx.reduce((a: any, f: any) => (f.width * f.height > a.width * a.height ? f : a));
+    page = await bootPage();
+    page.send(snapshot({ channels: CH }));
+    await page.wait(100);
+    expect(page.$('script[src*="mcoimg"]')).toBeNull();                       // no picture yet: not loaded
+    page.send({ ...msg(fx[0].text, 1), type: "text" });
+    page.send({ ...msg(big.text, 2), type: "text" });
+    page.send({ ...msg("im3:AAAAAAAA", 3), type: "text" });                   // damaged
+    page.send({ ...msg("im4:AAAAAAAA", 4), type: "text" });
+    await page.wait(400);
+    const imgs = page.$$("#msgs .mimg.mco img");
+    expect(imgs.map((i) => [i.getAttribute("src"), i.getAttribute("width")])).toEqual([
+      [`data:image/png;base64,${big.width}x${big.height}`, String(big.width * Math.max(1, Math.min(8, Math.floor(160 / Math.max(big.width, big.height)))))],
+      ["data:image/png;base64,4x2", "32"]]);                                    // tiny: drawn 8× as big
+    expect(text(page.$$("#msgs .row")[1])).toContain("Can't show this picture");
+    expect(page.$$("#msgs .row")[0].querySelector(".coded").title).toContain("can't show these yet"); // v4 drawings
+    expect(page.$$('script[src*="mcoimg"]').map((e) => e.getAttribute("src"))).toEqual(["vendor/mcoimg/mcoimg-v3-codec.global.js", "mcoimg-view.js"]);
+    page.send({ ...msg(fx[0].text, 5), type: "text" });                        // the same picture again: drawn already
+    await page.wait(20);
+    expect(page.$$("#msgs .mimg.mco img")).toHaveLength(3);
+    expect(page.errors).toEqual([]);
+  });
+
+  it("shows pictures and GIFs in the Media list too", async () => {
+    const fx = JSON.parse(readFileSync(new URL("./fixtures/mcoimg/v3-js-decoder-fixtures.json", import.meta.url), "utf8")).fixtures;
+    page = await bootPage({ api: (u) => u.pathname === "/api/media" ? { body: { truncated: false, messages: [
+      { ...msg(fx[0].text, 1), kind: "photo", label: "📷 Photo" }, { ...msg("g:cat1", 2), kind: "gif", label: "GIF" }] } } : undefined });
+    page.send(snapshot({ channels: CH }));
+    await page.wait(100);
+    page.click(page.$("#mediaBtn"));
+    await page.wait(400);
+    expect(page.$("#msgs .row.media .mimg.mco img").getAttribute("src")).toBe("data:image/png;base64,4x2");
+    expect(page.$("#msgs .row.media img[data-gif]").getAttribute("src")).toBe("https://media.giphy.com/media/cat1/giphy.gif");
     expect(page.errors).toEqual([]);
   });
 

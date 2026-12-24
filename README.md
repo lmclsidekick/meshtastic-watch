@@ -364,6 +364,19 @@ message announced) and shows the photo under its message once all of them are in
 - The photos are AV1 pictures, decoded by the browser (WebCodecs): current Chrome and Edge can, some other browsers
   can't. The pieces are kept in the history with the messages.
 
+#### MeshCore Open's small pictures
+
+MeshCore Open can squeeze a small picture (up to 256×256, with a limited palette) into a single message. Watch shows
+these under their message, drawn bigger pixel by pixel when they're tiny:
+
+- Sent on a channel, they usually go out as channel data rather than text. Watch keeps them as the same `im3:` text
+  the app sends when it can't use channel data, so they're saved, searched and listed in **🖼 Media** like any
+  message. Sent as a direct message, they arrive as that text anyway.
+- Watch uses MCOimg's own decoder (MIT, vendored unchanged in `public/vendor/mcoimg/`, see its `NOTICE.md`). The
+  page loads it the first time a picture shows.
+- Drawings (`im4:`, MCOimg v4: shapes, text and layers) show as **📷 Photo**: Watch can't draw them yet.
+- Watch can't send these pictures yet.
+
 Team beacons and the apps' own requests (`#TEL:`, `#T:`, `#CAP:`, `#WRC:`, `VR3:`) aren't chat, so they're hidden
 from the Messages list and don't count as unread. A line at the bottom of a channel says how many are hidden;
 **Show** brings them back (remembered in this browser).

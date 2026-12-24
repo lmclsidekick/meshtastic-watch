@@ -175,7 +175,7 @@
  #pace,#longNote{padding:0 12px 8px;color:var(--fair);font-size:12px} #pace[hidden],#longNote[hidden]{display:none} #longNote{color:var(--mut)}
  #msgs .st.unheard{color:var(--fair)} #msgs button.resend{margin-left:6px;background:#26313f;color:var(--fg);border:0;border-radius:4px;padding:0 7px;font:11px system-ui,sans-serif;cursor:pointer}
  #msgs button.resend:hover{background:#334155}
- #msgs .mimg.gif img{cursor:default;max-height:200px} #msgs .mimg .nogif{font-style:italic}
+ #msgs .mimg.gif img{cursor:default;max-height:200px} #msgs .mimg.mco img{cursor:default;image-rendering:pixelated;max-height:none;height:auto;background:repeating-conic-gradient(#2a3340 0 25%,#1c242e 0 50%) 0 0/12px 12px} #msgs .mimg .nogif{font-style:italic}
  #msgs a{color:var(--acc);word-break:break-all} #msgs .showpic{display:inline-block;margin:3px 0 0;background:#26313f;color:var(--fg);border:0;border-radius:4px;padding:1px 8px;font:12px system-ui,sans-serif;cursor:pointer} #msgs .showpic:hover{background:#334155}
  #chat #gifBtn{background:#26313f;color:var(--fg);padding:0 9px;font-size:12px} #chat #gifBtn[aria-expanded="true"]{background:#334155;box-shadow:inset 0 0 0 1px var(--acc)}
  #gifdlg{border-top:1px solid #26313f;padding:8px 10px 6px;display:flex;flex-direction:column;gap:6px;max-height:340px;min-height:0} #gifdlg[hidden]{display:none}
@@ -2057,8 +2057,10 @@ function msgBody(m){
   if(c.kind==='beacon')return `<span class="coded" title="A team beacon: apps send these to share positions; they aren't chat">${esc(m.text)}</span>`;
   const raw=` (sent as “${clip(m.text,60)}”)`;
   if(c.lat!=null)return `<span class="coded" data-latlon="${c.lat},${c.lon}" title="Show it on the map${esc(raw)}">${esc(c.label)}</span>`;
+  if(/^im3:/.test(m.text.trim()))return `<span class="coded" title="A picture sent from MeshCore Open (sent as “${esc(clip(m.text,60))}”)">${esc(c.label)}</span>${mcoSlot(m.text)}`;
   const cl=clipOf(m.text);
   if(cl)return `<span class="coded" title="A ${cl.kind} sent from a phone app. The apps fetch it on request; Watch shows it once it hears its pieces, when someone fetches it on this channel${esc(raw)}">${esc(c.label)}</span>${clipSlot(cl)}`;
+  if(/^im4:/.test(m.text.trim()))return `<span class="coded" title="A drawing sent from MeshCore Open. Watch can't show these yet: open it in the app${esc(raw)}">${esc(c.label)}</span>`;
   return `<span class="coded" title="${c.kind==='gif'?'A GIF':'A clip'} sent from a phone app. Watch can't ${c.kind==='photo'||c.kind==='gif'?'show':'play'} it: open it in the app${esc(raw)}">${esc(c.label)}</span>`;
 }
 // ---- links in messages; a link to a picture shows it on a click (loading it tells that site this computer's address) ----
@@ -2076,6 +2078,29 @@ function linkify(text){
     return shownPics.has(u)?`<span class="mimg"><img src="${esc(u)}" alt="Picture from ${esc(host)}" loading="lazy" referrerpolicy="no-referrer" data-pic></span>`
       :`<button type="button" class="showpic" data-showpic="${esc(u)}" title="Loads it from ${esc(host)}, which then sees this computer's address">🖼 Show picture</button>`}).join(' ');
 }
+// ---- MeshCore Open's small pictures ("im3:"): drawn with MCOimg's own decoder (vendor/mcoimg), loaded the first time one shows ----
+const mco={load:null,keys:new Map(),pics:new Map()}; // text -> slot key; key -> {url,w,h} | {why}
+function mcoSlot(text){
+  const t=text.trim(); let k=mco.keys.get(t); if(k==null){k=mco.keys.size;mco.keys.set(t,k)}
+  if(!mco.pics.has(k))loadMco().then(()=>{if(!mco.pics.has(k))mco.pics.set(k,mcoDraw(t));paintMco(k)},()=>{mco.pics.set(k,{why:'Watch couldn\'t load its picture decoder'});paintMco(k)});
+  return `<span class="mimg mco" data-mco="${k}">${mcoHtml(k)}</span>`;
+}
+function mcoHtml(k){const p=mco.pics.get(k); if(!p)return '';
+  if(p.why)return `<span title="${esc(p.why)}">Can't show this picture</span>`;
+  const z=Math.max(1,Math.min(8,Math.floor(160/Math.max(p.w,p.h)))); // small pictures drawn bigger, pixel by pixel
+  return `<img src="${p.url}" width="${p.w*z}" height="${p.h*z}" alt="Picture, ${p.w}×${p.h}" title="${p.w}×${p.h} picture from MeshCore Open">`}
+function paintMco(k){for(const el of document.querySelectorAll(`#msgs .mimg[data-mco="${k}"]`))el.innerHTML=mcoHtml(k)}
+function mcoDraw(text){
+  try{const d=window.MCOImgView.decodeText(text), c=document.createElement('canvas'); c.width=d.width; c.height=d.height;
+    c.getContext('2d').putImageData(new ImageData(d.rgba,d.width,d.height),0,0);
+    return {url:c.toDataURL('image/png'),w:d.width,h:d.height}}
+  catch(e){return {why:'It may be damaged, or made by a newer MeshCore Open ('+(e?.message||e)+')'}}
+}
+const addScript=src=>new Promise((ok,no)=>{const e=document.createElement('script');e.src=src;e.onload=ok;e.onerror=()=>no(new Error(src));document.head.appendChild(e)});
+function loadMco(){return mco.load||=addScript('vendor/mcoimg/mcoimg-v3-codec.global.js').then(()=>addScript('mcoimg-view.js')).catch(e=>{mco.load=null;throw e})}
+/** A picture shown in the Media list: MeshCore Open's own, or a GIF. */
+function mediaPic(text){const t=String(text||'').trim(), g=gifIdOf(t);
+  return /^im3:/.test(t)?mcoSlot(t):g?`<span class="mimg gif"><img src="${gifUrl(g)}" alt="GIF" loading="lazy" referrerpolicy="no-referrer" data-gif="${g}"></span>`:''}
 // ---- GIFs: GIPHY search (the server asks GIPHY, src/gifs.ts); sent as "g:<id>" on MeshCore, as MeshCore Open does, or as its link ----
 const GIF_PATTERNS=[/^g:([A-Za-z0-9_-]{1,64})$/,
   /^https?:\/\/(?:media\d?|i)\.giphy\.com\/media\/(?:v1\.[A-Za-z0-9_.-]+\/)?([A-Za-z0-9_-]{1,64})\/[A-Za-z0-9_.-]+\.(?:gif|webp)(?:\?\S*)?$/,
@@ -2238,7 +2263,7 @@ function renderMedia(){
   el.innerHTML=`<div class="sr-head">${x}${n}${s.truncated?'+':''} media message${n===1?'':'s'}${s.truncated?' (newest shown)':''} · click one to see it in its conversation</div>`+
     s.items.map((m,i)=>{
       const c=m.clip, latlon=m.lat!=null?` data-latlon="${m.lat},${m.lon}"`:'';
-      return `<div class="row hit media" data-mhit="${i}" title="Show it in its conversation"><time>${hhmm(m.time)}</time><b class="who">${m.from===me?'You':esc(sender(m))}</b><span class="where">${esc(whereLabel(m))}</span><br><span class="coded"${latlon}${latlon?' title="Show it on the map"':''}>${esc(m.label)}</span>${c?clipSlot({sid:c.sid,kind:m.kind,pieces:c.pieces}):''}</div>`}).join('');
+      return `<div class="row hit media" data-mhit="${i}" title="Show it in its conversation"><time>${hhmm(m.time)}</time><b class="who">${m.from===me?'You':esc(sender(m))}</b><span class="where">${esc(whereLabel(m))}</span><br><span class="coded"${latlon}${latlon?' title="Show it on the map"':''}>${esc(m.label)}</span>${c?clipSlot({sid:c.sid,kind:m.kind,pieces:c.pieces}):mediaPic(m.text)}</div>`}).join('');
   for(const m of s.items)if(m.clip&&!m.clip.have)clips.set(m.clip.sid,clips.get(m.clip.sid)||{state:'done',have:0,pieces:m.clip.pieces});
 }
 document.getElementById('mediaBtn').onclick=()=>mediaList?closeMedia():openMedia();
