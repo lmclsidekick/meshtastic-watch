@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, rmSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash, createHmac } from "node:crypto";
@@ -883,6 +883,24 @@ describe("a MeshCore radio", () => {
     ]);
     expect([...db.mediaPieces("1a2b3c4d")].sort((a, b) => a[0] - b[0])).toEqual([[0, Uint8Array.of(1, 2)], [1, Uint8Array.of(0x72)], [2, Uint8Array.of(5)]]);
     expect(db.mediaPieceCounts()).toEqual(new Map([["1a2b3c4d", 3]]));
+  });
+
+  it("keeps a picture MeshCore Open sends as channel data as its im3: message, from the node with that name", async () => {
+    const s = mgr.state, pub = new Uint8Array(16).fill(7);
+    const fx = JSON.parse(readFileSync(new URL("./fixtures/mcoimg/v3-js-decoder-fixtures.json", import.meta.url), "utf8")).fixtures[0];
+    const app = Buffer.from(fx.appPayloadBase64, "base64");                // 0x13 | body
+    const envelope = (name: string) => Uint8Array.from([name.length, ...Buffer.from(name), ...app]);
+    radio.hear(rawPacket({ type: 6, path: [[0x7f]], payload: sealChannelData(pub, 0x0120, envelope("Alice")) }), 4.5);
+    await until(() => out.some((m) => m.type === "text" && m.text.startsWith("im3:")));
+    const m = out.find((x) => x.type === "text" && x.text.startsWith("im3:"));
+    expect(m).toMatchObject({ from: ALICE, channel: 0, text: fx.text });   // exactly the app's own text form
+    expect(m.path).toMatchObject({ hops: 1, snr: 4.5 });
+    radio.hear(rawPacket({ type: 6, payload: sealChannelData(pub, 0x0120, Uint8Array.from([5, ...Buffer.from("Alice"), 0x21, 1, 2, 3, 4])) })); // another subtype
+    radio.hear(rawPacket({ type: 6, payload: sealChannelData(pub, 0x0120, envelope("Nobody I know")) }));
+    await until(() => out.filter((x) => x.type === "packet").length === 3);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(out.filter((x) => x.type === "text" && x.text.startsWith("im")).map((x) => x.fromName ?? x.from)).toEqual([ALICE, "Nobody I know"]);
+    expect(s.database!.mediaMessages(10).map((x) => x.text)).toEqual([fx.text, fx.text]);
   });
 
   it("explains a full contact list once, and quietly takes notice of contacts the radio drops (newer firmware)", async () => {

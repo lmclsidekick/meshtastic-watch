@@ -10,6 +10,7 @@ import { Stages, secs } from "../stages.js";
 import type { MessagePath, PathHop } from "../db.js";
 import { channelKind } from "../channels.js";
 import { MEDIA_DATA_TYPE, mediaPiece } from "../media.js";
+import { MCOIMG_DATA_TYPE, mcoimgFromChannelData } from "../mcoimg.js";
 import { TEAM_DATA_TYPE, parseTeamData, parseTeamTel, type TeamAlert, type TeamInfo, type TeamPosition } from "../team.js";
 import { isOneEmoji, checkPatch, tooLong, type Caps, type NodeStatus, type RadioDriver, type Reply, type RadioSettings, type SettingField } from "./types.js";
 
@@ -868,6 +869,13 @@ export class MeshCoreDriver implements RadioDriver {
         // a piece of a photo or video someone is fetching on the channel: kept when its clip was announced
         const piece = opened?.type === MEDIA_DATA_TYPE ? mediaPiece(opened.data) : null;
         if (piece) s.mediaPiece(piece);
+        // a small picture from MeshCore Open: kept as the "im3:"/"im4:" message the app sends when binary won't do
+        const pic = opened?.type === MCOIMG_DATA_TYPE ? mcoimgFromChannelData(opened.data) : null;
+        if (pic && opened) {
+          const lastSnr = Number.isFinite(d.lastSnr) ? d.lastSnr : undefined, route = p.path.map((h) => this.hop(h));
+          this.channelMessage({ text: `${pic.sender || "Unknown"}: ${pic.text}`, channelIdx: opened.channel },
+            { hops: route.length, route, ...(lastSnr != null ? { snr: lastSnr } : {}) });
+        }
         break;
       }
       case "ANON_REQ":
@@ -1056,7 +1064,8 @@ export class MeshCoreDriver implements RadioDriver {
     return { text };
   }
 
-  private channelMessage(m: any) {
+  /** A channel message from the radio; `heardPath`: one heard as a packet (a picture sent as channel data). */
+  private channelMessage(m: any, heardPath?: MessagePath) {
     const s = this.state;
     const { name, text } = splitSender(String(m.text));
     // The sender is known by name only: use the node when exactly one has that name
@@ -1067,7 +1076,7 @@ export class MeshCoreDriver implements RadioDriver {
     // Its route, from the packet the radio logged as it heard it (the message itself says only how many hops)
     const key = `${channel}\n${String(m.text)}`, heard = this.heardTexts.get(key);
     this.heardTexts.delete(key);
-    const path = heard && s.now() - heard.at < HEARD_TEXT_MS ? heard.path : arrived(m);
+    const path = heardPath ?? (heard && s.now() - heard.at < HEARD_TEXT_MS ? heard.path : arrived(m));
     s.recordMessage({ from, to: BROADCAST, channel, ...(from ? {} : name ? { fromName: name } : {}), ...this.mention(text, { channel }), path });
   }
 

@@ -1,9 +1,10 @@
 // Boots public/index.html in jsdom (a simulated browser) so page code can be tested without a real browser:
 // Leaflet and mesh-paths.js are inlined from local files, WebSocket is replaced by a fake the test drives,
 // and canvas drawing is a no-op. Any uncaught page error is collected in `errors`.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
-import { JSDOM, VirtualConsole } from "jsdom";
+import { JSDOM, ResourceLoader, VirtualConsole } from "jsdom";
 
 const require = createRequire(import.meta.url);
 const read = (p: string | URL) => readFileSync(p, "utf8");
@@ -30,6 +31,15 @@ export interface Page {
   close: () => void;
 }
 
+/** Scripts the page adds later (the MCOimg picture decoder) come from public/; nothing else is fetched. */
+class LocalScripts extends ResourceLoader {
+  fetch(url: string, opts: any) {
+    const u = new URL(url), file = fileURLToPath(new URL(`../../public${u.pathname}`, import.meta.url));
+    if (u.host !== "localhost:3000" || !/\.js$/.test(u.pathname) || !existsSync(file)) return null;
+    return super.fetch(`file://${file}`, opts);
+  }
+}
+
 /** Answer a page fetch: return { status, body } or undefined for 404. */
 export type Api = (url: URL) => { status?: number; body: unknown } | undefined;
 
@@ -52,9 +62,12 @@ export async function bootPage(opts: {
   const notifications: Page["notifications"] = [];
 
   const dom = new JSDOM(html, {
-    runScripts: "dangerously", pretendToBeVisual: true, url: opts.url ?? "http://localhost:3000/", virtualConsole: vc,
+    runScripts: "dangerously", pretendToBeVisual: true, resources: new LocalScripts(), url: opts.url ?? "http://localhost:3000/", virtualConsole: vc,
     beforeParse(w: any) {
       w.TextEncoder = TextEncoder; // every browser has it; jsdom doesn't
+      // jsdom draws nothing: a canvas "picture" says only its size
+      w.ImageData ??= class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} };
+      w.HTMLCanvasElement.prototype.toDataURL = function () { return `data:image/png;base64,${this.width}x${this.height}`; };
       // the legend starts folded; tests have it open unless they unset legendHidden
       for (const [k, v] of Object.entries({ legendHidden: "0", ...opts.localStorage })) if (v !== undefined) w.localStorage.setItem(k, v);
       w.SVGSVGElement.prototype.createSVGRect = () => ({}); // Leaflet's SVG support check
