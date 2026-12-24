@@ -158,6 +158,11 @@ export class MeshState {
     this.flushTimer ??= setTimeout(() => this.flush(), NODE_FLUSH_MS);
     this.flushTimer.unref?.();
   }
+  /**
+   * Stop using the history before it closes: pending node changes are written, and anything a stopped radio
+   * still answers afterwards (e.g. the rest of a channel read cut short) is not saved, instead of failing.
+   */
+  releaseDb() { this.flush(); this.db = undefined; }
   /** Write pending node changes now (also called on shutdown). */
   flush() {
     clearTimeout(this.flushTimer); this.flushTimer = undefined;

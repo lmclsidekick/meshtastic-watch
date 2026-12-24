@@ -1398,6 +1398,33 @@ describe("a device that isn't a companion radio", () => {
   });
 });
 
+// Regression: quitting (or switching radios) while the radio was still reading its channels closed the history
+// first; the cut-short channel read then tried to save and logged "[db] saving channels failed … database is not open".
+describe("disconnecting during setup", () => {
+  it("doesn't write to the closed history when a channel read is cut short", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "meshcore-quit-"));
+    const radio = new FakeMeshCore({ key: fakeKey(ME), name: "Pocket", channels: [{ name: "Public" }] });
+    radio.silentChannels = true;
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const mgr = new RadioManager({ dataDir: dir, emit: () => {} }, new AppConfig(join(dir, "app.json")));
+    try {
+      const port = await radio.listen();
+      await mgr.connect({ kind: "meshcore", mode: "tcp", target: `127.0.0.1:${port}` });
+      await until(() => radio.received.some((f) => f[0] === 31) && mgr.info().history != null); // waiting on channel 0
+      const s = mgr.state;
+      await mgr.disconnect(false);
+      // The read gives up only after its time limit (15 s): do what it then does, now
+      s.setChannel(0, null);
+      s.touch(ALICE, { name: "Alice" }); s.flush();
+      expect(err.mock.calls.filter((c) => String(c[0]).startsWith("[db]"))).toEqual([]);
+    } finally {
+      err.mockRestore(); log.mockRestore();
+      await mgr.disconnect(false); await radio.close(); rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("connect timing", () => {
   let dir: string, radio: FakeMeshCore, mgr: RadioManager | undefined, log: ReturnType<typeof vi.spyOn>;
   beforeEach(() => {
