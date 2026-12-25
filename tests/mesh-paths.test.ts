@@ -59,6 +59,17 @@ describe("pathFor", () => {
     expect(P.pathFor({ from: NOGPS, to: BCAST, hops: 0 }, mesh(), ME)).toEqual([]);
     expect(P.pathFor({ from: A, to: BCAST, hops: 0 }, mesh(), undefined)).toEqual([]);
   });
+  it("draws a MeshCore packet's whole route: sender, each repeater, this radio", () => {
+    const C = 0x666666dd, m = mesh([{ num: C, lat: 47.3, lon: -122.3, lastHeard: 100 }]);
+    const segs = P.pathFor({ from: A, to: BCAST, hops: 2, relay: B, route: [C, B] }, m, ME);
+    expect(segs).toEqual([seg(A, C, false), seg(C, B, false), seg(B, ME, false)]);
+    expect(segs.map((s: any) => !!s.relayed)).toEqual([true, true, false]); // only the last leg reached this radio
+  });
+  it("dashes over repeaters it can't place, and starts at the first repeater when the sender isn't known", () => {
+    expect(P.pathFor({ from: A, to: BCAST, hops: 3, relay: B, route: [0, NOGPS, B] }, mesh(), ME)).toEqual([seg(A, B, true), seg(B, ME, false)]);
+    expect(P.pathFor({ from: 0, to: BCAST, hops: 2, relay: B, route: [A, B] }, mesh(), ME)).toEqual([seg(A, B, false), seg(B, ME, false)]);
+    expect(P.pathFor({ from: 0, to: BCAST, hops: 1, relay: null, route: [0] }, mesh(), ME)).toEqual([]);
+  });
   it("uses [lat, lon] coordinates", () => {
     const [s] = P.pathFor({ from: A, to: BCAST, hops: 0 }, mesh(), ME);
     expect(s.a).toEqual([47.1, -122.1]);

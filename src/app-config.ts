@@ -1,4 +1,4 @@
-// App settings that are not about one radio: the recent radios list (data/app.json).
+// App settings that are not about one radio: the recent radios list and the GIPHY API key (data/app.json).
 import { readFileSync, writeFileSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 import { connKey, validConnection, type Connection } from "./connections.js";
@@ -13,6 +13,7 @@ const MAX_RECENT = 10;
 
 export class AppConfig {
   private recentList: RecentRadio[] = [];
+  private gifKey: string | undefined;
 
   constructor(private path: string, private now = () => Date.now()) {
     try {
@@ -21,6 +22,7 @@ export class AppConfig {
         try { this.recentList.push({ ...validConnection(r), nodeNum: r.nodeNum >>> 0 || undefined, name: r.name || undefined, lastUsed: Number(r.lastUsed) || 0 }); }
         catch { /* skip a damaged entry */ }
       }
+      if (typeof raw.giphyKey === "string" && raw.giphyKey) this.gifKey = raw.giphyKey;
     } catch { /* first run, or unreadable: start empty */ }
   }
 
@@ -42,11 +44,15 @@ export class AppConfig {
     this.save();
   }
 
+  /** The GIPHY API key set on the page, for GIF search (gifs.ts). */
+  giphyKey() { return this.gifKey; }
+  setGiphyKey(key: string | undefined) { this.gifKey = key || undefined; this.save(); }
+
   forget(c: Connection) { this.recentList = this.recentList.filter((r) => connKey(r) !== connKey(c)); this.save(); }
 
   /** Write the list. Never throws: failing to remember a radio mustn't stop it connecting. */
   private save() {
-    const data = JSON.stringify({ recent: this.recent() }, null, 2);
+    const data = JSON.stringify({ recent: this.recent(), ...(this.gifKey ? { giphyKey: this.gifKey } : {}) }, null, 2);
     try {
       mkdirSync(dirname(this.path), { recursive: true });
       const tmp = this.path + ".tmp";

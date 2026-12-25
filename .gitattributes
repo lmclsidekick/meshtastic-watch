@@ -5,3 +5,5 @@ Dockerfile text eol=lf
 *.sh text eol=lf
 docker-compose.yml text eol=lf
 .dockerignore text eol=lf
+# Vendored files must stay byte-for-byte as upstream ships them (a test checks their hash): no line-ending changes
+public/vendor/** -text

@@ -122,6 +122,13 @@ describe("messages", () => {
     mon.message({ from: OTHER, to: 0xffffffff, text: "not a favorite" }, true);
     expect(alerts()).toEqual(["message: Reply from Ridge: on my way", "message: Ridge reacted to your message: 👍"]);
   });
+
+  it("says what a voice clip or photo is, and doesn't alert on team beacons", () => {
+    mon.message({ from: FAV, to: ME, text: "VE3:1ps9wxb:0:5:5" });
+    mon.message({ from: FAV, to: ME, text: "VI1:11um4ka:14:h:3p IMAGE the trailhead" });
+    mon.message({ from: FAV, to: ME, text: "#TEL:HGr2AbmKcwDsZA" });
+    expect(alerts()).toEqual(["message: Message from Ridge: 🎤 Voice message", "message: Message from Ridge: 📷 Photo: the trailhead"]);
+  });
 });
 
 describe("new nodes", () => {
@@ -245,9 +252,9 @@ describe("settings, storage and snapshot", () => {
     expect(db.stats().alerts).toBe(2);
   });
 
-  it("is schema version 10", () => {
-    expect(SCHEMA_VERSION).toBe(10);
-    expect(Number((db.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(10);
+  it("is schema version 16", () => {
+    expect(SCHEMA_VERSION).toBe(16);
+    expect(Number((db.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(16);
   });
 });
 
@@ -350,6 +357,20 @@ describe("channel use", () => {
   });
 });
 
+describe("team alerts", () => {
+  const sos = (active: boolean, id = 1) => ({ kind: "alert" as const, num: OTHER, id, active, type: "SOS / 911", callsign: "", note: "" });
+  it("raises a teammate's alert and its cancel once each, and can be turned off", () => {
+    mon.teamAlert(OTHER, sos(false));                                        // a cancel of one never heard
+    mon.teamAlert(OTHER, sos(true)); mon.teamAlert(OTHER, sos(true));
+    mon.teamAlert(OTHER, sos(false)); mon.teamAlert(OTHER, sos(false));
+    expect(alerts()).toEqual(["team: 🆘 SOS / 911 from Valley", "team: Valley cancelled their SOS / 911 alert"]);
+    mon.setRadioAlerts({ team: false }); out = [];
+    mon.teamAlert(OTHER, sos(true, 2));
+    expect(alerts()).toEqual([]);
+    expect(validRadioAlerts({ team: "no" as any }).team).toBe(true);        // not a boolean: the default
+  });
+});
+
 describe("keywords", () => {
   const bcast = (from: number, text: string, channel = 0) => ({ from, to: 0xffffffff, text, channel });
   beforeEach(() => { mon.setRadioAlerts({ keywords: ["storm", "help me", "ÉVAC"] }); out = []; });
@@ -371,6 +392,12 @@ describe("keywords", () => {
     expect(alerts()).toEqual([
       "keyword: “storm” on channel 0 from Valley: Storm warning for the valley",
       "keyword: “help me” in a direct message from Valley: can you help me?"]);
+  });
+
+  it("finds keywords in a photo's caption, never in a team beacon", () => {
+    mon.message(bcast(OTHER, "VI1:11um4ka:14:h:3p IMAGE storm clouds", 0));
+    mon.message(bcast(OTHER, "#CAP:2:0f:-:-:storm", 0));
+    expect(alerts()).toEqual(["keyword: “storm” on channel 0 from Valley: 📷 Photo: storm clouds"]);
   });
 
   it("uses the channel's name when it knows it", () => {

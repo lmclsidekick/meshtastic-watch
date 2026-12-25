@@ -72,6 +72,43 @@ describe("GET /api/messages/search", () => {
   });
 });
 
+describe("GET /api/media", () => {
+  const SID = 0x1a2b3c4d, B36 = SID.toString(36);
+  beforeEach(() => {
+    db.addMessage({ time: NOW - 5 * HOUR, from: 5, to: 0xffffffff, channel: 0, text: "just words" });
+    db.addMessage({ time: NOW - 4 * HOUR, from: 5, to: 0xffffffff, channel: 0, text: "VE3:1ps9wxb:1:5:5 on my way" });
+    db.addMessage({ time: NOW - 3 * HOUR, from: BIG, to: 0xffffffff, channel: 4, text: `VI1:${B36}:14:3:64 IMAGE camp` });
+    db.addMessage({ time: NOW - 2 * HOUR, from: 5, to: BIG, channel: 0, text: "m:47.6062,-122.3321|Rally point|" });
+    db.addMessage({ time: NOW - 1 * HOUR, from: 5, to: 0xffffffff, channel: 0, text: "#TEL:HGr2AbmKcwDsZA" });    // a beacon: not media
+    db.addMessage({ time: NOW - 1 * HOUR, from: 5, to: 0xffffffff, channel: 0, text: "VE3: is my callsign prefix" });
+    db.addMediaPiece("1a2b3c4d", 0, Uint8Array.of(2, 1, 7), NOW);
+    db.addMediaPiece("1a2b3c4d", 2, Uint8Array.of(9), NOW);
+  });
+
+  it("lists media messages newest first, with how much of each photo has been heard", async () => {
+    const { status, body } = await get("/api/media");
+    expect(status).toBe(200);
+    expect(body.truncated).toBe(false);
+    expect(body.messages.map((m: any) => [m.kind, m.label])).toEqual([
+      ["marker", "📍 Map marker: Rally point"], ["photo", "📷 Photo: camp"], ["voice", "🎤 Voice message: on my way"]]);
+    expect(body.messages[0]).toMatchObject({ lat: 47.6062, lon: -122.3321, to: BIG });
+    expect(body.messages[1]).toMatchObject({ from: BIG, channel: 4, clip: { sid: "1a2b3c4d", pieces: 3, have: 2 } });
+    expect(body.messages[2].clip).toBeUndefined();                                     // voice clips aren't caught
+    const one = (await get("/api/media?limit=1")).body;
+    expect([one.messages.length, one.truncated]).toEqual([1, true]);
+    expect((await get("/api/media?limit=0")).status).toBe(400);
+  });
+
+  it("gives a clip's leading pieces joined, and whether all of it is here", async () => {
+    const half = (await get("/api/media/1a2b3c4d")).body;
+    expect(half).toEqual({ sid: "1a2b3c4d", kind: "photo", pieces: 3, have: 2, complete: false, data: Buffer.from([2, 1, 7]).toString("base64") });
+    db.addMediaPiece("1a2b3c4d", 1, Uint8Array.of(8), NOW);
+    expect((await get("/api/media/1a2b3c4d")).body).toMatchObject({ have: 3, complete: true, data: Buffer.from([2, 1, 7, 8, 9]).toString("base64") });
+    expect((await get("/api/media/ffffffff")).status).toBe(404);                      // nothing announced it
+    expect((await get("/api/media/xyz")).status).toBe(400);
+  });
+});
+
 describe("GET /api/packets", () => {
   it("defaults to the last 24 hours, oldest first", async () => {
     const { status, body } = await get("/api/packets");
@@ -137,6 +174,39 @@ describe("GET /api/nodes/:num/history", () => {
 });
 
 describe("without a database", () => {
+  it("gives each node's latest sensor reading for the readings table", async () => {
+    const db = new MeshDb(":memory:");
+    db.addEnvironment({ time: 1000, num: 7, temperature: 20, humidity: 40 });
+    db.addEnvironment({ time: 3000, num: 7, temperature: 22, humidity: 41, pressure: 1010 });
+    db.addEnvironment({ time: 2000, num: 9, temperature: 15 });
+    const w = createWeb({ port: 0, state: () => new MeshState(() => {}, () => undefined), link: () => ({ state: "connected", label: "t", attempt: 0, since: 0 }), db: () => db });
+    await w.listen();
+    try {
+      const r = await (await fetch(`http://127.0.0.1:${w.port()}/api/readings`)).json() as any;
+      expect(r.environment.sort((a: any, b: any) => a.num - b.num)).toMatchObject([
+        { time: 3000, num: 7, temperature: 22, humidity: 41, pressure: 1010 }, { time: 2000, num: 9, temperature: 15 }]);
+      expect(r.environment.length).toBe(2);                                         // one per node: its latest
+    } finally { await w.close(); db.close(); }
+  });
+
+  it("gives the mesh health report, with or without a history", async () => {
+    const db = new MeshDb(":memory:"), t = Date.now();
+    const s = new MeshState(() => {}, () => undefined, () => t);
+    s.touch(1, { name: "Low", battery: 9 });
+    s.touch(2, { name: "Far" }); s.touch(3, { name: "Near" });
+    db.noteLink(2, 3, t - 60_000, -13);
+    let withDb = true;
+    const w = createWeb({ port: 0, state: () => s, link: () => ({ state: "connected", label: "t", attempt: 0, since: 0 }), db: () => (withDb ? db : undefined) });
+    await w.listen();
+    try {
+      const r = await (await fetch(`http://127.0.0.1:${w.port()}/api/health`)).json() as any;
+      expect(r).toMatchObject({ nodes: 3, issues: [{ kind: "battery", nums: [1], battery: 9 }, { kind: "weak", nums: [2, 3], snr: -13 }] });
+      withDb = false;                                                               // no links or pings, the rest still works
+      const r2 = await (await fetch(`http://127.0.0.1:${w.port()}/api/health`)).json() as any;
+      expect(r2.issues.map((i: any) => i.kind)).toEqual(["battery"]);
+    } finally { await w.close(); db.close(); }
+  });
+
   it("answers 503", async () => {
     const w = createWeb({ port: 0, state: () => new MeshState(() => {}, () => undefined), link: () => ({ state: "connected", label: "t", attempt: 0, since: 0 }) });
     await w.listen();
@@ -154,6 +224,7 @@ describe("switching radios", () => {
     recent: () => [{ mode: "ble", target: "Meshtastic_dd24", nodeNum: 0x8fcbdd24, name: "Motomesh dd24", lastUsed: 2 }],
     connect: async (c) => { calls.push(["connect", c]); },
     disconnect: async () => { calls.push(["disconnect"]); },
+    forget: async (c, deleteHistory) => { calls.push(["forget", c, deleteHistory]); return { deleted: deleteHistory ? "/data/radios/8fcbdd24.db" : null }; },
     listSerial: async () => [{ path: "/dev/tty.usbmodem1101", manufacturer: "RAKwireless" }],
     scanBle: async (ms) => { calls.push(["scan", ms]); await new Promise((r) => setTimeout(r, 50)); return [{ name: "Meshtastic_036c", id: "abc", rssi: -60 }]; },
   };
@@ -172,6 +243,33 @@ describe("switching radios", () => {
     expect((await j("/api/radios/serial")).body.ports[0].path).toBe("/dev/tty.usbmodem1101");
     expect((await j("/api/radios/ble?seconds=3")).body.radios).toEqual([{ name: "Meshtastic_036c", id: "abc", rssi: -60 }]);
     expect(calls).toContainEqual(["scan", 3000]);
+  });
+
+  it("removes a radio from the list over the WebSocket; deleting its history only from this PC", async () => {
+    const talk = async (u: string, msgs: unknown[]) => {
+      const ws = new WebSocket(`ws://${u}`), got: any[] = [];
+      ws.on("message", (d) => got.push(JSON.parse(String(d))));
+      await new Promise((r) => ws.once("open", r));
+      for (const m of msgs) ws.send(JSON.stringify(m));
+      await new Promise((r) => setTimeout(r, 80));
+      ws.close();
+      return got;
+    };
+    let got = await talk(url, [{ type: "forgetRadio", mode: "ble", target: "Meshtastic_dd24", deleteHistory: true }, { type: "forgetRadio", mode: "nope" }]);
+    expect(calls).toEqual([["forget", { mode: "ble", target: "Meshtastic_dd24" }, true]]);
+    expect(got.find((m) => m.type === "radios")).toEqual({ type: "radios", recent: control.recent(), removed: "ble:Meshtastic_dd24", deleted: true });
+    expect(got.find((m) => m.type === "error")?.text).toMatch(/^Could not remove the radio: Connection type must be/);
+
+    // From another device: off the list yes, its history no
+    calls.length = 0;
+    const state = new MeshState(() => {}, () => undefined);
+    const w2 = createWeb({ port: 0, state: () => state, link: () => ({ state: "none", label: "", attempt: 0, since: 0 }), radios: control, thisPc: () => false });
+    await w2.listen();
+    try {
+      got = await talk(`127.0.0.1:${w2.port()}`, [{ type: "forgetRadio", mode: "ble", target: "x", deleteHistory: true }, { type: "forgetRadio", mode: "ble", target: "x" }]);
+      expect(calls).toEqual([["forget", { mode: "ble", target: "x" }, false]]);
+      expect(got.find((m) => m.type === "error")?.text).toMatch(/history can only be deleted on the PC running/);
+    } finally { await w2.close(); }
   });
 
   it("validates the scan and refuses a second scan while one runs", async () => {
@@ -225,6 +323,25 @@ describe("switching radios", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(saved).toHaveLength(1);
     expect(away.got.find((m) => m.type === "error")?.text).toBe("Settings not saved: Settings can only be changed on the PC running Meshtastic Watch");
+    away.ws.send(JSON.stringify({ type: "repeaterCmd", num: 5, text: "reboot", id: 1 }));
+    away.ws.send(JSON.stringify({ type: "saveRepeater", num: 5, settings: { tx: 20 } }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(away.got.filter((m) => m.type === "error").map((m) => m.text)).toEqual(expect.arrayContaining([
+      "Command not sent: A repeater can only be managed on the PC running Meshtastic Watch",
+      "Repeater settings not saved: A repeater can only be managed on the PC running Meshtastic Watch"]));
+    away.ws.send(JSON.stringify({ type: "addChannel", channel: { kind: "hashtag", name: "x" } }));
+    away.ws.send(JSON.stringify({ type: "shareChannel", index: 1 }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(away.got.filter((m) => m.type === "error").map((m) => m.text)).toEqual(expect.arrayContaining([
+      "Channel not added: Channels can only be changed on the PC running Meshtastic Watch",
+      "Could not show the channel's key: Channels can only be changed on the PC running Meshtastic Watch"]));
+    here.ws.send(JSON.stringify({ type: "addChannel", channel: { kind: "hashtag", name: "x" } })); // a radio whose channels can't be changed
+    await new Promise((r) => setTimeout(r, 50));
+    expect(here.got.find((m) => m.type === "error")?.text).toBe("Channel not added: Changing channels isn't available on this kind of radio");
+    here.got.length = 0;
+    here.ws.send(JSON.stringify({ type: "repeaterRoute", num: 5, mode: "flood" }));         // a radio that has no routes to choose
+    await new Promise((r) => setTimeout(r, 50));
+    expect(here.got.find((m) => m.type === "error")?.text).toMatch(/^Route not changed: /);
     for (const c of [here, away]) { c.ws.close(); await c.w.close(); }
   });
 

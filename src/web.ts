@@ -10,14 +10,20 @@ import { rm } from "node:fs/promises";
 import { nodesCsv, nodesGpx, messagesCsv, packetsCsv, namesFrom, exportName } from "./export.js";
 import type { LinkStatus } from "./device.js";
 import type { MeshDb } from "./db.js";
-import { validConnection, type Connection } from "./connections.js";
+import { meshHealth, HEALTH } from "./health.js";
+import { codedMessage } from "./msg-label.js";
+import { joinPieces, mediaAnnouncement } from "./media.js";
+import { connKey, validConnection, type Connection } from "./connections.js";
 import type { RecentRadio } from "./app-config.js";
 import { createAccess, fromThisPc } from "./access.js";
+import { GIPHY_KEY, type Gifs } from "./gifs.js";
 
 /** Switching radios from the page. */
 export interface RadioControl {
   info: () => unknown;
   recent: () => RecentRadio[];
+  /** Take a radio off the recent list (deleteHistory: and its saved history, when no other entry uses it). */
+  forget?: (c: Connection, deleteHistory: boolean) => Promise<{ deleted: string | null }>;
   connect: (c: Connection) => Promise<void>;
   disconnect: () => Promise<void>;
   listSerial: () => Promise<{ path: string; manufacturer?: string; vendorId?: string; likely?: boolean }[]>;
@@ -52,6 +58,8 @@ export function createWeb(opts: {
   thisPcOnly?: boolean;
   /** Whether a connection comes from the PC running this (can change the radio's settings); for tests. */
   thisPc?: (remoteAddress: string | undefined) => boolean;
+  /** GIF search (gifs.ts); setKey saves a GIPHY API key set on the page (none: it comes from GIPHY_API_KEY). */
+  gifs?: Gifs; setGifKey?: (key: string | undefined) => void;
 }): Web {
   const now = opts.now ?? (() => Date.now());
   const bind = opts.bind ?? "127.0.0.1";
@@ -129,6 +137,35 @@ export function createWeb(opts: {
     res.json({ q, truncated: found.length > capped, messages: found.slice(0, capped) });
   });
 
+  /**
+   * GET /api/media?limit= : saved messages with media or a place (voice clips, photos, videos, GIFs, map markers,
+   * waypoints), newest first. Photos and videos say how many of their pieces Watch has heard.
+   */
+  app.get("/api/media", (req, res) => {
+    const db = needDb(res); if (!db) return;
+    const limit = qint(req.query.limit) ?? 200;
+    if (Number.isNaN(limit) || limit < 1) return bad(res, "limit must be a positive number");
+    const capped = Math.min(limit, API_LIMITS.maxSearchResults), counts = db.mediaPieceCounts();
+    const found = db.mediaMessages(capped * 2 + 1).flatMap((m) => {
+      const c = codedMessage(m.text);
+      if (!c || c.kind === "beacon") return [];
+      const clip = mediaAnnouncement(m.text);
+      return [{ ...m, kind: c.kind, label: c.label, ...("lat" in c ? { lat: c.lat, lon: c.lon } : {}),
+        ...(clip && clip.kind !== "voice" ? { clip: { sid: clip.sid, pieces: clip.pieces, have: Math.min(counts.get(clip.sid) ?? 0, clip.pieces) } } : {}) }];
+    });
+    res.json({ truncated: found.length > capped, messages: found.slice(0, capped) });
+  });
+  /** GET /api/media/:sid : how much of a photo or video Watch has heard, and its leading pieces joined (base64). */
+  app.get("/api/media/:sid", (req, res) => {
+    const db = needDb(res); if (!db) return;
+    const sid = String(req.params.sid);
+    if (!/^[0-9a-f]{8}$/.test(sid)) return bad(res, "sid must be 8 hex digits");
+    const m = db.mediaAnnouncement(sid), clip = m ? mediaAnnouncement(m.text) : null;
+    if (!clip) return void res.status(404).json({ error: "No message announced that clip" });
+    const j = joinPieces(db.mediaPieces(sid), clip.pieces);
+    res.json({ sid, kind: clip.kind, pieces: clip.pieces, have: j.have, complete: j.complete, data: Buffer.from(j.prefix).toString("base64") });
+  });
+
   /** GET /api/nodes/:num/history?hours= : telemetry, sensor readings and per-hour activity for one node (default 24 h). */
   app.get("/api/nodes/:num/history", (req, res) => {
     const db = needDb(res); if (!db) return;
@@ -138,6 +175,26 @@ export function createWeb(opts: {
     const since = now() - hours * HOUR;
     res.json({ num, hours, since, telemetry: db.telemetryFor(num, since), environment: db.environmentFor(num, since),
       activity: db.nodeActivity(num, since, HOUR) });
+  });
+  /** GET /api/readings : each node's latest sensor reading (the readings table; the rest comes with the nodes). */
+  // GIPHY search for the GIF panel: { configured, results, next? }
+  app.get("/api/gifs", async (req, res) => {
+    const g = opts.gifs;
+    if (!g?.configured) return res.json({ configured: false, results: [] });
+    const offset = qint(req.query.offset);
+    if (Number.isNaN(offset)) return res.status(400).json({ error: "offset must be a whole number" });
+    try { res.json({ configured: true, ...(await g.search(typeof req.query.q === "string" ? req.query.q : "", offset ?? 0)) }); }
+    catch (e) { res.status(502).json({ error: (e as Error).message }); }
+  });
+  app.get("/api/readings", (_req, res) => {
+    const db = needDb(res); if (!db) return;
+    res.json({ environment: db.latestEnvironment() });
+  });
+  /** GET /api/health : the mesh health report (low batteries, quiet repeaters, weak or one-way links...). */
+  app.get("/api/health", (_req, res) => {
+    const s = opts.state(), db = opts.db?.(), t = now();
+    res.json(meshHealth({ nodes: s.nodes.values(), myNode: s.myNode, now: t, meshcore: s.driver.kind === "meshcore", neighbors: s.neighbors, staleDays: s.staleDays,
+      links: db?.recentLinks(t - HEALTH.linkWindowMs), pings: db?.latestPings() }));
   });
   // ---- downloads: nodes (CSV, GPX), messages and packets (CSV), and a backup of the whole history ----
   const download = (res: express.Response, type: string, name: string, body: string) => {
@@ -193,6 +250,8 @@ export function createWeb(opts: {
         if (m.type === "send" && typeof m.text === "string" && m.text) {
           await state.sendText(m.text, Number.isInteger(m.to) ? m.to >>> 0 : undefined, m.channel === undefined ? 0 : m.channel,
             { ...(Number.isInteger(m.replyTo) ? { replyTo: m.replyTo } : {}), reaction: m.reaction === true });
+        } else if (m.type === "sendPicture" && typeof m.data === "string" && m.data.length <= 400) {
+          await state.sendPicture(Uint8Array.from(Buffer.from(m.data, "base64")), m.channel === undefined ? 0 : m.channel);
         } else if (m.type === "ping" && Number.isInteger(m.num)) {
           state.ping(m.num >>> 0);
         } else if (m.type === "favorite" && Number.isInteger(m.num)) {
@@ -224,24 +283,60 @@ export function createWeb(opts: {
           await state.login(m.num >>> 0, typeof m.password === "string" ? m.password : "");
         } else if (m.type === "nodeStatus" && Number.isInteger(m.num)) {
           await state.nodeStatus(m.num >>> 0);
+        } else if (m.type === "repeaterSettings" && Number.isInteger(m.num)) {
+          await state.repeaterSettings(m.num >>> 0);
+        } else if (m.type === "saveRepeater" && Number.isInteger(m.num) && m.settings && typeof m.settings === "object" && !Array.isArray(m.settings)) {
+          if (!canEditSettings) throw new Error("A repeater can only be managed on the PC running Meshtastic Watch");
+          await state.saveRepeaterSettings(m.num >>> 0, m.settings);
+        } else if (m.type === "repeaterRoute" && Number.isInteger(m.num) && typeof m.mode === "string") {
+          await state.setRepeaterRoute(m.num >>> 0, m.mode, typeof m.path === "string" ? m.path : undefined);
+        } else if (m.type === "repeaterCmd" && Number.isInteger(m.num) && typeof m.text === "string") {
+          if (!canEditSettings) throw new Error("A repeater can only be managed on the PC running Meshtastic Watch");
+          await state.repeaterCommand(m.num >>> 0, m.text, Number.isInteger(m.id) ? m.id : 0);
         } else if (m.type === "connect") {
           if (!opts.radios) throw new Error("Switching radios is not available");
           await opts.radios.connect(validConnection(m));
+        } else if (m.type === "forgetRadio") {
+          if (!opts.radios?.forget) throw new Error("Removing radios is not available");
+          // Deleting history is for the PC running this only, like changing settings
+          if (m.deleteHistory === true && !canEditSettings) throw new Error("A radio's history can only be deleted on the PC running Meshtastic Watch");
+          const { deleted } = await opts.radios.forget(validConnection(m), m.deleteHistory === true);
+          reply({ type: "radios", recent: opts.radios.recent(), removed: connKey(validConnection(m)), deleted: !!deleted });
         } else if (m.type === "disconnect") {
           await opts.radios?.disconnect();
         } else if (m.type === "snapshot") {
           reply({ type: "snapshot", ...state.snapshot(), link: opts.link(), radio: opts.radios?.info(), canEditSettings }); // the page returning to Live
+        } else if (m.type === "addChannel" || m.type === "renameChannel" || m.type === "removeChannel" || m.type === "shareChannel") {
+          if (!canEditSettings) throw new Error("Channels can only be changed on the PC running Meshtastic Watch");
+          if (m.type === "addChannel") {
+            if (!m.channel || typeof m.channel !== "object") throw new Error("Choose what kind of channel to add");
+            reply({ type: "channelAdded", ...(await state.addChannel(m.channel)) });
+          } else if (!Number.isInteger(m.index)) throw new Error("Which channel?");
+          else if (m.type === "renameChannel") { await state.renameChannel(m.index, String(m.name ?? "")); reply({ type: "channelSaved", index: m.index }); }
+          else if (m.type === "removeChannel") { await state.removeChannel(m.index); reply({ type: "channelRemoved", index: m.index }); }
+          else reply({ type: "channelShare", ...state.shareChannel(m.index) });
+        } else if (m.type === "giphyKey" && (typeof m.key === "string" || m.key === null)) {
+          if (!canEditSettings) throw new Error("The GIPHY key can only be set on the PC running Meshtastic Watch");
+          if (!opts.setGifKey) throw new Error("This copy of Watch takes its GIPHY key from GIPHY_API_KEY");
+          const key = (m.key ?? "").trim();
+          if (key && !GIPHY_KEY.test(key)) throw new Error("That doesn't look like a GIPHY API key (letters and digits, from developers.giphy.com)");
+          opts.setGifKey(key || undefined); opts.gifs?.keyChanged();
+          broadcast({ type: "gifConfig", configured: !!opts.gifs?.configured });
         } else if (m.type === "saveSettings" && m.settings && typeof m.settings === "object" && !Array.isArray(m.settings)) {
           if (!canEditSettings) throw new Error("Settings can only be changed on the PC running Meshtastic Watch");
           await state.saveSettings(m.settings);
         }
       } catch (e) {
-        const what = m.type === "favorite" ? "Could not update favorite" : m.type === "send" ? "Message not sent"
-          : m.type === "saveSettings" ? "Settings not saved"
-          : m.type === "alertSettings" || m.type === "radioAlerts" ? "Could not save alert settings" : m.type === "connect" ? "Could not switch radio"
+        const what = m.type === "favorite" ? "Could not update favorite" : m.type === "send" ? "Message not sent" : m.type === "sendPicture" ? "Picture not sent"
+          : m.type === "saveSettings" ? "Settings not saved" : m.type === "giphyKey" ? "GIPHY key not saved"
+          : m.type === "alertSettings" || m.type === "radioAlerts" ? "Could not save alert settings" : m.type === "connect" ? "Could not switch radio" : m.type === "forgetRadio" ? "Could not remove the radio"
           : m.type === "refreshNodes" || m.type === "refreshNode" ? "Could not refresh" : m.type === "scanNodes" ? "Could not scan"
           : m.type === "staleDays" ? "Could not save the setting"
+          : m.type === "addChannel" ? "Channel not added" : m.type === "renameChannel" ? "Channel not renamed"
+          : m.type === "removeChannel" ? "Channel not removed" : m.type === "shareChannel" ? "Could not show the channel's key"
           : m.type === "addContact" || m.type === "removeContact" ? "Could not change the radio's contacts"
+          : m.type === "repeaterSettings" ? "Could not read its settings" : m.type === "saveRepeater" ? "Repeater settings not saved"
+          : m.type === "repeaterCmd" ? "Command not sent" : m.type === "repeaterRoute" ? "Route not changed"
           : m.type === "login" ? "Could not log in" : m.type === "nodeStatus" ? "Could not ask for its status" : "Request failed";
         reply({ type: "error", text: `${what}: ${routingError(e)}` });
         if (m.type === "favorite") { const n = state.nodes.get(m.num >>> 0); if (n) reply({ type: "node", node: n }); } // undo optimistic star

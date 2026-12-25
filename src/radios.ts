@@ -1,6 +1,6 @@
 // One radio session at a time (connection + history + state + alerts), switchable while running.
 // History is kept per radio: data/radios/<node number in hex>.db
-import { existsSync, mkdirSync, renameSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Types } from "@meshtastic/core";
 import { RadioLink, type LinkOptions, type LinkStatus, type ReconnectingLink } from "./device.js";
@@ -9,7 +9,7 @@ import { MeshCoreDriver, type MeshCoreConnection } from "./drivers/meshcore.js";
 import { MeshState, type Emit } from "./state.js";
 import { MeshDb } from "./db.js";
 import { AlertMonitor } from "./alerts.js";
-import { AppConfig } from "./app-config.js";
+import { AppConfig, type RecentRadio } from "./app-config.js";
 import { connKey, connLabel, kindOf, openTransport, type Connection } from "./connections.js";
 
 export const hexId = (n: number) => (n >>> 0).toString(16).padStart(8, "0");
@@ -38,6 +38,11 @@ export interface ManagerOptions {
   alertCheckMs?: number;
   now?: () => number;
 }
+
+/** A radio in the recent list, with the size of its saved history (bytes) and whether another entry also uses it. */
+export type RecentRadioInfo = RecentRadio & { historyBytes?: number; historyShared?: boolean };
+const fileBytes = (path: string) => { try { return statSync(path).size; } catch { return 0; } };
+const HISTORY_FILES = ["", "-wal", "-shm"];
 
 const NO_LINK = (): LinkStatus => ({ state: "none", label: "", attempt: 0, since: Date.now() });
 
@@ -70,6 +75,41 @@ export class RadioManager {
   }
 
   dbFileFor(nodeNum: number) { return this.o.fixedDbPath ?? join(this.o.dataDir, "radios", `${hexId(nodeNum)}.db`); }
+
+  /**
+   * The recent radios, each with its saved history's size. Shared: another entry is the same radio (e.g. over USB and
+   * Bluetooth), or it is the radio in use; its history then can't be deleted with this entry.
+   */
+  recentRadios(): RecentRadioInfo[] {
+    const list = this.config.recent(), me = this.conn ? this.state.myNode : undefined;
+    return list.map((r) => {
+      if (r.nodeNum == null || this.o.fixedDbPath) return r;
+      const path = this.dbFileFor(r.nodeNum), bytes = fileBytes(path) + fileBytes(path + "-wal");
+      if (!bytes) return r;
+      return { ...r, historyBytes: bytes, historyShared: r.nodeNum === me || list.some((x) => x !== r && x.nodeNum === r.nodeNum) };
+    });
+  }
+
+  /**
+   * Take a radio off the recent list. With deleteHistory, also delete its saved history, unless another entry or the
+   * radio in use still uses it. Not the radio in use. Resolves with the history file deleted, if any.
+   */
+  forget(conn: Connection, deleteHistory = false) {
+    return this.serialized(async () => {
+      const r = this.config.find(conn);
+      if (!r) throw new Error("That radio isn't in your list");
+      if (this.conn && connKey(this.conn) === connKey(conn)) throw new Error("This radio is in use: switch to another or disconnect it first");
+      const shared = this.recentRadios().find((x) => connKey(x) === connKey(conn))?.historyShared;
+      this.config.forget(conn);
+      if (!deleteHistory || r.nodeNum == null || this.o.fixedDbPath || shared) return { deleted: null as string | null };
+      const path = this.dbFileFor(r.nodeNum);
+      if (!existsSync(path)) return { deleted: null };
+      try { for (const ext of HISTORY_FILES) rmSync(path + ext, { force: true }); }
+      catch (e) { throw new Error(`Removed from the list, but its history couldn't be deleted (${path}): ${(e as Error).message}`); }
+      console.log(`[radio] deleted the history of ${hexId(r.nodeNum)}: ${path}`);
+      return { deleted: path };
+    });
+  }
 
   /** Connect to a radio (replacing the current one). Opens its history right away if it was used before. */
   connect(conn: Connection) { return this.serialized(() => this.doConnect(conn)); }
@@ -130,7 +170,10 @@ export class RadioManager {
     const { link, alerts, state, db } = this;
     alerts.stop();
     if (link) { link.removeAllListeners(); await link.stop(); }
-    state.flush();
+    // The link's "lost" no longer reaches the state (its listeners are gone): end the driver's pings, polls and
+    // waits here, before its history closes. Else they ran on, on a closed connection and database.
+    state.detach();
+    state.releaseDb(); alerts.releaseDb();
     db?.close();
     this.link = undefined; this.db = undefined; this.dbPath = undefined;
     if (announce) {

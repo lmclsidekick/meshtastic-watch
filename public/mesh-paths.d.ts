@@ -2,10 +2,10 @@
 export {};
 
 interface PathNode { num: number; lat?: number; lon?: number; lastHeard: number }
-interface HeardPacket { from: number; to?: number; hops: number | null; relay?: number | null }
+interface HeardPacket { from: number; to?: number; hops: number | null; relay?: number | null; /** MeshCore: every repeater, oldest first (0: unknown) */ route?: number[] }
 interface NeighborReport { time: number; neighbors: { num: number; snr?: number | null }[] }
 type IsNeighbor = (a: number, b: number) => boolean;
-interface Segment { a: [number, number]; b: [number, number]; dashed: boolean; from: number; to: number }
+interface Segment { a: [number, number]; b: [number, number]; dashed: boolean; from: number; to: number; /** a leg before the one into this radio */ relayed?: boolean }
 
 declare global {
   // eslint-disable-next-line no-var
