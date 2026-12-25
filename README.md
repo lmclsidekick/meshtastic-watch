@@ -36,18 +36,28 @@ see [Docker](#docker).
   Without pairing the radio drops the link about 13 seconds into setup and keeps retrying.
 - **USB**: the radio shows as a COM port (e.g. `COM4`). Close other programs using it (the Meshtastic app, a serial
   monitor, another copy of this server) or it reports the port as busy.
+  - Watch reads USB radios through Windows' own serial reader (a small PowerShell helper it starts for you; the log
+    says `[usb] COM9 through Windows' serial reader`). With the usual Node serial library, ESP32-S3 boards on their
+    own USB restart when Watch opens the port, and can come back silent until they are reset; their answers can also
+    arrive seconds late. Connecting then times out, again on every retry. To use that library anyway, set
+    `USB_READER=serialport` (in `settings.cmd`: `set USB_READER=serialport`).
+  - If a radio still won't answer over USB, press its reset button (or unplug it for a few seconds) with Watch
+    running: it reconnects once the radio is back.
 
 ## Page layout
 
-The page has the node list on the left, the map in the middle, and Alerts, Traffic and Messages on the right. You can
+The page has the node list on the left, the map in the middle, and Messages, Alerts and Traffic on the right. You can
 arrange it to suit your screen, and the page remembers your layout on that browser:
 
 - **Hide a side column**: click the ‹ or › tab on the map's edge. Click it again to bring the column back.
 - **Resize a column**: drag the thin divider between it and the map, or focus the divider and use the arrow keys.
   Double-click the divider to go back to the default width. The map always keeps at least 320 pixels.
-- **Fold a section**: click its title (Alerts, Traffic or Messages). A folded section shows only its title. While
-  Messages is folded or the right column is hidden, its title shows how many messages are unread.
-- **Resize sections**: drag the divider between two open sections. Double-click it to go back to the default sizes.
+- **Switch between Messages, Alerts and Traffic**: click their tabs at the top of the right column, or use the arrow
+  keys on a focused tab. The one open fills the column. The tabs show how many messages are unread, how many alerts
+  aren't marked read, and how many packets were heard. The Alerts tab flashes when an alert comes in while another tab
+  is open. Each tab has its own address (`#messages`, `#alerts`, `#traffic`), so you can bookmark one.
+- **Show the legend**: it starts folded to its title at the bottom right of the map, so it doesn't cover the map. Click
+  **Legend** to open it; it stays open until you fold it again.
 - **Hide the timeline**: click ▾ at the left of the timeline bar. Click **Timeline ▸** to show it again.
 
 On a narrow screen (a phone) the columns stack and the dividers are hidden.
@@ -62,6 +72,26 @@ from your radio. The line above the list counts the nodes known and heard in the
 - **Sort** by last heard (favorites first), name, hops, signal, distance or battery. Your radio always stays on top.
 - **Search** by name, short name or node id. The filter and sort are remembered.
 - Point at a node (or select it) for its **Ping** button; it is always on the node card too.
+- **Table** (Nodes header) shows every node's latest readings in one table over the map: role, last heard, hops,
+  signal, distance, battery, voltage, channel use, air time, and temperature, humidity and pressure (each node's
+  latest sensor reading in the kept history). Only columns some node has reported are shown. Click a column to sort
+  (again to reverse; nodes without a value stay last), search by name or id, and click a row to show that node on the
+  map. Low batteries (20% or less) are red. It updates as nodes are heard; **Esc** closes it. The sort is remembered.
+- **Health** (Nodes header) lists what in the mesh needs a look, from what your radio has heard:
+  - **Low batteries**: nodes reporting 20% or less.
+  - **Repeaters gone quiet**: repeaters and routers not heard for a day or more while other nodes were (time your
+    radio was away doesn't count), until they count as stale.
+  - **Repeaters sharing a path ID** (MeshCore): routes name repeaters by the first byte of their key, so with
+    hundreds of repeaters some always share one. Listed when the two are within 20 km of each other, where routes
+    through them can get mixed up. Giving one a new key fixes it.
+  - **One-way links**: a node's neighbor report lists another whose own report doesn't list it back.
+  - **Weak links**: hops heard in the last day with a signal under -10 dB.
+  - **Busy nodes**: channel use over 25%, or transmitting over 10% of the time.
+  - **Failed pings**: the latest ping got no answer and the node hasn't been heard since.
+  - **Duplicate names**: different nodes with the same name.
+
+  Click a name to show that node on the map. The report is checked again every minute while it is open (**↻** checks
+  now); **Esc** closes it.
 
 ### Refreshing nodes
 
@@ -97,6 +127,12 @@ Each radio keeps **its own history** in `data/radios/<node id>.db` (nodes, traff
 since each radio hears its own part of the mesh. A radio's history opens as soon as you pick it, even before it has
 reconnected; a radio the app hasn't seen before gets its file once it reports its node id. When the radio changes,
 open pages reload so nothing from the previous radio stays on screen. The recent list is in `data/app.json`.
+
+To **remove an old radio** from your radios, point at it and click **✕**, then **Remove**. The radio in use can't be
+removed (switch or disconnect first). The page also offers to **delete its saved history** (its file in
+`data/radios/`, with its size shown). That is only offered on the PC running Meshtastic Watch, and never while another
+entry in the list, or the radio in use, is the same radio (e.g. the same radio over USB and Bluetooth). Otherwise its
+history is kept, and comes back if you connect to it again.
 
 Upgrading: the old single `data/mesh.db` is moved to its radio's file on first start. Stop the old server first.
 `DB_PATH=/path/to/mesh.db` still forces one shared file for every radio; `DATA_DIR` moves the whole `data/` folder.
@@ -150,7 +186,8 @@ Then open http://localhost:3000 and pick a radio on the page, or set it in `dock
 - **Meshtastic:** long and short name; role, rebroadcast mode and how often it announces its name; region, preset,
   hop limit, TX power and whether it transmits at all. Changes go to the radio in one edit, and only the parts that
   changed. Device and LoRa changes restart the radio; the app reconnects by itself. Picking a preset switches a radio
-  that used custom radio settings back to presets.
+  that used custom radio settings back to presets. A **fixed position** makes the radio send the position you give
+  it instead of its GPS's (for a radio without GPS, or one that stays put); turning it off goes back to the GPS.
 - **MeshCore:** name; frequency, bandwidth, spreading factor, coding rate and TX power; the position it advertises
   (0 and 0 for none); whether it adds new contacts by itself; and its **region**. Afterwards the app reads back what
   the radio took, so a refused value shows as it was, with the reason.
@@ -164,6 +201,11 @@ Then open http://localhost:3000 and pick a radio on the page, or set it in `dock
   tagged with a region that isn't listed shows **?**. Your own region is always recognized. A packet only carries a
   code worked out from the region name, so a region can't be named unless it is listed. The list is kept with the
   radio's history, not on the radio.
+
+**Use this browser's location** (next to the position fields) fills in the latitude and longitude from the browser.
+The browser asks first. Its position comes from Wi-Fi or the computer's location services, so check it is close enough
+before you **Save**. Browsers only share a location with a secure page, which `http://localhost` counts as, and that
+is where the settings can be changed anyway.
 
 A changed field is highlighted until you **Save** or **Reset**. Fields marked *may restart the radio* do that.
 Every node you talk to needs the same region and preset (Meshtastic) or the same frequency, bandwidth, spreading
@@ -222,8 +264,18 @@ What you get for a MeshCore radio:
   a row's names to see all of it, with the relay and signal. Repeaters pass each packet on, so the radio often hears
   it many times: it is listed once, with the 👁 count, and every repeater it came through still shows as a heard link. Who sent it: adverts carry the sender's key (and name); channel messages
   on your radio's channels are opened to read the sender's name; direct messages, requests and paths name nodes only
-  by the first byte of their key, used when exactly one known node matches. Otherwise the sender is "unknown" (acks
-  never say).
+  by the first byte of their key, used when exactly one known node matches. Otherwise Traffic shows the start of
+  its key instead (**a3**), as the MeshCore app does, and "unknown" only when the packet doesn't say (acks, channel
+  messages on channels your radio doesn't have). A message's route names each repeater it passed the same way, by
+  the start of its key (**d0**, or **d058** when the mesh uses longer IDs); point at one to see its name, and **?d0**
+  means no known repeater, or more than one, has that key start.
+  **MediaMesh firmware**, which also listens on a second radio (radio2): packets heard there are tagged **MM**, and
+  a menu at the top of Traffic shows all of them, only the main radio's, or only MediaMesh's. It appears once the
+  second radio hears something. A packet heard on both is tagged and shown under both.
+  On the map, a packet the second radio heard moves as a hollow dot (a ring in its type's colour), and the legend
+  gets a **show radio** menu (both, main radio, MediaMesh) for the moving packets and the heard links; point at a
+  link to see which radio heard it. Nodes the second radio heard directly get a **MediaMesh** filter in the node
+  list, and their card says when ("Heard on MediaMesh 2m ago").
 - **Click a Traffic row** to see who sent it: its card opens and the map zooms to it. A sender known only by the name
   in its message (not in your node list yet) is looked up in the node search instead.
 
@@ -246,8 +298,124 @@ forgets logins when it reconnects, so log in again after that.
 - **Status** (once logged in) asks a repeater or room server for its battery, uptime, noise floor, the signal of the
   last packet it heard, packets in and out, and air time. Its battery and uptime also go to its history (the battery
   chart on its card).
+- **Route** (under the login) chooses how its login, status requests and Manage commands go:
+  - *Direct*: along the path your radio has saved for it (what MeshCore does on its own). With none saved, the
+    radio floods, and saves the path the answer came back by.
+  - *Flood*: the radio's saved path is cleared before each send, so it floods every time. That's slower and busier
+    for the mesh, but it reaches the repeater wherever it is, for example when the saved path has gone stale.
+  - *Set path*: the repeaters to go through, each by the start of its key in hex, the first one from your radio
+    first (`a1,b2`). Use 4 or 6 hex digits per hop for firmware with longer hop prefixes. Leave it blank for a
+    repeater in direct range. The path is written to the radio's contact before each send.
+
+  The choice is kept for each repeater with the radio's history. After logging in, the card says whether the login
+  went by flood or along a path.
+- **Manage** (logged in as admin) opens the repeater or room server in the radio panel, over the mesh. Each reading
+  or change is one of its text commands, usually answered in a few seconds; a command with no answer within 30
+  seconds or so is sent once more, and an answer to either is taken. Each command and how long its answer took is
+  shown in the server's window (values set aren't, as one may be a password). Managing it is only possible on the PC
+  running the app (others see the Manage button but can't send).
+  - **Settings**: its name, owner info, the position it advertises (with *Use this browser's location*), its radio
+    (frequency, bandwidth, spreading factor, coding rate: these take effect when it restarts, and if they no longer
+    match your radio's you lose contact with it), transmit power, repeating on or off, the most hops it passes a
+    flood on, how often it advertises, its guest password, and whether guests need one. They are read when the panel
+    opens (*Read again* to refresh). Only the settings changed are sent; each one's answer is shown, and one that got
+    no answer stays changed to try again. Settings its firmware doesn't have are left out.
+  - **Actions**: send a flood advert or a nearby (zero-hop) advert, set its clock to this PC's time, clear its stats,
+    or restart it (it asks first).
+  - **Command line**: any repeater command (`get radio`, `neighbors`, `ver`, ...), with its reply. Firmware updates,
+    erasing it, its private key, access lists and regions aren't in the panel: use the command line for those.
 
 What's not there: MeshCore has no neighbor reports, so those are hidden, and so is refreshing one node.
+
+### Teams
+
+Some MeshCore apps and radios track a team on a private channel: each member's phone (or standalone radio) sends
+position beacons and alerts there. When your radio has that channel too, Meshtastic Watch shows them:
+
+- **On the map**, a teammate's node has a ring in its team colour, and turns red and pulses while its SOS is active.
+  Its row in the node list gets a dot in the same colour, and the **Team** filter shows only teammates.
+- **Its card** has a Team section: callsign, role and status, battery, speed and heading, when it last beaconed and
+  on which channel. A teammate's position comes from its beacons, so it moves on the map as they do.
+- **Alerts:** an SOS / 911, In contact, Ring the bell or other team alert raises an alert (and a phone alert, if set
+  up), and so does its cancel, once each however often it is repeated. Turn them off with **Team alerts** in the ⚙
+  of the Alerts list. They aren't muted along with a channel's keyword alerts.
+- **Text beacons** (`#TEL:` channel messages) also move the node with the sender's name.
+
+Watch only listens: it never sends team traffic. Markers, reports and drawings aren't shown (yet).
+
+### Voice clips, photos and markers in chat
+
+Some phone apps send voice clips, photos, GIFs and map markers as coded text in an ordinary message. The Messages
+list shows what each one is instead of the code: **🎤 Voice message**, **🎤 Push-to-talk**, **📷 Photo**,
+**✏️ Drawing**, **🎬 Video** or **GIF**, with any caption. Watch can't play voice clips or videos: open them in the app. GIFs play
+in the list (see [GIFs and pictures](#gifs-and-pictures)). Hover
+one to see the code it was sent as. A **📍 Map marker** or **📍 Waypoint** shows on the map when you click it.
+Alerts and keyword alerts use the same labels.
+
+**🖼 Media**, next to the message search, lists every photo, voice clip, video, GIF and map marker in the saved
+messages, newest first, with who sent it and where. Click one to open its conversation at that message; click a
+marker's label to see it on the map. **Close** (or 🖼 Media again) goes back to the channel.
+
+#### Photos caught by listening (MeshCore)
+
+A photo message (`VI1:`) only announces the photo: each phone that wants it asks for it, and the sender sends it in
+pieces. When the sender can't be reached directly, the request and the pieces are flooded on the channel the photo
+was posted in, so every radio with that channel hears them. Watch keeps those pieces (only for photos and videos a
+message announced) and shows the photo under its message once all of them are in:
+
+- From the first pieces, a small blurry preview shows while the rest is on its way, with how many pieces are in
+  (**📥 12 of 31 pieces heard**). Click the photo to see it larger.
+- A video (`VV1:`) shows only its preview: Watch can't play videos.
+- Watch never asks for a photo itself: you see it when someone else on the channel fetches it that way. Photos sent
+  straight from one phone to another (not flooded) never reach Watch.
+- The photos are AV1 pictures, decoded by the browser (WebCodecs): current Chrome and Edge can, some other browsers
+  can't. The pieces are kept in the history with the messages.
+
+#### MeshCore Open's small pictures
+
+MeshCore Open can squeeze a small picture (up to 256×256, with a limited palette) into a single message. Watch shows
+these under their message, drawn bigger pixel by pixel when they're tiny:
+
+- Sent on a channel, they usually go out as channel data rather than text. Watch keeps them as the same `im3:` text
+  the app sends when it can't use channel data, so they're saved, searched and listed in **🖼 Media** like any
+  message. Sent as a direct message, they arrive as that text anyway.
+- Watch uses MCOimg's own decoder (MIT, vendored unchanged in `public/vendor/mcoimg/`, see its `NOTICE.md`). The
+  page loads it the first time a picture shows.
+- Drawings (`im4:`, **✏️ Drawing**: MCOimg v4, made of lines, shapes, text and small picture layers) show under
+  their message too, drawn sharp at about 160 px. Watch decodes them with MeshCore Open's own decoder, compiled from
+  its Dart source to JavaScript unchanged (`tools/mcoimg-v4/build.sh`), and draws them the way MeshCore Open's
+  painter does. Text in a drawing uses Inter when the computer has it, otherwise a similar font, so line breaks
+  can differ slightly from the app. Hover a drawing to see its size, and who it was drawn for if the sender named
+  someone.
+
+**📷**, next to **GIF** (MeshCore radios only), sends one. Choose a picture, or paste one into the message box, and
+Watch fits it into a single message:
+
+- **Best fit** tries sizes up to 64 px and 16, 8, 4 or 2 colours, and keeps the version that looks closest to the
+  original. That takes a few seconds, in the background. Then change **Size**, **Colours** or **Dither** to taste:
+  the preview and the byte count update, and **Send** works once it fits.
+- On a channel, with firmware that sends channel data (version code 11 and newer), it goes out as channel data,
+  the way MeshCore Open sends pictures. That leaves room for about 160 bytes of picture. Otherwise, in a direct
+  message, or as a reply, it goes out as `im3:` text, which holds fewer bytes. Either way MeshCore Open and Watch
+  show it.
+- Expect something small, about 24 to 48 px: the format squeezes a picture into one radio packet. Simple pictures
+  (logos, icons, a few flat colours) come out larger and sharper than photos.
+
+**✏️**, next to **📷** (MeshCore radios only), draws one to send, as MeshCore Open's drawings are made:
+
+- Tools: **✏️** pen (freehand), **╱** line, **▭** box, **◯** oval and **T** text (type it, then click where it goes),
+  in 16 colours, with a line width and **Fill** for boxes, ovals and closed pen shapes. **Undo** (Ctrl+Z, redo
+  Ctrl+Shift+Z), **Clear**. The canvas is 96×72; choose 64×48 (fewer bytes) or 128×96 before you start.
+- Each change is encoded with MeshCore Open's own encoder, and the byte count says whether it still fits in one
+  message. A drawing costs bytes per shape and per point, not per pixel: a few shapes and a short word fit easily.
+  Freehand lines are simplified as you draw them.
+- It goes out like a picture: as channel data on a channel when the firmware can, otherwise as `im4:` text.
+- A picture or drawing sent while replying goes out as its own message: MeshCore Open shows it only when it's the
+  whole message, and a reply would start with `@[name]`.
+
+Team beacons and the apps' own requests (`#TEL:`, `#T:`, `#CAP:`, `#WRC:`, `VR3:`) aren't chat, so they're hidden
+from the Messages list and don't count as unread. A line at the bottom of a channel says how many are hidden;
+**Show** brings them back (remembered in this browser).
 
 ## Access from other devices
 
@@ -286,6 +454,25 @@ waiting 2s, 4s, 8s ... up to 60s between attempts. Nodes, links and messages alr
 - Avoid **Ctrl+Z**: it only pauses the server, keeps port 3000 busy, and the page will hang. If you did, type `fg`, then Ctrl+C.
 - Run a second copy on another port with `PORT=3001 npm start -- ...`
 - `GET /api/status` returns the radio link state as JSON.
+- **A slow MeshCore radio.** The app asks the radio one thing at a time. Anything that takes a second or more from
+  asking to answer is logged in the server window, with how long it waited in line, behind what, and how long the
+  radio took to answer:
+  `[meshcore] slow: "send" waited 0.0s in line, then the radio took 4.1s to answer`.
+  When it waited in line, other commands were ahead of it. When the radio took long, the radio itself was slow to
+  answer. For example, firmware with a second radio profile (MediaMesh radio2) answers in 1–14 s while it alternates
+  between frequencies, so messages are slow to show "✓ sent".
+- **A MeshCore radio slow to connect.** Each time it connects (or fails to), the server window shows how long each
+  stage took: opening the link (over Bluetooth: searching for the radio, connecting, finding its services,
+  subscribing), the handshake, then each setup step:
+  `[meshcore] connected over Bluetooth in 9.8s — link: search 4.1s, connect 1.2s, find its services 0.6s, subscribe 0.2s, handshake 0.3s; setup: its own details 0.3s, device info 0.2s, region 0.2s, clock 0.4s, channels 1.5s (8 slots), battery 0.2s`.
+  A stage that never finished ends "(no answer yet)", and one that went wrong ends "(failed)".
+- **Reading a MeshCore radio's contacts.** Over Bluetooth, each contact takes about 0.13 s (a few hundred: half a
+  minute). So the app saves the list, and on later connects asks the radio only for the contacts changed since:
+  `contacts 0.4s (269, 3 changed)`. It reads them all again when the radio has a different number of contacts than
+  saved, when the radio's clock was wrong, and when you refresh the node list (↻). The contacts are read after the
+  radio shows as connected, so the app is usable meanwhile (the nodes are shown from last time); the server window
+  then shows `[meshcore] contacts 3.0s (339, 22 changed), read after connecting`. Messages waiting on the radio are
+  fetched first, so they don't wait for the contacts. Something sent to the radio during the read waits for it to end.
 
 Code layout: `src/server.ts` (startup), `src/radios.ts` (current radio session, per-radio history), `src/connections.ts`, `src/app-config.ts` (recent radios), `src/device.ts` (radio connection + reconnect), `src/state.ts` (nodes, pings,
 favorites), `src/db.ts` (history), `src/alerts.ts` (favorite alerts), `src/web.ts` (page + WebSocket), `src/access.ts` (who may use the page), `src/transport-ble.ts` (Bluetooth).
@@ -295,6 +482,47 @@ favorites), `src/db.ts` (history), `src/alerts.ts` (favorite alerts), `src/web.t
 The Messages box has a tab for each channel configured on your radio, named like the Meshtastic apps do (the
 primary channel shows its preset, e.g. **LongFast**, when it has no name), plus **Direct** for direct messages in
 both directions. Tabs show how many unread messages arrived since you last opened them.
+
+### GIFs and pictures
+
+**GIF**, next to **Send**, searches GIPHY (an empty search shows what's trending). Click a GIF to send it where the
+message box would: the open channel, the person you're writing to, or as a reply. Whatever you were typing stays
+in the box.
+
+- On a MeshCore radio a GIF goes out as `g:<GIPHY id>`, the way MeshCore Open sends them, so MeshCore Open shows
+  it as the GIF. On Meshtastic it goes out as its GIPHY link, which the Meshtastic apps show as a link.
+- The Messages list plays GIFs sent either way, and GIPHY links pasted by hand. Showing them needs the computer
+  viewing the page to be online.
+- Links in messages can be clicked (they open in a new tab). A link to a picture (`.jpg`, `.png`, `.gif`, `.webp`)
+  gets a **🖼 Show picture** button. The picture loads only when you click it, because loading it tells that site
+  this computer's address, and anyone on the mesh can send a link.
+
+GIF search needs a free GIPHY API key. The first time you click **GIF** on the PC running Watch, the panel says how
+to get one at [developers.giphy.com](https://developers.giphy.com/dashboard/): paste it there and it's kept in
+`data/app.json`. **GIPHY key** in the panel changes it, and saving an empty key removes it. Pages on other devices
+can search once the key is set, but never see it: the search goes through Watch. You can also set the key with the
+`GIPHY_API_KEY` environment variable (handy with Docker); it then can't be changed from the page.
+
+A free key allows only so many searches an hour, so Watch keeps each search's results for 10 minutes.
+
+### Adding channels (MeshCore)
+
+**+** after the tabs opens **Channels**: the channels on your radio, and adding one in a free slot.
+
+- **Hashtag**: type a name like `#seattle`. Everyone who adds the same name is on the same channel: its key comes
+  from the name (A-Z are lowercased, so `#Seattle` and `#seattle` are one channel). Letters, digits, `-` and `_`.
+- **New private**: give it a name, and a new random key is made. Use **Share** to pass the key on.
+- **Join with key**: a private channel someone shared, from its name and its key (32 hex digits; spaces and dashes
+  in a pasted key are ignored).
+- **Paste a link**: a `meshcore://channel/add?name=…&secret=…` link, as the MeshCore apps share a channel (and as a
+  channel QR code holds).
+- **Public**: the well-known channel every radio starts with, when your radio doesn't have it.
+
+Each channel shows its kind (🌐 public, # hashtag, 🔒 private) and slot. **Share** shows its key and a link to pass
+on; **Rename** gives a private channel another name (its key stays, so it stays the same channel); **Remove** takes
+it off the radio after asking (its saved messages stay in the history). Watch won't add a channel the radio already
+has (same key, or same name), and picks a free slot whose old messages aren't in the history when it can, so a new
+channel doesn't show another's messages. Channels can only be changed, and keys shown, on the PC running Watch.
 
 - **Message size:** radios count a message in bytes (letters and digits 1, accented letters 2, emoji 4). As you
   type, the box shows the bytes used and the room left, orange near the limit and red over it; the app won't send a
@@ -437,6 +665,22 @@ The legend's **color links by** switch picks how link lines are colored (your ch
   LongFast), which is why the cut-offs are negative. Neighbor lines use the better of their two directions.
 
 Hover any link for its signal (best and last), how many packets used it, when it was last heard, and its source.
+
+## Node colors and crowded nodes
+
+Two more switches in the map legend change how nodes show on the map. The page remembers both.
+
+- **color nodes by**: what color each node's badge on the map is. A key under the switch shows what each color means.
+  - **name** (default): each node keeps its own color, the same as in the node list.
+  - **hops away**: green for direct, then yellow-green, yellow, orange and red for 1, 2, 3 and 4 or more hops. Grey
+    means the hop count isn't known yet.
+  - **last heard**: green under 1 hour, then under 6 hours, under a day, under 7 days, and red for older. Grey means
+    never heard. The colors move on as time passes.
+
+  Your own radio keeps its usual look. The node list keeps each node's own color either way.
+- **group crowded nodes** (off by default): nodes too close together to tell apart become one bubble with how many
+  there are. Hover it for their names, and click it to zoom in until they separate. From zoom level 15 on, every node
+  shows on its own. Your own radio, the selected node and any teammate with an SOS always show on their own.
 
 ## Packets on the map
 

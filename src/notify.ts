@@ -21,12 +21,12 @@ export interface NotifyConfig {
 export interface Pushed { title: string; text: string; alert: AlertRow }
 export interface Channel { name: string; send: (p: Pushed) => Promise<void> }
 
-export const ALL_KINDS: AlertKind[] = ["quiet", "back", "battery", "message", "new", "radio", "channel", "keyword"];
+export const ALL_KINDS: AlertKind[] = ["quiet", "back", "battery", "message", "new", "radio", "channel", "keyword", "team"];
 const KIND_TITLE: Record<AlertKind, string> = { quiet: "Node quiet", back: "Node back", battery: "Low battery", message: "Message", new: "New node",
-  radio: "Radio", channel: "Busy mesh", keyword: "Keyword" };
+  radio: "Radio", channel: "Busy mesh", keyword: "Keyword", team: "Team alert" };
 const NTFY_TAGS: Record<AlertKind, string> = { quiet: "zzz", back: "white_check_mark", battery: "battery", message: "speech_balloon", new: "new",
-  radio: "warning", channel: "chart_with_upwards_trend", keyword: "mag" };
-const HIGH_PRIORITY = new Set<AlertKind>(["message", "battery", "radio", "keyword"]);
+  radio: "warning", channel: "chart_with_upwards_trend", keyword: "mag", team: "sos" };
+const HIGH_PRIORITY = new Set<AlertKind>(["message", "battery", "radio", "keyword", "team"]);
 const TIMEOUT_MS = 10_000;
 const hex = (n: number) => "!" + (n >>> 0).toString(16).padStart(8, "0");
 

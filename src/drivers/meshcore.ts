@@ -6,22 +6,35 @@
 import { createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
 import { Constants } from "@liamcottle/meshcore.js";
 import type { MeshState, NodeState, TelemetryReading } from "../state.js";
+import { Stages, secs } from "../stages.js";
 import type { MessagePath, PathHop } from "../db.js";
+import { channelKind } from "../channels.js";
+import { MEDIA_DATA_TYPE, mediaPiece } from "../media.js";
+import { MCOIMG_DATA_TYPE, MCOIMG_CHANNEL_DATA_MAX, CHANNEL_DATA_MIN_FIRMWARE, mcoimgChannelData, mcoimgFromChannelData, mcoimgText } from "../mcoimg.js";
+import { TEAM_DATA_TYPE, parseTeamData, parseTeamTel, type TeamAlert, type TeamInfo, type TeamPosition } from "../team.js";
 import { isOneEmoji, checkPatch, tooLong, type Caps, type NodeStatus, type RadioDriver, type Reply, type RadioSettings, type SettingField } from "./types.js";
 
 /** A meshcore.js connection (Connection subclass), already connected. */
 export type MeshCoreConnection = any;
 
+/** The longest repeater command, in bytes (the firmware takes up to 160 of text, less the reply tag). */
+export const REPEATER_COMMAND_MAX = 150;
+
 export const MESHCORE = {
-  /** A command the radio doesn't answer within this fails (meshcore.js itself waits forever). */
+  /**
+   * A command the radio doesn't answer within this fails (meshcore.js itself waits forever). Reading the contacts
+   * fails only when the radio goes this long without sending the next one: a long list over Bluetooth takes longer.
+   */
   commandTimeoutMs: 15_000,
+  /** A command taking this long or more from asking to answer is logged: how long it waited in line, and for the radio. */
+  slowCommandMs: 1_000,
   /** How often to read this radio's battery; it also checks that the radio still answers. */
   pollMs: 5 * 60_000,
   /** Extra wait on top of the radio's own estimate before a direct message counts as unconfirmed. */
   ackGraceMs: 15_000,
   /** Adverts from nodes not in the list yet are collected for this long, then the contacts are read once. */
   contactsDebounceMs: 3_000,
-  /** Channel slots read from the radio (the app shows up to 8 channels). */
+  /** Channel slots read from a radio that doesn't say how many it has (newer firmware does: usually 40). */
   channels: 8,
   /** Copies of the same packet heard within this time (repeaters passing it on) count as one packet. */
   repeatWindowMs: 60_000,
@@ -31,10 +44,20 @@ export const MESHCORE = {
   pingGraceMs: 10_000,
   pingMaxWaitMs: 60_000,
   /**
+   * A login or status request waits at least this long for the node's answer: a busy radio can pass on what it
+   * hears many seconds late, beyond its own estimate.
+   */
+  askMinWaitMs: 30_000,
+  /**
    * A path discovery floods the mesh and its answer comes back the same way; the radio's estimate (a few seconds)
    * doesn't allow for a large busy mesh, so wait at least this long.
    */
   pingFloodMinWaitMs: 30_000,
+  /**
+   * A command to a repeater logged in to as admin is sent this many times in all when no answer comes (each try
+   * waits like a login does); an answer to any try is taken.
+   */
+  repeaterTries: 2,
   /** A route learned from a node's advert is trusted for this long (repeaters advertise every few hours). */
   advertRouteMaxAgeMs: 14 * 86_400_000,
   /** The radio's clock is set from this PC's when it is off by more than this. */
@@ -49,8 +72,22 @@ export const keyBytes = (hex: string) => new Uint8Array(Buffer.from(hex, "hex"))
 /** A node's number: the first 4 bytes of its public key (or of a 6-byte key prefix). */
 export const numOfKey = (k: ArrayLike<number>) => ((k[0] << 24) | (k[1] << 16) | (k[2] << 8) | k[3]) >>> 0;
 
+/** The most channel slots read, whatever the radio says it has. */
+const MAX_CHANNEL_SLOTS = 64;
 const ROLES: Record<number, string> = { 1: "COMPANION", 2: "REPEATER", 3: "ROOM", 4: "SENSOR" };
 /** MeshCore has no short names: the first 4 characters of the name (spaces removed), for the node's badge. */
+/**
+ * A repeater's answer to a command: the command text type. Older firmware sent the type shifted up two bits, as in
+ * the packet's own flags byte (4).
+ */
+export const isCliReply = (t: unknown) => t === Constants.TxtTypes.CliData || t === Constants.TxtTypes.CliData << 2;
+
+/** A command as logged: what it reads or sets, never the value set (it may be a password). */
+export function describeCommand(line: string) {
+  const w = line.trim().split(/\s+/);
+  return w[0].toLowerCase() === "set" || /password/i.test(w[0]) ? w.slice(0, 2).join(" ") + (w.length > 2 ? " …" : "") : w.slice(0, 2).join(" ");
+}
+
 export function shortName(name: string | undefined): string | undefined {
   const chars = Array.from((name ?? "").replace(/\s+/g, ""));
   return chars.length ? chars.slice(0, 4).join("") : undefined;
@@ -87,6 +124,24 @@ export function routeHops(len: number, bytes: ArrayLike<number>): Uint8Array[] |
   if (size > 3 || count * size > b.length) return undefined;
   return Array.from({ length: count }, (_, i) => b.subarray(i * size, (i + 1) * size));
 }
+/**
+ * A route typed in: each repeater's key prefix in hex, the first repeater from this radio first ("a1,b2,c3", or
+ * spaces, or "›"). All hops the same size: 1, 2 or 3 bytes (2 and 3 need firmware that takes them). Blank: none
+ * between, the repeater is in direct range. Returns the radio's length byte and the path bytes.
+ */
+export function parseRoutePath(text: string): { len: number; bytes: Uint8Array; hops: string[] } {
+  const hops = text.trim().split(/[\s,>›→]+/).filter(Boolean).map((h) => h.toLowerCase());
+  if (!hops.length) return { len: 0, bytes: new Uint8Array(0), hops };
+  const bad = hops.find((h) => !/^([0-9a-f]{2}){1,3}$/.test(h));
+  if (bad) throw new Error(`"${bad}" isn't a repeater's key prefix: 2, 4 or 6 hex digits, as in a1 or a1b2`);
+  const size = hops[0].length / 2;
+  if (hops.some((h) => h.length / 2 !== size)) throw new Error("Give every hop the same number of hex digits");
+  if (hops.length > 63 || hops.length * size > 64) throw new Error(`At most ${Math.floor(64 / size)} hops of ${size} byte${size > 1 ? "s" : ""}`);
+  return { len: ((size - 1) << 6) | hops.length, bytes: Uint8Array.from(Buffer.from(hops.join(""), "hex")), hops };
+}
+/** How a login, status request or command goes to a repeater: the radio's saved path, always flood, or a path set here. */
+export type RepeaterRoute = { mode: "direct" | "flood" | "path"; path?: string };
+
 const int8 = (v: number) => (v > 127 ? v - 256 : v);
 /** "3 min ahead", "2 days behind"... */
 function fmtSkew(secs: number) {
@@ -103,6 +158,8 @@ export const regionKey = (name: string) => createHash("sha256").update(`#${name}
 /** Command codes for the region: 54 set it for this connection (v8+), 63 save it on the radio, 64 read the saved one. */
 const SET_FLOOD_SCOPE = 54, SET_DEFAULT_FLOOD_SCOPE = 63, GET_DEFAULT_FLOOD_SCOPE = 64, DEFAULT_FLOOD_SCOPE = 28;
 const ERR_UNSUPPORTED = 1;
+/** Send channel data (pictures): [62][channel][path length, 0xFF: flood][data type u16 LE][data]. */
+const SEND_CHANNEL_DATA = 62, FLOOD = 0xff;
 /**
  * The longest message text, in bytes (firmware MAX_TEXT_LEN). On a channel it includes the "<radio name>: " the radio
  * puts in front, and the radio silently cuts off the rest; a longer direct message is refused.
@@ -159,6 +216,20 @@ export const channelKey = (index: number, secret: ArrayLike<number>): ChannelKey
  * the secret padded to 32 bytes) shows which channel key fits. Null when none does.
  */
 export function openChannelText(payload: Uint8Array, keys: ChannelKey[]): { channel: number; text: string; ts: number } | null {
+  const o = openChannel(payload, keys);
+  if (!o || o.plain.length < 5) return null;
+  const plain = o.plain.subarray(5), end = plain.indexOf(0);
+  // ts: when the sender sent it (seconds), as its radio put it in front of the text
+  return { channel: o.channel, text: plain.subarray(0, end < 0 ? plain.length : end).toString("utf8"), ts: o.plain.readUInt32LE(0) };
+}
+/** Channel data (GRP_DATA) on one of these channels: [data type u16 LE][length u8][data]. Null when it isn't one of them. */
+export function openChannelData(payload: Uint8Array, keys: ChannelKey[]): { channel: number; type: number; data: Uint8Array } | null {
+  const o = openChannel(payload, keys);
+  if (!o || o.plain.length < 3 || o.plain[2] > o.plain.length - 3) return null;
+  return { channel: o.channel, type: o.plain.readUInt16LE(0), data: Uint8Array.from(o.plain.subarray(3, 3 + o.plain[2])) };
+}
+/** A channel packet's payload ([channel hash][MAC 2][ciphertext]) decrypted with the key of the channel it is on. */
+function openChannel(payload: Uint8Array, keys: ChannelKey[]): { channel: number; plain: Buffer } | null {
   const ct = payload.subarray(3);
   if (!ct.length || ct.length % 16) return null;
   for (const k of keys) {
@@ -168,10 +239,7 @@ export function openChannelText(payload: Uint8Array, keys: ChannelKey[]): { chan
     if (mac[0] !== payload[1] || mac[1] !== payload[2]) continue;
     const d = createDecipheriv("aes-128-ecb", k.secret, null);
     d.setAutoPadding(false);
-    const all = Buffer.concat([d.update(ct), d.final()]), plain = all.subarray(5);
-    const end = plain.indexOf(0);
-    // ts: when the sender sent it (seconds), as its radio put it in front of the text
-    return { channel: k.index, text: plain.subarray(0, end < 0 ? plain.length : end).toString("utf8"), ts: all.readUInt32LE(0) };
+    return { channel: k.index, plain: Buffer.concat([d.update(ct), d.final()]) };
   }
   return null;
 }
@@ -252,13 +320,24 @@ type Ping = { t0: number; timer?: NodeJS.Timeout; tag?: number; prefix?: string;
 export class MeshCoreDriver implements RadioDriver {
   readonly kind = "meshcore" as const;
   readonly caps: Caps = { traffic: true, neighbors: false, ping: true, favorites: false, refresh: false, scan: true, login: true, settings: true,
-    text: { maxBytes: MESHCORE_TEXT_MAX, prefix: true } };
+    channels: true, text: { maxBytes: MESHCORE_TEXT_MAX, prefix: true } };
+  /** How many channel slots the radio answered for (read on connect), and how many it says it has. */
+  private slotCount = 0;
+  private channelMax?: number;
   /** The radio's own details as it last sent them (name, radio settings, position), for the settings form. */
   private self?: any;
   /** Repeaters and room servers logged in to this session (passwords are never kept). */
   private logins = new Map<number, { admin: boolean }>();
   /** Answers awaited from nodes (logins, status requests), by kind and the node's 6-byte key prefix. */
   private awaiting = new Map<string, { resolve: (v: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
+  /** Commands sent to repeaters logged in to as admin, awaiting their reply, by the "XX|" tag the reply starts with. */
+  /** Commands to repeaters waiting for their answer, by the tag of each try ("3F|"): tries of one command share it. */
+  private cliPending = new Map<string, { num: number; resolve: (v: string) => void; reject: (e: Error) => void; timer?: NodeJS.Timeout }>();
+  private cliTag = 0;
+  /** Which way the last login or status request to a repeater went, as the radio said: "flood" or "direct". */
+  private lastVia = new Map<number, "flood" | "direct">();
+  /** One command at a time per repeater (its replies come back in order, and each fills a packet). */
+  private cliChains = new Map<number, Promise<unknown>>();
   /** The last contact-message frame the radio sent, as it came (room posts carry their author in it). */
   private lastMsgFrame?: Uint8Array;
   /** When the next advert is allowed (ms epoch). */
@@ -276,6 +355,8 @@ export class MeshCoreDriver implements RadioDriver {
   private regionSaved = false;
   /** How many contacts the radio can keep (newer firmware says). */
   contactsMax?: number;
+  /** Whether the radio's firmware sends channel data: pictures then go out as it, as MeshCore Open sends them. */
+  channelData = false;
   /** The route the radio knows to each contact (repeater key prefixes); missing: none known, the radio floods. */
   private routes = new Map<number, Uint8Array[]>();
   /**
@@ -293,6 +374,8 @@ export class MeshCoreDriver implements RadioDriver {
   private channelKeys: ChannelKey[] = [];
   /** Packets heard lately, by fingerprint: when first heard. */
   private heardPackets = new Map<string, number>();
+  /** MediaMesh firmware marked the next packet log as heard on its second radio (radio2). */
+  private radio2Next = false;
   private pendingAcks = new Map<number, { id: number; timer: NodeJS.Timeout }>();
   /** Delivery confirmations that arrived before the radio said which one to expect. */
   private earlyAcks = new Set<number>();
@@ -308,11 +391,22 @@ export class MeshCoreDriver implements RadioDriver {
   /** Ids for messages this app sends (the page matches delivery updates by id). */
   private nextId = Date.now() % 1_000_000_000;
   private queue: Promise<unknown> = Promise.resolve();
+  /** Messages handed to the radio and not answered yet, with why they fail on a disconnect (then, not later). */
+  private sending = new Map<number, string>();
+  /** How long each step of setting up took (logged when connecting). */
+  readonly stages = new Stages();
+  /** Commands that finished lately (for saying what a slow one waited behind). */
+  private ran: { what: string; start: number; end: number }[] = [];
   private draining?: Promise<number>;
   private drainAgain = false;
   /** When the radio last said messages are waiting. */
   private announcedAt = 0;
   private contactsTimer?: NodeJS.Timeout;
+  /** A contact read is running; contacts heard meanwhile are checked once it ends (not read again at once). */
+  private contactsReading = false;
+  private heardWhileReading = new Set<number>();
+  /** The radio's clock was wrong when it connected: its contacts' change times may be too, so read them all. */
+  private clockWasOff = false;
   private pollTimer?: NodeJS.Timeout;
   private missedPolls = 0;
   private stopped = false;
@@ -323,24 +417,43 @@ export class MeshCoreDriver implements RadioDriver {
   constructor(private state: MeshState, private conn: MeshCoreConnection, private opts = MESHCORE) {}
 
   snapshot() {
-    return { scanReadyAt: this.scanReadyAt, contactsMax: this.contactsMax, logins: [...this.logins].map(([num, l]) => ({ num, ...l })) };
+    return { scanReadyAt: this.scanReadyAt, contactsMax: this.contactsMax, channelData: this.channelData, logins: [...this.logins].map(([num, l]) => ({ num, ...l })),
+      repeaterRoutes: [...this.savedRepeaterRoutes()].map(([num, r]) => ({ num, ...r })) };
   }
 
   /**
    * One command at a time: meshcore.js matches answers by type only, so two commands in flight could take each
    * other's answer. Each has a time limit, because the library waits forever for an answer that never comes.
    */
-  private run<T = any>(what: string, fn: () => Promise<T>): Promise<T> {
-    const run = this.queue.then(() => withTimeout(Promise.resolve().then(fn), this.opts.commandTimeoutMs, what));
+  private run<T = any>(what: string, fn: () => Promise<T>, timeoutMs = this.opts.commandTimeoutMs): Promise<T> {
+    const queued = Date.now();
+    const run = this.queue.then(() => {
+      const start = Date.now(), p = Promise.resolve().then(fn);
+      return (timeoutMs > 0 ? withTimeout(p, timeoutMs, what) : p).finally(() => this.noteRun(what, queued, start));
+    });
     this.queue = run.catch(() => {});
     return run;
   }
 
+  /**
+   * A command that took a second or more from asking to answer: say how long it waited in line, behind what, and how
+   * long the radio took. A message that is slow to show "sent" is one of these.
+   */
+  private noteRun(what: string, queued: number, start: number) {
+    const end = Date.now();
+    this.ran = [...this.ran.filter((r) => end - r.end < 120_000).slice(-30), { what, start, end }];
+    if (end - queued < this.opts.slowCommandMs || this.stopped) return; // after a disconnect: not the radio being slow
+    const behind = this.ran.filter((r) => r.end > queued && r.start < start)
+      .map((r) => `${r.what} ${secs(r.end - Math.max(r.start, queued))}`);
+    console.warn(`[meshcore] slow: "${what}" waited ${secs(start - queued)} in line${behind.length ? ` (behind ${behind.join(", ")})` : ""}, ` +
+      `then the radio took ${secs(end - start)} to answer`);
+  }
+
   /** Read who this radio is, its channels, contacts and battery, and any messages waiting; then keep listening. */
   async start() {
-    const c = this.conn, s = this.state;
+    const c = this.conn, s = this.state, st = this.stages;
     this.listen();
-    const self = this.self = await this.run("its own details", () => c.getSelfInfo());
+    const self = this.self = await st.run("its own details", () => this.run("its own details", () => c.getSelfInfo()));
     const me = numOfKey(self.publicKey);
     s.setMyNode(me); // switches to this radio's history
     for (const [num, hex] of s.database?.nodeKeys() ?? []) this.keys.set(num, keyBytes(hex));
@@ -349,20 +462,44 @@ export class MeshCoreDriver implements RadioDriver {
       ...position(self.advLat, self.advLon) }) });
     s.emit({ type: "settings", settings: this.settings() });
     try {
-      const info = await this.run("device info", () => c.deviceQuery(Constants.SupportedCompanionProtocolVersion));
+      const info = await st.run("device info", () => this.run("device info", () => c.deviceQuery(Constants.SupportedCompanionProtocolVersion)));
       if (info?.firmware_build_date) s.setFirmware(`v${info.firmwareVer} ${info.firmware_build_date}`.trim());
+      this.channelData = Number(info?.firmwareVer) >= CHANNEL_DATA_MIN_FIRMWARE;
+      s.emit({ type: "channelData", on: this.channelData });
       if (info?.manufacturerModel) s.updateOwn({ hw: String(info.manufacturerModel).trim() });
       const max = Number(info?.reserved?.[0]) * 2; // the firmware sends its contact capacity halved, to fit a byte
       if (max > 0) { this.contactsMax = max; s.emit({ type: "contactsMax", max }); }
+      const chans = Number(info?.reserved?.[1]);                // how many channel slots it has (8 on older firmware, 40 now)
+      if (chans > 0) this.channelMax = Math.min(chans, MAX_CHANNEL_SLOTS);
     } catch { /* older firmware: no device info */ }
-    await this.loadRegion();
-    await this.syncClock();
-    await this.loadChannels();
-    await this.loadContacts();
-    await this.pollBattery();
-    void this.drain();
+    await st.run("region", () => this.loadRegion());
+    await st.run("clock", () => this.syncClock());
+    await st.run("channels", () => this.loadChannels(), (n) => `${n} slot${n === 1 ? "" : "s"}`);
+    await st.run("battery", () => this.pollBattery());
+    this.messagesThenContacts();
     this.pollTimer = setInterval(() => void this.pollBattery(), this.opts.pollMs);
     this.pollTimer.unref?.();
+  }
+
+  /**
+   * After setup, not as part of it: the messages waiting on the radio, then its contacts. Over Bluetooth contacts take
+   * about 0.13 s each, and the app is usable meanwhile (the nodes are already shown from the last time). Messages come
+   * first because they don't need the contacts: a direct message carries its sender's key. Until the read ends, the
+   * radio's contacts are taken to be the ones saved then, and contacts heard meanwhile are checked after it. Commands
+   * asked meanwhile wait in the radio's line.
+   */
+  private messagesThenContacts() {
+    for (const ct of this.savedContacts()?.list ?? []) this.contacts.add(numOfKey(ct.publicKey));
+    this.contactsReading = true;
+    void this.drain().then(() => {
+      if (this.stopped) return;
+      const start = Date.now();
+      return this.loadContacts().then((r) => {
+        if (!this.stopped) console.log(`[meshcore] contacts ${secs(Date.now() - start)} (${r.full ? r.count : `${r.count}, ${r.changed} changed`}), read after connecting`);
+      });
+    }).catch((e) => {
+      if (!this.stopped) console.warn(`[meshcore] couldn't read the radio's contacts after connecting: ${e?.message ?? e}`);
+    });
   }
 
   private listen() {
@@ -375,6 +512,8 @@ export class MeshCoreDriver implements RadioDriver {
     c.on(P.LogRxData, (d: any) => { if (!this.stopped) this.rxPacket(d); });
     c.on(P.TraceData, (d: any) => { if (!this.stopped) this.traceAnswer(d); });
     c.on(0x8d, (d: { data: Uint8Array }) => { if (!this.stopped) this.discoveryAnswer(d.data); });
+    // MediaMesh firmware: the packet log that comes next was heard on the radio's second radio (profile 0xA1)
+    c.on(0x92, (d: { data: Uint8Array }) => { this.radio2Next = d.data[0] === 0xa1; });
     // Newer firmware (see NEWER_PUSHES in meshcore-link.ts). A contact the radio dropped to make room stays in the app.
     c.on("rx", (f: ArrayLike<number>) => { if (f[0] === 7 || f[0] === 16) this.lastMsgFrame = Uint8Array.from(f); });
     c.on(P.LoginSuccess, (d: any) => { if (!this.stopped) this.answer("login", d.pubKeyPrefix, { ok: true, admin: !!d.reserved }); });
@@ -383,6 +522,7 @@ export class MeshCoreDriver implements RadioDriver {
     c.on(0x8f, (d: { data: Uint8Array }) => {
       if (this.stopped || d.data.length < 4) return;
       const num = numOfKey(d.data), n = this.markContact(num, false);
+      this.uncache([num]);
       if (n) this.state.emit({ type: "node", node: n });
     });
     c.on(0x90, () => {
@@ -457,11 +597,45 @@ export class MeshCoreDriver implements RadioDriver {
       this.state.alerts?.heard(num);
       if (this.contacts.has(num)) return;
     }
+    if (this.contactsReading) { this.heardWhileReading.add(num); return; } // the read under way likely has it
+    this.readContactsSoon();
+  }
+
+  private readContactsSoon() {
     this.contactsTimer ??= setTimeout(() => { this.contactsTimer = undefined; void this.loadContacts().catch(() => {}); }, this.opts.contactsDebounceMs);
   }
 
-  private async loadContacts() {
-    const list: any[] = await this.run("contacts", () => this.conn.getContacts());
+  /**
+   * Read the radio's contacts. Reading all of them takes a while over Bluetooth (about 0.13 s each), so after the first
+   * time only the ones changed since the last read are asked for, and the rest come from the copy saved then. The
+   * radio also says how many it has in all: when that doesn't match, or its clock was wrong (the change times may be
+   * too), or `full`, all of them are read.
+   */
+  private async loadContacts(full = false): Promise<{ count: number; changed: number; full: boolean }> {
+    this.contactsReading = true;
+    let res: { list: any[]; total?: number; lastmod: number }, list: any[], changed: number;
+    try {
+      const cache = full || this.clockWasOff ? undefined : this.savedContacts();
+      // From a second before the last change seen: one changed in that same second after the last read is included
+      const since = cache?.lastmod ? cache.lastmod - 1 : undefined;
+      res = await this.run("contacts", () => this.readContacts(since), 0); // its own time limit, per contact
+      list = res.list; changed = list.length;
+      if (cache) {
+        const byKey = new Map(cache.list.map((ct) => [keyHex(ct.publicKey), ct]));
+        for (const ct of res.list) byKey.set(keyHex(ct.publicKey), ct);
+        if (res.total === byKey.size) list = [...byKey.values()];
+        else {
+          console.log(`[meshcore] the radio has ${res.total ?? "an unknown number of"} contacts, not the ${byKey.size} saved and changed: reading them all`);
+          res = await this.run("contacts", () => this.readContacts(), 0);
+          list = res.list; changed = list.length; full = true;
+        }
+      } else full = true;
+      if (this.stopped) throw new Error("Radio disconnected before its contacts were read"); // its history is closed
+      this.clockWasOff = false;
+      this.saveContacts(Math.max(res.lastmod, cache?.lastmod ?? 0), list);
+    } finally {
+      this.contactsReading = false;
+    }
     const inRadio = new Set(list.map((ct) => numOfKey(ct.publicKey)));
     for (const ct of list) this.fromRadio(ct, false);
     // The other nodes with a known key were heard, or were contacts once: not in the radio's list now
@@ -470,18 +644,99 @@ export class MeshCoreDriver implements RadioDriver {
       const n = this.markContact(num, false);
       if (n) this.state.emit({ type: "node", node: n });
     }
+    const missed = [...this.heardWhileReading].filter((num) => !this.contacts.has(num));
+    this.heardWhileReading.clear();
+    if (missed.length) this.readContactsSoon();
+    return { count: list.length, changed, full };
   }
 
+  /** The contacts saved at the last read, and the radio's latest change time then (by its clock). */
+  private savedContacts(): { lastmod: number; list: any[] } | undefined {
+    try {
+      const v = JSON.parse(this.state.database?.getMeta("contactsCache") ?? "null");
+      if (!v || !Number.isFinite(v.lastmod) || !Array.isArray(v.list)) return undefined;
+      return { lastmod: v.lastmod >>> 0, list: v.list.map((c: any) => ({ publicKey: keyBytes(c.k), type: c.t, flags: c.f,
+        outPathLen: c.l, outPath: keyBytes(c.p ?? ""), advName: c.n, lastAdvert: c.a, advLat: c.la, advLon: c.lo, lastMod: c.m })) };
+    } catch { return undefined; } // damaged: read them all
+  }
+
+  private saveContacts(lastmod: number, list: any[]) {
+    const out = list.map((c) => ({ k: keyHex(c.publicKey), t: c.type, f: c.flags, l: c.outPathLen,
+      p: keyHex(Uint8Array.from(c.outPath ?? []).subarray(0, Math.max(0, c.outPathLen))), n: c.advName, a: c.lastAdvert,
+      la: c.advLat, lo: c.advLon, m: c.lastMod }));
+    this.state.save("contacts", (db) => db.setMeta("contactsCache", JSON.stringify({ lastmod, list: out })));
+  }
+
+  /** These are no longer in the radio's contacts: drop them from the saved copy too (else the count check reads all). */
+  private uncache(nums: number[]) {
+    const cache = this.savedContacts();
+    if (!cache) return;
+    const gone = new Set(nums), list = cache.list.filter((ct) => !gone.has(numOfKey(ct.publicKey)));
+    if (list.length !== cache.list.length) this.saveContacts(cache.lastmod, list);
+  }
+
+  /**
+   * The radio's contacts, one frame each. Unlike meshcore.js's getContacts (which waits forever, and keeps listening
+   * after a time limit around it), this fails only when the radio goes commandTimeoutMs without sending the next
+   * one: a few hundred contacts over Bluetooth can take longer than that in all, and then setup failed every time.
+   */
+  private readContacts(since?: number): Promise<{ list: any[]; total?: number; lastmod: number }> {
+    const c = this.conn, R = Constants.ResponseCodes;
+    return new Promise((resolve, reject) => {
+      const list: any[] = [];
+      let timer: NodeJS.Timeout | undefined, total: number | undefined, lastmod = 0;
+      const done = (err?: Error) => {
+        clearTimeout(timer);
+        c.off(R.ContactsStart, onStart); c.off(R.Contact, onContact); c.off(R.EndOfContacts, onEnd); c.off(R.Err, onErr);
+        if (err) reject(err); else resolve({ list, total, lastmod });
+      };
+      const waitMore = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => done(new Error(`The radio didn't answer (contacts, after ${list.length})`)), this.opts.commandTimeoutMs);
+      };
+      // The count is of all its contacts, also when only the changed ones are sent
+      const onStart = (d: any) => { total = Number(d?.count) >>> 0; waitMore(); };
+      const onContact = (ct: any) => { list.push(ct); lastmod = Math.max(lastmod, ct.lastMod >>> 0); waitMore(); };
+      const onEnd = (d: any) => { lastmod = Math.max(lastmod, Number(d?.mostRecentLastmod) >>> 0); done(); };
+      const onErr = () => done(new Error("The radio refused to list its contacts"));
+      c.on(R.ContactsStart, onStart); c.on(R.Contact, onContact); c.on(R.EndOfContacts, onEnd); c.on(R.Err, onErr);
+      waitMore();
+      Promise.resolve().then(() => c.sendCommandGetContacts(since || undefined)).catch((e: unknown) => done(e instanceof Error ? e : new Error(String(e))));
+    });
+  }
+
+  /** Read the radio's channel slots; how many it answered for. */
   private async loadChannels() {
-    for (let i = 0; i < this.opts.channels; i++) {
+    const slots = this.channelMax ?? this.opts.channels;
+    for (let i = 0; i < slots; i++) {
       let ch: any;
       try { ch = await this.run(`channel ${i}`, () => this.conn.getChannel(i)); }
-      catch { for (let j = i; j < this.opts.channels; j++) this.state.setChannel(j, null); return; } // no more slots
-      const unused = !ch.name && !(ch.secret as Uint8Array).some((b) => b !== 0);
-      this.state.setChannel(i, unused ? null : { role: i === 0 ? "primary" : "secondary", name: ch.name || undefined });
-      this.channelKeys = this.channelKeys.filter((k) => k.index !== i);
-      if (!unused && ch.secret?.length) this.channelKeys.push(channelKey(i, ch.secret));
+      catch { for (let j = i; j < slots; j++) this.state.setChannel(j, null); return this.slotCount = i; } // no more slots
+      this.useSlot(i, ch);
     }
+    return this.slotCount = slots;
+  }
+  /** A channel slot as the radio sent it: the channel list and the keys messages are opened with. */
+  private useSlot(i: number, ch: { name?: string; secret?: Uint8Array }) {
+    const secret = ch.secret ?? new Uint8Array(16), unused = !ch.name && !secret.some((b) => b !== 0);
+    this.state.setChannel(i, unused ? null : { role: i === 0 ? "primary" : "secondary", name: ch.name || undefined, kind: channelKind(ch.name, secret) });
+    this.channelKeys = this.channelKeys.filter((k) => k.index !== i);
+    if (!unused && secret.length) this.channelKeys.push(channelKey(i, secret));
+  }
+
+  channelSlots() {
+    const names = new Map(this.state.channels().map((c) => [c.index, c.named ? c.name : undefined]));
+    return { slots: this.slotCount, used: this.channelKeys.map((k) => ({ index: k.index, name: names.get(k.index), key: k.secret.toString("hex") }))
+      .sort((a, b) => a.index - b.index) };
+  }
+
+  async writeChannel(index: number, name: string, key: Uint8Array | null) {
+    if (!Number.isInteger(index) || index < 0 || index >= this.slotCount) throw new Error(`The radio has no channel slot ${index}`);
+    try { await this.run(`setting channel ${index}`, () => this.conn.setChannel(index, key ? name : "", key ?? new Uint8Array(16))); }
+    catch (e) { throw e instanceof Error && e.message ? e : new Error("The radio refused the channel"); }
+    // Read it back, so the list shows what the radio really keeps
+    try { this.useSlot(index, await this.run(`channel ${index}`, () => this.conn.getChannel(index))); }
+    catch { this.useSlot(index, { name: key ? name : "", secret: key ?? new Uint8Array(16) }); }
   }
 
   /**
@@ -493,6 +748,7 @@ export class MeshCoreDriver implements RadioDriver {
       const r = await this.run("its clock", () => this.conn.getDeviceTime());
       const now = Math.floor(this.state.now() / 1000), off = (Number(r?.epochSecs) >>> 0) - now;
       if (Math.abs(off) <= this.opts.clockSkewS) return;
+      this.clockWasOff = true;
       await this.run("setting its clock", () => this.conn.setDeviceTime(now));
       console.log(`[meshcore] The radio's clock was ${fmtSkew(off)}; set it to this PC's time`);
     } catch { /* older firmware: leave the clock alone */ }
@@ -573,6 +829,8 @@ export class MeshCoreDriver implements RadioDriver {
    * say. For a flooded packet the last repeater in its path is the node our radio heard it from.
    */
   private rxPacket(d: { lastSnr: number; lastRssi: number; raw: Uint8Array }) {
+    const radio2 = this.radio2Next;
+    this.radio2Next = false;
     const p = parseRxPacket(new Uint8Array(d.raw));
     if (!p) return;
     const s = this.state, pl = p.payload, known = (num: number) => (s.nodes.has(num) ? num : 0);
@@ -582,12 +840,16 @@ export class MeshCoreDriver implements RadioDriver {
     if (!repeat) this.heardPackets.set(pid, now);
     if (this.heardPackets.size > 2000) for (const [k, t] of this.heardPackets) if (now - t >= this.opts.repeatWindowMs) this.heardPackets.delete(k);
     let from = 0, to = 0, fromName: string | undefined;
+    // A sender or recipient that isn't a node seen before (or several share its key prefix): the start of its key instead
+    let fromKey: string | undefined, toKey: string | undefined;
+    const keyStart = (k: Uint8Array) => keyHex(k.subarray(0, 1));
     switch (p.type) {
       case "ADVERT":
         to = BROADCAST;
         if (pl.length >= 32) from = known(numOfKey(pl));
         if (!repeat && pl.length >= 32 && !this.contacts.has(numOfKey(pl))) from = this.stranger(pl) || from;
         if (!from && !repeat) fromName = advertName(pl);
+        if (!from && !fromName && pl.length >= 32) fromKey = keyStart(pl);
         break;
       case "GRP_TXT": {
         to = BROADCAST;
@@ -597,14 +859,41 @@ export class MeshCoreDriver implements RadioDriver {
           const route = p.path.map((h) => this.hop(h));
           this.ourMessage(pid, opened, { hops: route.length, route, ...(lastSnr != null ? { snr: lastSnr } : {}) });
         }
-        const name = opened ? splitSender(opened.text).name : undefined;
+        const said = opened ? splitSender(opened.text) : undefined, name = said?.name;
         if (name) { from = this.nodeNamed(name); if (!from) fromName = name; }
+        // a text team beacon (#TEL:), from a node known by its name
+        const tel = from && said ? parseTeamTel(said.text) : null;
+        if (tel && opened) this.teamTel(from, tel, opened.channel);
         break;
       }
-      case "GRP_DATA": to = BROADCAST; break;
-      case "ANON_REQ": to = this.byPrefix(pl.subarray(0, 1)); if (pl.length >= 33) from = known(numOfKey(pl.subarray(1))); break;
+      case "GRP_DATA": {
+        to = BROADCAST;
+        // team beacons and alerts on one of the radio's channels
+        const opened = repeat ? null : openChannelData(pl, this.channelKeys);
+        const team = opened?.type === TEAM_DATA_TYPE ? parseTeamData(opened.data) : null;
+        if (team && opened) from = this.teamMessage(team, opened.channel);
+        // a piece of a photo or video someone is fetching on the channel: kept when its clip was announced
+        const piece = opened?.type === MEDIA_DATA_TYPE ? mediaPiece(opened.data) : null;
+        if (piece) s.mediaPiece(piece);
+        // a small picture from MeshCore Open: kept as the "im3:"/"im4:" message the app sends when binary won't do
+        const pic = opened?.type === MCOIMG_DATA_TYPE ? mcoimgFromChannelData(opened.data) : null;
+        if (pic && opened) {
+          const lastSnr = Number.isFinite(d.lastSnr) ? d.lastSnr : undefined, route = p.path.map((h) => this.hop(h));
+          this.channelMessage({ text: `${pic.sender || "Unknown"}: ${pic.text}`, channelIdx: opened.channel },
+            { hops: route.length, route, ...(lastSnr != null ? { snr: lastSnr } : {}) });
+        }
+        break;
+      }
+      case "ANON_REQ":
+        if (pl.length >= 1) { to = this.byPrefix(pl.subarray(0, 1)); if (!to) toKey = keyStart(pl); }
+        if (pl.length >= 33) { from = known(numOfKey(pl.subarray(1))); if (!from) fromKey = keyStart(pl.subarray(1)); }
+        break;
       case "REQ": case "RESPONSE": case "TXT_MSG": case "PATH":
-        if (pl.length >= 2) { to = this.byPrefix(pl.subarray(0, 1)); from = this.byPrefix(pl.subarray(1, 2)); }
+        if (pl.length >= 2) {
+          to = this.byPrefix(pl.subarray(0, 1)); from = this.byPrefix(pl.subarray(1, 2));
+          if (!to) toKey = keyStart(pl);
+          if (!from) fromKey = keyStart(pl.subarray(1));
+        }
         break;
     }
     if (p.type === "ADVERT" && p.flood && pl.length >= 32) this.noteAdvertRoute(numOfKey(pl), p.path);
@@ -625,9 +914,10 @@ export class MeshCoreDriver implements RadioDriver {
     const route = p.flood && p.path.length ? p.path.map((h) => this.hop(h).num ?? 0) : undefined;
     const region = p.scope ? this.regionOf(p.scope, p.typeNum, pl) : undefined;
     s.recordPacket({ type: "packet", from, to, hops: p.flood ? p.path.length : null, relay: last ? this.byPrefix(last) || null : null,
-      ...(route ? { route } : {}), ...(region != null ? { region } : {}),
+      ...(route ? { route } : {}), ...(region != null ? { region } : {}), ...(radio2 ? { radio2: true } : {}),
       mqtt: false, port: p.type, snr, rssi: Number.isFinite(d.lastRssi) ? d.lastRssi : undefined, time: now, pid,
-      ...(repeat ? { repeat: true } : {}), ...(fromName ? { fromName } : {}) }, snr);
+      ...(repeat ? { repeat: true } : {}), ...(fromName ? { fromName } : {}),
+      ...(fromKey ? { fromKey } : {}), ...(toKey ? { toKey } : {}) }, snr);
   }
 
   /**
@@ -680,6 +970,38 @@ export class MeshCoreDriver implements RadioDriver {
     return num ? { id, num } : { id };
   }
 
+  // ---- teams: position beacons and alerts on a team channel, read only ----
+
+  /** A teammate's position beacon or alert. Returns the sender's node number (0 for this radio's own). */
+  private teamMessage(m: TeamPosition | TeamAlert, channel: number): number {
+    const s = this.state, num = m.num >>> 0;
+    if (num === s.myNode) return 0;
+    if (m.kind === "alert") {
+      s.alerts?.teamAlert(num, m);
+      return s.nodes.has(num) ? num : 0;
+    }
+    const team: TeamInfo = { callsign: m.callsign, role: m.role, color: m.color, channel, at: s.now(),
+      ...(m.status ? { status: m.status } : {}), ...(m.battery != null ? { battery: m.battery } : {}),
+      ...(m.speed != null ? { speed: m.speed, heading: m.heading } : {}), ...(m.sos ? { sos: true } : {}),
+      ...(m.fromRadio ? { fromRadio: true } : {}) };
+    const n = s.nodes.get(num);
+    const patch: Partial<NodeState> = { team, ...(m.lat != null ? { lat: m.lat, lon: m.lon } : {}), ...(m.alt != null ? { alt: m.alt } : {}),
+      ...(!n?.name && m.callsign ? { name: m.callsign, short: shortName(m.callsign) } : {}) };
+    s.emit({ type: "node", node: s.touch(num, patch) });
+    return num;
+  }
+
+  /** A text team beacon (#TEL:), from the node with the sender's name. */
+  private teamTel(num: number, t: { lat: number; lon: number; batteryMv?: number; fromRadio: boolean }, channel: number) {
+    const s = this.state, n = s.nodes.get(num);
+    if (!n || num === s.myNode) return;
+    const team: TeamInfo = { ...(n.team ?? { role: "Team member", color: "#00bcd4" }), callsign: n.team?.callsign || n.name || "",
+      format: "text", channel, at: s.now(), ...(t.batteryMv != null ? { battery: batteryPercent(t.batteryMv) } : {}),
+      ...(t.fromRadio ? { fromRadio: true } : {}) };
+    if (!t.fromRadio) delete team.fromRadio;
+    s.emit({ type: "node", node: s.touch(num, { lat: t.lat, lon: t.lon, team }) });
+  }
+
   /** The node with this name (this radio included), or 0 when none or several have it. */
   private nodeNamed(name: string): number {
     const matches = [...this.state.nodes.values()].filter((n) => n.name === name);
@@ -715,7 +1037,7 @@ export class MeshCoreDriver implements RadioDriver {
 
   private directMessage(m: any) {
     const s = this.state;
-    if (m.txtType === Constants.TxtTypes.CliData) return; // command replies, not chat
+    if (isCliReply(m.txtType)) { this.cliReply(numOfKey(m.pubKeyPrefix), String(m.text ?? "")); return; } // not chat
     const from = numOfKey(m.pubKeyPrefix);
     s.emit({ type: "node", node: s.touch(from, typeof m.snr === "number" ? { snr: m.snr } : {}) });
     s.alerts?.heard(from);
@@ -748,7 +1070,8 @@ export class MeshCoreDriver implements RadioDriver {
     return { text };
   }
 
-  private channelMessage(m: any) {
+  /** A channel message from the radio; `heardPath`: one heard as a packet (a picture sent as channel data). */
+  private channelMessage(m: any, heardPath?: MessagePath) {
     const s = this.state;
     const { name, text } = splitSender(String(m.text));
     // The sender is known by name only: use the node when exactly one has that name
@@ -759,8 +1082,28 @@ export class MeshCoreDriver implements RadioDriver {
     // Its route, from the packet the radio logged as it heard it (the message itself says only how many hops)
     const key = `${channel}\n${String(m.text)}`, heard = this.heardTexts.get(key);
     this.heardTexts.delete(key);
-    const path = heard && s.now() - heard.at < HEARD_TEXT_MS ? heard.path : arrived(m);
+    const path = heardPath ?? (heard && s.now() - heard.at < HEARD_TEXT_MS ? heard.path : arrived(m));
     s.recordMessage({ from, to: BROADCAST, channel, ...(from ? {} : name ? { fromName: name } : {}), ...this.mention(text, { channel }), path });
+  }
+
+  /**
+   * A MeshCore Open picture on a channel, as channel data (type 0x0120) after this radio's name: the way the app
+   * sends them when the radio can. It shows right away as its im3: text, then {type:"textStatus", id, ok}.
+   */
+  async sendPicture(app: Uint8Array, channel: number) {
+    const s = this.state, me = s.myNode ?? 0, id = this.nextId++, name = this.self?.name ?? s.nodes.get(me)?.name ?? "";
+    const text = mcoimgText(app);
+    if (!text) throw new Error("That isn't a picture");
+    if (!this.channelData) throw new Error("This radio's firmware can't send channel data: send the picture as text");
+    if (!name) throw new Error("The radio's name isn't known yet");
+    const data = mcoimgChannelData(name, app);
+    if (data.length > MCOIMG_CHANNEL_DATA_MAX) throw new Error(`The picture is ${data.length - MCOIMG_CHANNEL_DATA_MAX} bytes too big to send in one packet`);
+    s.recordMessage({ from: me, to: BROADCAST, channel, text }, id);
+    this.sending.set(id, "Radio disconnected before it sent the picture");
+    const frame = Uint8Array.from([SEND_CHANNEL_DATA, channel, FLOOD, MCOIMG_DATA_TYPE & 0xff, MCOIMG_DATA_TYPE >> 8, ...data]);
+    this.run("send picture", () => this.sendExpecting(frame, Constants.ResponseCodes.Ok, { 2: "no such channel on the radio", 3: "the radio is busy" })).then(
+      () => { if (this.sending.delete(id)) s.emit({ type: "textStatus", id, ok: true }); },
+      (e) => { if (this.sending.delete(id)) s.emit({ type: "textStatus", id, ok: false, error: e?.message ?? "The radio refused the picture" }); });
   }
 
   /**
@@ -782,23 +1125,25 @@ export class MeshCoreDriver implements RadioDriver {
       const { mid } = s.recordMessage({ from: me, to: BROADCAST, channel, text: shown, ...link }, id);
       const myName = s.nodes.get(me)?.name; // the radio puts "Name: " before the text
       if (myName) this.sentOnChannel = [...this.sentOnChannel.slice(-49), { id, mid, channel, line: `${myName}: ${text}`, at: s.now() }];
+      this.sending.set(id, "Radio disconnected before it sent the message");
       this.run("send", () => this.conn.sendChannelTextMessage(channel, text)).then(
-        () => s.emit({ type: "textStatus", id, ok: true }),
-        (e) => fail(e?.message ?? "The radio refused the message"));
+        () => { if (this.sending.delete(id)) s.emit({ type: "textStatus", id, ok: true }); },
+        (e) => { if (this.sending.delete(id)) fail(e?.message ?? "The radio refused the message"); });
       return;
     }
     const key = this.keys.get(to);
     if (!key) throw new Error("This node's key isn't known yet: wait until it advertises, then try again");
     s.recordMessage({ from: me, to, channel: 0, text: shown, ...link }, id);
+    this.sending.set(id, "Radio disconnected before delivery was confirmed");
     this.run("send", () => this.conn.sendTextMessage(key, text)).then((sent: any) => {
-      if (this.stopped) return fail("Radio disconnected before delivery was confirmed");
+      if (!this.sending.delete(id)) return;                       // the radio was disconnected meanwhile: already failed
       const ack = Number(sent?.expectedAckCrc) >>> 0;
       if (this.earlyAcks.delete(ack)) return void s.emit({ type: "textStatus", id, ok: true });
       const wait = Number(sent?.estTimeout) || 0;
       const timer = setTimeout(() => { this.pendingAcks.delete(ack); fail("No delivery confirmation"); }, wait + this.opts.ackGraceMs);
       timer.unref?.();
       this.pendingAcks.set(ack, { id, timer });
-    }, (e) => fail(e?.message ?? "The radio refused the message"));
+    }, (e) => { if (this.sending.delete(id)) fail(e?.message ?? "The radio refused the message"); });
   }
 
   // ---- ping ----
@@ -1047,15 +1392,40 @@ export class MeshCoreDriver implements RadioDriver {
   private async ask(kind: "login" | "status", num: number, frame: Uint8Array, what: string, noAnswer: string): Promise<any> {
     const key = this.keys.get(num)!, id = `${kind}:${keyHex(key.subarray(0, 6))}`;
     if (this.awaiting.has(id)) throw new Error("Still waiting for its answer");
-    const sent = await this.run(what, () => this.sendExpecting(frame, Constants.ResponseCodes.Sent,
-      { 2: "it isn't in your radio's contacts: add it first" }));
-    if (this.stopped) throw new Error("Radio is not connected right now");
-    const ms = Math.min(this.opts.pingMaxWaitMs, (Number(sent?.estTimeout) || 0) + this.opts.pingGraceMs);
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.awaiting.delete(id); reject(new Error(`No answer within ${Math.round(ms / 1000)}s: ${noAnswer}`)); }, ms);
-      timer.unref?.();
-      this.awaiting.set(id, { resolve, reject, timer });
-    });
+    // Listen from the start, for up to the longest wait: a busy radio can take longer than the command time limit to
+    // say "sent", yet send the request, and the node's answer then still counts
+    const answer = new Promise<any>((resolve, reject) =>
+      this.awaiting.set(id, { resolve, reject, timer: this.answerTimer(id, this.opts.pingMaxWaitMs, noAnswer) }));
+    answer.catch(() => {}); // a disconnect rejects it, maybe before it is returned
+    try {
+      await this.useRoute(num);
+      const sent = await this.run(what, () => this.sendExpecting(frame, Constants.ResponseCodes.Sent,
+        { 2: "it isn't in your radio's contacts: add it first" }));
+      this.lastVia.set(num, sent?.result === 1 ? "flood" : "direct");
+      if (this.stopped) throw new Error("Radio is not connected right now");
+      const ms = Math.min(this.opts.pingMaxWaitMs, Math.max(this.opts.askMinWaitMs, (Number(sent?.estTimeout) || 0) + this.opts.pingGraceMs));
+      const w = this.awaiting.get(id);
+      if (w) { clearTimeout(w.timer); w.timer = this.answerTimer(id, ms, noAnswer); }
+    } catch (e) {
+      // Refused, or disconnected: no answer will come. Only slow to say "sent": keep listening.
+      if (!String((e as Error)?.message).startsWith("The radio didn't answer")) {
+        const w = this.awaiting.get(id);
+        if (w) { clearTimeout(w.timer); this.awaiting.delete(id); }
+        throw e;
+      }
+    }
+    return answer;
+  }
+  /** Give up on a node's answer after ms. */
+  private answerTimer(id: string, ms: number, noAnswer: string) {
+    const timer = setTimeout(() => {
+      const w = this.awaiting.get(id);
+      if (!w) return;
+      this.awaiting.delete(id);
+      w.reject(new Error(`No answer within ${Math.round(ms / 1000)}s: ${noAnswer}`));
+    }, ms);
+    timer.unref?.();
+    return timer;
   }
   private answer(kind: "login" | "status", prefix: ArrayLike<number>, value: unknown) {
     const id = `${kind}:${keyHex(Uint8Array.from(prefix))}`, w = this.awaiting.get(id);
@@ -1087,7 +1457,152 @@ export class MeshCoreDriver implements RadioDriver {
     this.logins.set(num, { admin: r.admin });
     const s = this.state;
     s.emit({ type: "node", node: s.touch(num) }); s.alerts?.heard(num);
-    return { admin: r.admin };
+    return { admin: r.admin, via: this.lastVia.get(num) };
+  }
+
+  /**
+   * Send a text command to a repeater or room server logged in to as admin ("get name", "set tx 20", "advert") and
+   * resolve with its reply. It goes like a direct message; the reply comes back as one. Each starts with a tag
+   * ("3F|") the repeater copies into its reply, so a late reply isn't taken for the next command's. "clock sync"
+   * becomes "time <now>": companion firmware puts its own clock in a command, so this PC's time is sent instead.
+   */
+  repeaterCommand(num: number, text: string): Promise<string> {
+    const key = this.server(num);
+    if (!this.logins.get(num)?.admin) throw new Error("Log in to it as admin first (after the radio reconnects, log in again)");
+    let line = text.trim();
+    if (!line) throw new Error("Enter a command");
+    if (/[\r\n]/.test(line)) throw new Error("One command at a time (no line breaks)");
+    const clockSync = line.toLowerCase() === "clock sync";
+    if (clockSync) line = `time ${Math.floor(this.state.now() / 1000)}`;
+    if (Buffer.byteLength(line, "utf8") > REPEATER_COMMAND_MAX) throw new Error(`Commands are at most ${REPEATER_COMMAND_MAX} bytes`);
+    const before = this.cliChains.get(num) ?? Promise.resolve();
+    const p = before.catch(() => {}).then(() => this.sendRepeaterCommand(num, key, line, clockSync));
+    const chain = p.catch(() => {});
+    this.cliChains.set(num, chain);
+    void chain.then(() => { if (this.cliChains.get(num) === chain) this.cliChains.delete(num); });
+    return p;
+  }
+
+  private async sendRepeaterCommand(num: number, key: Uint8Array, line: string, clockSync = false): Promise<string> {
+    if (this.stopped) throw new Error("Radio is not connected right now");
+    // The radio going away while the command is still being handed over fails it the same way as one waiting for its answer
+    const gone = () => new Error("Radio disconnected before the answer arrived");
+    const what = describeCommand(line), who = this.state.nodes.get(num)?.name ?? `!${(num >>> 0).toString(16).padStart(8, "0")}`;
+    const tags: string[] = [], started = Date.now();
+    let settle!: { resolve: (v: string) => void; reject: (e: Error) => void };
+    const answer = new Promise<string>((resolve, reject) => { settle = { resolve, reject }; });
+    answer.catch(() => {}); // a disconnect while a try is still being sent: thrown when it is awaited
+    const pending: { num: number; resolve: (v: string) => void; reject: (e: Error) => void; timer?: NodeJS.Timeout } =
+      { num, resolve: (v) => settle.resolve(v), reject: (e) => settle.reject(e) };
+    const done = () => { clearTimeout(pending.timer); for (const t of tags) if (this.cliPending.get(t) === pending) this.cliPending.delete(t); };
+    try {
+      const tries = Math.max(1, this.opts.repeaterTries);
+      let ms = 0;
+      for (let attempt = 0; attempt < tries; attempt++) {
+        let tag = "";
+        for (let i = 0; i < 256 && (!tag || this.cliPending.has(tag)); i++) tag = `${(this.cliTag++ & 0xff).toString(16).toUpperCase().padStart(2, "0")}|`;
+        tags.push(tag); this.cliPending.set(tag, pending);
+        // A clock sync sent again carries the time it is sent at, not the first try's
+        const text = clockSync ? `time ${Math.floor(this.state.now() / 1000)}` : line;
+        try { await this.useRoute(num); } catch (e) { throw this.stopped ? gone() : e; }
+        const ts = Buffer.alloc(4); ts.writeUInt32LE(Math.floor(this.state.now() / 1000) >>> 0);
+        const frame = Uint8Array.from([2, Constants.TxtTypes.CliData, attempt & 3, ...ts, ...key.subarray(0, 6), ...Buffer.from(tag + text, "utf8")]);
+        let sent: { estTimeout?: number } | undefined;
+        try {
+          sent = await this.run("repeater command", () => this.sendExpecting(frame, Constants.ResponseCodes.Sent,
+            { 2: "it isn't in your radio's contacts: add it first" }));
+        } catch (e) { throw this.stopped ? gone() : e; }
+        if (this.stopped) throw gone();
+        // A restarting repeater doesn't answer
+        if (/^reboot\b/i.test(line)) return "Sent: it restarts now, without answering";
+        // A busy mesh can pass the answer on well after the radio's own estimate: wait as long as for a login
+        ms = Math.min(this.opts.pingMaxWaitMs, Math.max(this.opts.askMinWaitMs, (Number(sent?.estTimeout) || 0) + this.opts.pingGraceMs));
+        clearTimeout(pending.timer);
+        const timedOut = new Promise<"timeout">((resolve) => { pending.timer = setTimeout(() => resolve("timeout"), ms); pending.timer.unref?.(); });
+        const r = await Promise.race([answer, timedOut]);
+        if (r !== "timeout") {
+          console.log(`[meshcore] ${who}: "${what}" answered in ${secs(Date.now() - started)}${attempt ? ` (sent ${attempt + 1} times)` : ""}`);
+          return r;
+        }
+        if (attempt + 1 < tries) console.warn(`[meshcore] ${who}: no answer to "${what}" within ${Math.round(ms / 1000)}s: sending it again`);
+      }
+      console.warn(`[meshcore] ${who}: no answer to "${what}" (sent ${tries} time${tries === 1 ? "" : "s"}, ${secs(Date.now() - started)} in all)`);
+      throw new Error(`No answer within ${Math.round(ms / 1000)}s${tries > 1 ? ` (sent ${tries} times)` : ""}: it may be out of reach, or no longer have you logged in`);
+    } finally { done(); }
+  }
+
+  /**
+   * A repeater's reply to a command: to the command with its tag (none waiting: a late reply to one that gave up),
+   * or, untagged (firmware that doesn't copy tags), to its oldest command waiting.
+   */
+  private cliReply(num: number, text: string) {
+    const m = /^([0-9A-Fa-f]{2}\|)\s?/.exec(text);
+    const p = m ? (this.cliPending.get(m[1].toUpperCase())?.num === num ? this.cliPending.get(m[1].toUpperCase()) : undefined)
+      : [...this.cliPending.values()].find((x) => x.num === num);
+    if (!p) return; // a late reply to a command that gave up
+    p.resolve(m ? text.slice(m[0].length) : text);
+    const s = this.state;
+    s.emit({ type: "node", node: s.touch(num) }); s.alerts?.heard(num);
+  }
+
+  /** The route chosen for each repeater, kept with this radio's history ("direct", the radio's saved path, isn't kept). */
+  private savedRepeaterRoutes(): Map<number, RepeaterRoute> {
+    try {
+      const v = JSON.parse(this.state.database?.getMeta("repeaterRoutes") ?? "{}");
+      return new Map(Object.entries(v ?? {}).filter(([, r]: [string, any]) => r?.mode === "flood" || r?.mode === "path")
+        .map(([k, r]: [string, any]) => [Number(k) >>> 0, r.mode === "path" ? { mode: "path", path: String(r.path ?? "") } : { mode: "flood" }]));
+    } catch { return new Map(); }
+  }
+
+  /**
+   * Choose how logins, status requests and commands go to a repeater or room server: "direct" along the radio's saved
+   * path (it floods when it has none, and saves the path the answer came back by), always "flood", or a "path" set
+   * here. Kept with this radio's history, and sent to every page: {type:"repeaterRoute", num, mode, path?}.
+   */
+  setRepeaterRoute(num: number, mode: string, path?: string): RepeaterRoute {
+    this.server(num);
+    let route: RepeaterRoute;
+    if (mode === "direct" || mode === "flood") route = { mode };
+    else if (mode === "path") route = { mode, path: parseRoutePath(String(path ?? "")).hops.join(",") };
+    else throw new Error("Choose direct, flood or a path");
+    const all = this.savedRepeaterRoutes();
+    if (route.mode === "direct") all.delete(num); else all.set(num, route);
+    this.state.save("repeater routes", (db) => db.setMeta("repeaterRoutes", JSON.stringify(Object.fromEntries(all))));
+    this.state.emit({ type: "repeaterRoute", num, ...route });
+    return route;
+  }
+
+  /**
+   * Before sending to a repeater, set the radio's saved path to the route chosen for it: none for flood (the radio
+   * then floods, and saves the path the answer comes back by, so it is cleared every time), or the path set here.
+   */
+  private async useRoute(num: number) {
+    const route = this.savedRepeaterRoutes().get(num), key = this.keys.get(num);
+    if (!route || !key) return;
+    const R = Constants.ResponseCodes, s = this.state;
+    if (route.mode === "flood") {
+      await this.run("clearing its path", () => this.sendExpecting(Uint8Array.from([13, ...key]), R.Ok,
+        { 2: "it isn't in your radio's contacts: add it first" }));
+      this.routes.delete(num);
+      return;
+    }
+    const { len, bytes } = parseRoutePath(route.path ?? "");
+    const ct = this.savedContacts()?.list.find((c) => numOfKey(c.publicKey) === num);
+    if (!ct) throw new Error("It isn't in your radio's contacts: add it first");
+    // Its contact as the radio has it, with only the path changed (its last advert time is the radio's replay guard)
+    const f = Buffer.alloc(1 + 32 + 3 + 64 + 32 + 12);
+    let i = f.writeUInt8(9, 0); // AddUpdateContact
+    i += Buffer.from(key).copy(f, i);
+    i = f.writeUInt8(ct.type ?? 2, i); i = f.writeUInt8(ct.flags ?? 0, i); i = f.writeUInt8(len, i);
+    Buffer.from(bytes).copy(f, i); i += 64;
+    Buffer.from(ct.advName ?? "", "utf8").copy(f, i, 0, 31); i += 32;
+    i = f.writeUInt32LE((ct.lastAdvert ?? 0) >>> 0, i);
+    i = f.writeInt32LE(ct.advLat ?? 0, i);
+    f.writeInt32LE(ct.advLon ?? 0, i);
+    await this.run("setting its path", () => this.sendExpecting(f, R.Ok, { 3: "The radio's contact list is full: remove some first" }));
+    const hops = routeHops(len, bytes) ?? [];
+    this.routes.set(num, hops);
+    if (s.nodes.get(num)?.hopsAway !== hops.length) s.emit({ type: "node", node: s.touch(num, { hopsAway: hops.length }, false) });
   }
 
   /** Ask a repeater or room server for its status; its battery and uptime also go to its history. */
@@ -1129,6 +1644,7 @@ export class MeshCoreDriver implements RadioDriver {
       await this.run("removing a contact", () => this.sendExpecting(Uint8Array.from([15, ...key]), R.Ok)).catch((e) => {
         if (e?.code !== 2) throw e; // 2: not in its list (already gone)
       });
+      this.uncache([num]);
       const m = this.markContact(num, false);
       if (m) s.emit({ type: "node", node: m });
     }
@@ -1141,6 +1657,7 @@ export class MeshCoreDriver implements RadioDriver {
       const p = this.pings.get(num); if (p) { clearTimeout(p.timer); this.pings.delete(num); }
       this.routes.delete(num); this.contacts.delete(num);
     }
+    this.uncache(inRadio);
     if (!inRadio.length || this.stopped) return;
     let removed = 0;
     Promise.all(inRadio.map((num) => this.run("removing a contact", () => this.sendExpecting(Uint8Array.from([15, ...this.keys.get(num)!]), R.Ok))
@@ -1176,7 +1693,7 @@ export class MeshCoreDriver implements RadioDriver {
     const s = this.state, before = s.nodes.size;
     if (this.stopped) throw new Error("Radio is not connected right now");
     s.emit({ type: "nodesRefresh", state: "running" });
-    this.loadContacts().then(() => {
+    this.loadContacts(true).then(() => {
       const added = Math.max(0, s.nodes.size - before);
       const removed = clearStale ? s.clearStale() : [];
       s.flush();
@@ -1269,9 +1786,13 @@ export class MeshCoreDriver implements RadioDriver {
       this.state.emit({ type: "textStatus", id: p.id, ok: false, error: "Radio disconnected before delivery was confirmed" });
     }
     this.pendingAcks.clear();
+    for (const [id, error] of this.sending) this.state.emit({ type: "textStatus", id, ok: false, error });
+    this.sending.clear();
     for (const [num, p] of this.pings) { clearTimeout(p.timer); this.failPing(num, "Radio disconnected before the reply arrived", true, p); }
     this.pings.clear();
     for (const w of this.awaiting.values()) { clearTimeout(w.timer); w.reject(new Error("Radio disconnected before the answer arrived")); }
     this.awaiting.clear(); this.logins.clear();
+    for (const p of new Set(this.cliPending.values())) { clearTimeout(p.timer); p.reject(new Error("Radio disconnected before the answer arrived")); }
+    this.cliPending.clear(); this.cliChains.clear();
   }
 }

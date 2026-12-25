@@ -4,8 +4,12 @@
 import type { MeshDevice } from "@meshtastic/core";
 import type { MeshDb, MessagePath, MessageRow } from "./db.js";
 import type { AlertMonitor } from "./alerts.js";
+import type { TeamInfo } from "./team.js";
 import { MeshtasticDriver } from "./drivers/meshtastic.js";
-import { NotSupportedError, MAX_CHANNEL, isOneEmoji, type RadioDriver, type Reply } from "./drivers/types.js";
+import { NotSupportedError, MAX_CHANNEL, isOneEmoji, type RadioDriver, type Reply, type SettingField } from "./drivers/types.js";
+import { readRepeaterSettings, saveRepeaterSettings, settingCommands } from "./drivers/meshcore-admin.js";
+import { resolveChannel, privateName, channelLink, type ChannelKind, type ChannelRequest } from "./channels.js";
+import { mediaAnnouncement, type MediaAnnouncement, type MediaPiece } from "./media.js";
 import "../public/mesh-paths.js"; // defines globalThis.MeshPaths (same path logic as the map)
 const BROADCAST = 0xffffffff;
 
@@ -29,12 +33,16 @@ export type NodeState = {
    * contacts are read again on connect. Missing for Meshtastic radios.
    */
   contact?: boolean;
+  /** MeshCore: what its team beacons say (position beacons on one of the radio's channels). */
+  team?: TeamInfo;
+  /** MeshCore, MediaMesh firmware: when the radio's second radio last heard it directly (ms). */
+  mm?: number;
 };
 export type Emit = (msg: unknown) => void;
 
 const pct1 = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 100 ? Math.round(v * 10) / 10 : undefined);
 
-export interface ChannelInfo { index: number; name: string; role: "primary" | "secondary"; named: boolean }
+export interface ChannelInfo { index: number; name: string; role: "primary" | "secondary"; named: boolean; kind?: ChannelKind }
 /** Display name: the channel's own name, else the preset for the primary channel, else "Channel N". */
 export function channelName(index: number, role: "primary" | "secondary", name: string | undefined, preset: string | undefined) {
   return name || (role === "primary" ? preset ?? "Primary" : `Channel ${index}`);
@@ -59,7 +67,7 @@ export class MeshState {
   firmware?: string;
   private dirty = new Set<number>();
   /** Channels configured on the radio (raw), and the preset name used for an unnamed primary channel. */
-  private rawChannels = new Map<number, { role: "primary" | "secondary"; name?: string }>();
+  private rawChannels = new Map<number, { role: "primary" | "secondary"; name?: string; kind?: ChannelKind }>();
   private preset?: string;
   /** Favorite alerts; set after construction (it reads this state's nodes). */
   alerts?: AlertMonitor;
@@ -75,6 +83,10 @@ export class MeshState {
   onMyNode?: (num: number) => void;
   /** The newest messages by mid, so a reply finds what it answers without reading history. */
   private recentMsgs = new Map<number, MessageRow>();
+  /** Photos and videos announced in messages, by session id (null: none was), so pieces heard can be matched. */
+  private clips = new Map<string, MediaAnnouncement | null>();
+  /** Repeater settings last read, by node: what changes are checked against and saved over. */
+  private repeaterFields = new Map<number, SettingField[]>();
   /** Message ids when there is no history file (negative, so they never match a saved row). */
   private memMid = 0;
 
@@ -119,7 +131,7 @@ export class MeshState {
     if (Number.isInteger(days) && days >= 1 && days <= MAX_STALE_DAYS) this.staleDays = days;
     try {
       const saved = JSON.parse(db.getMeta("channels") ?? "null");
-      if (saved) { this.preset = saved.preset; for (const c of saved.channels) this.rawChannels.set(c.index, { role: c.role, name: c.name }); }
+      if (saved) { this.preset = saved.preset; for (const c of saved.channels) this.rawChannels.set(c.index, { role: c.role, name: c.name, ...(c.kind ? { kind: c.kind } : {}) }); }
     } catch { /* ignore a damaged entry */ }
     for (const r of db.neighborReports(this.now() - globalThis.MeshPaths.NEIGHBOR_MAX_AGE_MS)) {
       this.neighbors.set(r.reporter, { time: r.time, interval: r.interval, neighbors: r.neighbors });
@@ -146,6 +158,11 @@ export class MeshState {
     this.flushTimer ??= setTimeout(() => this.flush(), NODE_FLUSH_MS);
     this.flushTimer.unref?.();
   }
+  /**
+   * Stop using the history before it closes: pending node changes are written, and anything a stopped radio
+   * still answers afterwards (e.g. the rest of a channel read cut short) is not saved, instead of failing.
+   */
+  releaseDb() { this.flush(); this.db = undefined; }
   /** Write pending node changes now (also called on shutdown). */
   flush() {
     clearTimeout(this.flushTimer); this.flushTimer = undefined;
@@ -179,7 +196,7 @@ export class MeshState {
   /** Channels for the page's message tabs, by index. */
   channels(): ChannelInfo[] {
     return [...this.rawChannels].sort((a, b) => a[0] - b[0])
-      .map(([index, c]) => ({ index, role: c.role, named: !!c.name, name: channelName(index, c.role, c.name, this.preset) }));
+      .map(([index, c]) => ({ index, role: c.role, named: !!c.name, name: channelName(index, c.role, c.name, this.preset), ...(c.kind ? { kind: c.kind } : {}) }));
   }
   private channelsChanged() {
     this.save("channels", (db) => db.setMeta("channels", JSON.stringify({ preset: this.preset,
@@ -240,10 +257,56 @@ export class MeshState {
   }
 
   /** One channel slot: its role and own name, or null when it is disabled. */
-  setChannel(index: number, c: { role: "primary" | "secondary"; name?: string } | null) {
+  setChannel(index: number, c: { role: "primary" | "secondary"; name?: string; kind?: ChannelKind } | null) {
     if (c) this.rawChannels.set(index, c); else this.rawChannels.delete(index);
     this.channelsChanged();
   }
+  // ---- adding, renaming and removing the radio's channels (MeshCore) ----
+  private channelDriver() {
+    const d = this.driver;
+    if (!d.channelSlots || !d.writeChannel) throw new NotSupportedError("Changing channels");
+    return d as RadioDriver & Required<Pick<RadioDriver, "channelSlots" | "writeChannel">>;
+  }
+  /**
+   * Add a channel in a free slot: one whose old messages aren't in the history if there is one, so the new channel
+   * doesn't show another's messages. Refuses a channel the radio already has (same key, or same name).
+   */
+  async addChannel(req: ChannelRequest): Promise<{ index: number; name: string }> {
+    const d = this.channelDriver(), { name, key } = resolveChannel(req), { slots, used } = d.channelSlots();
+    const hex = key.toString("hex"), label = (u: { index: number; name?: string }) => `“${u.name || `Channel ${u.index}`}”`;
+    const sameKey = used.find((u) => u.key === hex);
+    if (sameKey) throw new Error(`The radio already has this channel: ${label(sameKey)}`);
+    const sameName = used.find((u) => u.name?.toLowerCase() === name.toLowerCase());
+    if (sameName) throw new Error(`The radio already has a channel named ${label(sameName)} (with another key)`);
+    const free = Array.from({ length: slots }, (_, i) => i).filter((i) => !used.some((u) => u.index === i));
+    if (!free.length) throw new Error(slots ? `All ${slots} channel slots on the radio are in use: remove one first` : "The radio hasn't said which channel slots it has yet");
+    const talked = this.db?.messageChannels() ?? new Set<number>();
+    const index = free.find((i) => !talked.has(i)) ?? free[0];
+    await d.writeChannel(index, name, key);
+    return { index, name };
+  }
+  /** Give a channel another name; its key stays, so it stays the same channel. */
+  async renameChannel(index: number, input: string) {
+    const d = this.channelDriver(), slot = d.channelSlots().used.find((u) => u.index === index);
+    if (!slot) throw new Error(`There is no channel in slot ${index}`);
+    const name = privateName(input);
+    if (d.channelSlots().used.some((u) => u.index !== index && u.name?.toLowerCase() === name.toLowerCase())) throw new Error(`The radio already has a channel named “${name}”`);
+    await d.writeChannel(index, name, Buffer.from(slot.key, "hex"));
+  }
+  /** Take a channel off the radio (its saved messages stay in the history). */
+  async removeChannel(index: number) {
+    const d = this.channelDriver();
+    if (!d.channelSlots().used.some((u) => u.index === index)) throw new Error(`There is no channel in slot ${index}`);
+    await d.writeChannel(index, "", null);
+  }
+  /** A channel's key and the link that adds it, to pass on. */
+  shareChannel(index: number) {
+    const slot = this.channelDriver().channelSlots().used.find((u) => u.index === index);
+    if (!slot) throw new Error(`There is no channel in slot ${index}`);
+    const name = slot.name || `Channel ${index}`;
+    return { index, name, key: slot.key, link: channelLink(name, Buffer.from(slot.key, "hex")) };
+  }
+
   /** The name an unnamed primary channel goes by (e.g. "LongFast"). */
   setPreset(preset: string | undefined) {
     if (preset === this.preset) return;
@@ -272,9 +335,37 @@ export class MeshState {
     this.recentMsgs.set(m.mid, m);
     if (this.recentMsgs.size > 500) this.recentMsgs.delete(this.recentMsgs.keys().next().value!);
     this.emit({ type: "text", ...m, id });
+    const clip = mediaAnnouncement(m.text);
+    if (clip && clip.kind !== "voice") this.noteClip(clip.sid, clip);
     // A reply or reaction to one of this radio's messages counts as a message to it
     this.alerts?.message(m, q != null && q.from === this.myNode && m.from !== this.myNode);
     return m;
+  }
+
+  private noteClip(sid: string, clip: MediaAnnouncement | null) {
+    this.clips.delete(sid); this.clips.set(sid, clip);
+    if (this.clips.size > 500) this.clips.delete(this.clips.keys().next().value!);
+  }
+  /** The photo or video a message announced with this session id. */
+  announcedClip(sid: string): MediaAnnouncement | undefined {
+    if (!this.clips.has(sid)) {
+      const m = this.db?.mediaAnnouncement(sid), clip = m ? mediaAnnouncement(m.text) : null;
+      this.noteClip(sid, clip && clip.kind !== "voice" ? clip : null);
+    }
+    return this.clips.get(sid) ?? undefined;
+  }
+  /**
+   * A piece of a photo or video heard on one of the radio's channels (someone fetching it there): kept when a
+   * message announced that clip, and the page told how much of it is here.
+   */
+  mediaPiece(p: MediaPiece) {
+    const clip = this.db ? this.announcedClip(p.sid) : undefined;
+    if (!clip || p.index >= clip.pieces) return;
+    let added = false;
+    this.save("media piece", (db) => { added = db.addMediaPiece(p.sid, p.index, p.data, this.now()); });
+    if (!added) return;
+    const have = this.db!.mediaPieces(p.sid).size;
+    this.emit({ type: "media", sid: p.sid, have, pieces: clip.pieces });
   }
 
   /** A message's route changed (copies of our own channel message heard): saved, and sent to the page. */
@@ -348,8 +439,16 @@ export class MeshState {
       else db.addPacket(msg as any);
       // A hop our radio actually heard: last hop -> us (RF only, not our own packets)
       const hop = msg.mqtt || this.myNode == null || msg.from === this.myNode ? null : this.lastHop(msg);
-      if (hop) db.noteLink(hop, this.myNode!, msg.time, typeof rxSnr === "number" && rxSnr !== 0 ? rxSnr : null);
+      if (hop) db.noteLink(hop, this.myNode!, msg.time, typeof rxSnr === "number" && rxSnr !== 0 ? rxSnr : null, !!msg.radio2);
     });
+    // Heard on a MediaMesh radio's second radio: the node that handed it over is on that band (shown at most once a minute)
+    const hop = msg.radio2 && !msg.mqtt ? this.lastHop(msg) : null;
+    const n = hop != null && hop !== this.myNode ? this.nodes.get(hop) : undefined;
+    if (n) {
+      const was = n.mm;
+      this.touch(n.num, { mm: msg.time }, false);
+      if (was == null || msg.time - was > 60_000) this.emit({ type: "node", node: n });
+    }
     this.emit(msg);
   }
 
@@ -393,6 +492,13 @@ export class MeshState {
     await this.driver.sendText(text, to, channel, reply);
   }
 
+  /** A small picture sent as channel data, the way MeshCore Open sends them (only radios whose firmware can). */
+  async sendPicture(app: Uint8Array, channel = 0) {
+    if (!this.driver.sendPicture) throw new NotSupportedError("Sending pictures as channel data");
+    if (!Number.isInteger(channel) || channel < 0 || channel > MAX_CHANNEL) throw new Error(`Channel must be 0 to ${MAX_CHANNEL}`);
+    await this.driver.sendPicture(app, channel);
+  }
+
   /** Ask the radio to send its node list again; optionally clear stale nodes afterwards. */
   refreshNodes(clearStale = false) {
     if (!this.driver.refreshNodes) throw new NotSupportedError("Refreshing the node list");
@@ -421,8 +527,8 @@ export class MeshState {
     if (!d.login) throw new NotSupportedError("Logging in to a node");
     this.emit({ type: "login", num, state: "sending" });
     try {
-      const { admin } = await d.login(num, password);
-      this.emit({ type: "login", num, state: "ok", admin });
+      const { admin, via } = await d.login(num, password);
+      this.emit({ type: "login", num, state: "ok", admin, ...(via ? { via } : {}) });
     } catch (e) {
       this.emit({ type: "login", num, state: "fail", error: (e as Error)?.message ?? String(e) });
     }
@@ -436,6 +542,61 @@ export class MeshState {
       this.emit({ type: "status", num, state: "ok", status: await d.status(num) });
     } catch (e) {
       this.emit({ type: "status", num, state: "fail", error: (e as Error)?.message ?? String(e) });
+    }
+  }
+
+  /**
+   * Managing a repeater or room server logged in to as admin (MeshCore). Its settings as form fields, read one command
+   * at a time: {type:"repeaterSettings", num, state:"loading"|"ok"|"fail", fields?, failed?, read?, of?, error?}.
+   */
+  async repeaterSettings(num: number) {
+    const d = this.driver;
+    if (!d.repeaterCommand) throw new NotSupportedError("Managing a repeater");
+    const cmd = (t: string) => d.repeaterCommand!(num, t);
+    this.emit({ type: "repeaterSettings", num, state: "loading", read: 0 });
+    try {
+      const r = await readRepeaterSettings(cmd, (p, read, of) => this.emit({ type: "repeaterSettings", num, state: "loading", ...p, read, of }));
+      this.repeaterFields.set(num, r.fields);
+      this.emit({ type: "repeaterSettings", num, state: "ok", ...r });
+    } catch (e) {
+      const partial = (e as any)?.partial;
+      if (partial) this.repeaterFields.set(num, partial.fields);
+      this.emit({ type: "repeaterSettings", num, state: "fail", ...partial, error: (e as Error)?.message ?? String(e) });
+    }
+  }
+  /** Save changed repeater settings (read first): {type:"repeaterSaved", num, state:"saving"|"ok"|"fail", results?, error?}. */
+  async saveRepeaterSettings(num: number, changes: Record<string, unknown>) {
+    const d = this.driver;
+    if (!d.repeaterCommand) throw new NotSupportedError("Managing a repeater");
+    const fields = this.repeaterFields.get(num);
+    if (!fields) throw new Error("Read its settings first");
+    settingCommands(fields, changes); // a wrong value: refused before anything is sent
+    this.emit({ type: "repeaterSaved", num, state: "saving" });
+    const results = await saveRepeaterSettings((t) => d.repeaterCommand!(num, t), fields, changes);
+    // What was saved becomes the value shown
+    const saved = new Set(results.filter((r) => r.ok).map((r) => r.key));
+    this.repeaterFields.set(num, fields.map((f) => f.key in changes && (saved.has(f.key) || (saved.has("radio") && f.key.startsWith("radio.")))
+      ? { ...f, value: changes[f.key] as SettingField["value"] } : f));
+    this.emit({ type: "repeaterSaved", num, state: results.every((r) => r.ok) ? "ok" : "fail", results, fields: this.repeaterFields.get(num) });
+  }
+  /**
+   * How logins, status requests and commands go to a repeater or room server (MeshCore): "direct" along the radio's
+   * saved path, always "flood", or a "path" of repeater key prefixes. Sent to every page as {type:"repeaterRoute"}.
+   */
+  setRepeaterRoute(num: number, mode: string, path?: string) {
+    const d = this.driver;
+    if (!d.setRepeaterRoute) throw new NotSupportedError("Choosing a repeater's route");
+    d.setRepeaterRoute(num, mode, path);
+  }
+  /** A command typed or a button pressed: {type:"repeaterCmd", num, id, text, state:"sending"|"ok"|"fail", reply?, error?}. */
+  async repeaterCommand(num: number, text: string, id: number) {
+    const d = this.driver;
+    if (!d.repeaterCommand) throw new NotSupportedError("Managing a repeater");
+    this.emit({ type: "repeaterCmd", num, id, text, state: "sending" });
+    try {
+      this.emit({ type: "repeaterCmd", num, id, text, state: "ok", reply: await d.repeaterCommand(num, text) });
+    } catch (e) {
+      this.emit({ type: "repeaterCmd", num, id, text, state: "fail", error: (e as Error)?.message ?? String(e) });
     }
   }
 

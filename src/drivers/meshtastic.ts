@@ -24,7 +24,7 @@ export class MeshtasticDriver implements RadioDriver {
   readonly caps: Caps = { traffic: true, neighbors: true, ping: true, favorites: true, refresh: true, scan: true, settings: true,
     text: { maxBytes: MESHTASTIC_TEXT_MAX } };
   /** The radio's device and LoRa config as it sent them while connecting (raw protobuf), for the settings form. */
-  private cfg: { device?: any; lora?: any } = {};
+  private cfg: { device?: any; lora?: any; position?: any } = {};
   private pings = new Map<number, { t0: number; timer: NodeJS.Timeout }>();
   private lastPing = 0;
   /** This radio's own User (raw protobuf), needed to ask other nodes for theirs. */
@@ -88,6 +88,7 @@ export class MeshtasticDriver implements RadioDriver {
       if (!live()) return;
       const kind = cfg?.payloadVariant?.case;
       if (kind === "device") { this.cfg.device = cfg.payloadVariant.value ?? {}; this.settingsChanged(); }
+      if (kind === "position") { this.cfg.position = cfg.payloadVariant.value ?? {}; this.settingsChanged(); }
       if (kind !== "lora") return;
       const lora = this.cfg.lora = cfg.payloadVariant.value ?? {};
       s.setPreset(lora.usePreset === false ? "Custom" : presetName(lora.modemPreset ?? 0));
@@ -348,6 +349,12 @@ export class MeshtasticDriver implements RadioDriver {
         help: "0: the most the radio's region allows" },
       { key: "lora.txEnabled", section: "LoRa", label: "Transmit", type: "bool", value: l.txEnabled !== false, restart: true,
         help: "Off: the radio only listens" });
+    const pos = this.cfg.position, me = this.state.myNode == null ? undefined : this.state.nodes.get(this.state.myNode);
+    if (pos) fields.push(
+      { key: "position.fixed", section: "Fixed position", label: "Use a fixed position", type: "bool", value: !!pos.fixedPosition,
+        help: "On: the radio sends the position below instead of its GPS's (for a radio without GPS, or one that stays put)" },
+      { key: "position.lat", section: "Fixed position", label: "Latitude", type: "number", value: me?.lat ?? 0, min: -90, max: 90, step: 0.000001 },
+      { key: "position.lon", section: "Fixed position", label: "Longitude", type: "number", value: me?.lon ?? 0, min: -180, max: 180, step: 0.000001 });
     return { fields };
   }
 
@@ -360,7 +367,7 @@ export class MeshtasticDriver implements RadioDriver {
     if (!now) throw new Error("The radio hasn't sent its settings yet; try again in a moment");
     const p = checkPatch(now.fields, patch);
     const part = (prefix: string) => Object.fromEntries(Object.entries(p).filter(([k]) => k.startsWith(prefix + ".")).map(([k, v]) => [k.slice(prefix.length + 1), v]));
-    const owner = part("owner"), dev = part("device"), lora = part("lora");
+    const owner = part("owner"), dev = part("device"), lora = part("lora"), pos = part("position");
     if (dev.nodeInfoBroadcastSecs != null && dev.nodeInfoBroadcastSecs !== 0 && (dev.nodeInfoBroadcastSecs as number) < 3600)
       throw new Error("Node info every: 0 (the default) or at least 3600 s");
     if (lora.modemPreset != null) lora.usePreset = true;
@@ -368,18 +375,35 @@ export class MeshtasticDriver implements RadioDriver {
     const config = (kind: "device" | "lora", change: Record<string, unknown>) =>
       Object.keys(change).length ? create(Protobuf.Config.ConfigSchema, { payloadVariant: { case: kind, value: { ...this.cfg[kind], ...change } } } as any) : undefined;
     const devCfg = config("device", dev), loraCfg = config("lora", lora);
+    // A fixed position: set (it also turns the radio's fixed position on), or taken away (back to its GPS)
+    const field = (k: string) => now.fields.find((f) => f.key === k)?.value as any;
+    const fixed = Object.keys(pos).length ? (pos.fixed as boolean | undefined) ?? (("lat" in pos || "lon" in pos) ? true : field("position.fixed")) : undefined;
+    const lat = (pos.lat as number | undefined) ?? field("position.lat"), lon = (pos.lon as number | undefined) ?? field("position.lon");
+    if (fixed && !lat && !lon) throw new Error("Fixed position: enter a latitude and longitude (or use this browser's location)");
     const d = device as any;
-    try {
-      await d.beginEditSettings();
-      if (user) await device.setOwner(user);
-      if (devCfg) await device.setConfig(devCfg);
-      if (loraCfg) await device.setConfig(loraCfg);
-    } catch (e) {
-      throw new Error(routingError(e));
+    if (user || devCfg || loraCfg) {
+      try {
+        await d.beginEditSettings();
+        if (user) await device.setOwner(user);
+        if (devCfg) await device.setConfig(devCfg);
+        if (loraCfg) await device.setConfig(loraCfg);
+      } catch (e) {
+        throw new Error(routingError(e));
+      }
+      try { await device.commitEditSettings(); } catch (e) {
+        // It may have applied them and restarted before saying so
+        throw new Error(`${routingError(e)}. The radio may have restarted with the new settings: check them once it reconnects`);
+      }
     }
-    try { await device.commitEditSettings(); } catch (e) {
-      // It may have applied them and restarted before saying so
-      throw new Error(`${routingError(e)}. The radio may have restarted with the new settings: check them once it reconnects`);
+    if (fixed !== undefined) {
+      try {
+        if (fixed) await d.setFixedPosition(lat, lon);
+        else if (field("position.fixed")) await d.removeFixedPosition();
+      } catch (e) {
+        throw new Error(`Fixed position: ${routingError(e)}`);
+      }
+      this.cfg.position = { ...this.cfg.position, fixedPosition: fixed };
+      if (fixed && s.myNode != null) s.emit({ type: "node", node: s.touch(s.myNode, { lat, lon }, false) });
     }
     if (user) {
       this.myUser = user;

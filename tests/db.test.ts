@@ -162,14 +162,36 @@ describe("MeshDb", () => {
     try {
       const old = new MeshDb(file);
       old.addPacket({ time: 5, from: 7, to: 8, relay: null, hops: 0, port: "ADVERT", mqtt: false });
-      old.db.exec("ALTER TABLE packets DROP COLUMN route; ALTER TABLE packets DROP COLUMN region; PRAGMA user_version = 10");
+      old.db.exec("ALTER TABLE packets DROP COLUMN route; ALTER TABLE packets DROP COLUMN region; ALTER TABLE packets DROP COLUMN radio2; PRAGMA user_version = 10");
       old.close();
       const upgraded = new MeshDb(file);
       expect(Number((upgraded.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(SCHEMA_VERSION);
       upgraded.addPacket({ time: 6, from: 7, to: 8, relay: null, hops: 1, port: "ADVERT", mqtt: false, route: [9], region: "sea" });
-      upgraded.addPacket({ time: 7, from: 7, to: 8, relay: null, hops: 1, port: "ADVERT", mqtt: false, region: "" });
+      upgraded.addPacket({ time: 7, from: 7, to: 8, relay: null, hops: 1, port: "ADVERT", mqtt: false, region: "", radio2: true });
       expect(upgraded.recentPackets().map((p) => p.route)).toEqual([undefined, [9], undefined]);
       expect(upgraded.recentPackets().map((p) => p.region)).toEqual([undefined, "sea", ""]);  // "": a region not known here
+      expect(upgraded.recentPackets().map((p) => p.radio2)).toEqual([undefined, undefined, true]); // MediaMesh: heard on radio2
+      upgraded.close();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it("counts how often each radio heard a link, and upgrades a schema-14 file whose links don't say", () => {
+    const dir = mkdtempSync(join(tmpdir(), "nodes-v14-"));
+    const file = join(dir, "v14.db");
+    try {
+      const old = new MeshDb(file);
+      old.noteLink(1, 2, 10);
+      old.db.exec("ALTER TABLE links DROP COLUMN heard1; ALTER TABLE links DROP COLUMN heard2; ALTER TABLE nodes DROP COLUMN mm; PRAGMA user_version = 14");
+      old.close();
+      const upgraded = new MeshDb(file);
+      expect(Number((upgraded.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(SCHEMA_VERSION);
+      expect(upgraded.recentLinks(0)).toEqual([{ a: 1, b: 2, count: 1, last: 10, snr: null }]);   // not known which radio
+      upgraded.noteLink(2, 1, 11, null, true);
+      upgraded.noteLink(3, 1, 12, null, false);
+      expect(upgraded.recentLinks(0)).toEqual([{ a: 1, b: 2, count: 2, last: 11, snr: null, heard2: 1 },
+        { a: 1, b: 3, count: 1, last: 12, snr: null, heard1: 1 }]);
+      upgraded.saveNodes([{ num: 5, lastHeard: 1, mm: 99 }, { num: 6, lastHeard: 1 }]);
+      expect(upgraded.loadNodes().map((n) => n.mm)).toEqual([99, undefined]);
       upgraded.close();
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
@@ -233,7 +255,7 @@ describe("MeshDb", () => {
     db.noteLink(9, 5, 300, null);   // same link, other direction, no SNR: keeps the old SNR
     db.noteLink(9, 5, 200, -2);
     db.noteLink(4, 4, 100);         // self-links are ignored
-    expect(db.recentLinks(0)).toEqual([{ a: 5, b: 9, count: 3, last: 300, snr: -2 }]);
+    expect(db.recentLinks(0)).toEqual([{ a: 5, b: 9, count: 3, last: 300, snr: -2, heard1: 3 }]);
     expect(db.recentLinks(301)).toEqual([]);
   });
 

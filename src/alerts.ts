@@ -4,8 +4,10 @@
 // Radio-wide alerts (RadioAlertSettings): radio (the link to the radio is down for N minutes, and back), channel (this
 // radio's channel use is above N%), keyword (a message anywhere contains one of your words).
 import type { MeshDb, AlertKind, AlertRow, AlertSettings } from "./db.js";
+import { codedMessage } from "./msg-label.js";
 import { DEFAULT_ALERT_SETTINGS } from "./db.js";
 import type { NodeState, Emit } from "./state.js";
+import type { TeamAlert } from "./team.js";
 
 export interface AlertDeps {
   emit: Emit;
@@ -29,8 +31,9 @@ export interface RadioAlertSettings {
   channel: boolean; channelPct: number; // this radio's channel use went above this
   keywords: string[];                   // a message from anyone contains one of these (whole words, any case)
   mutedChannels: number[];              // ...except broadcasts on these channels
+  team: boolean;                        // a teammate's alert (SOS / 911, In contact...) and its cancel
 }
-export const DEFAULT_RADIO_ALERTS: RadioAlertSettings = { radio: true, radioMin: 2, channel: true, channelPct: 25, keywords: [], mutedChannels: [] };
+export const DEFAULT_RADIO_ALERTS: RadioAlertSettings = { radio: true, radioMin: 2, channel: true, channelPct: 25, keywords: [], mutedChannels: [], team: true };
 export const KEYWORD_LIMITS = { count: 20, length: 40 };
 /** How long a new node's alert waits for the node's name before going out with just its id. */
 export const NEW_NODE_NAME_WAIT_MS = 60_000;
@@ -52,6 +55,7 @@ export function validRadioAlerts(s: Partial<RadioAlertSettings>, base: RadioAler
     channel: typeof s.channel === "boolean" ? s.channel : base.channel, channelPct: clamp(s.channelPct, 5, 90, base.channelPct),
     keywords,
     mutedChannels: [...new Set(muted.map(Number).filter((c) => Number.isInteger(c) && c >= 0 && c <= 7))].sort((a, b) => a - b),
+    team: typeof s.team === "boolean" ? s.team : base.team,
   };
 }
 
@@ -90,6 +94,8 @@ export class AlertMonitor {
   /** Alert when a never-before-heard node shows up (one switch for the whole radio, on by default). */
   newNodes = true;
   radioAlerts: RadioAlertSettings = DEFAULT_RADIO_ALERTS;
+  /** Teammates' alerts heard, by sender and alert id: whether each is active (so repeats alert once). */
+  private teamAlerts = new Map<string, boolean>();
   /** This radio's channel use is above the threshold (so each busy spell alerts once, also across restarts). */
   channelHigh = false;
   private everConnected = false;
@@ -217,6 +223,8 @@ export class AlertMonitor {
     for (const [num, t] of this.waitingForName) { clearTimeout(t); this.raiseNewNode(num); }
     this.waitingForName.clear();
   }
+  /** Stop using the history before it closes: a late alert is still sent to pages and phones, just not saved. */
+  releaseDb() { this.d.db = undefined; }
 
   /** Periodic check: a radio outage that has lasted long enough, and favorites that went quiet. */
   check() {
@@ -263,8 +271,12 @@ export class AlertMonitor {
    * @param answersMe it replies or reacts to one of this radio's messages, so it counts as a message to it
    */
   message(m: { from: number; to: number; text: string; channel?: number; reaction?: boolean }, answersMe = false) {
-    const me = this.d.myNode();
-    const text = m.text.length > 100 ? m.text.slice(0, 99) + "…" : m.text;
+    const me = this.d.myNode();
+    // a voice clip, photo or marker sent as code alerts as what it is; a team beacon isn't a message
+    const coded = codedMessage(m.text);
+    if (coded?.kind === "beacon") return;
+    const said = coded?.label ?? m.text;
+    const text = said.length > 100 ? said.slice(0, 99) + "…" : said;
     if (me != null && (m.to === me || answersMe) && this.d.node(m.from)?.fav && this.settingsFor(m.from).message) {
       const what = answersMe ? (m.reaction ? `${this.name(m.from)} reacted to your message:` : `Reply from ${this.name(m.from)}:`) : `Message from ${this.name(m.from)}:`;
       this.raise(m.from, "message", `${what} ${text}`);
@@ -275,7 +287,7 @@ export class AlertMonitor {
     const direct = m.to >>> 0 !== 0xffffffff;
     const channel = m.channel ?? 0;
     if (!direct && s.mutedChannels.includes(channel)) return;
-    const hit = keywordHit(m.text, s.keywords);
+    const hit = keywordHit(said, s.keywords);
     if (!hit) return;
     const where = direct ? "in a direct message" : `on ${this.d.channelName?.(channel) ?? `channel ${channel}`}`;
     this.raise(m.from, "keyword", `“${hit}” ${where} from ${this.name(m.from)}: ${text}`);
@@ -295,6 +307,20 @@ export class AlertMonitor {
       alertSettings: [...this.settings].map(([num, s]) => ({ num, ...s })),
       alerts: this.d.db?.unseenAlerts() ?? [],
     };
+  }
+
+  /**
+   * A teammate's alert from a team beacon: raised and cancelled once each, however often it is
+   * repeated. Not muted with the channel it came on: an SOS matters more than a quiet channel.
+   */
+  teamAlert(num: number, a: TeamAlert) {
+    const key = `${num >>> 0}:${a.id}`, was = this.teamAlerts.get(key);
+    if (was === a.active || (was === undefined && !a.active)) return; // a repeat, or a cancel of one never heard
+    this.teamAlerts.set(key, a.active);
+    if (this.teamAlerts.size > 200) this.teamAlerts.delete(this.teamAlerts.keys().next().value!);
+    if (!this.radioAlerts.team) return;
+    const who = a.callsign || this.name(num);
+    this.raise(num, "team", a.active ? `🆘 ${a.type} from ${who}${a.note ? `: ${a.note}` : ""}` : `${who} cancelled their ${a.type} alert`);
   }
 
   private name(num: number) { const n = this.d.node(num); return n?.name || n?.short || hex(num); }
