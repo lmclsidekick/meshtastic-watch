@@ -56,6 +56,9 @@
  .mk .badge{height:22px;min-width:38px;font-size:11px} .mk.long{padding-right:9px}
  .mk-name{margin-left:7px;font:600 12px system-ui,sans-serif;color:var(--fg);max-width:170px;overflow:hidden;text-overflow:ellipsis}
  .mk.team{box-shadow:0 0 0 2px var(--tc),0 1px 4px rgba(0,0,0,.6)}
+ .mk.by .badge{background:var(--mc);color:#0b1016} /* colored by hops or last heard (legend) */
+ .mk.grp{min-width:30px;height:26px;padding:0 8px;justify-content:center;font:700 12px system-ui,sans-serif;color:var(--fg);border:1px solid #4a5a6e}
+ .mk.grp:hover{border-color:var(--fg)}
  .mk.sos{box-shadow:0 0 0 3px #f44336,0 1px 4px rgba(0,0,0,.6);animation:sos 1s ease-in-out infinite}
  @keyframes sos{50%{box-shadow:0 0 0 7px rgba(244,67,54,.35),0 1px 4px rgba(0,0,0,.6)}}
  .mk.me{box-shadow:0 0 0 2px var(--acc),0 1px 4px rgba(0,0,0,.6)} .mk.sel{box-shadow:0 0 0 2px #fff,0 2px 8px rgba(0,0,0,.7)}
@@ -429,6 +432,19 @@ const linkShown=l=>showLinks&&(mapRadio===''||(mapRadio==='r2'?l.h2>0:l.h1>0));
 function sawMM(){if(mmSeen)return;mmSeen=true;renderLegend();drawNodes()}
 // "type": link color follows the last packet type; "signal": link color follows SNR quality
 let linkMode='type'; try{linkMode=localStorage.getItem('linkMode')==='signal'?'signal':'type'}catch{}
+// Map markers: 'name' (each node its own color), 'hops' (how far away) or 'heard' (how recently); and crowded ones grouped
+const NODE_SCALES={
+  hops:[['Direct','#4ade80'],['1 hop','#a3e635'],['2 hops','#facc15'],['3 hops','#fb923c'],['4+ hops','#f87171'],['unknown','#8b98a8']],
+  heard:[['< 1 h','#4ade80'],['< 6 h','#a3e635'],['< 1 day','#facc15'],['< 7 days','#fb923c'],['older','#f87171'],['never','#8b98a8']]};
+const HEARD_STEPS=[3600e3,6*3600e3,86400e3,7*86400e3];
+let nodeColor='name'; try{nodeColor=localStorage.getItem('nodeColor');if(!NODE_SCALES[nodeColor])nodeColor='name'}catch{}
+let groupNodes=false; try{groupNodes=localStorage.getItem('groupNodes')==='1'}catch{}
+/** Which step of the current scale a node is on (null: colored by name). */
+function nodeStep(n){
+  if(nodeColor==='hops')return n.hopsAway==null?5:Math.min(n.hopsAway,4);
+  if(nodeColor==='heard'){if(!n.lastHeard)return 5;const i=HEARD_STEPS.findIndex(s=>Date.now()-n.lastHeard<s);return i<0?4:i}
+  return null;
+}
 const SIG_FALLBACK={good:'#4ade80',fair:'#facc15',poor:'#f87171',unknown:'#8b98a8'};
 const sigColor=q=>getComputedStyle(document.body).getPropertyValue('--'+(q==='unknown'?'unk':q)).trim()||SIG_FALLBACK[q];
 const nbReports=new Map(); let isNeighbor=()=>false; // neighbor reports; see "neighbor reports" below
@@ -452,12 +468,16 @@ function renderLegend(){
     (mmSeen?`<div class="k" style="cursor:default" title="Packets the MediaMesh second radio heard move as a hollow dot"><i class="ring"></i><small style="color:var(--mut)">heard on MediaMesh</small></div>`+
       `<div class="ctl"><label for="mr">show radio</label><select id="mr" title="Show packets and links heard on the main radio, the MediaMesh second radio, or both"><option value="">both</option><option value="r1"${mapRadio==='r1'?' selected':''}>main radio</option><option value="r2"${mapRadio==='r2'?' selected':''}>MediaMesh</option></select></div>`:'')+
     `<div class="ctl"><label><input type="checkbox" id="cl" ${showLinks?'checked':''}> links</label><label><input type="checkbox" id="ca" ${animOn?'checked':''}> animate</label></div>`+
+    `<div class="ctl mapopt"><label for="nc">color nodes by</label><select id="nc" title="The color of each node's badge on the map">`+
+      [['name','name'],['hops','hops away'],['heard','last heard']].map(([v,t])=>`<option value="${v}"${nodeColor===v?' selected':''}>${t}</option>`).join('')+`</select></div>`+
+    (NODE_SCALES[nodeColor]?`<div class="sig mapopt">`+NODE_SCALES[nodeColor].map(([t,c])=>`<div class="k"><i style="background:${c}"></i>${t}</div>`).join('')+`</div>`:'')+
+    `<div class="ctl mapopt"><label title="Nodes too close together to tell apart become one bubble with a count: click it to zoom in. This radio, the selected node and an SOS always show."><input type="checkbox" id="cg" ${groupNodes?'checked':''}> group crowded nodes</label></div>`+
     `<div class="ctl"><label for="lm">color links by</label><select id="lm"><option value="type"${linkMode==='type'?' selected':''}>packet type</option><option value="signal"${linkMode==='signal'?' selected':''}>signal</option></select></div>`+
     `<div class="ctl dl"><span>download</span>`+[['nodes.csv','nodes','Every node: names, positions, battery, last heard (spreadsheet)'],
       ['nodes.gpx','GPX','Node positions for map apps (Google Earth, OsmAnd, Gaia GPS...)'],['messages.csv','messages','Every saved message (spreadsheet)'],
       ['packets.csv','packets','Every packet heard in the kept history (spreadsheet)'],['history.db','backup',"A copy of this radio's whole history file (SQLite)"]]
       .map(([f,t,title])=>`<a href="/api/export/${f}" download title="${title}">${t}</a>`).join('')+`</div>`;
-  if(!caps.traffic)document.querySelectorAll('#legend > :not(.dl):not(.lt)').forEach(e=>e.remove()); // nothing to show but the downloads
+  if(!caps.traffic)document.querySelectorAll('#legend > :not(.dl):not(.lt):not(.mapopt)').forEach(e=>e.remove()); // only the node options and downloads
 }
 // Folded until opened: it covers much of the map
 let legendHidden=true; try{legendHidden=localStorage.getItem('legendHidden')!=='0'}catch{}
@@ -541,8 +561,10 @@ document.getElementById('legend').onclick=e=>{
   const k=e.target.closest('.k[data-k]')?.dataset.k; if(k){shown[k]=!shown[k];renderLegend();return}
   if(e.target.id==='cl'){showLinks=e.target.checked;showLinks2()}
   if(e.target.id==='ca')animOn=e.target.checked;
+  if(e.target.id==='cg'){groupNodes=e.target.checked;try{localStorage.setItem('groupNodes',groupNodes?'1':'0')}catch{}regroup()}
 };
 document.getElementById('legend').onchange=e=>{
+  if(e.target.id==='nc'){nodeColor=NODE_SCALES[e.target.value]?e.target.value:'name';try{localStorage.setItem('nodeColor',nodeColor)}catch{}renderLegend();markers.forEach((_,num)=>styleMarker(num));return}
   if(e.target.id==='mr'){mapRadio=e.target.value;try{localStorage.setItem('mapRadio',mapRadio)}catch{}showLinks2();return}
   if(e.target.id!=='lm')return;
   linkMode=e.target.value; try{localStorage.setItem('linkMode',linkMode)}catch{}
@@ -559,7 +581,7 @@ function upsert(n){
       m.on('click',e=>{L.DomEvent.stopPropagation(e);selectNode(num,false)});
       if(!fitted){map.setView([n.lat,n.lon],12);fitted=true}}
     m.setLatLng([n.lat,n.lon]);
-    styleMarker(n.num);
+    styleMarker(n.num); regroup();
     m.bindTooltip(`<b>${esc(n.name||label(n.num))}</b>${n.num===me?' (this node)':''}${n.team?`<br>${n.team.sos?'🆘 SOS · ':''}${esc(teamLine(n.team))}`:''}<br>${hex(n.num)}${n.snr!=null?` · ${n.snr} dB`:''}${fmtBattery(n.battery)?` · ${fmtBattery(n.battery)}`:''}`,{direction:'top',offset:[0,-14]});
   }
   renderNodes();
@@ -569,13 +591,44 @@ const LABEL_ZOOM=13;
 function styleMarker(num){
   const m=markers.get(num), n=nodes.get(num); if(!m||!n)return;
   const t=n.team, long=map.getZoom()>=LABEL_ZOOM&&!!n.name;
-  const cls=[t&&'team',t?.sos&&'sos',num===me&&'me',num===selected&&'sel',long&&'long',n.contact===false&&'out'].filter(Boolean).join(' ');
-  const html=`<div class="mk ${cls}"${t?` style="--tc:${esc(t.color)}"`:''}>${badge(num,n.short,{fav:n.fav})}${long?`<span class="mk-name">${esc(n.name)}</span>`:''}</div>`;
+  const step=num===me?null:nodeStep(n), mc=step==null?null:NODE_SCALES[nodeColor][step][1];
+  const cls=[t&&'team',t?.sos&&'sos',num===me&&'me',num===selected&&'sel',long&&'long',n.contact===false&&'out',mc&&'by'].filter(Boolean).join(' ');
+  const vars=[t&&`--tc:${esc(t.color)}`,mc&&`--mc:${mc}`].filter(Boolean).join(';');
+  const html=`<div class="mk ${cls}"${vars?` style="${vars}"`:''}>${badge(num,n.short,{fav:n.fav})}${long?`<span class="mk-name">${esc(n.name)}</span>`:''}</div>`;
   if(m._html!==html){m._html=html;m.setIcon(L.divIcon({className:'mk-wrap',html,iconSize:null,iconAnchor:[21,13]}))}
   m.setZIndexOffset(num===selected?3000:num===me?2000:n.fav?1000:0);
 }
-map.on('zoomend',()=>markers.forEach((_,num)=>styleMarker(num)));
-function setMe(num){const old=me;me=num;styleMarker(old);styleMarker(num);renderNodes()}
+map.on('zoomend',()=>{markers.forEach((_,num)=>styleMarker(num));regroup()});
+setInterval(()=>{if(nodeColor==='heard')markers.forEach((_,num)=>styleMarker(num))},60e3); // "last heard" colors age
+function setMe(num){const old=me;me=num;styleMarker(old);styleMarker(num);renderNodes();regroup()}
+// ---- crowded markers: below GROUP_MAX_ZOOM, nodes within GROUP_PX of each other on screen show as one bubble ----
+const GROUP_PX=34, GROUP_MAX_ZOOM=15, groups=[];
+let gq=0; function regroup(){if(gq)return;gq=requestAnimationFrame(()=>{gq=0;drawGroups()})}
+function drawGroups(){
+  for(const g of groups)g.remove(); groups.length=0;
+  const z=map.getZoom(), on=groupNodes&&z<GROUP_MAX_ZOOM, free=[];
+  for(const [num,m] of markers){
+    if(!on||num===me||num===selected||nodes.get(num)?.team?.sos){if(!map.hasLayer(m))m.addTo(map);continue} // always shown
+    free.push({num,m,p:map.project(m.getLatLng(),z)});
+  }
+  free.sort((a,b)=>a.num-b.num); // the same groups each time for the same nodes
+  const used=new Set();
+  for(const a of free){
+    if(used.has(a.num))continue; used.add(a.num);
+    const mem=[a]; for(const b of free)if(!used.has(b.num)&&a.p.distanceTo(b.p)<=GROUP_PX){mem.push(b);used.add(b.num)}
+    if(mem.length===1){if(!map.hasLayer(a.m))a.m.addTo(map);continue}
+    for(const x of mem)x.m.remove();
+    const box=L.latLngBounds(mem.map(x=>x.m.getLatLng())), names=mem.map(x=>nodes.get(x.num)?.name||label(x.num)).sort((p,q)=>p.localeCompare(q));
+    const g=L.marker(box.getCenter(),{keyboard:false,riseOnHover:true,zIndexOffset:500,
+      icon:L.divIcon({className:'mk-wrap',html:`<div class="mk grp">${mem.length}</div>`,iconSize:null,iconAnchor:[15,13]})}).addTo(map);
+    g.nums=mem.map(x=>x.num);
+    g.bindTooltip(`<b>${mem.length} nodes</b><br>${names.slice(0,8).map(esc).join('<br>')}${names.length>8?`<br>…and ${names.length-8} more`:''}<br><small>Click to zoom in</small>`,{direction:'top',offset:[0,-14]});
+    g.on('click',e=>{L.DomEvent.stopPropagation(e);
+      if(box.getNorthEast().equals(box.getSouthWest()))map.setView(box.getCenter(),GROUP_MAX_ZOOM); // same spot: zoom in past grouping
+      else map.fitBounds(box.pad(.3),{maxZoom:GROUP_MAX_ZOOM})});
+    groups.push(g);
+  }
+}
 const ago=(t,ref=Date.now())=>{const s=(ref-t)/1000;return !t?'—':s<60?'now':s<3600?Math.floor(s/60)+'m':s<86400?Math.floor(s/3600)+'h':Math.floor(s/86400)+'d'};
 let selected=null, rn=0;
 function renderNodes(){ if(rn)return; rn=requestAnimationFrame(()=>{rn=0;drawNodes()}) }
@@ -657,11 +710,11 @@ function selectNode(num,zoom){
   const t=document.getElementById('txt'), prev=selected;
   selected=num;                                   // your own radio opens its card too ("This radio")...
   if(num===me)delete t.dataset.to; else t.dataset.to=num; // ...but is not a direct-message target
-  styleMarker(prev);styleMarker(num);
+  styleMarker(prev);styleMarker(num);regroup();
   renderComposer();
   renderNodes();renderCard();
 }
-function clearDm(){const t=document.getElementById('txt'), prev=selected;delete t.dataset.to;selected=null;styleMarker(prev);renderComposer();renderNodes();renderCard()}
+function clearDm(){const t=document.getElementById('txt'), prev=selected;delete t.dataset.to;selected=null;styleMarker(prev);regroup();renderComposer();renderNodes();renderCard()}
 map.on('click',clearDm);
 
 // ---- favorites (stored on the radio, so they sync with the phone app) ----
@@ -864,6 +917,7 @@ function refreshLine(num){const r=nodeRefresh.get(num); if(!r)return '';
 function removeNodes(nums){
   const gone=new Set(nums);
   for(const num of nums){nodes.delete(num);markers.get(num)?.remove();markers.delete(num);pings.delete(num);nodeRefresh.delete(num);alertSettings.delete(num);nbReports.delete(num)}
+  regroup();
   for(const [k,l] of links)if(gone.has(l.x)||gone.has(l.y)){l.line.remove();links.delete(k)}
   for(const r of nbReports.values())r.neighbors=r.neighbors.filter(v=>!gone.has(v.num));
   isNeighbor=MeshPaths.neighborCheck(nbReports,Date.now()); scheduleNb();
