@@ -659,6 +659,22 @@ The legend's **color links by** switch picks how link lines are colored (your ch
 
 Hover any link for its signal (best and last), how many packets used it, when it was last heard, and its source.
 
+## Node colors and crowded nodes
+
+Two more switches in the map legend change how nodes show on the map. The page remembers both.
+
+- **color nodes by**: what color each node's badge on the map is. A key under the switch shows what each color means.
+  - **name** (default): each node keeps its own color, the same as in the node list.
+  - **hops away**: green for direct, then yellow-green, yellow, orange and red for 1, 2, 3 and 4 or more hops. Grey
+    means the hop count isn't known yet.
+  - **last heard**: green under 1 hour, then under 6 hours, under a day, under 7 days, and red for older. Grey means
+    never heard. The colors move on as time passes.
+
+  Your own radio keeps its usual look. The node list keeps each node's own color either way.
+- **group crowded nodes** (off by default): nodes too close together to tell apart become one bubble with how many
+  there are. Hover it for their names, and click it to zoom in until they separate. From zoom level 15 on, every node
+  shows on its own. Your own radio, the selected node and any teammate with an SOS always show on their own.
+
 ## Packets on the map
 
 With **animate** on in the legend, each packet your radio hears moves across the map as a dot, in its packet type's

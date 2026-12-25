@@ -1100,6 +1100,76 @@ describe("map markers", () => {
     expect(marker(B)).toContain("fav");
     expect(page.errors).toEqual([]);
   });
+
+  const legendOpen = { legendHidden: "0" };
+  const choose = (sel: string, value: string) => { const s = page!.$(sel); s.value = value; s.dispatchEvent(new page!.window.Event("change", { bubbles: true })); };
+
+  it("colors nodes by hops away or by last heard, with a key in the legend, and remembers the choice", async () => {
+    page = await bootPage({ localStorage: legendOpen });
+    page.send(snapshot({ nodes: [
+      { num: ME, name: "Me", lat: 47, lon: -122, lastHeard: now },
+      { num: A, name: "Alpha", short: "AL", lat: 47.1, lon: -122.1, lastHeard: now, hopsAway: 0 },
+      { num: B, name: "Bravo", lat: 47.2, lon: -122.2, lastHeard: now - 3 * 86400e3, hopsAway: 6 },
+    ] }));
+    await page.wait(50);
+    expect(page.$("#nc").value).toBe("name");                       // each node its own color at first
+    expect(marker(A)).not.toContain("--mc");
+    expect(page.$("#legend .mapopt.sig")).toBeNull();
+
+    choose("#nc", "hops"); await page.wait(30);
+    expect(marker(A)).toContain("--mc:#4ade80");                    // direct
+    expect(marker(B)).toContain("--mc:#f87171");                    // 4 or more
+    expect(marker(ME)).not.toContain("--mc");                       // this radio keeps its own look
+    expect(page.$$("#legend .mapopt.sig .k").map(text)).toEqual(["Direct", "1 hop", "2 hops", "3 hops", "4+ hops", "unknown"]);
+    expect(page.window.localStorage.getItem("nodeColor")).toBe("hops");
+
+    choose("#nc", "heard"); await page.wait(30);
+    expect(marker(A)).toContain("--mc:#4ade80");                    // < 1 h
+    expect(marker(B)).toContain("--mc:#fb923c");                    // < 7 days
+    expect(page.$$("#legend .mapopt.sig .k").map(text)).toEqual(["< 1 h", "< 6 h", "< 1 day", "< 7 days", "older", "never"]);
+    page.send({ type: "node", node: { num: B, lastHeard: Date.now() } }); await page.wait(30);
+    expect(marker(B)).toContain("--mc:#4ade80");                    // heard again
+
+    page.close();
+    page = await bootPage({ localStorage: { ...legendOpen, nodeColor: "heard" } });
+    page.send(snapshot()); await page.wait(50);
+    expect(page.$("#nc").value).toBe("heard");
+    expect(marker(B)).toContain("--mc:#a3e635");                    // heard an hour ago: < 6 h
+    expect(page.errors).toEqual([]);
+  });
+
+  it("groups crowded nodes into a bubble with a count when asked, and never this radio or the selected node", async () => {
+    page = await bootPage({ localStorage: legendOpen });
+    page.send(snapshot());
+    await page.wait(50);
+    const onMap = (num: number) => page!.evalInPage<boolean>(`map.hasLayer(markers.get(${num}))`);
+    const bubbles = () => page!.evalInPage<{ n: string; nums: number[] }[]>(`groups.map(g=>({n:g._icon.textContent,nums:g.nums}))`);
+    page.evalInPage("map.setZoom(7,{animate:false})"); await page.wait(30);
+    expect(bubbles()).toEqual([]);                                  // off by default
+    expect([ME, A, B].map(onMap)).toEqual([true, true, true]);
+
+    page.click(page.$("#cg")); await page.wait(30);
+    expect(page.window.localStorage.getItem("groupNodes")).toBe("1");
+    expect(bubbles()).toEqual([{ n: "2", nums: [A, B] }]);          // zoomed out, Alpha and Bravo overlap
+    expect([ME, A, B].map(onMap)).toEqual([true, false, false]);    // this radio always shows
+    expect(page.evalInPage<string>("groups[0].getTooltip().getContent()")).toContain("Alpha<br>Bravo");
+
+    page.evalInPage(`selectNode(${A},false)`); await page.wait(30);  // the selected node leaves its group
+    expect(bubbles()).toEqual([]);
+    expect([A, B].map(onMap)).toEqual([true, true]);
+    page.evalInPage("clearDm()"); await page.wait(30);
+    expect(bubbles()).toEqual([{ n: "2", nums: [A, B] }]);
+
+    page.evalInPage("map._size=L.point(800,600);map._sizeChanged=false");  // a real window's size (the simulated one has none)
+    page.evalInPage("groups[0].fire('click')"); await page.wait(30); // clicking zooms in until they separate
+    expect(page.evalInPage<number>("map.getZoom()")).toBeGreaterThan(7);
+    expect(bubbles()).toEqual([]);
+    expect([ME, A, B].map(onMap)).toEqual([true, true, true]);
+
+    page.click(page.$("#cg")); page.evalInPage("map.setZoom(7,{animate:false})"); await page.wait(30);
+    expect(bubbles()).toEqual([]);                                  // off again: every node shows
+    expect(page.errors).toEqual([]);
+  });
 });
 
 describe("radio picker", () => {
