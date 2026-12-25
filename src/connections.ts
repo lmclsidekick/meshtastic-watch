@@ -3,6 +3,7 @@
 // missing (e.g. a machine without Bluetooth support), and a WiFi-only setup shouldn't need them.
 import type { Types } from "@meshtastic/core";
 import { readdirSync } from "node:fs";
+import { makeSerialPort } from "./win-serial.js";
 
 export const MODES = ["ble", "serial", "tcp"] as const;
 export type Mode = (typeof MODES)[number];
@@ -61,7 +62,8 @@ export async function openTransport(c: Connection): Promise<Types.Transport> {
 
 /** Readable text for common errors when opening a USB serial port. */
 export function serialErrorText(msg: string): string {
-  if (/lock|busy|resource temporarily unavailable/i.test(msg)) return "This USB port is busy (another program, or another copy of this app, is using it)";
+  // Windows says "Access to the port 'COM9' is denied." when another program has it open
+  if (/lock|busy|resource temporarily unavailable|access to the port .* is denied/i.test(msg)) return "This USB port is busy (another program, or another copy of this app, is using it)";
   if (/no such file|does not exist|ENOENT|not found/i.test(msg)) return "That USB port isn't there any more (was the radio unplugged?)";
   if (/permission|EACCES|access denied/i.test(msg)) return "No permission to open that USB port";
   return msg;
@@ -79,11 +81,12 @@ export const isAbort = (e: unknown) => (e as Error | undefined)?.name === "Abort
  * Open a USB serial radio. Replaces TransportNodeSerial.create, which on a failed open calls close() on a port
  * that never opened; that throws from an 'error' event nobody listens to and crashes the whole server.
  * Here the port is opened explicitly with a guard listener, so a failure is just a rejected promise.
- * `makePort` is for tests (a mock port); by default a real SerialPort at 115200 baud.
+ * `makePort` is for tests (a mock port); by default a real port at 115200 baud (Windows' own reader on Windows, see
+ * win-serial.ts).
  */
 export async function openSerial(path: string, makePort?: (o: { path: string; baudRate: number; autoOpen: false }) => PortLike): Promise<Types.Transport> {
   const opts = { path, baudRate: 115200, autoOpen: false as const };
-  const port: PortLike = makePort ? makePort(opts) : new (await import("serialport")).SerialPort(opts);
+  const port: PortLike = makePort ? makePort(opts) : await makeSerialPort(opts);
   const guard = () => {}; // stray 'error' events during open must not crash the process
   port.on("error", guard);
   try {

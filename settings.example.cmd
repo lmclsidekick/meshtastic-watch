@@ -19,3 +19,6 @@ rem set NOTIFY_KINDS=message,battery,quiet,back,new
 rem --- History
 rem set RETENTION_DAYS=7
 rem set DATA_DIR=C:\path\to\meshtastic-watch-data
+
+rem --- USB radios: use the Node serial library instead of Windows' own serial reader (see README, Windows)
+rem set USB_READER=serialport

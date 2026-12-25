@@ -36,6 +36,13 @@ see [Docker](#docker).
   Without pairing the radio drops the link about 13 seconds into setup and keeps retrying.
 - **USB**: the radio shows as a COM port (e.g. `COM4`). Close other programs using it (the Meshtastic app, a serial
   monitor, another copy of this server) or it reports the port as busy.
+  - Watch reads USB radios through Windows' own serial reader (a small PowerShell helper it starts for you; the log
+    says `[usb] COM9 through Windows' serial reader`). With the usual Node serial library, ESP32-S3 boards on their
+    own USB restart when Watch opens the port, and can come back silent until they are reset; their answers can also
+    arrive seconds late. Connecting then times out, again on every retry. To use that library anyway, set
+    `USB_READER=serialport` (in `settings.cmd`: `set USB_READER=serialport`).
+  - If a radio still won't answer over USB, press its reset button (or unplug it for a few seconds) with Watch
+    running: it reconnects once the radio is back.
 
 ## Page layout
 
