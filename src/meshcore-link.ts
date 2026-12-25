@@ -5,6 +5,7 @@ import { FatalLinkError, ReconnectingLink, errText, withTimeout, type LinkOption
 import { DEFAULT_MESHCORE_TCP_PORT, parseTcpTarget, serialErrorText, type Connection } from "./connections.js";
 import type { MeshCoreConnection, MeshCoreDriver } from "./drivers/meshcore.js";
 import { Stages, secs } from "./stages.js";
+import { makeSerialPort } from "./win-serial.js";
 
 /**
  * Pushes that meshcore.js (1.15) doesn't know, so it would log "unhandled frame" for each: 0x86 a login was refused,
@@ -72,12 +73,11 @@ class UsbConnection extends SerialConnection {
   readonly stages = new Stages();
   constructor(private path: string) { super(); }
   async connect() {
-    const { SerialPort } = await import("serialport");
-    const port = new SerialPort({ path: this.path, baudRate: 115200, autoOpen: false });
+    const port = await makeSerialPort({ path: this.path, baudRate: 115200, autoOpen: false });
     this.port = port;
     port.on("error", () => {}); // a port error is followed by "close", which ends the session
     await this.stages.run("open the port", () =>
-      new Promise<void>((resolve, reject) => port.open((err) => (err ? reject(new Error(serialErrorText(err.message))) : resolve()))));
+      new Promise<void>((resolve, reject) => port.open((err: Error | null) => (err ? reject(new Error(serialErrorText(err.message))) : resolve()))));
     port.on("close", () => this.onDisconnected());
     port.on("data", (data: Buffer) => this.onDataReceived(data));
     await this.stages.run("handshake", () => connected(this));
