@@ -1491,6 +1491,15 @@ describe("radio picker", () => {
     expect(text(page.$("#radios .rp-hd small"))).toBe("Reconnecting… · Bluetooth Meshtastic_dd24");
     expect(page.$$("#radios .rp-stats > div").map((d) => text(d))).toContain("Firmware 2.8.0 abc1234");
     expect(page.$$("#radios .rp-stats > div").map((d) => text(d))).toContain("Channel util. 31%");
+
+    page.send({ type: "firmware", firmware: "1.19.0.1-halo-keym, built 05-Dec-2026" }); // MeshCore: version, build, date
+    await page.wait(20);
+    const fw = page.$$("#radios .rp-stats > div").find((d) => text(d).startsWith("Firmware"))!;
+    expect(text(fw)).toBe("Firmware 1.19.0.1 halo-keym");
+    expect(fw.getAttribute("title")).toBe("1.19.0.1-halo-keym, built 05-Dec-2026");
+    page.send({ type: "firmware", firmware: "v8 1 Dec 2026" });                       // older MeshCore: the version code
+    await page.wait(20);
+    expect(page.$$("#radios .rp-stats > div").map((d) => text(d))).toContain("Firmware v8 1 Dec 2026");
     expect(page.errors).toEqual([]);
   });
 
