@@ -510,6 +510,12 @@ export class MeshCoreDriver implements RadioDriver {
     c.on(P.Advert, (a: any) => { if (!this.stopped) this.heard(a.publicKey); });
     c.on(P.PathUpdated, (a: any) => { if (!this.stopped) this.heard(a.publicKey); });
     c.on(P.LogRxData, (d: any) => { if (!this.stopped) this.rxPacket(d); });
+    // a piece of a photo or video sent straight to this radio along a route (raw data), as phone apps answer a
+    // request from a radio they have a route to, or send a whole clip to one contact
+    c.on(P.RawData, (d: { payload: Uint8Array }) => {
+      const piece = this.stopped ? null : mediaPiece(new Uint8Array(d.payload));
+      if (piece) this.state.mediaPiece(piece);
+    });
     c.on(P.TraceData, (d: any) => { if (!this.stopped) this.traceAnswer(d); });
     c.on(0x8d, (d: { data: Uint8Array }) => { if (!this.stopped) this.discoveryAnswer(d.data); });
     // MediaMesh firmware: the packet log that comes next was heard on the radio's second radio (profile 0xA1)
@@ -1028,11 +1034,21 @@ export class MeshCoreDriver implements RadioDriver {
           got++;
           if (m.contactMessage) this.directMessage(m.contactMessage);
           else if (m.channelMessage) this.channelMessage(m.channelMessage);
+          else if (m.channelData) this.queuedChannelData(m.channelData);
         }
       } while (this.drainAgain);
       return got;
     })().finally(() => { this.draining = undefined; });
     return this.draining;
+  }
+
+  /**
+   * Channel data the radio opened on one of its channels and queued (firmware 11 on). A photo's pieces mostly come
+   * this way: a full piece makes a packet too big for the radio's packet log, so rxPacket only sees the short last one.
+   */
+  private queuedChannelData(m: { dataType?: number; data?: Uint8Array }) {
+    const piece = m.dataType === MEDIA_DATA_TYPE && m.data ? mediaPiece(new Uint8Array(m.data)) : null;
+    if (piece) this.state.mediaPiece(piece);
   }
 
   private directMessage(m: any) {
