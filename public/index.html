@@ -1,79 +1,80 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Meshtastic Watch</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch{}</script>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="mesh-paths.js"></script>
 <style>
- :root{--bg:#10151c;--panel:#18202b;--fg:#e6edf3;--mut:#8b98a8;--acc:#3ddc97;--gold:#ffc84a;--ping:#5eead4;--nb:#c792ea;--mm:#ff6ad5;--good:#4ade80;--fair:#facc15;--poor:#f87171;--unk:#8b98a8;--chart:#6ab7ff}
- *{box-sizing:border-box} body{margin:0;height:100vh;display:grid;grid-template-columns:var(--lw,280px) var(--lg,5px) minmax(0,1fr) var(--rg,5px) var(--rw,340px);background:var(--bg);color:var(--fg);font:13px/1.4 system-ui,sans-serif}
- #wrap{position:relative;min-height:0;min-width:0} #map{height:100%;background:#0b1016}
+ :root{--bg:#0b1220;--panel:#0f172a;--bg2:#162033;--bg3:#1e293b;--bg4:#334155;--line:#2a3850;--line2:#3b4a61;--fg:#f1f5f9;--mut:#94a3b8;--acc:#0ea5e9;--ok:#22c55e;--me:#0c4a6e;--meb:#0369a1;--sans:Inter,"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;--gold:#ffc84a;--ping:#5eead4;--nb:#c792ea;--mm:#ff6ad5;--good:#4ade80;--fair:#facc15;--poor:#f87171;--unk:#8b98a8;--chart:#6ab7ff;--me-ink:#f0f9ff;--me-soft:#bae6fd;--me-link:#7dd3fc}
+ *{box-sizing:border-box} body{margin:0;height:100vh;display:grid;grid-template-columns:var(--lw,280px) var(--lg,5px) minmax(0,1fr) var(--rg,5px) var(--rw,340px);background:var(--bg);color:var(--fg);font:13px/1.45 var(--sans);-webkit-font-smoothing:antialiased}
+ #wrap{position:relative;min-height:0;min-width:0} #map{height:100%;background:var(--bg)}
  aside{display:flex;flex-direction:column;background:var(--panel);min-height:0;min-width:0}
  #left{grid-column:1} #gL{grid-column:2} #wrap{grid-column:3} #gR{grid-column:4} #right{grid-column:5} #left,#right{overflow:hidden}
  /* layout: drag the dividers to resize, ‹ › on the map's edges hide a column (remembered) */
- .gutter{cursor:col-resize;background:linear-gradient(90deg,transparent 2px,#26313f 2px 3px,transparent 3px);touch-action:none;outline:0}
+ .gutter{cursor:col-resize;background:linear-gradient(90deg,transparent 2px,var(--bg3) 2px 3px,transparent 3px);touch-action:none;outline:0}
  .gutter:hover,.gutter.drag,.gutter:focus-visible{background:var(--acc)}
  body.dragging{user-select:none} body.dragging.col{cursor:col-resize}
- .edge{position:absolute;top:50%;transform:translateY(-50%);z-index:1000;width:16px;height:46px;padding:0;border:1px solid #2b3848;background:rgba(24,32,43,.92);color:var(--mut);cursor:pointer;font-size:12px}
- .edge:hover{color:var(--fg);background:#26313f} #edgeL{left:0;border-left:0;border-radius:0 6px 6px 0} #edgeR{right:0;border-right:0;border-radius:6px 0 0 6px}
+ .edge{position:absolute;top:50%;transform:translateY(-50%);z-index:1000;width:16px;height:46px;padding:0;border:1px solid var(--line);background:color-mix(in srgb,var(--panel) 94%,transparent);color:var(--mut);cursor:pointer;font-size:12px}
+ .edge:hover{color:var(--fg);background:var(--bg3)} #edgeL{left:0;border-left:0;border-radius:0 6px 6px 0} #edgeR{right:0;border-right:0;border-radius:6px 0 0 6px}
  .sec{display:flex;flex-direction:column;min-height:0;overflow:hidden;flex:1} .sec.off{display:none}
  /* the right column: one of Messages, Alerts, Traffic at a time, chosen by its tab (remembered, and in the address: #alerts) */
- #sideTabs{display:flex;gap:2px;padding:6px 8px 0;border-bottom:1px solid #26313f;flex:none}
- #sideTabs button{display:flex;align-items:center;gap:6px;background:none;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;color:var(--mut);padding:7px 10px 8px;font:600 12px system-ui,sans-serif;letter-spacing:.04em;text-transform:uppercase;cursor:pointer;white-space:nowrap}
+ #sideTabs{display:flex;gap:2px;padding:6px 8px 0;border-bottom:1px solid var(--line);flex:none}
+ #sideTabs button{display:flex;align-items:center;gap:6px;background:none;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;color:var(--mut);padding:7px 10px 8px;font:600 12px var(--sans);letter-spacing:.04em;text-transform:uppercase;cursor:pointer;white-space:nowrap}
  #sideTabs button:hover{color:var(--fg)} #sideTabs button.on{color:var(--fg);border-bottom-color:var(--acc)} #sideTabs button[hidden]{display:none}
  #sideTabs .cnt{border-radius:9px;padding:0 6px;font-size:11px;letter-spacing:0;font-variant-numeric:tabular-nums} #sideTabs .cnt:empty{display:none}
- #mcount{background:var(--acc);color:#10151c;font-weight:700} #acount{background:#ff6b6b;color:#10151c;font-weight:700} #fcount{color:var(--mut);font-weight:500}
+ #mcount{background:var(--acc);color:#0b1220;font-weight:700} #acount{background:#ff6b6b;color:#0b1220;font-weight:700} #fcount{color:var(--mut);font-weight:500}
  #sideTabs button.ping{animation:tabPing 1s ease-out 2} @keyframes tabPing{50%{background:rgba(255,107,107,.25)}}
  #right .sec>h3{padding-top:8px} #right .sec>h3:not(:has(> :not([hidden]))){display:none}
  h3{margin:0;padding:12px 14px 8px;font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);display:flex;align-items:center;gap:8px}
  h3 .n{margin-left:auto;font-weight:500;letter-spacing:0;font-variant-numeric:tabular-nums}
- h3 .hb{background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 7px;font:11px system-ui,sans-serif;cursor:pointer;text-transform:none;letter-spacing:0;white-space:nowrap}
- h3 .hb:hover:not(:disabled){background:#33415a} h3 .hb:disabled{opacity:.5;cursor:default}
+ h3 .hb{background:var(--bg3);color:var(--fg);border:0;border-radius:8px;padding:1px 7px;font:11px var(--sans);cursor:pointer;text-transform:none;letter-spacing:0;white-space:nowrap}
+ h3 .hb:hover:not(:disabled){background:var(--bg4)} h3 .hb:disabled{opacity:.5;cursor:default}
  .pane{overflow:auto;flex:1;min-height:0}
- .row{padding:7px 14px;border-top:1px solid #1f2935;cursor:pointer} .row:hover{background:#1e2835}
+ .row{padding:7px 14px;border-top:1px solid color-mix(in srgb,var(--line) 60%,var(--panel));cursor:pointer} .row:hover{background:var(--bg2)}
  .row small{color:var(--mut)} .row .sub{display:block;color:var(--mut);font-size:12px;margin-top:1px}
- .row.me{background:rgba(61,220,151,.08);box-shadow:inset 3px 0 var(--acc)}
- .row.sel{background:#223044}
+ .row.me{background:rgba(34,197,94,.08);box-shadow:inset 3px 0 var(--ok)}
+ .row.sel{background:color-mix(in srgb,var(--acc) 14%,var(--panel))}
  .nm{display:flex;align-items:center;gap:6px;min-width:0} .nm span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
- .tag{font-size:10px;font-weight:600;padding:0 5px;border-radius:4px;background:#26313f;color:var(--fg);flex:none}
+ .tag{font-size:10px;font-weight:600;padding:0 5px;border-radius:4px;background:var(--bg3);color:var(--fg);flex:none}
  .ago{margin-left:auto;color:var(--mut);font-size:12px;flex:none;font-variant-numeric:tabular-nums}
- .fresh{width:7px;height:7px;border-radius:50%;flex:none;background:#3a4656} .fresh.on{background:var(--acc)} .fresh.warm{background:#ffd166}
- .search{margin:0 14px 10px;background:var(--bg);color:var(--fg);border:1px solid #2b3848;padding:7px 9px;border-radius:6px;font:inherit}
+ .fresh{width:7px;height:7px;border-radius:50%;flex:none;background:var(--line2)} .fresh.on{background:var(--ok)} .fresh.warm{background:#ffd166}
+ .search{margin:0 14px 10px;background:var(--bg);color:var(--fg);border:1px solid var(--line);padding:7px 9px;border-radius:6px;font:inherit}
  .empty{padding:14px;color:var(--mut)}
  .chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 14px 8px}
- .chips button{background:#1e2835;color:var(--fg);border:1px solid #2b3848;border-radius:999px;padding:2px 10px;font:12px system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+ .chips button{background:var(--bg2);color:var(--fg);border:1px solid var(--line);border-radius:999px;padding:2px 10px;font:12px var(--sans);cursor:pointer;white-space:nowrap}
  .chips button b{font-weight:500;color:var(--mut);margin-left:1px;font-variant-numeric:tabular-nums}
- .chips button:hover{border-color:#3a4656} .chips button.on{background:var(--acc);border-color:var(--acc);color:#0b1016} .chips button.on b{color:#0b1016;opacity:.7}
+ .chips button:hover{border-color:var(--line2)} .chips button.on{background:var(--acc);border-color:var(--acc);color:#0b1220} .chips button.on b{color:#0b1220;opacity:.7}
  /* node badges: the short name on a color that stays the same for a node everywhere */
  /* map markers: the badge, plus the long name when zoomed in; outlined for this radio (green) and the selected node (white) */
  #card .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px 0 4px}
- #card .tiles div{background:#1e2835;border-radius:6px;padding:5px 7px;min-width:0} #card .tiles small{display:block;color:var(--mut);font-size:10px}
+ #card .tiles div{background:var(--bg2);border-radius:6px;padding:5px 7px;min-width:0} #card .tiles small{display:block;color:var(--mut);font-size:10px}
  #card .tiles b{display:block;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
- #card .login{margin:8px 0 2px} #card .login input{width:170px;background:#1e2835;color:inherit;border:1px solid #2c3a4a;border-radius:6px;padding:4px 7px}
- #card .rroute{margin:6px 0 2px;font-size:12px;color:var(--mut)} #card .rroute select{background:#1e2835;color:inherit;border:1px solid #2c3a4a;border-radius:6px;padding:3px 5px;margin-left:4px}
- #card .rroute input{width:150px;margin-top:4px} #card .login .ok{color:var(--acc);font-size:13px} #card .login .err{color:#ff8080;font-size:12px;margin-top:4px} #card .login .note{color:var(--mut);font-size:12px;margin-top:4px}
+ #card .login{margin:8px 0 2px} #card .login input{width:170px;background:var(--bg2);color:inherit;border:1px solid var(--line);border-radius:6px;padding:4px 7px}
+ #card .rroute{margin:6px 0 2px;font-size:12px;color:var(--mut)} #card .rroute select{background:var(--bg2);color:inherit;border:1px solid var(--line);border-radius:6px;padding:3px 5px;margin-left:4px}
+ #card .rroute input{width:150px;margin-top:4px} #card .login .ok{color:var(--ok);font-size:13px} #card .login .err{color:#ff8080;font-size:12px;margin-top:4px} #card .login .note{color:var(--mut);font-size:12px;margin-top:4px}
  .mk-wrap{background:none;border:0} .mk{display:inline-flex;align-items:center;padding:2px;border-radius:8px;background:rgba(16,21,28,.9);box-shadow:0 1px 4px rgba(0,0,0,.6);cursor:pointer;white-space:nowrap}
  .mk .badge{height:22px;min-width:38px;font-size:11px} .mk.long{padding-right:9px}
- .mk-name{margin-left:7px;font:600 12px system-ui,sans-serif;color:var(--fg);max-width:170px;overflow:hidden;text-overflow:ellipsis}
+ .mk-name{margin-left:7px;font:600 12px var(--sans);color:var(--fg);max-width:170px;overflow:hidden;text-overflow:ellipsis}
  .mk.team{box-shadow:0 0 0 2px var(--tc),0 1px 4px rgba(0,0,0,.6)}
- .mk.by .badge{background:var(--mc);color:#0b1016} /* colored by hops or last heard (legend) */
- .mk.grp{min-width:30px;height:26px;padding:0 8px;justify-content:center;font:700 12px system-ui,sans-serif;color:var(--fg);border:1px solid #4a5a6e}
+ .mk.by .badge{background:var(--mc);color:#0b1220} /* colored by hops or last heard (legend) */
+ .mk.grp{min-width:30px;height:26px;padding:0 8px;justify-content:center;font:700 12px var(--sans);color:var(--fg);border:1px solid #4a5a6e}
  .mk.grp:hover{border-color:var(--fg)}
  .mk.sos{box-shadow:0 0 0 3px #f44336,0 1px 4px rgba(0,0,0,.6);animation:sos 1s ease-in-out infinite}
  @keyframes sos{50%{box-shadow:0 0 0 7px rgba(244,67,54,.35),0 1px 4px rgba(0,0,0,.6)}}
- .mk.me{box-shadow:0 0 0 2px var(--acc),0 1px 4px rgba(0,0,0,.6)} .mk.sel{box-shadow:0 0 0 2px #fff,0 2px 8px rgba(0,0,0,.7)}
+ .mk.me{box-shadow:0 0 0 2px var(--ok),0 1px 4px rgba(0,0,0,.6)} .mk.sel{box-shadow:0 0 0 2px #fff,0 2px 8px rgba(0,0,0,.7)}
  .mk.sos.sel{box-shadow:0 0 0 2px #fff,0 0 0 5px #f44336,0 2px 8px rgba(0,0,0,.7)} /* selected, the SOS still shows */
  .tdot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;flex:none;box-shadow:0 0 0 1px rgba(0,0,0,.5)}
- #card .team{margin:6px 0;padding:5px 8px;border-left:3px solid var(--tc);background:#16202b;border-radius:4px;font-size:13px}
+ #card .team{margin:6px 0;padding:5px 8px;border-left:3px solid var(--tc);background:var(--bg2);border-radius:4px;font-size:13px}
  #card .team small{display:block;color:var(--mut)} #card .team .sos{margin-top:4px;color:#fff;background:#b3261e;border-radius:4px;padding:2px 6px;font-weight:700}
  #alerts .kind.team{background:#b3261e;color:#fff}
  .badge{flex:none;display:inline-grid;place-items:center;min-width:44px;height:26px;padding:0 5px;border-radius:6px;position:relative;
-  font:600 12px ui-monospace,SFMono-Regular,Consolas,monospace;background:hsl(var(--bh) 62% 60%);color:#0b1016;letter-spacing:0}
- .badge.lt{background:hsl(var(--bh) 52% 46%);color:#fff} .badge.none{background:#2b3848;color:var(--mut)}
+  font:600 12px ui-monospace,SFMono-Regular,Consolas,monospace;background:hsl(var(--bh) 62% 60%);color:#0b1220;letter-spacing:0}
+ .badge.lt{background:hsl(var(--bh) 52% 46%);color:#fff} .badge.none{background:var(--line);color:var(--mut)}
  .badge.fav::after{content:"★";position:absolute;top:-7px;right:-6px;font-size:11px;color:var(--gold);text-shadow:0 0 2px #000}
  .nsum{margin:0 14px 8px;color:var(--mut);font-size:12px}
  .ntools{display:flex;gap:6px;align-items:center;margin:0 14px 10px} .ntools label{color:var(--mut);font-size:12px}
- .ntools select{flex:1;min-width:0;background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:6px;padding:4px 6px;font:12px system-ui,sans-serif}
+ .ntools select{flex:1;min-width:0;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px 6px;font:12px var(--sans)}
  #nodes .row{display:flex;gap:10px;align-items:flex-start;padding:8px 12px 8px 14px} #nodes .row>.badge{margin-top:2px}
  #nodes .row.out>.badge,#nodes .row.out .nb,.mk.out{opacity:.55} /* MeshCore: not in the radio's contacts */
  #nodes .nb{flex:1;min-width:0} #nodes .nm{gap:5px} #nodes .nm>span:first-child{font-weight:600}
@@ -81,12 +82,12 @@
  #nodes .stats{display:flex;align-items:center;gap:4px 10px;flex-wrap:wrap;margin-top:3px;font-size:12px;font-variant-numeric:tabular-nums}
  #nodes .stats span{color:var(--fg)} #nodes .ago{display:flex;align-items:center;gap:5px}
  /* Ping shows on the row you point at or picked (it is always on the node card), so rows keep one height */
- #nodes .row{position:relative} #nodes .stats .act{position:absolute;right:12px;bottom:7px;display:none;padding:2px 10px;box-shadow:0 0 0 6px #1e2835}
- #nodes .row:hover .stats .act,#nodes .row.sel .stats .act,#nodes .row:focus-within .stats .act{display:block} #nodes .row.sel .stats .act{box-shadow:0 0 0 6px #223044}
- .me-tag{font-size:10px;font-weight:600;padding:0 5px;border-radius:4px;background:rgba(61,220,151,.18);color:var(--acc);flex:none}
+ #nodes .row{position:relative} #nodes .stats .act{position:absolute;right:12px;bottom:7px;display:none;padding:2px 10px;box-shadow:0 0 0 6px var(--bg2)}
+ #nodes .row:hover .stats .act,#nodes .row.sel .stats .act,#nodes .row:focus-within .stats .act{display:block} #nodes .row.sel .stats .act{box-shadow:0 0 0 6px color-mix(in srgb,var(--acc) 14%,var(--panel))}
+ .me-tag{font-size:10px;font-weight:600;padding:0 5px;border-radius:4px;background:rgba(34,197,94,.18);color:var(--ok);flex:none}
  .star{background:none;border:0;padding:0 2px;font-size:15px;line-height:1;cursor:pointer;color:#4a5668;flex:none} .star.on{color:var(--gold)} .star:hover{color:var(--gold)}
- .act{background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 8px;font:12px system-ui,sans-serif;cursor:pointer;flex:none}
- .act:hover:not(:disabled){background:#33415a} .act:disabled{opacity:.5;cursor:default}
+ .act{background:var(--bg3);color:var(--fg);border:0;border-radius:8px;padding:1px 8px;font:12px var(--sans);cursor:pointer;flex:none}
+ .act:hover:not(:disabled){background:var(--bg4)} .act:disabled{opacity:.5;cursor:default}
  .sub2{display:flex;align-items:center;gap:6px;margin-top:2px} .sub2 .sub{margin:0;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
  .hop.tried{opacity:.75} .hop.tried em{font-style:normal}
  .pr{font-size:12px;margin-top:2px} .pr.ok{color:var(--ping)} .pr.fail{color:#ff8080} .pr.wait{color:var(--mut)}
@@ -96,46 +97,80 @@
  #card .btns .act{padding:4px 10px;font-size:13px} .hop{color:var(--mut);font-size:12px;margin-top:4px;line-height:1.6}
  .hop span{color:var(--fg)} .hop em{font-style:normal;color:var(--mut)}
  #alertsBox{min-height:0}
- #alertsBox h3 button{margin-left:auto;background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 7px;font:11px system-ui,sans-serif;cursor:pointer;text-transform:none;letter-spacing:0}
+ #alertsBox h3 button{margin-left:auto;background:var(--bg3);color:var(--fg);border:0;border-radius:8px;padding:1px 7px;font:11px var(--sans);cursor:pointer;text-transform:none;letter-spacing:0}
  #alertsBox h3 button+button{margin-left:4px} #alertsBox h3 button[hidden]{display:none}
- #alertsBox h3 label{margin-left:auto;font:11px system-ui,sans-serif;text-transform:none;letter-spacing:0;color:var(--mut);cursor:pointer;white-space:nowrap} #alertsBox h3 label input{vertical-align:-2px;margin:0 3px 0 0}
+ #alertsBox h3 label{margin-left:auto;font:11px var(--sans);text-transform:none;letter-spacing:0;color:var(--mut);cursor:pointer;white-space:nowrap} #alertsBox h3 label input{vertical-align:-2px;margin:0 3px 0 0}
  #alertsBox h3 label+button{margin-left:6px}
- #alertCfg{padding:4px 14px 8px;border-bottom:1px solid #26313f;display:grid;gap:6px;font-size:12px;color:var(--mut)} #alertCfg[hidden]{display:none}
+ #alertCfg{padding:4px 14px 8px;border-bottom:1px solid var(--line);display:grid;gap:6px;font-size:12px;color:var(--mut)} #alertCfg[hidden]{display:none}
  #alertCfg label{display:flex;align-items:center;gap:5px;flex-wrap:wrap} #alertCfg b{color:var(--fg);font-weight:600}
  #alertCfg input[type=number]{width:46px} #alertCfg input[type=text]{flex:1;min-width:120px}
- #alertCfg input[type=number],#alertCfg input[type=text]{background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:4px;padding:2px 5px;font:12px system-ui,sans-serif}
+ #alertCfg input[type=number],#alertCfg input[type=text]{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:4px;padding:2px 5px;font:12px var(--sans)}
  #alertCfg .chs{display:flex;gap:4px 10px;flex-wrap:wrap} #alertCfg .hint{font-size:11px}
  #alerts{overflow:auto;min-height:0} #alerts .row{display:flex;gap:6px;align-items:baseline} #alerts .row span{flex:1;min-width:0}
- #alerts time{color:var(--mut);font-size:12px;flex:none} #alerts .kind{font-size:10px;font-weight:600;padding:0 5px;border-radius:4px;background:#26313f;flex:none;text-transform:uppercase;letter-spacing:.04em}
+ #alerts time{color:var(--mut);font-size:12px;flex:none} #alerts .kind{font-size:10px;font-weight:600;padding:0 5px;border-radius:4px;background:var(--bg3);flex:none;text-transform:uppercase;letter-spacing:.04em}
  #alerts .empty{font-size:12px}
- .alert-cfg{margin-top:8px;border-top:1px solid #26313f;padding-top:6px;font-size:12px;line-height:1.9}
+ .alert-cfg{margin-top:8px;border-top:1px solid var(--line);padding-top:6px;font-size:12px;line-height:1.9}
  .alert-cfg b{display:block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);line-height:1.6}
- .alert-cfg label{display:block;cursor:pointer} .alert-cfg input[type=number]{width:54px;background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:4px;padding:0 4px;font:12px system-ui,sans-serif}
+ .alert-cfg label{display:block;cursor:pointer} .alert-cfg input[type=number]{width:54px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:4px;padding:0 4px;font:12px var(--sans)}
  .alert-cfg .hint{color:var(--mut)}
  #msgs .row{cursor:default} #msgs time,#feed time{float:right;color:var(--mut);font-size:12px}
  #msgtabs{display:flex;gap:2px;padding:0 10px;overflow-x:auto;scrollbar-width:none;flex:none}
- #msgtabs button{background:none;border:0;border-bottom:2px solid transparent;color:var(--mut);padding:4px 8px 5px;font:12px system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+ #msgtabs button{background:none;border:0;border-bottom:2px solid transparent;color:var(--mut);padding:4px 8px 5px;font:12px var(--sans);cursor:pointer;white-space:nowrap}
  #msgtabs button:hover{color:var(--fg)} #msgtabs button.on{color:var(--fg);border-bottom-color:var(--acc)}
- #msgtabs .badge{display:inline-block;min-width:16px;margin-left:5px;padding:0 4px;border-radius:8px;background:var(--acc);color:#0b1016;font-size:10px;font-weight:700;line-height:16px;text-align:center}
+ #msgtabs .badge{display:inline-block;min-width:16px;margin-left:5px;padding:0 4px;border-radius:8px;background:var(--acc);color:#0b1220;font-size:10px;font-weight:700;line-height:16px;text-align:center}
  #msgtabs .addch{position:sticky;right:0;margin-left:auto;background:var(--panel);color:var(--mut);font-size:15px;line-height:1;padding:2px 8px 4px;box-shadow:-8px 0 8px var(--panel)} #msgtabs .addch:hover{color:var(--acc)}
  /* channels dialog: the radio's channels, and adding one */
- #chdlg{right:12px;top:46px;width:400px;max-width:calc(100% - 24px);max-height:calc(100% - 140px);overflow:auto;z-index:1003;display:none;background:var(--panel);padding:12px;border:1px solid #2b3848;box-shadow:0 10px 30px rgba(0,0,0,.45)}
+ #chdlg{right:12px;top:46px;width:400px;max-width:calc(100% - 24px);max-height:calc(100% - 140px);overflow:auto;z-index:1003;display:none;background:var(--panel);padding:12px;border:1px solid var(--line);box-shadow:0 10px 30px rgba(0,0,0,.45);border-radius:14px}
  #chdlg.show{display:block} #chdlg .cd-hd{display:flex;align-items:center;gap:8px;margin-bottom:8px} #chdlg .cd-hd b{flex:1;font-size:15px}
  #chdlg .x{background:none;border:0;color:var(--mut);font-size:18px;cursor:pointer;padding:0 4px} #chdlg .x:hover{color:var(--fg)}
  #chdlg h4{margin:12px 0 6px;font-size:12px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
- #chdlg .cl{list-style:none;margin:0;padding:0} #chdlg .cl li{border-top:1px solid #1f2935;padding:6px 0} #chdlg .cl li.new{background:rgba(61,220,151,.07)}
+ #chdlg .cl{list-style:none;margin:0;padding:0} #chdlg .cl li{border-top:1px solid color-mix(in srgb,var(--line) 60%,var(--panel));padding:6px 0} #chdlg .cl li.new{background:rgba(34,197,94,.07)}
  #chdlg .row{display:flex;align-items:center;gap:6px} #chdlg .row .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #chdlg .row small{color:var(--mut)}
- #chdlg .ki{display:inline-block;width:18px;text-align:center;color:var(--mut)} #chdlg .sm{background:#1e2835;border:1px solid #2b3848;color:var(--fg);border-radius:6px;padding:2px 8px;font-size:12px;cursor:pointer} #chdlg .sm:hover{border-color:var(--acc)}
- #chdlg .sm.danger{color:#ff8080} #chdlg .sm:disabled{opacity:.5;cursor:default} #chdlg .sub{margin:6px 0 2px 24px;font-size:12px} #chdlg .sub code{display:block;word-break:break-all;background:#111820;padding:4px 6px;border-radius:4px;margin:3px 0;user-select:all}
- #chdlg .seg{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px} #chdlg .seg button{background:#1e2835;border:1px solid #2b3848;color:var(--mut);border-radius:14px;padding:3px 10px;font-size:12px;cursor:pointer} #chdlg .seg button.on{color:#0b1016;background:var(--acc);border-color:var(--acc)}
- #chdlg label{display:block;font-size:12px;color:var(--mut);margin:6px 0 2px} #chdlg input[type=text]{width:100%;box-sizing:border-box;background:#111820;border:1px solid #2b3848;color:var(--fg);border-radius:6px;padding:6px 8px;font:13px system-ui,sans-serif}
- #chdlg .hint{color:var(--mut);font-size:12px;margin:4px 0} #chdlg .err{color:#ff8080;font-size:12px;margin:6px 0} #chdlg .go{margin-top:8px;background:var(--acc);color:#0b1016;border:0;border-radius:6px;padding:6px 14px;font-weight:600;cursor:pointer} #chdlg .go:disabled{opacity:.6;cursor:default}
+ #chdlg .ki{display:inline-block;width:18px;text-align:center;color:var(--mut)} #chdlg .sm{background:var(--bg2);border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:2px 8px;font-size:12px;cursor:pointer} #chdlg .sm:hover{border-color:var(--acc)}
+ #chdlg .sm.danger{color:#ff8080} #chdlg .sm:disabled{opacity:.5;cursor:default} #chdlg .sub{margin:6px 0 2px 24px;font-size:12px} #chdlg .sub code{display:block;word-break:break-all;background:var(--bg);padding:4px 6px;border-radius:4px;margin:3px 0;user-select:all}
+ #chdlg .seg{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px} #chdlg .seg button{background:var(--bg2);border:1px solid var(--line);color:var(--mut);border-radius:14px;padding:3px 10px;font-size:12px;cursor:pointer} #chdlg .seg button.on{color:#0b1220;background:var(--acc);border-color:var(--acc)}
+ #chdlg label{display:block;font-size:12px;color:var(--mut);margin:6px 0 2px} #chdlg input[type=text]{width:100%;box-sizing:border-box;background:var(--bg);border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:6px 8px;font:13px var(--sans)}
+ #chdlg .hint{color:var(--mut);font-size:12px;margin:4px 0} #chdlg .err{color:#ff8080;font-size:12px;margin:6px 0} #chdlg .go{margin-top:8px;background:var(--acc);color:#0b1220;border:0;border-radius:6px;padding:6px 14px;font-weight:600;cursor:pointer} #chdlg .go:disabled{opacity:.6;cursor:default}
  #msgs .row.mine{background:rgba(106,183,255,.06)} #msgs .st{margin-left:6px;font-size:11px;color:var(--mut)} #msgs .st.fail{color:#ff8080} #msgs .st.heard{color:#7fd88f}
  #msgs .who small{color:var(--mut);font-weight:400}
- #msgq{margin-left:auto;width:42%;min-width:90px;background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:6px;padding:2px 8px;font:12px system-ui,sans-serif;text-transform:none;letter-spacing:0}
- #msgs .sr-head{padding:6px 14px;color:var(--mut);font-size:12px;border-bottom:1px solid #26313f} #msgs .row.hit{cursor:pointer} #msgs .row.hit:hover{background:#1e2835}
- #msgs .where{margin-left:6px;font-size:10px;font-weight:600;padding:0 5px;border-radius:4px;background:#26313f;color:var(--fg);text-transform:uppercase;letter-spacing:.04em} #msgs mark{background:rgba(255,200,74,.3);color:inherit;border-radius:2px}
- #msgs .row[data-peer]{cursor:pointer} #msgs .row[data-peer]:hover{background:#1e2835} #msgs .row.to{box-shadow:inset 3px 0 var(--chart)}
+ /* chats, as the phone apps draw them: yours on the right in dusk blue, others on the left under their avatar, a run of one sender's messages together */
+ #msgs{padding:4px 10px 10px} #msgs .row.msg{display:flex;align-items:flex-start;gap:8px;padding:0;border:0;background:none;margin-top:10px}
+ #msgs .row.msg.cont{margin-top:3px} #msgs .row.msg.mine{flex-direction:row-reverse} #msgs .row.msg:hover{background:none}
+ #msgs .av{flex:none;width:30px;height:30px;margin-top:17px;border-radius:50%;display:grid;place-items:center;font:700 12px var(--sans);color:#fff;background:hsl(var(--ah) 62% 44%);box-shadow:inset 0 0 0 1px rgba(255,255,255,.12);overflow:hidden}
+ #msgs .cont .av{visibility:hidden;height:0;margin-top:0}
+ #msgs .col{position:relative;display:flex;flex-direction:column;align-items:flex-start;min-width:0;max-width:84%} #msgs .mine .col{align-items:flex-end}
+ #msgs .msg .who{display:block;max-width:100%;margin:0 0 3px 10px;font-size:12px;font-weight:600;color:hsl(var(--ah) 80% 72%);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ #msgs .mine .who,#msgs .cont .who{display:none} #msgs.dmv .mine:not(.cont) .who{display:block;margin:0 10px 3px 0;color:var(--mut)}
+ #msgs .bub{position:relative;max-width:100%;padding:7px 11px;border-radius:4px 16px 16px 16px;background:var(--bg2);border:1px solid var(--line);line-height:1.45;overflow-wrap:anywhere}
+ #msgs .cont .bub{border-top-left-radius:6px} #msgs .msg:has(+ .cont) .bub{border-bottom-left-radius:6px}
+ #msgs .mine .bub{background:var(--me);border-color:var(--meb);color:var(--me-ink);border-radius:16px 16px 4px 16px}
+ #msgs .mine.cont .bub{border-top-right-radius:6px;border-top-left-radius:16px} #msgs .mine:has(+ .cont) .bub{border-bottom-left-radius:16px;border-bottom-right-radius:6px}
+ #msgs .meta{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;margin:3px 10px 0;font-size:11px;color:var(--mut)}
+ #msgs .st.rgn{padding:0 6px;border-radius:6px;background:color-mix(in srgb,var(--acc) 14%,transparent);color:var(--fg)} #msgs .meta .st.rgn::before{content:none}
+ #msgs .meta time{float:none;font-size:11px} #msgs .meta .st{margin-left:0} #msgs .meta time+.st::before{content:"·";margin-right:6px;color:var(--mut)}
+ #msgs .msg .acts{position:absolute;top:4px;right:6px;float:none;margin:0;padding:2px 4px;border-radius:999px;background:var(--bg3);border:1px solid var(--line);box-shadow:0 2px 8px rgba(0,0,0,.35);z-index:2}
+ #msgs .mine .acts{right:auto;left:6px} #msgs .msg .acts button{padding:1px 4px}
+ #msgs .msg .quote{margin:0 0 5px;padding:3px 8px;border-left:3px solid var(--acc);border-radius:6px;background:rgba(0,0,0,.2)} #msgs .mine .quote{border-left-color:var(--me-link);color:var(--me-soft)}
+ #msgs .msg .mpath{margin:6px 0 0;border-radius:0 6px 6px 0;background:rgba(0,0,0,.18)}
+ #msgs .msg .rxs{margin:3px 6px 0} #msgs .rx{background:var(--bg3);border:1px solid var(--line)}
+ #msgs .row.msg.flash{background:none} #msgs .row.msg.flash .bub{box-shadow:0 0 0 2px var(--acc);transition:box-shadow .3s}
+ #msgs .row.msg[data-peer]:hover{background:none} #msgs .row.msg[data-peer]:hover .bub{border-color:var(--line2)} #msgs .row.msg.to{box-shadow:none} #msgs .row.msg.to .bub{box-shadow:0 0 0 1px var(--chart)}
+ #msgs .mine .mimg,#msgs .mine .coded{color:var(--me-soft)} #msgs .mine a{color:var(--me-link)}
+ #msgs .day{display:flex;align-items:center;gap:10px;margin:16px 4px 4px;color:var(--mut);font-size:11px;font-weight:600;letter-spacing:.03em}
+ #msgs .day::before,#msgs .day::after{content:"";flex:1;height:1px;background:var(--line)} #msgs .day span{padding:2px 10px;border-radius:999px;background:var(--bg2);border:1px solid var(--line)}
+ #msgs .row.react{margin:6px auto 0;padding:2px 12px;border:0;text-align:center;font-size:12px} #msgs .row.react time{float:none;margin-right:6px;font-size:11px}
+ #msgs .row.hit,#msgs .row.media{margin:6px 0;border:1px solid var(--line);border-radius:12px;background:var(--bg2)} #msgs .row.hit:hover,#msgs .row.media:hover{border-color:var(--line2);background:var(--bg3)}
+ #msgs .empty{text-align:center;padding:28px 14px}
+ /* channel tabs as pills, the composer as a rounded bar */
+ #msgtabs{padding:2px 10px 6px;gap:4px;border-bottom:1px solid var(--line)} #msgtabs button{border:1px solid transparent;border-radius:999px;padding:3px 11px;margin:0}
+ #msgtabs button.on{background:color-mix(in srgb,var(--acc) 16%,transparent);border-color:color-mix(in srgb,var(--acc) 55%,transparent);color:var(--fg)} #msgtabs button:hover:not(.on){background:var(--bg2)}
+ #chat{align-items:center;padding:8px 10px 10px;border-top:1px solid var(--line)} #chat input{padding:9px 14px;border-radius:999px;background:var(--bg2);border-color:var(--line)}
+ #chat input:focus{outline:0;border-color:var(--acc);box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 20%,transparent)}
+ #chat button#send{height:36px;padding:0 18px;border-radius:999px} #chat button:not(#send){width:34px;height:34px;padding:0!important;border-radius:50%;flex:none}
+ #msgq{margin-left:auto;width:42%;min-width:90px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:2px 8px;font:12px var(--sans);text-transform:none;letter-spacing:0}
+ #msgs .sr-head{padding:6px 14px;color:var(--mut);font-size:12px;border-bottom:1px solid var(--line)} #msgs .row.hit{cursor:pointer} #msgs .row.hit:hover{background:var(--bg2)}
+ #msgs .where{margin-left:6px;font-size:10px;font-weight:600;padding:0 5px;border-radius:4px;background:var(--bg3);color:var(--fg);text-transform:uppercase;letter-spacing:.04em} #msgs mark{background:rgba(255,200,74,.3);color:inherit;border-radius:2px}
+ #msgs .row[data-peer]{cursor:pointer} #msgs .row[data-peer]:hover{background:var(--bg2)} #msgs .row.to{box-shadow:inset 3px 0 var(--chart)}
  #feed .row.hist{opacity:.6} #feed .row{display:flex;align-items:baseline;gap:6px;padding:4px 12px;font-size:13px;line-height:1.55;white-space:nowrap}
  #feed .row time{order:9;margin-left:auto;padding-left:6px;float:none;font-size:11px} #feed .wh{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
  #feed .ty{flex:none;min-width:98px;font:600 11px ui-monospace,Consolas,monospace;text-transform:uppercase;letter-spacing:.02em}
@@ -144,186 +179,231 @@
  #feed .rg{flex:none;padding:0 5px;text-transform:uppercase;border-radius:4px;background:#2a3f66;color:#dbe7ff;font:700 10px ui-monospace,Consolas,monospace;letter-spacing:.04em;vertical-align:1px}
  #feed .rg.unk{background:#3a2f22;color:#ffcf8a} #feed .rg.mm{background:#3b2a55;color:#e6d4ff}
  #feed.only-r1 .row:not(.r1),#feed.only-r2 .row:not(.r2){display:none}
- #feedRadio{margin-left:6px;background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:4px;font:11px system-ui,sans-serif;padding:0 2px;text-transform:none;letter-spacing:0}
+ #feedRadio{margin-left:6px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:4px;font:11px var(--sans);padding:0 2px;text-transform:none;letter-spacing:0}
  #msgs .acts{float:right;margin-right:6px;visibility:hidden} #msgs .row:hover .acts,#msgs .row:focus-within .acts{visibility:visible}
  #msgs .acts button,#msgs .picker button{background:none;border:0;color:var(--mut);cursor:pointer;font-size:13px;padding:0 3px;line-height:1} #msgs .acts button:hover{color:var(--fg)}
  #msgs .mpath{display:block;margin:3px 0 1px;padding:3px 7px;border-left:2px solid var(--ping);font-size:12px;color:var(--mut)}
  #msgs .mpath .rt{color:var(--fg)} #msgs .mpath .rt em{font-style:normal;color:var(--mut)} #msgs .mpath .unk{color:var(--mut);cursor:help}
  #msgs .mpath button{margin-top:3px;font-size:11px} #msgs .acts button.on{color:var(--ping)}
  #msgs .quote{display:block;margin:2px 0 1px;padding:1px 7px;border-left:2px solid #3a4a5c;color:var(--mut);font-size:12px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
- #mediaBtn.on{background:var(--acc);color:#0b1016}
+ #mediaBtn.on{background:var(--acc);color:#0b1220}
  #msgs .mimg{display:block;margin-top:4px;font-size:11px;color:var(--mut);font-style:normal} #msgs .mimg:empty{display:none}
  #msgs .mimg .fetch{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:3px} #msgs .mimg .fetch .err{color:var(--fair)}
- #msgs .mimg img{display:block;max-width:min(240px,100%);max-height:240px;border-radius:6px;cursor:zoom-in;background:#111820} #msgs .mimg img.thumb{filter:blur(1px);width:160px;image-rendering:auto}
- #msgs .row.media .where{margin-right:4px} #msgs .sr-head [data-media-close]{float:right;margin-left:6px;background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 7px;font:11px system-ui,sans-serif;cursor:pointer}
+ #msgs .mimg img{display:block;max-width:min(240px,100%);max-height:240px;border-radius:6px;cursor:zoom-in;background:var(--bg)} #msgs .mimg img.thumb{filter:blur(1px);width:160px;image-rendering:auto}
+ #msgs .row.media .where{margin-right:4px} #msgs .sr-head [data-media-close]{float:right;margin-left:6px;background:var(--bg3);color:var(--fg);border:0;border-radius:8px;padding:1px 7px;font:11px var(--sans);cursor:pointer}
  #mview{position:fixed;inset:0;z-index:3000;background:rgba(5,8,12,.88);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:8px;cursor:zoom-out} #mview[hidden]{display:none}
  #mview img{max-width:94vw;max-height:86vh;border-radius:6px} #mview div{color:var(--fg);font-size:13px}
  #msgs .coded{font-style:italic;color:#c8d6e5} #msgs .coded[data-latlon]{cursor:pointer;text-decoration:underline dotted} #msgs .coded[data-latlon]:hover{color:var(--fg)}
  #msgs .beacons{font-size:12px} #msgs .beacons button{background:none;border:0;color:var(--acc);cursor:pointer;padding:0;font:inherit;text-decoration:underline}
  #msgs .quote:hover{color:var(--fg)} #msgs .row.flash{background:rgba(106,183,255,.18);transition:background .3s}
- #msgs .rxs{margin-top:3px} #msgs .rx{display:inline-block;margin-right:4px;padding:0 6px;border-radius:10px;background:#26313f;font-size:12px;line-height:18px}
+ #msgs .rxs{margin-top:3px} #msgs .rx{display:inline-block;margin-right:4px;padding:0 6px;border-radius:10px;background:var(--bg3);font-size:12px;line-height:18px}
  #msgs .picker{display:block;margin-top:3px} #msgs .picker button{font-size:17px;padding:0 4px} #msgs .picker button:hover{transform:scale(1.2)}
  #msgs .row.react{color:var(--mut);font-size:12px}
  #replyBar{display:flex;gap:6px;align-items:center;padding:5px 12px 0;color:var(--mut);font-size:12px} #replyBar[hidden]{display:none}
  #replyBar span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis} #replyBar button{background:none;border:0;color:var(--mut);cursor:pointer;font-size:13px}
- #chat{display:flex;gap:6px;padding:10px;border-top:1px solid #26313f} #chat input{flex:1;min-width:0;background:var(--bg);color:var(--fg);border:1px solid #2b3848;padding:8px;border-radius:6px;font:inherit}
- #chat button{background:var(--acc);color:#0b1016;border:0;border-radius:6px;padding:0 14px;font-weight:600;cursor:pointer}
- .box{position:absolute;z-index:999;background:rgba(24,32,43,.92);border-radius:8px;padding:6px 10px}
+ #chat{display:flex;gap:6px;padding:10px;border-top:1px solid var(--line)} #chat input{flex:1;min-width:0;background:var(--bg);color:var(--fg);border:1px solid var(--line);padding:8px;border-radius:6px;font:inherit}
+ #chat button{background:var(--acc);color:#0b1220;border:0;border-radius:6px;padding:0 14px;font-weight:600;cursor:pointer}
+ .box{position:absolute;z-index:999;background:color-mix(in srgb,var(--panel) 94%,transparent);border:1px solid rgba(100,117,139,.32);border-radius:12px;padding:6px 10px;box-shadow:0 6px 20px rgba(0,0,0,.35);backdrop-filter:blur(6px)}
  #status{left:50px;top:10px;max-width:calc(100% - 66px)} #status small{color:var(--mut);margin-left:4px}
  #status br+small{margin-left:0}
  .led{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px;vertical-align:0;background:#ff5c5c}
- .st-ok .led{background:var(--acc)} .st-warn .led{background:#ffd166;animation:blink 1s infinite} .st-bad .led{animation:blink 1s infinite}
+ .st-ok .led{background:var(--ok)} .st-warn .led{background:#ffd166;animation:blink 1s infinite} .st-bad .led{animation:blink 1s infinite}
  @keyframes blink{50%{opacity:.3}}
  #chat button:disabled{opacity:.45;cursor:default}
  #room{align-self:center;color:var(--mut);font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap} #room.warn{color:var(--fair)} #room.over{color:var(--poor);font-weight:600}
  #pace,#longNote{padding:0 12px 8px;color:var(--fair);font-size:12px} #pace[hidden],#longNote[hidden]{display:none} #longNote{color:var(--mut)}
- #msgs .st.unheard{color:var(--fair)} #msgs button.resend{margin-left:6px;background:#26313f;color:var(--fg);border:0;border-radius:4px;padding:0 7px;font:11px system-ui,sans-serif;cursor:pointer}
- #msgs button.resend:hover{background:#334155}
- #msgs .mimg.gif img{cursor:default;max-height:200px} #msgs .mimg.mco img{cursor:default;image-rendering:pixelated;max-height:none;height:auto;background:repeating-conic-gradient(#2a3340 0 25%,#1c242e 0 50%) 0 0/12px 12px} #msgs .mimg .nogif{font-style:italic} #msgs .mimg.mco img.drawing{image-rendering:auto}
- #msgs a{color:var(--acc);word-break:break-all} #msgs .showpic{display:inline-block;margin:3px 0 0;background:#26313f;color:var(--fg);border:0;border-radius:4px;padding:1px 8px;font:12px system-ui,sans-serif;cursor:pointer} #msgs .showpic:hover{background:#334155}
- #chat #gifBtn{background:#26313f;color:var(--fg);padding:0 9px;font-size:12px} #chat #gifBtn[aria-expanded="true"]{background:#334155;box-shadow:inset 0 0 0 1px var(--acc)}
- #gifdlg{border-top:1px solid #26313f;padding:8px 10px 6px;display:flex;flex-direction:column;gap:6px;max-height:340px;min-height:0} #gifdlg[hidden]{display:none}
- #gifdlg .gp-hd{display:flex;gap:6px;align-items:center} #gifdlg input{flex:1;min-width:0;background:var(--bg);color:var(--fg);border:1px solid #2b3848;padding:6px 8px;border-radius:6px;font:inherit}
+ #msgs .st.unheard{color:var(--fair)} #msgs button.resend{margin-left:6px;background:var(--bg3);color:var(--fg);border:0;border-radius:4px;padding:0 7px;font:11px var(--sans);cursor:pointer}
+ #msgs button.resend:hover{background:var(--bg4)}
+ #msgs .mimg.gif img{cursor:default;max-height:200px} #msgs .mimg.mco img{cursor:default;image-rendering:pixelated;max-height:none;height:auto;background:repeating-conic-gradient(#2a3340 0 25%,var(--bg2) 0 50%) 0 0/12px 12px} #msgs .mimg .nogif{font-style:italic} #msgs .mimg.mco img.drawing{image-rendering:auto}
+ #msgs a{color:var(--acc);word-break:break-all} #msgs .showpic{display:inline-block;margin:3px 0 0;background:var(--bg3);color:var(--fg);border:0;border-radius:4px;padding:1px 8px;font:12px var(--sans);cursor:pointer} #msgs .showpic:hover{background:var(--bg4)}
+ #chat #gifBtn{background:var(--bg3);color:var(--fg);padding:0 9px;font-size:12px} #chat #gifBtn[aria-expanded="true"]{background:var(--bg4);box-shadow:inset 0 0 0 1px var(--acc)}
+ #gifdlg{border-top:1px solid var(--line);padding:8px 10px 6px;display:flex;flex-direction:column;gap:6px;max-height:340px;min-height:0} #gifdlg[hidden]{display:none}
+ #gifdlg .gp-hd{display:flex;gap:6px;align-items:center} #gifdlg input{flex:1;min-width:0;background:var(--bg);color:var(--fg);border:1px solid var(--line);padding:6px 8px;border-radius:6px;font:inherit}
  #gifdlg .x{background:none;border:0;color:var(--mut);font-size:18px;cursor:pointer;padding:0 4px} #gifdlg .x:hover{color:var(--fg)}
  #gifdlg .gp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:4px;overflow-y:auto;min-height:0}
- #gifdlg .gp-it{padding:0;border:0;border-radius:5px;overflow:hidden;background:#111820;cursor:pointer;height:84px} #gifdlg .gp-it img{width:100%;height:100%;object-fit:cover;display:block}
+ #gifdlg .gp-it{padding:0;border:0;border-radius:8px;overflow:hidden;background:var(--bg);cursor:pointer;height:84px} #gifdlg .gp-it img{width:100%;height:100%;object-fit:cover;display:block}
  #gifdlg .gp-it:hover,#gifdlg .gp-it:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
  #gifdlg .gp-note{color:var(--mut);font-size:12px} #gifdlg .gp-note a{color:var(--acc)} #gifdlg .err{color:#ff8080;font-size:12px}
  #gifdlg .gp-foot{display:flex;gap:8px;align-items:center;color:var(--mut);font-size:11px} #gifdlg .gp-foot span{flex:1}
- #gifdlg .gp-foot button,#gifdlg form button,#gifdlg .more{background:#26313f;color:var(--fg);border:0;border-radius:4px;padding:2px 9px;font:12px system-ui,sans-serif;cursor:pointer}
+ #gifdlg .gp-foot button,#gifdlg form button,#gifdlg .more{background:var(--bg3);color:var(--fg);border:0;border-radius:4px;padding:2px 9px;font:12px var(--sans);cursor:pointer}
  #gifdlg form{display:flex;gap:6px}
- #chat :is(#picBtn,#drawBtn){background:#26313f;color:var(--fg);padding:0 8px;font-size:14px} #chat :is(#picBtn,#drawBtn)[aria-expanded="true"]{background:#334155;box-shadow:inset 0 0 0 1px var(--acc)} #chat :is(#picBtn,#drawBtn)[hidden]{display:none}
- #drawdlg .dr-tools{display:flex;flex-wrap:wrap;gap:3px;align-items:center} #drawdlg .dr-tools button{background:#26313f;color:var(--fg);border:0;border-radius:5px;min-width:28px;height:26px;cursor:pointer;font:14px system-ui,sans-serif} #drawdlg .dr-tools button[aria-pressed="true"]{box-shadow:inset 0 0 0 2px var(--acc)}
+ #chat :is(#picBtn,#drawBtn){background:var(--bg3);color:var(--fg);padding:0 8px;font-size:14px} #chat :is(#picBtn,#drawBtn)[aria-expanded="true"]{background:var(--bg4);box-shadow:inset 0 0 0 1px var(--acc)} #chat :is(#picBtn,#drawBtn)[hidden]{display:none}
+ #drawdlg .dr-tools{display:flex;flex-wrap:wrap;gap:3px;align-items:center} #drawdlg .dr-tools button{background:var(--bg3);color:var(--fg);border:0;border-radius:8px;min-width:28px;height:26px;cursor:pointer;font:14px var(--sans)} #drawdlg .dr-tools button[aria-pressed="true"]{box-shadow:inset 0 0 0 2px var(--acc)}
  #drawdlg .dr-tools .dr-col{min-width:18px;width:18px;height:18px;padding:0;border-radius:4px;box-shadow:inset 0 0 0 1px #0006} #drawdlg .dr-tools .dr-col[aria-pressed="true"]{box-shadow:0 0 0 2px var(--acc)} #drawdlg .dr-sep{width:6px}
- #drawdlg .dr-opts{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;font-size:12px;color:var(--mut)} #drawdlg .dr-opts input#drText{background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:5px;padding:2px 6px;font:12px system-ui,sans-serif;width:180px}
+ #drawdlg .dr-opts{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;font-size:12px;color:var(--mut)} #drawdlg .dr-opts input#drText{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:2px 6px;font:12px var(--sans);width:180px}
  #drawdlg canvas{display:block;border-radius:4px;touch-action:none;cursor:crosshair;max-width:100%;background:#fff}
- :is(#picdlg,#drawdlg){border-top:1px solid #26313f;padding:8px 10px 8px;display:flex;flex-direction:column;gap:6px} :is(#picdlg,#drawdlg)[hidden]{display:none}
+ :is(#picdlg,#drawdlg){border-top:1px solid var(--line);padding:8px 10px 8px;display:flex;flex-direction:column;gap:6px} :is(#picdlg,#drawdlg)[hidden]{display:none}
  :is(#picdlg,#drawdlg) .pd-hd{display:flex;align-items:center;gap:6px} :is(#picdlg,#drawdlg) .pd-hd b{flex:1} :is(#picdlg,#drawdlg) .x{background:none;border:0;color:var(--mut);font-size:18px;cursor:pointer;padding:0 4px}
  :is(#picdlg,#drawdlg) .pd-body{display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap}
- :is(#picdlg,#drawdlg) .pd-prev{min-width:96px;min-height:72px;display:flex;align-items:center;justify-content:center;border-radius:6px;background:repeating-conic-gradient(#2a3340 0 25%,#1c242e 0 50%) 0 0/12px 12px;color:var(--mut);font-size:12px;padding:4px}
+ :is(#picdlg,#drawdlg) .pd-prev{min-width:96px;min-height:72px;display:flex;align-items:center;justify-content:center;border-radius:6px;background:repeating-conic-gradient(#2a3340 0 25%,var(--bg2) 0 50%) 0 0/12px 12px;color:var(--mut);font-size:12px;padding:4px}
  :is(#picdlg,#drawdlg) .pd-prev img{image-rendering:pixelated;display:block;max-width:100%}
  :is(#picdlg,#drawdlg) .pd-ctl{display:grid;grid-template-columns:auto auto;gap:4px 8px;align-items:center;font-size:12px;color:var(--mut)}
- :is(#picdlg,#drawdlg) select{background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:5px;padding:2px 4px;font:12px system-ui,sans-serif}
+ :is(#picdlg,#drawdlg) select{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:2px 4px;font:12px var(--sans)}
  :is(#picdlg,#drawdlg) .pd-fit{font-size:12px;color:var(--mut)} :is(#picdlg,#drawdlg) .pd-fit.ok{color:#7fd88f} :is(#picdlg,#drawdlg) .pd-fit.over{color:#ff8080} :is(#picdlg,#drawdlg) .err{color:#ff8080;font-size:12px}
- #picdlg .pd-mode{display:flex;gap:4px} #picdlg .pd-mode button{background:#1c242e;color:var(--mut);border:1px solid #2b3848;border-radius:5px;padding:3px 9px;font:12px system-ui,sans-serif;cursor:pointer}
- #picdlg .pd-mode button.on{background:#26313f;color:var(--fg);border-color:var(--acc)} #picdlg .pd-mode button:disabled{opacity:.45;cursor:default}
- #picdlg #pdCap{min-width:0;background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:5px;padding:3px 6px;font:inherit}
+ #picdlg .pd-mode{display:flex;gap:4px} #picdlg .pd-mode button{background:var(--bg2);color:var(--mut);border:1px solid var(--line);border-radius:8px;padding:3px 9px;font:12px var(--sans);cursor:pointer}
+ #picdlg .pd-mode button.on{background:var(--bg3);color:var(--fg);border-color:var(--acc)} #picdlg .pd-mode button:disabled{opacity:.45;cursor:default}
+ #picdlg #pdCap{min-width:0;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:3px 6px;font:inherit}
  :is(#picdlg,#drawdlg) .pd-acts{display:flex;gap:6px;align-items:center} :is(#picdlg,#drawdlg) .pd-acts span{flex:1;font-size:11px;color:var(--mut)}
- :is(#picdlg,#drawdlg) .pd-acts button{background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:4px 12px;font:600 12px system-ui,sans-serif;cursor:pointer}
- :is(#picdlg,#drawdlg) .pd-acts button.go{background:var(--acc);color:#0b1016} :is(#picdlg,#drawdlg) .pd-acts button:disabled{opacity:.45;cursor:default}
- #radioBtn{margin-left:8px;background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 8px;font:12px system-ui,sans-serif;cursor:pointer;vertical-align:1px}
- #radioBtn:hover{background:#33415a}
- #radios{left:50px;top:46px;width:360px;max-width:calc(100% - 66px);max-height:calc(100% - 140px);overflow:auto;z-index:1001;display:none;background:var(--panel);padding:12px;border:1px solid #2b3848;box-shadow:0 10px 30px rgba(0,0,0,.45)}
- #radios .rp-hd{display:flex;align-items:center;gap:10px;padding-bottom:10px;border-bottom:1px solid #26313f}
+ :is(#picdlg,#drawdlg) .pd-acts button{background:var(--bg3);color:var(--fg);border:0;border-radius:8px;padding:4px 12px;font:600 12px var(--sans);cursor:pointer}
+ :is(#picdlg,#drawdlg) .pd-acts button.go{background:var(--acc);color:#0b1220} :is(#picdlg,#drawdlg) .pd-acts button:disabled{opacity:.45;cursor:default}
+ #radioBtn{margin-left:8px;background:var(--bg3);color:var(--fg);border:0;border-radius:8px;padding:1px 8px;font:12px var(--sans);cursor:pointer;vertical-align:1px}
+ #radioBtn:hover{background:var(--bg4)}
+ #radios{left:50px;top:46px;width:360px;max-width:calc(100% - 66px);max-height:calc(100% - 140px);overflow:auto;z-index:1001;display:none;background:var(--panel);padding:12px;border:1px solid var(--line);box-shadow:0 10px 30px rgba(0,0,0,.45);border-radius:14px}
+ #radios .rp-hd{display:flex;align-items:center;gap:10px;padding-bottom:10px;border-bottom:1px solid var(--line)}
  #radios .rp-hd .badge{height:34px;min-width:52px;font-size:13px} #radios .rp-t{flex:1;min-width:0}
  #radios .rp-t b{display:block;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #radios .rp-t small{color:var(--mut);font-size:12px}
  #radios .rp-t small i{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:0;background:#ff5c5c}
- #radios .rp-t small i.ok{background:var(--acc)} #radios .rp-t small i.warn{background:#ffd166}
+ #radios .rp-t small i.ok{background:var(--ok)} #radios .rp-t small i.warn{background:#ffd166}
  #radios .x{background:none;border:0;color:var(--mut);font-size:18px;cursor:pointer;padding:0 4px} #radios .x:hover{color:var(--fg)}
  #radios .rp-stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0 8px}
- #radios .rp-stats div{background:#1e2835;border-radius:8px;padding:8px 10px;min-width:0} #radios .rp-stats small{display:block;color:var(--mut);font-size:11px}
+ #radios .rp-stats div{background:var(--bg2);border-radius:8px;padding:8px 10px;min-width:0} #radios .rp-stats small{display:block;color:var(--mut);font-size:11px}
  #radios .rp-stats b{display:block;font-size:15px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #radios .rp-stats em{display:block;font-style:normal;color:var(--mut);font-size:11px;font-family:ui-monospace,Consolas,monospace}
  #radios .rp-hw{color:var(--mut);font-size:12px;margin-bottom:8px} #radios .rp-acts{display:flex;gap:6px;margin-bottom:4px}
  #radios .opt span.badge{flex:none} #radios .rp-dev{padding:7px 8px} #radios .rp-dev span b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis} #radios .rp-dev span small{display:block}
- #radios .active{font-style:normal;color:var(--acc);font-size:12px;font-weight:600;flex:none}
- #radios .rp-rm{flex:none;background:none;border:0;color:var(--mut);font-size:14px;line-height:1;padding:4px 6px;border-radius:5px;cursor:pointer;opacity:0}
- #radios .rp-dev:hover .rp-rm,#radios .rp-rm:focus-visible{opacity:1} #radios .rp-rm:hover{color:#ff8080;background:#26313f}
- #radios .rp-confirm{margin:2px 0 6px 8px;padding:8px 10px;border:1px solid #3a4656;border-radius:8px;font-size:13px;display:grid;gap:6px}
+ #radios .active{font-style:normal;color:var(--ok);font-size:12px;font-weight:600;flex:none}
+ #radios .rp-rm{flex:none;background:none;border:0;color:var(--mut);font-size:14px;line-height:1;padding:4px 6px;border-radius:8px;cursor:pointer;opacity:0}
+ #radios .rp-dev:hover .rp-rm,#radios .rp-rm:focus-visible{opacity:1} #radios .rp-rm:hover{color:#ff8080;background:var(--bg3)}
+ #radios .rp-confirm{margin:2px 0 6px 8px;padding:8px 10px;border:1px solid var(--line2);border-radius:8px;font-size:13px;display:grid;gap:6px}
  #radios .rp-confirm small{color:var(--mut)} #radios .rp-confirm label{display:flex;align-items:center;gap:6px;cursor:pointer}
  #radios .rp-confirm div{display:flex;gap:6px} #radios .rp-confirm #rmYes{background:#5c2630;border-color:#7a3340}
- #radios .rp-note{color:var(--acc);font-size:12px;margin:4px 0}
- #radios .rp-add{display:block;width:100%;margin:10px 0 4px;padding:10px;border:1px dashed #3a4656;border-radius:8px;background:transparent;color:var(--fg);font:600 13px system-ui,sans-serif;cursor:pointer}
+ #radios .rp-note{color:var(--ok);font-size:12px;margin:4px 0}
+ #radios .rp-add{display:block;width:100%;margin:10px 0 4px;padding:10px;border:1px dashed var(--line2);border-radius:8px;background:transparent;color:var(--fg);font:600 13px var(--sans);cursor:pointer}
  #radios .rp-add:hover{border-color:var(--acc);color:var(--acc)} #radios .rp-add[aria-expanded=true]{border-style:solid;color:var(--mut)}
- #radios .rp-new{border-left:2px solid #26313f;padding-left:10px;margin:6px 0 4px} #radios .rp-new[hidden]{display:none}
+ #radios .rp-new{border-left:2px solid var(--line);padding-left:10px;margin:6px 0 4px} #radios .rp-new[hidden]{display:none}
  #radios .rp-foot{color:var(--mut);font-size:12px;margin:8px 0 0}
  #radios.show{display:block} #radios .hd{display:flex;align-items:center;gap:6px} #radios .hd b{flex:1}
  #radios h4{margin:10px 0 4px;font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);display:flex;align-items:center;gap:6px}
  #radios h4 button{margin-left:auto}
- #radios .opt{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:6px;cursor:pointer} #radios .opt:hover{background:#1e2835}
+ #radios .opt{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:6px;cursor:pointer} #radios .opt:hover{background:var(--bg2)}
  #radios .opt span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #radios .opt small{color:var(--mut)}
  #radios .opt.cur{box-shadow:inset 3px 0 var(--acc)} #radios .cur-line{font-size:12px;color:var(--mut);margin-top:4px}
- #radios .wifi{display:flex;gap:6px} #radios .wifi input{flex:1;min-width:0;background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:6px;padding:5px 7px;font:inherit}
- #radios .note{font-size:12px;color:var(--mut);padding:2px 6px}
- #radios .rp-kind{display:flex;gap:6px;margin:6px 0 2px} #radios .rp-kind button{flex:1;padding:7px;border:1px solid #3a4656;border-radius:8px;background:transparent;color:var(--mut);font:600 12px system-ui,sans-serif;cursor:pointer}
- #radios .rp-kind button.on{border-color:var(--acc);color:var(--acc);background:rgba(103,234,148,.08)}
- #radios .sf{display:flex;align-items:center;gap:8px;margin:7px 0 0;font-size:13px} #radios .sf>span{flex:1;min-width:0}
- #radios .sf input[type=text],#radios .sf input[type=number],#radios .sf select{width:140px;background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:6px;padding:4px 6px;font:inherit}
- #radios .sf input:disabled,#radios .sf select:disabled{opacity:.6} #radios .sf .u{color:var(--mut);font-size:12px;width:30px;flex:none}
- #radios .sh{color:var(--mut);font-size:11px;margin:2px 0 0;line-height:1.4} #radios .rs{display:block;font-style:normal;color:#ffd166;font-size:10px;margin-top:1px}
- #radios .sf.ch>span{color:var(--acc)} #radios .saved{color:var(--acc);font-size:12px;margin-top:6px} #radios .s-acts{display:flex;gap:6px;margin-top:12px} #radios .s-here{margin:6px 0 2px}
+ :is(#radios,#settingsPage) .wifi{display:flex;gap:6px} :is(#radios,#settingsPage) .wifi input{flex:1;min-width:0;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:5px 7px;font:inherit}
+ :is(#radios,#settingsPage) .note{font-size:12px;color:var(--mut);padding:2px 6px}
+ #radios .rp-kind{display:flex;gap:6px;margin:6px 0 2px} #radios .rp-kind button{flex:1;padding:7px;border:1px solid var(--line2);border-radius:8px;background:transparent;color:var(--mut);font:600 12px var(--sans);cursor:pointer}
+ #radios .rp-kind button.on{border-color:var(--acc);color:var(--acc);background:color-mix(in srgb,var(--acc) 12%,transparent)}
+ :is(#radios,#settingsPage) .sf{display:flex;align-items:center;gap:8px;margin:7px 0 0;font-size:13px} :is(#radios,#settingsPage) .sf>span{flex:1;min-width:0}
+ :is(#radios,#settingsPage) .sf input[type=text],:is(#radios,#settingsPage) .sf input[type=number],:is(#radios,#settingsPage) .sf select{width:140px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px 6px;font:inherit}
+ :is(#radios,#settingsPage) .sf input:disabled,:is(#radios,#settingsPage) .sf select:disabled{opacity:.6} :is(#radios,#settingsPage) .sf .u{color:var(--mut);font-size:12px;width:30px;flex:none}
+ :is(#radios,#settingsPage) .sh{color:var(--mut);font-size:11px;margin:2px 0 0;line-height:1.4} :is(#radios,#settingsPage) .rs{display:block;font-style:normal;color:#ffd166;font-size:10px;margin-top:1px}
+ :is(#radios,#settingsPage) .sf.ch>span{color:var(--acc)} :is(#radios,#settingsPage) .saved{color:var(--ok);font-size:12px;margin-top:6px} :is(#radios,#settingsPage) .s-acts{display:flex;gap:6px;margin-top:12px} :is(#radios,#settingsPage) .s-here{margin:6px 0 2px}
  #radios h5{margin:12px 0 0;font-size:12px;color:var(--mut);font-weight:600} #radios h4 .act.sm{padding:1px 8px;font-size:11px;margin-left:6px;vertical-align:1px}
  #radios .r-acts{display:flex;flex-wrap:wrap;gap:6px} #radios .r-acts .act{font-size:12px;padding:4px 9px}
- #radios .r-log{margin-top:8px;max-height:240px;overflow:auto;font-size:12px} #radios .r-log>div{padding:5px 0;border-top:1px solid #243041}
- #radios .r-log small{color:var(--mut)} #radios .r-log pre{margin:3px 0 0;white-space:pre-wrap;word-break:break-word;font:12px ui-monospace,monospace;color:var(--fg)} #radios .r-log pre.err{color:#ff8080}
- #radios .s-acts .act{padding:4px 12px;font-size:13px} #radios .s-acts .act:disabled{opacity:.5;cursor:default}
- #radios details.other summary{cursor:pointer;font-size:12px;color:var(--mut);padding:4px 6px} #radios details.other summary small{opacity:.8} #radios .err{color:#ff8080;font-size:12px;margin-top:6px}
+ :is(#radios,#settingsPage) .r-log{margin-top:8px;max-height:240px;overflow:auto;font-size:12px} :is(#radios,#settingsPage) .r-log>div{padding:5px 0;border-top:1px solid color-mix(in srgb,var(--line) 60%,var(--panel))}
+ :is(#radios,#settingsPage) .r-log small{color:var(--mut)} :is(#radios,#settingsPage) .r-log pre{margin:3px 0 0;white-space:pre-wrap;word-break:break-word;font:12px ui-monospace,monospace;color:var(--fg)} :is(#radios,#settingsPage) .r-log pre.err{color:#ff8080}
+ :is(#radios,#settingsPage) .s-acts .act{padding:4px 12px;font-size:13px} :is(#radios,#settingsPage) .s-acts .act:disabled{opacity:.5;cursor:default}
+ #radios details.other summary{cursor:pointer;font-size:12px;color:var(--mut);padding:4px 6px} #radios details.other summary small{opacity:.8} :is(#radios,#settingsPage) .err{color:#ff8080;font-size:12px;margin-top:6px}
  #legend{right:10px;bottom:76px;line-height:1.7;min-width:170px;max-height:calc(100% - 140px);overflow:auto}
  #wrap.tlFolded #legend{bottom:22px;max-height:calc(100% - 86px)}
  /* timeline */
  #timeline{left:10px;right:10px;bottom:22px;display:flex;align-items:center;gap:8px;padding:6px 10px}
- #timeline button,#timeline select{background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:4px 9px;font:12px system-ui,sans-serif;cursor:pointer;flex:none}
- #timeline button:hover{background:#33415a}
- #timeline.folded{right:auto} #timeline.folded>:not(#tlFold):not(#tlLive){display:none} #tlLive.on{background:rgba(61,220,151,.18);color:var(--acc)}
+ #timeline button,#timeline select{background:var(--bg3);color:var(--fg);border:0;border-radius:8px;padding:4px 9px;font:12px var(--sans);cursor:pointer;flex:none}
+ #timeline button:hover{background:var(--bg4)}
+ #timeline.folded{right:auto} #timeline.folded>:not(#tlFold):not(#tlLive){display:none} #tlLive.on{background:rgba(34,197,94,.18);color:var(--ok)}
  #tlLive::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--mut);margin-right:6px;vertical-align:0}
- #tlLive.on::before{background:var(--acc)}
+ #tlLive.on::before{background:var(--ok)}
  .tl-track{position:relative;flex:1;min-width:80px;height:28px}
  #tlBars{position:absolute;inset:2px 0 10px;pointer-events:none}
- #tlBars i{position:absolute;bottom:0;background:#3a4656;border-radius:2px 2px 0 0;min-height:1px}
+ #tlBars i{position:absolute;bottom:0;background:var(--line2);border-radius:2px 2px 0 0;min-height:1px}
  #tlRange{position:absolute;left:0;right:0;bottom:0;width:100%;margin:0;accent-color:var(--acc);background:transparent}
  #tlTime{flex:none;min-width:88px;text-align:right;color:var(--mut);font-size:12px;font-variant-numeric:tabular-nums}
  #timeline.hist{box-shadow:inset 0 0 0 1px #ffd16666} #timeline.hist #tlTime{color:#ffd166}
  /* node card tabs + charts */
- .tabs{display:flex;gap:4px;margin:8px 0 2px} .tabs button{background:none;border:0;border-bottom:2px solid transparent;color:var(--mut);padding:2px 6px;font:12px system-ui,sans-serif;cursor:pointer}
+ .tabs{display:flex;gap:4px;margin:8px 0 2px} .tabs button{background:none;border:0;border-bottom:2px solid transparent;color:var(--mut);padding:2px 6px;font:12px var(--sans);cursor:pointer}
  .tabs button.on{color:var(--fg);border-bottom-color:var(--chart)}
- .charts{margin-top:6px} .ch{display:grid;grid-template-columns:86px 64px 1fr;align-items:center;gap:6px;padding:3px 0;border-top:1px solid #26313f}
+ .charts{margin-top:6px} .ch{display:grid;grid-template-columns:86px 64px 1fr;align-items:center;gap:6px;padding:3px 0;border-top:1px solid var(--line)}
  .ch .nm2{font-size:12px;color:var(--mut);line-height:1.2} .ch .nm2 small{display:block;font-size:10px}
  .ch .val{font-size:12px;font-variant-numeric:tabular-nums;line-height:1.2} .ch .val small{display:block;color:var(--mut);font-size:10px}
  .ch svg{width:100%;height:34px;display:block;overflow:visible;cursor:crosshair} .ch .none{font-size:11px;color:var(--mut)}
  #legend .k{display:flex;align-items:center;gap:7px;cursor:pointer;user-select:none}
- #legend .lt{display:flex;align-items:center;gap:6px;width:100%;background:none;border:0;padding:0 0 3px;color:var(--mut);font:600 11px system-ui,sans-serif;text-transform:uppercase;letter-spacing:.06em;cursor:pointer}
+ #legend .lt{display:flex;align-items:center;gap:6px;width:100%;background:none;border:0;padding:0 0 3px;color:var(--mut);font:600 11px var(--sans);text-transform:uppercase;letter-spacing:.06em;cursor:pointer}
  #legend .lt:hover{color:var(--fg)} #legend .lt b{margin-left:auto;font-weight:400}
  #legend.folded{min-width:0} #legend.folded .lt{padding:0}
  #legend .k.off{opacity:.35} #legend .k b{margin-left:auto;font-weight:500;color:var(--mut);font-variant-numeric:tabular-nums}
  #legend i{width:18px;height:3px;border-radius:2px;display:inline-block;flex:none}
  #legend .tn{display:block;min-width:0} #legend .k .d{display:block;max-width:230px;color:var(--mut);font-size:11px;line-height:1.25;margin-bottom:2px} #legend .k.desc{align-items:flex-start} #legend .k.desc i{margin-top:9px}
- #legend .ctl{display:flex;gap:10px;border-top:1px solid #2b3848;margin-top:5px;padding-top:5px;color:var(--mut)}
+ #legend .ctl{display:flex;gap:10px;border-top:1px solid var(--line);margin-top:5px;padding-top:5px;color:var(--mut)}
  #legend i.ring{background:none;border:2px solid var(--mm);border-radius:50%;width:8px;height:8px}
  #legend i.mmline{background:radial-gradient(circle,var(--bg) 1.5px,var(--mm) 2px,var(--mm) 3.5px,transparent 4px) 0 50%/10px 8px repeat-x;width:22px;height:8px;border-radius:0}
- #legend label{cursor:pointer} #legend select{background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:4px;font:12px system-ui,sans-serif;padding:1px 2px}
+ #legend label{cursor:pointer} #legend select{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:4px;font:12px var(--sans);padding:1px 2px}
  /* the neighbor SVG sits above the links canvas: let the mouse through except on its own lines */
  .leaflet-neighbors-pane>svg{pointer-events:none}
  #legend .dl{flex-wrap:wrap;gap:2px 8px} #legend .dl a{color:var(--chart);text-decoration:none} #legend .dl a:hover{text-decoration:underline}
- #legend .sig{border-top:1px solid #2b3848;margin-top:5px;padding-top:4px} #legend .sig .k{cursor:default} .dash{background:repeating-linear-gradient(90deg,var(--mut) 0 4px,transparent 4px 7px)!important}
+ #legend .sig{border-top:1px solid var(--line);margin-top:5px;padding-top:4px} #legend .sig .k{cursor:default} .dash{background:repeating-linear-gradient(90deg,var(--mut) 0 4px,transparent 4px 7px)!important}
  .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:1px}
  .leaflet-tile-pane{filter:brightness(.6) saturate(.6) contrast(1.1)}
 
  /* readings table: every node's latest readings, over the map */
- #rtable{left:50px;right:12px;top:46px;bottom:70px;z-index:1002;display:none;flex-direction:column;background:var(--panel);border:1px solid #2b3848;box-shadow:0 10px 30px rgba(0,0,0,.45);padding:10px 0 0}
+ #rtable{left:50px;right:12px;top:46px;bottom:70px;z-index:1002;display:none;flex-direction:column;background:var(--panel);border:1px solid var(--line);box-shadow:0 10px 30px rgba(0,0,0,.45);padding:10px 0 0;border-radius:14px}
  #rtable.show{display:flex} #rtable .rt-hd{display:flex;align-items:center;gap:10px;padding:0 12px 8px}
  #rtable .rt-hd b{font-size:15px} #rtable .rt-hd small{color:var(--mut)} #rtable .rt-hd .search{margin:0 0 0 auto;width:220px;padding:5px 8px}
  #rtable .x{background:none;border:0;color:var(--mut);font-size:18px;cursor:pointer}
- #rtable .rt-body{overflow:auto;flex:1;min-height:0;border-top:1px solid #26313f}
+ #rtable .rt-body{overflow:auto;flex:1;min-height:0;border-top:1px solid var(--line)}
  #rtable table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
- #rtable th{position:sticky;top:0;background:#1a222d;color:var(--mut);font:600 11px system-ui,sans-serif;text-transform:uppercase;letter-spacing:.04em;text-align:right;padding:0;white-space:nowrap;z-index:1}
+ #rtable th{position:sticky;top:0;background:var(--bg2);color:var(--mut);font:600 11px var(--sans);text-transform:uppercase;letter-spacing:.04em;text-align:right;padding:0;white-space:nowrap;z-index:1}
  #rtable th button{all:unset;display:block;padding:8px 10px;cursor:pointer} #rtable th button:hover,#rtable th.on button{color:var(--fg)} #rtable th button:focus-visible{outline:1px solid var(--acc)}
  #rtable th:first-child,#rtable td:first-child,#rtable th.l,#rtable td.l{text-align:left}
- #rtable td{padding:5px 10px;border-top:1px solid #1f2935;text-align:right;white-space:nowrap} #rtable td.none{color:#46525f}
- #rtable tbody tr{cursor:pointer} #rtable tbody tr:hover{background:#1e2835} #rtable tbody tr:focus-visible{outline:1px solid var(--acc);outline-offset:-1px}
- #rtable tr.me td{background:rgba(61,220,151,.06)} #rtable .nm{gap:8px} #rtable .nm .badge{height:22px;min-width:40px;font-size:11px}
- #rtable td.low{color:#ff8080} #rtable .rt-foot{color:var(--mut);font-size:12px;padding:6px 12px;border-top:1px solid #26313f}
+ #rtable td{padding:5px 10px;border-top:1px solid color-mix(in srgb,var(--line) 60%,var(--panel));text-align:right;white-space:nowrap} #rtable td.none{color:#46525f}
+ #rtable tbody tr{cursor:pointer} #rtable tbody tr:hover{background:var(--bg2)} #rtable tbody tr:focus-visible{outline:1px solid var(--acc);outline-offset:-1px}
+ #rtable tr.me td{background:rgba(34,197,94,.06)} #rtable .nm{gap:8px} #rtable .nm .badge{height:22px;min-width:40px;font-size:11px}
+ #rtable td.low{color:#ff8080} #rtable .rt-foot{color:var(--mut);font-size:12px;padding:6px 12px;border-top:1px solid var(--line)}
  /* mesh health report: problems worth a look, over the map */
- #health{left:50px;right:12px;top:46px;bottom:70px;z-index:1002;display:none;flex-direction:column;background:var(--panel);border:1px solid #2b3848;box-shadow:0 10px 30px rgba(0,0,0,.45);padding:10px 0 0;max-width:860px}
+ #health{left:50px;right:12px;top:46px;bottom:70px;z-index:1002;display:none;flex-direction:column;background:var(--panel);border:1px solid var(--line);box-shadow:0 10px 30px rgba(0,0,0,.45);padding:10px 0 0;max-width:860px;border-radius:14px}
  #health.show{display:flex} #health .rt-hd{display:flex;align-items:center;gap:10px;padding:0 12px 8px} #health .rt-hd b{font-size:15px} #health .rt-hd small{color:var(--mut)}
  #health .x,#health .re{background:none;border:0;color:var(--mut);font-size:18px;cursor:pointer} #health .re{margin-left:auto;font-size:15px} #health .x:hover,#health .re:hover{color:var(--fg)}
- #health .hl-body{overflow:auto;flex:1;min-height:0;border-top:1px solid #26313f;padding:4px 12px 12px}
+ #health .hl-body{overflow:auto;flex:1;min-height:0;border-top:1px solid var(--line);padding:4px 12px 12px}
  #health h4{margin:14px 0 2px;font-size:13px} #health h4 .n{color:var(--mut);font-weight:400} #health .why{color:var(--mut);font-size:12px;margin:0 0 6px}
- #health ul{list-style:none;margin:0;padding:0} #health li{padding:5px 0;border-top:1px solid #1f2935;font-size:13px;line-height:1.7} #health li .mut{color:var(--mut)}
+ #health ul{list-style:none;margin:0;padding:0} #health li{padding:5px 0;border-top:1px solid color-mix(in srgb,var(--line) 60%,var(--panel));font-size:13px;line-height:1.7} #health li .mut{color:var(--mut)}
  #health .hn{all:unset;cursor:pointer;color:var(--fg);border-bottom:1px dotted #5b6b7d} #health .hn:hover{color:var(--acc)} #health .hn:focus-visible{outline:1px solid var(--acc)}
- #health .bad{color:#ff8080} #health .ok{padding:30px 0;text-align:center;color:var(--acc)} #health .rt-foot{color:var(--mut);font-size:12px;padding:6px 12px;border-top:1px solid #26313f}
+ #health .bad{color:#ff8080} #health .ok{padding:30px 0;text-align:center;color:var(--ok)} #health .rt-foot{color:var(--mut);font-size:12px;padding:6px 12px;border-top:1px solid var(--line)}
  @media(max-width:800px){body{height:auto;grid-template-columns:1fr!important;grid-template-rows:55vh auto auto}
   #left,#right,#wrap{grid-column:auto} .gutter,.edge{display:none} body.noLeft #left,body.noRight #right{display:flex}
-  #wrap{order:1} #left{order:2;height:45vh} #right{order:3;height:70vh} #left,#right{border:0;border-top:1px solid #26313f} #legend{bottom:64px;font-size:12px}
+  #wrap{order:1} #left{order:2;height:45vh} #right{order:3;height:70vh} #left,#right{border:0;border-top:1px solid var(--line)} #legend{bottom:64px;font-size:12px}
   #timeline{bottom:8px;gap:5px;padding:5px 6px} #tlSpeed{display:none} #tlTime{min-width:0}}
+
+ /* colour themes (the 🎨 button by Radio ▾): each changes only the variables above; Navy, the phone apps' own, is the default */
+ :root[data-theme=crimson]{--bg:#000;--panel:#0a0a0a;--bg2:#160e0e;--bg3:#231515;--bg4:#3d1d1d;--line:#3a1a1a;--line2:#5c2626;--fg:#f7eeee;--mut:#ad9494;--acc:#ef4444;--me:#5c0f12;--meb:#a11d22;--me-ink:#fff1f1;--me-soft:#fecaca;--me-link:#fca5a5}
+ :root[data-theme=black]{--bg:#000;--panel:#000;--bg2:#0e0e0e;--bg3:#1a1a1a;--bg4:#2e2e2e;--line:#262626;--line2:#3d3d3d;--fg:#f5f5f5;--mut:#a3a3a3}
+ :root[data-theme=forest]{--bg:#06130d;--panel:#0a1b13;--bg2:#10261b;--bg3:#173325;--bg4:#24503a;--line:#1f3d2e;--line2:#2f5a44;--fg:#ecfdf5;--mut:#9cb8a9;--acc:#10b981;--me:#064e3b;--meb:#047857;--me-ink:#ecfdf5;--me-soft:#a7f3d0;--me-link:#6ee7b7}
+ :root[data-theme=slate]{--bg:#16181d;--panel:#1d2026;--bg2:#252930;--bg3:#2e333b;--bg4:#444b56;--line:#353b45;--line2:#4a5260;--fg:#eceff4;--mut:#9aa3b2;--acc:#a78bfa;--me:#3b2f6b;--meb:#5b47a8;--me-ink:#f5f3ff;--me-soft:#ddd6fe;--me-link:#c4b5fd}
+ #themeBtn{margin-left:4px;background:var(--bg3);color:var(--fg);border:0;border-radius:8px;padding:1px 7px;font:12px var(--sans);cursor:pointer;vertical-align:1px} #themeBtn:hover,#themeBtn[aria-expanded=true]{background:var(--bg4)}
+ #themes{left:50px;top:46px;z-index:1004;display:none;width:250px;padding:8px} #themes.show{display:block}
+ #themes b{display:block;padding:2px 6px 6px;font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
+ #themes button{display:flex;align-items:center;gap:10px;width:100%;padding:6px;border:1px solid transparent;border-radius:10px;background:none;color:var(--fg);font:13px var(--sans);cursor:pointer;text-align:left}
+ #themes button:hover{background:var(--bg2)} #themes button[aria-checked=true]{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 12%,transparent)}
+ #themes .sw{display:flex;flex:none;width:46px;height:22px;border-radius:6px;overflow:hidden;box-shadow:inset 0 0 0 1px rgba(255,255,255,.15)} #themes .sw i{flex:1}
+ #themes small{display:block;color:var(--mut);font-size:11px}
+
+ /* the settings screen: the whole window, sections listed on the left, Save at the bottom */
+ #settingsPage{position:fixed;inset:0;z-index:2500;display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:var(--bg)} #settingsPage[hidden]{display:none}
+ #settingsPage .sp-hd{display:flex;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid var(--line);background:var(--panel)}
+ #settingsPage .sp-hd b{font-size:17px} #settingsPage .sp-hd small{color:var(--mut)} #settingsPage .sp-hd .led{vertical-align:1px}
+ #settingsPage .sp-hd .x{margin-left:auto;background:none;border:0;color:var(--mut);font-size:22px;line-height:1;cursor:pointer;padding:2px 8px;border-radius:8px} #settingsPage .sp-hd .x:hover{color:var(--fg);background:var(--bg3)}
+ #settingsPage .sp-body{display:grid;grid-template-columns:220px minmax(0,1fr);min-height:0}
+ #settingsPage .sp-nav{display:flex;flex-direction:column;gap:2px;padding:14px 10px;border-right:1px solid var(--line);background:var(--panel);overflow:auto}
+ #settingsPage .sp-nav button{all:unset;padding:8px 12px;border-radius:10px;color:var(--mut);cursor:pointer;font:500 13px var(--sans)}
+ #settingsPage .sp-nav button:hover{background:var(--bg2);color:var(--fg)} #settingsPage .sp-nav button.on{background:color-mix(in srgb,var(--acc) 16%,transparent);color:var(--fg)}
+ #settingsPage .sp-nav button:focus-visible{outline:2px solid var(--acc)}
+ #settingsPage .sp-main{overflow:auto;padding:8px 28px 40px;scroll-behavior:smooth}
+ #settingsPage .sp-sec{max-width:720px;margin:18px auto 0} #settingsPage .sp-sec h2{margin:0 0 8px 4px;font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
+ #settingsPage .sp-card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:6px 16px 14px}
+ #settingsPage .sf{font-size:13px;margin:12px 0 0;padding:0;border:0} #settingsPage .sp-card>h4:first-child{display:none} #settingsPage .sf input[type=text],#settingsPage .sf input[type=number],#settingsPage .sf select{width:220px;background:var(--bg2);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font:inherit}
+ #settingsPage .sf input[type=checkbox]{width:18px;height:18px;accent-color:var(--acc)} #settingsPage .sf .u{color:var(--mut);font-size:12px;width:40px;flex:none}
+ #settingsPage .sf.ch>span{color:var(--acc)} #settingsPage .sh{color:var(--mut);font-size:12px;margin:3px 0 0;line-height:1.4;max-width:560px}
+ #settingsPage .rs{display:block;font-style:normal;color:#ffd166;font-size:11px;margin-top:1px}
+ #settingsPage .sp-act{display:flex;align-items:center;gap:12px;padding:12px 0 0} #settingsPage .sp-act>div{flex:1;min-width:0} #settingsPage .sp-act small{display:block;color:var(--mut);font-size:12px}
+ #settingsPage .sp-act .act{padding:6px 14px;font-size:13px} #settingsPage .sp-act .act.danger{color:#ff8080} #settingsPage .sp-act .act.danger:hover:not(:disabled){background:#5c2630;color:#fff}
+ #settingsPage .sp-act .res{display:block;margin-top:3px;font-size:12px;color:var(--ok)} #settingsPage .sp-act .res.err{color:#ff8080} #settingsPage .sp-act .res.run{color:var(--mut)}
+ #settingsPage .sp-themes{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;padding-top:12px}
+ #settingsPage .sp-themes button{display:flex;align-items:center;gap:10px;padding:8px;border:1px solid var(--line);border-radius:12px;background:var(--bg2);color:var(--fg);font:13px var(--sans);cursor:pointer;text-align:left}
+ #settingsPage .sp-themes button[aria-checked=true]{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 12%,transparent)} #settingsPage .sp-themes small{display:block;color:var(--mut);font-size:11px}
+ #settingsPage .sp-themes .sw{display:flex;flex:none;width:46px;height:22px;border-radius:6px;overflow:hidden;box-shadow:inset 0 0 0 1px rgba(255,255,255,.15)} #settingsPage .sp-themes .sw i{flex:1}
+ #settingsPage .r-log{max-height:300px} #settingsPage .wifi{margin-top:12px}
+ #settingsPage .sp-bar{display:flex;align-items:center;gap:10px;padding:10px 18px;border-top:1px solid var(--line);background:var(--panel)}
+ #settingsPage .sp-bar .n{color:var(--mut);font-size:13px} #settingsPage .sp-bar .saved,#settingsPage .sp-bar .err{margin:0;font-size:13px} #settingsPage .sp-bar .grow{flex:1}
+ #settingsPage .sp-bar .act{padding:7px 16px;font-size:13px} #settingsPage .sp-bar #sSave:not(:disabled){background:var(--acc);color:#0b1220;font-weight:600}
+ #setBtn{margin-left:4px;background:var(--bg3);color:var(--fg);border:0;border-radius:8px;padding:1px 7px;font:12px var(--sans);cursor:pointer;vertical-align:1px} #setBtn:hover{background:var(--bg4)}
+ @media(max-width:800px){#settingsPage .sp-body{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)} #settingsPage .sp-nav{flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);padding:8px}
+  #settingsPage .sp-nav button{white-space:nowrap} #settingsPage .sp-main{padding:4px 12px 30px} #settingsPage .sf{flex-wrap:wrap} #settingsPage .sf>span:first-child{flex-basis:100%} #settingsPage .sf input[type=text],#settingsPage .sf input[type=number],#settingsPage .sf select{flex:1;width:auto;min-width:0}}
 </style></head><body>
 <aside id="left">
  <h3>Nodes <span class="n" id="ncount"></span><button class="hb" id="nRefresh" title="Refresh the node list from the radio">↻</button><button class="hb" id="nScan">Scan</button><button class="hb" id="nTable" title="Every node's readings in one table: battery, signal, sensors…" aria-expanded="false" aria-controls="rtable">Table</button><button class="hb" id="nHealth" title="Mesh health: low batteries, quiet repeaters, weak or one-way links…" aria-expanded="false" aria-controls="health">Health</button></h3>
@@ -336,7 +416,7 @@
 </aside>
 <div class="gutter" id="gL" data-col="left" role="separator" aria-orientation="vertical" aria-label="Resize the node list" tabindex="0" title="Drag to resize (double-click: default width)"></div>
 <div id="mview" hidden role="dialog" aria-label="Photo"><img alt=""><div></div></div>
-<div id="wrap"><div id="map"></div><button class="edge" id="edgeL" data-edge="left"></button><button class="edge" id="edgeR" data-edge="right"></button><div id="status" class="box">connecting…</div><div id="card" class="box"></div><div id="radios" class="box" role="dialog" aria-label="Choose a radio"></div><div id="legend" class="box"></div><div id="rtable" class="box" role="dialog" aria-label="Node readings"></div><div id="health" class="box" role="dialog" aria-label="Mesh health"></div><div id="chdlg" class="box" role="dialog" aria-label="Channels" tabindex="-1"></div>
+<div id="wrap"><div id="map"></div><button class="edge" id="edgeL" data-edge="left"></button><button class="edge" id="edgeR" data-edge="right"></button><div id="themes" class="box" role="menu" aria-labelledby="themesT"></div><div id="settingsPage" role="dialog" aria-modal="true" aria-labelledby="spTitle" hidden></div><div id="status" class="box">connecting…</div><div id="card" class="box"></div><div id="radios" class="box" role="dialog" aria-label="Choose a radio"></div><div id="legend" class="box"></div><div id="rtable" class="box" role="dialog" aria-label="Node readings"></div><div id="health" class="box" role="dialog" aria-label="Mesh health"></div><div id="chdlg" class="box" role="dialog" aria-label="Channels" tabindex="-1"></div>
  <div id="timeline" class="box" aria-label="Timeline">
   <button id="tlFold" aria-expanded="true" title="Hide the timeline">▾</button>
   <button id="tlLive" class="on" title="Back to live">Live</button>
@@ -641,7 +721,7 @@ function renderNodes(){ if(rn)return; rn=requestAnimationFrame(()=>{rn=0;drawNod
 const badgeText=(num,short)=>short||(num>>>0).toString(16).padStart(8,'0').slice(-4);
 function badge(num,short,{fav=false,title=''}={}){
   if(num==null)return `<span class="badge none"${title?` title="${esc(title)}"`:''}>${esc(short||'?')}</span>`;
-  const hue=(Math.imul(num>>>0,0x9E3779B1)>>>0)%360, light=hue>=200&&hue<=320; // blue/purple read better with white text
+  const hue=badgeHue(num), light=hue>=200&&hue<=320; // blue/purple read better with white text
   return `<span class="badge${light?' lt':''}${fav?' fav':''}" style="--bh:${hue}"${title?` title="${esc(title)}"`:''}>${esc(badgeText(num,short))}</span>`;
 }
 const fmtBattery=b=>b==null||!(b>0)?null:b>100?'Plugged in':Math.round(b)+'%';
@@ -1268,23 +1348,95 @@ function radioHeader(){
 let radioSettings=null, canEditSettings=false;
 const setForm={edits:{},saving:false,msg:'',err:'',restart:false,locating:false};
 const setField=k=>radioSettings?.fields.find(f=>f.key===k);
-function settingsView(){
-  const head=`<div class="rp-hd"><button class="x" id="sBack" title="Back to the radio" aria-label="Back to the radio">‹</button>
-    <div class="rp-t"><b>Radio settings</b> <small>${esc(radioInfo?.name||radioInfo?.label||'')}</small></div> <button class="x" id="pClose" title="Close" aria-label="Close">×</button></div>`;
-  if(!radioSettings)return head+'<div class="note">Waiting for the radio’s settings…</div>';
+// ---- the settings screen: the whole window, a section per heading of the radio's settings, plus its actions, its
+// command line and how the page looks. Opened from ⚙ (by Radio ▾) or the radio panel's Settings; Esc closes it ----
+let settingsOpen=false, setActs={}, spPicked=null; // spPicked: the section last picked in the list // setActs: action key -> {state:'running'|'ok'|'fail', done, total, text, error}
+const $sp=()=>document.getElementById('settingsPage');
+const spSlug=t=>'sp-'+String(t).toLowerCase().replace(/[^a-z0-9]+/g,'-');
+function openSettings(){settingsOpen=true;$sp().hidden=false;toggleThemes(false);renderSettingsPage();document.getElementById('spClose')?.focus()}
+function closeSettings(){settingsOpen=false;$sp().hidden=true;setForm.msg='';setForm.err='';document.getElementById('setBtn')?.focus()}
+/** The sections shown, in order: the radio's (by its fields' headings), then actions, command line, appearance. */
+function spSections(){
+  const out=[];
+  for(const f of radioSettings?.fields||[])if(!out.includes(f.section))out.push(f.section);
+  if(radioSettings?.actions?.length)out.push('Actions');
+  if(caps.radioCommand)out.push('Command line');
+  out.push('Appearance');
+  return out;
+}
+function spSectionHtml(title){
   const off=!canEditSettings||setForm.saving?' disabled':'', E=setForm.edits;
-  let html='', section=null;
-  for(const f of radioSettings.fields){
-    if(f.section!==section){section=f.section;html+=`<h4>${esc(section)}</h4>`}
-    html+=fieldRow(f,E,`data-set="${esc(f.key)}"`+off,'may restart the radio');
+  let body='';
+  if(title==='Actions')body=radioSettings.actions.map(a=>{
+    const st=setActs[a.key], busy=st?.state==='running';
+    const res=!st?'':st.state==='running'?`<span class="res run">${st.total?`Working… ${st.done} of ${st.total}`:'Working…'}</span>`
+      :st.state==='ok'?`<span class="res">${esc(st.text||'Done')}</span>`:`<span class="res err">${esc(st.error||'Failed')}</span>`;
+    return `<div class="sp-act"><div><b>${esc(a.label)}</b>${a.help?`<small>${esc(a.help)}</small>`:''}${res}</div><button class="act${a.danger?' danger':''}" data-act="${esc(a.key)}"${off||busy?' disabled':''}>${esc(a.label)}</button></div>`}).join('')
+    +(canEditSettings?'':'<div class="note">Only on the PC running Meshtastic Watch.</div>');
+  else if(title==='Command line')body=radioCmdHtml();
+  else if(title==='Appearance')body=`<div class="sh">Colours for this page, saved in this browser. Node colours, map lines and status colours stay the same.</div><div class="sp-themes" role="radiogroup" aria-label="Theme">`
+    +THEMES.map(t=>`<button type="button" role="radio" aria-checked="${t.id===curTheme()}" data-theme-id="${t.id}"><span class="sw">${t.sw.map(c=>`<i style="background:${c}"></i>`).join('')}</span><span>${esc(t.name)}<small>${esc(t.note)}</small></span></button>`).join('')+'</div>';
+  else for(const f of radioSettings.fields.filter(x=>x.section===title)){
+    body+=fieldRow(f,E,`data-set="${esc(f.key)}"`+off,'may restart the radio');
     if(f.key==='position.lon'&&setField('position.lat'))
-      html+=`<div class="s-here"><button class="act" id="sHere"${off||setForm.locating?' disabled':''}>${setForm.locating?'Finding this browser’s location…':'Use this browser’s location'}</button></div>`;
+      body+=`<div class="s-here"><button class="act" id="sHere"${off||setForm.locating?' disabled':''}>${setForm.locating?'Finding this browser’s location…':'Use this browser’s location'}</button></div>`;
   }
-  const n=Object.keys(E).length;
-  return head+html+`<div class="s-acts"><button class="act" id="sSave"${!n||off?' disabled':''}>${setForm.saving?'Saving…':'Save'}</button><button class="act" id="sReset"${!n||setForm.saving?' disabled':''}>Reset</button></div>`
-    +(canEditSettings?'':'<div class="note">Settings can only be changed on the PC running Meshtastic Watch.</div>')
-    +(setForm.msg?`<div class="saved">${esc(setForm.msg)}</div>`:'')+(setForm.err?`<div class="err">${esc(setForm.err)}</div>`:'')
-    +radioCmdHtml();
+  return `<section class="sp-sec" id="${spSlug(title)}" aria-labelledby="${spSlug(title)}-h"><h2 id="${spSlug(title)}-h">${esc(title)}</h2><div class="sp-card">${body}</div></section>`;
+}
+function spBarHtml(){
+  const n=Object.keys(setForm.edits).length, off=!canEditSettings||setForm.saving;
+  return `<span class="n">${!radioSettings?'':n?`${n} change${n>1?'s':''} not saved`:canEditSettings?'No changes':'Settings can only be changed on the PC running Meshtastic Watch.'}</span>`
+    +(setForm.msg?`<span class="saved">${esc(setForm.msg)}</span>`:'')+(setForm.err?`<span class="err">${esc(setForm.err)}</span>`:'')
+    +`<span class="grow"></span><button class="act" id="sReset"${!n||setForm.saving?' disabled':''}>Reset</button><button class="act" id="sSave"${!n||off?' disabled':''}>${setForm.saving?'Saving…':'Save'}</button>`;
+}
+function renderSettingsPage(){
+  if(!settingsOpen)return;
+  const el=$sp(), main=el.querySelector('.sp-main'), top=main?.scrollTop||0, secs=spSections();
+  const led=linkStatus?.state==='connected'?'st-ok':linkStatus?.state==='reconnecting'||linkStatus?.state==='connecting'?'st-warn':'st-bad';
+  el.innerHTML=`<header class="sp-hd"><div><b id="spTitle">Settings</b> <small class="${led}"><i class="led"></i>${esc(radioInfo?.name||radioInfo?.label||'No radio')}${linkStatus?.state&&linkStatus.state!=='connected'?` · ${esc(linkStatus.state)}`:''}</small></div><button class="x" id="spClose" title="Close (Esc)" aria-label="Close settings">×</button></header>`
+    +`<div class="sp-body"><nav class="sp-nav" aria-label="Settings sections">${secs.map((t,i)=>`<button type="button" data-sp="${spSlug(t)}"${i===0?' class="on"':''}>${esc(t)}</button>`).join('')}</nav>`
+    +`<main class="sp-main">${radioSettings||!caps.settings?'':'<div class="sp-sec"><div class="note">Waiting for the radio’s settings…</div></div>'}${secs.filter(t=>radioSettings||t==='Appearance').map(spSectionHtml).join('')}</main></div>`
+    +`<footer class="sp-bar" aria-live="polite">${spBarHtml()}</footer>`;
+  el.querySelector('.sp-main').scrollTop=top; spSpy();
+}
+/** Light up the section scrolled to in the list. */
+function spSpy(){
+  const main=$sp().querySelector('.sp-main'); if(!main)return;
+  let cur=null; for(const sec of main.querySelectorAll('.sp-sec[id]'))if(sec.offsetTop-main.offsetTop<=main.scrollTop+40)cur=sec.id;
+  if(!cur)cur=main.querySelector('.sp-sec[id]')?.id;
+  // Scrolled to the end: the last sections can't reach the top, so keep the one picked, or else the last one
+  const end=main.scrollTop>0&&main.scrollTop+main.clientHeight>=main.scrollHeight-2;
+  if(spPicked&&(end||main.dataset.jumping))cur=spPicked;                    // on its way there, or as near as it gets
+  else if(end)cur=[...main.querySelectorAll('.sp-sec[id]')].at(-1)?.id||cur;
+  else spPicked=null;                                                          // scrolled by hand since
+  for(const b of $sp().querySelectorAll('.sp-nav [data-sp]'))b.classList.toggle('on',b.dataset.sp===cur);
+}
+function radioActionClick(key){
+  const a=radioSettings?.actions?.find(x=>x.key===key); if(!a||!canEditSettings)return;
+  if(a.confirm&&!confirm(a.confirm))return;
+  setActs[key]={state:'running',done:0,total:0}; send({type:'radioAction',action:key}); renderSettingsPage();
+}
+function onRadioAction(m){setActs[m.action]={...setActs[m.action],...m};renderSettingsPage()}
+{const el=$sp();
+  el.addEventListener('click',e=>{
+    const t=e.target, nav=t.closest('[data-sp]');
+    if(nav){spPicked=nav.dataset.sp;const m=el.querySelector('.sp-main');m.dataset.jumping='1';setTimeout(()=>delete m.dataset.jumping,800);document.getElementById(nav.dataset.sp)?.scrollIntoView?.({block:'start'});for(const b of el.querySelectorAll('[data-sp]'))b.classList.toggle('on',b===nav);return}
+    if(t.id==='spClose')return closeSettings();
+    if(t.id==='sSave')return saveSettings();
+    if(t.id==='sReset'){setForm.edits={};setForm.msg='';setForm.err='';renderSettingsPage();return}
+    if(t.id==='sHere')return useBrowserLocation();
+    if(t.id==='sCmdSend')return radioCommand(document.getElementById('sCmd').value);
+    const act=t.closest('[data-act]'); if(act)return radioActionClick(act.dataset.act);
+    const th=t.closest('[data-theme-id]'); if(th)return setTheme(th.dataset.themeId);
+  });
+  el.addEventListener('input',e=>{if(e.target.dataset?.set)settingInput(e.target)});
+  el.addEventListener('change',e=>{if(e.target.dataset?.set)settingInput(e.target)});
+  el.addEventListener('keydown',e=>{
+    if(e.key==='Escape'){e.preventDefault();closeSettings();return}
+    if(e.key==='Enter'&&e.target.id==='sCmd'){e.preventDefault();radioCommand(e.target.value)}
+  });
+  el.addEventListener('scroll',e=>{if(e.target.classList?.contains('sp-main'))spSpy()},true);
+  document.addEventListener('keydown',e=>{if(settingsOpen&&e.key==='Escape'&&!el.contains(e.target))closeSettings()}); // focus left the screen
 }
 // ---- the radio's own command line (MeshCore firmware that has one), under its settings. Replies come to this page only ----
 let radioCmds=[], radioCmdId=1;
@@ -1306,7 +1458,7 @@ function radioCommand(text){
   if(ask&&!confirm(ask))return;
   const id=radioCmdId++;
   radioCmds=[{id,text,state:'sending',at:Date.now()},...radioCmds].slice(0,30);
-  send({type:'radioCmd',text,id}); renderPicker(); document.getElementById('sCmd')?.focus();
+  send({type:'radioCmd',text,id}); renderSettingsPage(); document.getElementById('sCmd')?.focus();
 }
 function onRadioCmd(m){
   const c=radioCmds.find(x=>x.id===m.id); if(c)Object.assign(c,{state:m.state,reply:m.reply,error:m.error});
@@ -1335,9 +1487,9 @@ function settingInput(el){
   if(v===f.value)delete setForm.edits[f.key]; else setForm.edits[f.key]=v;
   setForm.msg=''; setForm.err='';
   el.closest('.sf')?.classList.toggle('ch',f.key in setForm.edits);
-  const n=Object.keys(setForm.edits).length;
-  document.getElementById('sSave').disabled=!n||!canEditSettings||setForm.saving; document.getElementById('sReset').disabled=!n||setForm.saving;
-  for(const x of $p().querySelectorAll('.saved,.err'))x.remove();
+  const sets=f.type==='select'&&f.options.find(o=>o.value===v)?.sets;
+  if(sets){for(const [k,x] of Object.entries(sets))setEdit(k,x);renderSettingsPage();return} // a preset: fills in the radio's values
+  const bar=$sp().querySelector('.sp-bar'); if(bar)bar.innerHTML=spBarHtml();
 }
 /** Set an edit as if typed (dropped when it is the radio's value). */
 function setEdit(k,v){const f=setField(k); if(!f)return; if(v===f.value)delete setForm.edits[k]; else setForm.edits[k]=v}
@@ -1346,16 +1498,16 @@ function useBrowserLocation(){
   setForm.msg=''; setForm.err='';
   if(!navigator.geolocation||!window.isSecureContext){
     setForm.err=NO_SECURE_LOCATION;
-    return renderPicker();
+    return renderSettingsPage();
   }
-  setForm.locating=true; renderPicker();
+  setForm.locating=true; renderSettingsPage();
   locate((lat,lon,within)=>{
     setForm.locating=false;
     setEdit('position.lat',lat); setEdit('position.lon',lon);
     if(setField('position.fixed'))setEdit('position.fixed',true);
     setForm.msg=`Filled in this browser’s location${within}. Save to send it to the radio.`;
-    renderPicker();
-  },err=>{setForm.locating=false;setForm.err=err;renderPicker()});
+    renderSettingsPage();
+  },err=>{setForm.locating=false;setForm.err=err;renderSettingsPage()});
 }
 const NO_SECURE_LOCATION='This browser only shares its location on a secure page: open Meshtastic Watch at http://localhost on the PC running it.';
 /** This browser's location (it asks the user first), to 6 decimals, and " (within about N m)"; or why not. */
@@ -1371,10 +1523,10 @@ function locate(ok,fail){
 function saveSettings(){
   const E=setForm.edits; if(!Object.keys(E).length||!canEditSettings)return;
   setForm.saving=true; setForm.msg=''; setForm.err=''; setForm.restart=Object.keys(E).some(k=>setField(k)?.restart);
-  send({type:'saveSettings',settings:{...E}}); renderPicker();
+  send({type:'saveSettings',settings:{...E}}); renderSettingsPage();
 }
-function onSettings(m){radioSettings=m.settings||null; const a=document.activeElement; if(!$p().contains(a)||!(a?.dataset?.set||a?.id==='sCmd'))renderPicker()}
-function onSettingsSaved(){setForm.saving=false;setForm.edits={};setForm.err='';setForm.msg=setForm.restart?'Saved. The radio may restart: it reconnects by itself.':'Saved.';renderPicker()}
+function onSettings(m){radioSettings=m.settings||null; renderComposer(); const a=document.activeElement; if(!$sp().contains(a)||!(a?.dataset?.set||a?.id==='sCmd'))renderSettingsPage()}
+function onSettingsSaved(){setForm.saving=false;setForm.edits={};setForm.err='';setForm.msg=setForm.restart?'Saved. The radio may restart: it reconnects by itself.':'Saved.';renderSettingsPage()}
 // ---- managing a MeshCore repeater logged in to as admin: settings, actions and a command line, in this panel ----
 const repSettings=new Map(); // num -> {state:'loading'|'ok'|'fail', fields, failed, read, of, error}
 const repCmds=new Map();     // num -> [{id, text, state:'sending'|'ok'|'fail', reply, error, at}], newest first
@@ -1472,7 +1624,6 @@ function onRepeaterCmd(m){
 }
 function renderPicker(){
   const el=$p(); if(!el.classList.contains('show'))return;
-  if(picker.view==='settings'){el.innerHTML=settingsView();return}
   if(picker.view==='repeater'){el.innerHTML=repeaterView();return}
   const ck=radioInfo?.key, mc=picker.kind==='meshcore', key=(mode,target)=>connKeyOf(picker.kind,mode,target);
   const cur=radioHeader();
@@ -1498,19 +1649,39 @@ function renderPicker(){
     <p class="rp-foot">Meshtastic or MeshCore; Bluetooth, USB or WiFi. Each radio keeps its own history.</p>
     ${picker.err?`<div class="err">${esc(picker.err)}</div>`:''}`;
 }
-document.getElementById('status').addEventListener('click',e=>{if(e.target.id==='radioBtn')$p().classList.contains('show')?closePicker():openPicker()});
+document.getElementById('status').addEventListener('click',e=>{if(e.target.id==='radioBtn')$p().classList.contains('show')?closePicker():openPicker();if(e.target.id==='themeBtn')toggleThemes();if(e.target.id==='setBtn')openSettings()});
+// ---- colour themes: saved on this browser; the head script puts it on before the page draws ----
+const THEMES=[
+  {id:'',name:'Navy',note:'Deep blue, as the phone apps',sw:['#0b1220','#162033','#0ea5e9','#0c4a6e']},
+  {id:'crimson',name:'Dark red on black',note:'Black, with red accents',sw:['#000','#231515','#ef4444','#5c0f12']},
+  {id:'black',name:'Black',note:'Pure black, for dark rooms and OLED screens',sw:['#000','#1a1a1a','#0ea5e9','#0c4a6e']},
+  {id:'forest',name:'Forest',note:'Dark green',sw:['#06130d','#173325','#10b981','#064e3b']},
+  {id:'slate',name:'Slate',note:'Soft grey, with violet accents',sw:['#16181d','#2e333b','#a78bfa','#3b2f6b']}];
+var themesOpen=false; // var: the status box can draw before this line runs
+const curTheme=()=>document.documentElement.dataset.theme||'';
+function setTheme(id){
+  if(!THEMES.some(t=>t.id===id))id='';
+  if(id)document.documentElement.dataset.theme=id;else delete document.documentElement.dataset.theme;
+  try{id?localStorage.setItem('theme',id):localStorage.removeItem('theme')}catch{}
+  renderThemes(); renderSettingsPage();
+}
+function renderThemes(){
+  const el=document.getElementById('themes'); el.classList.toggle('show',themesOpen);
+  document.getElementById('themeBtn')?.setAttribute('aria-expanded',String(themesOpen));
+  if(!themesOpen)return;
+  el.innerHTML='<b id="themesT">Theme</b>'+THEMES.map(t=>`<button type="button" role="menuitemradio" aria-checked="${t.id===curTheme()}" data-theme-id="${t.id}"><span class="sw">${t.sw.map(c=>`<i style="background:${c}"></i>`).join('')}</span><span>${esc(t.name)}<small>${esc(t.note)}</small></span></button>`).join('');
+}
+function toggleThemes(open=!themesOpen){themesOpen=open;renderThemes();if(open)document.querySelector('#themes [aria-checked=true]')?.focus()}
+document.getElementById('themes').addEventListener('click',e=>{const b=e.target.closest('[data-theme-id]');if(b)setTheme(b.dataset.themeId)});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&themesOpen){toggleThemes(false);document.getElementById('themeBtn')?.focus()}});
+document.addEventListener('click',e=>{if(themesOpen&&!e.target.closest('#themes,#themeBtn'))toggleThemes(false)});
 $p().addEventListener('click',e=>{
   const t=e.target;
   if(t.id==='pClose')return closePicker();
   if(t.id==='pScan')return scanBle();
   if(t.id==='pUsb')return loadSerial();
   if(t.id==='pDisc'){send({type:'disconnect'});closePicker();return}
-  if(t.id==='pSettings'){picker.view='settings';renderPicker();return}
-  if(t.id==='sBack'){picker.view=null;renderPicker();return}
-  if(t.id==='sSave')return saveSettings();
-  if(t.id==='sHere')return useBrowserLocation();
-  if(t.id==='sCmdSend')return radioCommand(document.getElementById('sCmd').value);
-  if(t.id==='sReset'){setForm.edits={};setForm.msg='';setForm.err='';renderPicker();return}
+  if(t.id==='pSettings'){closePicker();openSettings();return}
   if(t.id==='rReload'){send({type:'repeaterSettings',num:picker.rep});return}
   if(t.id==='rSave')return repSave();
   if(t.id==='rReset'){repForm.edits={};repForm.msg='';repForm.err='';repForm.results=null;renderPicker();return}
@@ -1528,9 +1699,9 @@ $p().addEventListener('click',e=>{
   const k=t.closest('.rp-kind [data-kind]'); if(k){if(picker.kind!==k.dataset.kind){picker.kind=k.dataset.kind;if(!picker.scanning)picker.ble=null}renderPicker();return}
   const o=t.closest('.opt[data-mode]'); if(o)connectTo(o.dataset.mode,o.dataset.target,o.dataset.kind);
 });
-$p().addEventListener('input',e=>{if(e.target.dataset?.set)settingInput(e.target);else if(e.target.dataset?.rset)repInput(e.target)});
-$p().addEventListener('change',e=>{if(e.target.dataset?.set)settingInput(e.target);else if(e.target.dataset?.rset)repInput(e.target)});
-$p().addEventListener('keydown',e=>{if(e.key!=='Enter')return; if(e.target.id==='rCmd'){e.preventDefault();repCommand(e.target.value)} else if(e.target.id==='sCmd'){e.preventDefault();radioCommand(e.target.value)}});
+$p().addEventListener('input',e=>{if(e.target.dataset?.rset)repInput(e.target)});
+$p().addEventListener('change',e=>{if(e.target.dataset?.rset)repInput(e.target)});
+$p().addEventListener('keydown',e=>{if(e.key!=='Enter')return; if(e.target.id==='rCmd'){e.preventDefault();repCommand(e.target.value)}});
 $p().addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();closePicker();return}const o=e.target.closest('.opt[data-mode]');if(o&&!e.target.closest('[data-rm]')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();connectTo(o.dataset.mode,o.dataset.target,o.dataset.kind)}});
 $p().addEventListener('submit',e=>{e.preventDefault();const h=document.getElementById('pHost').value.trim();if(h)connectTo('tcp',h,picker.kind)});
 
@@ -1776,7 +1947,7 @@ function renderStatus(){
     else text='Radio stopped';
   }
   s.className='box st-'+cls;
-  s.innerHTML=(flash?`${esc(flash)}`:`<i class="led"></i>${text}`)+(sock?.readyState===1?'<button id="radioBtn" title="Switch to another radio">Radio ▾</button>':'');
+  s.innerHTML=(flash?`${esc(flash)}`:`<i class="led"></i>${text}`)+(sock?.readyState===1?'<button id="radioBtn" title="Switch to another radio">Radio ▾</button>':'')+`<button id="setBtn" title="Settings: the radio's settings, channels and regions, and how the page looks" aria-label="Settings" aria-haspopup="dialog" aria-controls="settingsPage">⚙</button>`+`<button id="themeBtn" title="Colour theme" aria-label="Colour theme" aria-haspopup="true" aria-expanded="${themesOpen}" aria-controls="themes">🎨</button>`;
   renderComposer();
 }
 setInterval(()=>{if(linkStatus?.state==='reconnecting'&&!flash)renderStatus()},1000);
@@ -1849,7 +2020,7 @@ const anims=[], pulses=[]; let raf=0;
 const lerp=(a,b,f)=>[a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f];
 const ease=f=>f<.5?2*f*f:1-Math.pow(-2*f+2,2)/2;
 /** MediaMesh (the radio's second radio): pink, hollow and dotted on the map. */
-const MM_COLOR='#ff6ad5', MAP_BG='#10151c';
+const MM_COLOR='#ff6ad5', mapBg=()=>getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()||'#0b1220';
 /** @param hollow heard on the MediaMesh second radio: a pink ring along a pink dotted line of rings */
 function launch(segs,color,hollow=false){
   if(anims.length>=MAX_ANIMS)kill(anims.shift());
@@ -1879,7 +2050,7 @@ function frame(now){
         if(a.hollow){ // dots with a dark middle: a row of pink rings (sparser where the route is guessed)
           const dash=g.dashed?'0 20':'0 12';
           a.lines.push(L.polyline([g.a,g.a],{renderer:animR,interactive:false,color:a.color,weight:7,opacity:.9,lineCap:'round',dashArray:dash}).addTo(map));
-          a.inner.push(L.polyline([g.a,g.a],{renderer:animR,interactive:false,color:MAP_BG,weight:3,opacity:.9,lineCap:'round',dashArray:dash}).addTo(map));
+          a.inner.push(L.polyline([g.a,g.a],{renderer:animR,interactive:false,color:mapBg(),weight:3,opacity:.9,lineCap:'round',dashArray:dash}).addTo(map));
         }else a.lines.push(L.polyline([g.a,g.a],{renderer:animR,interactive:false,color:a.color,weight:3,opacity:.9,dashArray:g.dashed?'6 6':null}).addTo(map))}
       const to=(j)=>[a.segs[j].a,j<s?a.segs[j].b:lerp(a.segs[j].a,a.segs[j].b,f)];
       a.lines.forEach((l,j)=>l.setLatLngs(to(j)));a.inner.forEach((l,j)=>l.setLatLngs(to(j)));
@@ -2036,6 +2207,20 @@ function arrivedTag(m){
     n?`then heard ${n} more time${n>1?'s':''} as other repeaters passed it on`:''].filter(Boolean).join(', ');
   return `<span class="st hops" title="${esc(title)}">${[hops,rep].filter(Boolean).join(' · ')}</span>`;
 }
+/** MeshCore channel message: the region it was tagged with (sent in, for ours), as a small tag after the status. */
+function regionTag(m){
+  const r=m.path?.region; if(r==null||m.to!==BROADCAST)return '';
+  const [txt,title]=r==='-'?['no region','Sent without a region: repeaters that pass on only their region’s messages drop it']
+    :r===''?['region ?','Tagged with a region not listed under Settings › Channels & regions › Regions used around you']
+    :[r,`Tagged with the region ${r}: ${m.from===me?'sent in it':'repeaters set to that region pass it on'}`];
+  return `<span class="st rgn" title="${esc(title)}">${esc(txt)}</span>`;
+}
+/** The region a message typed on this channel goes out in ("" for none), from the settings; null when not known. */
+function channelRegion(index){
+  const f=radioSettings?.fields?.find(x=>x.key===`region.ch.${index}`); if(!f)return null;
+  const v=f.key in setForm.edits?setForm.edits[f.key]:f.value, def=radioSettings.fields.find(x=>x.key==='region.name')?.value||'';
+  return v==='-'?'':v||def;
+}
 function heardTag(n,byNums){
   const by=byNums.map(x=>nodes.get(x)?.name||label(x)).join(', ');
   return `<span class="st heard" title="${esc(`Repeaters passed it on ${n} time${n>1?'s':''}${by?`, heard from ${by}`:''}`)}">✓ heard ${n} repeat${n>1?'s':''}</span>`;
@@ -2118,30 +2303,60 @@ const $q=document.getElementById('msgq');
 $q.addEventListener('input',()=>{clearTimeout(msgSearchTimer);msgSearchTimer=setTimeout(()=>runSearch($q.value),250)});
 $q.addEventListener('keydown',e=>{if(e.key==='Escape'){$q.value='';runSearch('')}else if(e.key==='Enter')runSearch($q.value)});
 $q.addEventListener('search',()=>{if(!$q.value)runSearch('')}); // the clear (x) button of a search field
+// ---- chat look: who sent it (avatar and name colour), runs of one sender, and the day each message was sent ----
+let msgStick=true; // the chat is scrolled to its newest message: keep it there as messages and pictures come in
+{const el=document.getElementById('msgs');
+  el.addEventListener('scroll',()=>{msgStick=el.scrollHeight-el.scrollTop-el.clientHeight<60},{passive:true});
+  el.addEventListener('load',()=>{if(msgStick&&!mediaList&&!msgSearch)el.scrollTop=el.scrollHeight},true)}
+function badgeHue(num){return (Math.imul(num>>>0,0x9E3779B1)>>>0)%360} // a node's colour, the same on its badge, map marker and avatar
+/** A name's hue as the phone apps work it out (FNV-1a), for senders Watch has no node for (room posts). */
+function nameHue(s){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)>>>0}return h%360}
+const senderName=m=>m.fromName||nodes.get(m.from)?.name||label(m.from);
+const senderHue=m=>m.fromName?nameHue(m.fromName):badgeHue(m.from);
+/** What an avatar shows, as the phone apps draw it: the name's first emoji, else the first letters of its first two words. */
+function avatarText(name){
+  const t=String(name||'').trim(); if(!t)return '?';
+  for(const ch of t){const r=ch.codePointAt(0);if(r>=0x2190&&!(r>=0x3000&&r<=0x9fff))return ch}
+  return t.split(/\s+/).slice(0,2).map(w=>[...w][0]).join('').toUpperCase();
+}
+const sameSender=(a,b)=>a.from===b.from&&(a.fromName||'')===(b.fromName||'')&&(a.from===me?a.to===b.to:true);
+const dayKey=t=>{const d=new Date(t||Date.now());return d.getFullYear()*400+d.getMonth()*32+d.getDate()};
+const DAY_FMT=new Intl.DateTimeFormat([],{weekday:'short',month:'short',day:'numeric'}), DAY_FMT_Y=new Intl.DateTimeFormat([],{weekday:'short',month:'short',day:'numeric',year:'numeric'});
+function dayLabel(t){
+  const d=new Date(t||Date.now()), now=new Date(), k=dayKey(t), y=new Date(now); y.setDate(now.getDate()-1);
+  return k===dayKey(now)?'Today':k===dayKey(y)?'Yesterday':(d.getFullYear()===now.getFullYear()?DAY_FMT:DAY_FMT_Y).format(d);
+}
 function renderMsgs(){
   renderMsgTabs();
   const mb=document.getElementById('mediaBtn'); mb.classList.toggle('on',!!mediaList); mb.setAttribute('aria-pressed',mediaList?'true':'false');
   if(mediaList){renderMedia();fillClips();return}
   if(msgSearch){renderSearch();return}
   const el=document.getElementById('msgs'), all=msgs.filter(m=>tabOf(m)===msgTab), list=showBeacons?all:all.filter(m=>!isBeacon(m));
+  if(el.dataset.tab!==msgTab){el.dataset.tab=msgTab;msgStick=true}
+  el.classList.toggle('dmv',msgTab==='dm');
   const hidden=all.length-list.length, nBeacons=showBeacons?all.filter(isBeacon).length:hidden;
   const foot=nBeacons?`<div class="empty beacons">${showBeacons?`Showing ${nBeacons} team beacon${nBeacons>1?'s':''} · <button type="button" data-beacons>Hide them</button>`:`${nBeacons} team beacon${nBeacons>1?'s':''} hidden · <button type="button" data-beacons>Show</button>`}</div>`:'';
   if(!list.length){el.innerHTML=`<div class="empty">${msgTab==='dm'?'No direct messages yet. Click a node to send it one.':'No messages on this channel yet'}</div>${foot}`;return}
+  const top=el.scrollTop; let prev=null;
   // Reactions gather under the message they react to; one whose message isn't shown gets a slim row of its own
   const shown=new Set(list.map(m=>m.mid).filter(x=>x!=null)), rx=new Map();
   for(const m of list)if(m.reaction&&shown.has(m.replyTo)){if(!rx.has(m.replyTo))rx.set(m.replyTo,[]);rx.get(m.replyTo).push(m)}
-  el.innerHTML=list.filter(m=>!(m.reaction&&shown.has(m.replyTo))).slice(-200).reverse().map(m=>{
-    const who=msgTab==='dm'?(m.from===me?`You <small>→ ${esc(label(m.to))}</small>`:m.fromName?`${esc(m.fromName)} <small>in ${esc(label(m.from))}</small>`:`${esc(label(m.from))} <small>→ you</small>`):(m.from===me?'You':esc(sender(m)));
+  el.innerHTML=foot+list.filter(m=>!(m.reaction&&shown.has(m.replyTo))).slice(-200).map(m=>{
+    const p=prev, day=dayKey(m.time)!==(p?dayKey(p.time):null)?`<div class="day" role="separator"><span>${esc(dayLabel(m.time))}</span></div>`:'';
+    const cont=!day&&p&&!p.reaction&&!m.reaction&&sameSender(p,m)&&m.time-p.time<5*60e3; prev=m;
+    const who=msgTab==='dm'?(m.from===me?`You <small>→ ${esc(label(m.to))}</small>`:m.fromName?`${esc(m.fromName)} <small>in ${esc(label(m.from))}</small>`:`${esc(label(m.from))} <small>→ you</small>`):(m.from===me?'You':esc(senderName(m)));
     const peer=m.from===me?m.to:m.from, dmAttr=msgTab==='dm'?` data-peer="${peer}" title="Direct message ${esc(label(peer))}"`:'';
     const midAttr=m.mid!=null?` data-mid="${m.mid}"`:'';
-    if(m.reaction)return `<div class="row react${m.from===me?' mine':''}"${dmAttr}${midAttr}><time>${hhmm(m.time)}</time><b class="who">${m.from===me?'You':esc(sender(m))}</b> reacted ${esc(m.text)}${m.quote?` to “${esc(clip(plainText(m.quote.text),60))}”`:''}${msgStatus(m)}</div>`;
+    if(m.reaction)return day+`<div class="row react${m.from===me?' mine':''}"${dmAttr}${midAttr}><time>${hhmm(m.time)}</time><b class="who">${m.from===me?'You':esc(sender(m))}</b> reacted ${esc(m.text)}${m.quote?` to “${esc(clip(plainText(m.quote.text),60))}”`:''}${msgStatus(m)}</div>`;
     const pathBtn=m.path?`<button type="button" data-path="${m.mid}" title="Route: how it got here" aria-label="Route"${pathOpen===m.mid?' class="on"':''}>⤳</button>`:'';
     const acts=m.mid!=null?`<span class="acts">${pathBtn}<button type="button" data-reply="${m.mid}" title="Reply" aria-label="Reply">↩</button><button type="button" data-react="${m.mid}" title="React" aria-label="React">☺</button></span>`:'';
-    const quote=m.quote?`<span class="quote" data-goto="${m.replyTo}" title="Show the message this answers">↩ ${esc(quoteWho(m.quote))}: ${esc(clip(plainText(m.quote.text),80))}</span>`:'<br>';
+    const quote=m.quote?`<span class="quote" data-goto="${m.replyTo}" title="Show the message this answers">↩ ${esc(quoteWho(m.quote))}: ${esc(clip(plainText(m.quote.text),80))}</span>`:'';
     const chips=rx.has(m.mid)?`<div class="rxs">${reactionChips(rx.get(m.mid))}</div>`:'';
     const picker=reactFor===m.mid?`<span class="picker">${REACTIONS.map(e=>`<button type="button" data-emoji="${e}" data-for="${m.mid}" aria-label="React ${e}">${e}</button>`).join('')}</span>`:'';
     const route=pathOpen===m.mid&&m.path?pathView(m):'';
-    return `<div class="row${m.from===me?' mine':''}"${dmAttr}${midAttr}><time>${hhmm(m.time)}</time>${acts}<b class="who">${who}</b>${msgStatus(m)}${quote}${msgBody(m)}${route}${chips}${picker}</div>`}).join('')+foot;
+    const mine=m.from===me, hue=senderHue(m), av=mine?'':`<span class="av" aria-hidden="true">${esc(avatarText(senderName(m)))}</span>`;
+    return day+`<div class="row msg${mine?' mine':''}${cont?' cont':''}"${dmAttr}${midAttr} style="--ah:${hue}">${av}<div class="col">${acts}<b class="who">${who}</b><div class="bub">${quote}${msgBody(m)}${route}${picker}</div><div class="meta"><time>${hhmm(m.time)}</time>${msgStatus(m)}${regionTag(m)}</div>${chips}</div></div>`}).join('');
+  el.scrollTop=msgStick?el.scrollHeight:top;
   fillClips();
   if(msgTab==='dm')renderComposer();
 }
@@ -2795,7 +3010,7 @@ function renderComposer(){
   else if(dm!=null&&t.dataset.to)t.placeholder=`Direct message to ${label(dm)}  (click the map to cancel)`;
   else if(dm!=null)t.placeholder=`Reply to ${label(dm)}  (click a message or node to change)`;
   else if(msgTab==='dm')t.placeholder='Click a node to send it a direct message';
-  else t.placeholder=`Message ${tab?tab.name:'channel'}…`;
+  else{const r=tab?.index!=null?channelRegion(tab.index):null; t.placeholder=`Message ${tab?tab.name:'channel'}…${r?` · region ${r}`:r===''&&radioSettings?.fields?.find(x=>x.key==='region.name')?.value?' · no region':''}`}
   b.disabled=!radioUp||(msgTab==='dm'&&dm==null&&!replyingTo);
   document.querySelectorAll('#msgs .row[data-peer]').forEach(r=>r.classList.toggle('to',+r.dataset.peer===dm));
   renderRoom();
@@ -2936,7 +3151,7 @@ function connect(){
   const ws=sock=new WebSocket('ws://'+location.host);
   ws.onopen=renderStatus; ws.onclose=()=>{renderStatus();checkSignedIn();setTimeout(connect,2000)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);
-    if(m.type==='snapshot'){if(m.radio&&onRadio(m.radio))return;applyCaps(m);if(TL.mode==='history')leaveHistory();loadAlerts(m);if('firmware' in m)firmware=m.firmware??null;if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);if('staleDays' in m)staleDays=m.staleDays;if('scanReadyAt' in m)scanReadyAt=m.scanReadyAt||0;contactsMax=m.contactsMax??null;channelData=!!m.channelData;showPicBtn();mediaFetches.clear();(m.mediaFetches||[]).forEach(f=>mediaFetches.set(f.sid,f));(m.mediaSends||[]).forEach(s=>mediaSends.set(s.sid,s));contactBusy.clear();logins.clear();nodeStatus.clear();(m.logins||[]).forEach(l=>logins.set(l.num,{state:'ok',admin:l.admin}));repRoutes.clear();routeDraft.clear();(m.repeaterRoutes||[]).forEach(r=>repRoutes.set(r.num,{mode:r.mode,path:r.path}));renderRefreshBtns();linkStatus=m.link||null;radioSettings=m.settings||null;if('canEditSettings' in m)canEditSettings=!!m.canEditSettings;setForm.edits={};setForm.saving=false;renderStatus();renderPicker();loadHistory(m)}
+    if(m.type==='snapshot'){if(m.radio&&onRadio(m.radio))return;applyCaps(m);if(TL.mode==='history')leaveHistory();loadAlerts(m);if('firmware' in m)firmware=m.firmware??null;if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);if('staleDays' in m)staleDays=m.staleDays;if('scanReadyAt' in m)scanReadyAt=m.scanReadyAt||0;contactsMax=m.contactsMax??null;channelData=!!m.channelData;showPicBtn();mediaFetches.clear();(m.mediaFetches||[]).forEach(f=>mediaFetches.set(f.sid,f));(m.mediaSends||[]).forEach(s=>mediaSends.set(s.sid,s));contactBusy.clear();logins.clear();nodeStatus.clear();(m.logins||[]).forEach(l=>logins.set(l.num,{state:'ok',admin:l.admin}));repRoutes.clear();routeDraft.clear();(m.repeaterRoutes||[]).forEach(r=>repRoutes.set(r.num,{mode:r.mode,path:r.path}));renderRefreshBtns();linkStatus=m.link||null;radioSettings=m.settings||null;if('canEditSettings' in m)canEditSettings=!!m.canEditSettings;setForm.edits={};setForm.saving=false;renderStatus();renderPicker();renderSettingsPage();loadHistory(m)}
     else if(m.type==='link'){linkStatus=m.link;if(m.link?.state!=='connected'&&logins.size){logins.clear();if(selected!=null)renderCard()}renderStatus();renderPicker()}
     else if(m.type==='firmware'){firmware=m.firmware;renderPicker()}
     else if(m.type==='me')setMe(m.num);
@@ -2953,6 +3168,7 @@ function connect(){
     else if(m.type==='repeaterSaved')onRepeaterSaved(m);
     else if(m.type==='repeaterCmd')onRepeaterCmd(m);
     else if(m.type==='radioCmd')onRadioCmd(m);
+    else if(m.type==='radioAction')onRadioAction(m);
     else if(m.type==='status')onNodeStatus(m);
     else if(m.type==='contactsMax'){contactsMax=m.max;renderNodes()}
     else if(m.type==='channelData'){channelData=!!m.on;renderPic();renderDraw()}
@@ -2971,7 +3187,8 @@ function connect(){
     else if(m.type==='error'&&/^GIPHY key not saved/.test(m.text)){gifP.keyErr=m.text.replace(/^[^:]+: /,'');renderGifs()}
     else if(m.type==='error'&&/^Photo not asked for/.test(m.text)&&lastFetch){const sid=lastFetch;lastFetch=null;
       const f=mediaFetches.get(sid);if(!f||f.state==='asking')mediaFetches.set(sid,{state:'failed',error:m.text.replace(/^[^:]+: /,'')});paintClip(sid)}
-    else if(m.type==='error'&&/^Settings not saved/.test(m.text)){setForm.saving=false;setForm.err=m.text;renderPicker()}
+    else if(m.type==='error'&&/^Settings not saved/.test(m.text)){setForm.saving=false;setForm.err=m.text;renderSettingsPage()}
+    else if(m.type==='error'&&/^Not done/.test(m.text)){for(const k in setActs)if(setActs[k].state==='running')setActs[k]={state:'fail',error:m.text};renderSettingsPage()}
     else if(m.type==='error'&&chd.busy&&/^(Channel not|Could not show the channel)/.test(m.text)){chd.busy='';chd.err=m.text.replace(/^[^:]+: /,'');renderChannels()}
     else if(m.type==='channelAdded'){chd.busy='';chd.err='';chd.fresh=m.index;chd.draft={};status(`Added ${m.name}`);msgTab='ch'+m.index;try{localStorage.setItem('msgTab',msgTab)}catch{};renderMsgs();renderComposer();renderChannels()}
     else if(m.type==='channelSaved'||m.type==='channelRemoved'){chd.busy='';chd.err='';chd.rename=null;chd.confirm=null;if(chd.share?.index===m.index)chd.share=null;renderChannels()}

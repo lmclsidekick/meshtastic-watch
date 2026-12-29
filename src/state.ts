@@ -724,6 +724,13 @@ export class MeshState {
     return d.radioCommand(text);
   }
 
+  /** Do one of the radio settings' actions (sync its clock, reboot...): what happened, in words. */
+  radioAction(action: string, progress: (done: number, total: number) => void): Promise<string> {
+    const d = this.driver;
+    if (!d.radioAction) throw new NotSupportedError("Radio actions");
+    return d.radioAction(action, progress);
+  }
+
   /** The radio's own settings as form fields (null: not sent yet, or this kind of radio has none here). */
   settings() { return this.driver.settings?.() ?? null; }
   /**
