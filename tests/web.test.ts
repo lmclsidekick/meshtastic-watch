@@ -349,6 +349,20 @@ describe("switching radios", () => {
     expect(away.got.filter((m) => m.type === "error").map((m) => m.text)).toEqual(expect.arrayContaining([
       "Command not sent: A repeater can only be managed on the PC running Meshtastic Watch",
       "Repeater settings not saved: A repeater can only be managed on the PC running Meshtastic Watch"]));
+    // The radio's own command line: this PC only, and its reply to the page that asked only (it can hold a password)
+    state.radioCommand = async (t) => { if (t === "bad") throw new Error("No answer from the radio within 15s"); return `> ${t} = 1`; };
+    away.ws.send(JSON.stringify({ type: "radioCmd", text: "get wifi.pwd", id: 1 }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(away.got.find((m) => m.type === "error" && /^Command not sent: The radio's command line/.test(m.text))?.text)
+      .toBe("Command not sent: The radio's command line can only be used on the PC running Meshtastic Watch");
+    expect(away.got.some((m) => m.type === "radioCmd")).toBe(false);
+    here.ws.send(JSON.stringify({ type: "radioCmd", text: "get tx.media", id: 7 }));
+    here.ws.send(JSON.stringify({ type: "radioCmd", text: "bad", id: 8 }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(here.got.filter((m) => m.type === "radioCmd")).toEqual([
+      { type: "radioCmd", id: 7, state: "ok", reply: "> get tx.media = 1" },
+      { type: "radioCmd", id: 8, state: "fail", error: "No answer from the radio within 15s" }]);
+    expect(away.got.some((m) => m.type === "radioCmd")).toBe(false);
     away.ws.send(JSON.stringify({ type: "addChannel", channel: { kind: "hashtag", name: "x" } }));
     away.ws.send(JSON.stringify({ type: "shareChannel", index: 1 }));
     await new Promise((r) => setTimeout(r, 50));

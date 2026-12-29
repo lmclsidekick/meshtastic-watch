@@ -627,6 +627,13 @@ export class MeshState {
     }
   }
 
+  /** Run a command on the radio's own command line ("get tx.media"): its reply. */
+  radioCommand(text: string): Promise<string> {
+    const d = this.driver;
+    if (!d.radioCommand) throw new NotSupportedError("A command line on the radio");
+    return d.radioCommand(text);
+  }
+
   /** The radio's own settings as form fields (null: not sent yet, or this kind of radio has none here). */
   settings() { return this.driver.settings?.() ?? null; }
   /**
