@@ -186,16 +186,37 @@ Then open http://localhost:3000 and pick a radio on the page, or set it in `dock
 
 ## Radio settings
 
-**Settings** in the radio panel shows the connected radio's own settings, and changes them without the phone app:
+**⚙** (next to **Radio ▾** above the map) or **Settings** in the radio panel opens the Settings screen. It covers the
+whole window, so the map and the chat stay as they are underneath. The list on the left jumps to each section; on a
+narrow screen it becomes a row of tabs. Changes collect in the bar at the bottom (**3 changes not saved**) until you
+**Save** or **Reset**. **×** or **Esc** goes back to the map.
+
+It shows the connected radio's own settings, and changes them without the phone app:
 
 - **Meshtastic:** long and short name; role, rebroadcast mode and how often it announces its name; region, preset,
   hop limit, TX power and whether it transmits at all. Changes go to the radio in one edit, and only the parts that
   changed. Device and LoRa changes restart the radio; the app reconnects by itself. Picking a preset switches a radio
   that used custom radio settings back to presets. A **fixed position** makes the radio send the position you give
   it instead of its GPS's (for a radio without GPS, or one that stays put); turning it off goes back to the GPS.
-- **MeshCore:** name; frequency, bandwidth, spreading factor, coding rate and TX power; the position it advertises
-  (0 and 0 for none); whether it adds new contacts by itself; and its **region**. Afterwards the app reads back what
-  the radio took, so a refused value shows as it was, with the reason.
+- **MeshCore:** afterwards the app reads back what the radio took, so a refused value shows as it was, with the
+  reason. Settings the radio's firmware doesn't have are left out.
+  - **Radio:** name; a **preset** (the same list of regional presets the phone apps offer: picking one fills in the
+    frequency, bandwidth, spreading factor and coding rate, and **Custom** shows when they match none); frequency,
+    bandwidth, spreading factor, coding rate and TX power. **Client repeat** (newer firmware) lets the radio pass on
+    others' packets like a repeater, on the frequencies its firmware allows for that, which its help lists.
+  - **Privacy:** who can ask the radio for its battery and basic telemetry, its location, and its sensors: *Nobody*,
+    *Only contacts you allow*, or *Everyone*. **Share position in adverts** turns off the position in its adverts
+    without clearing it. **Extra delivery confirmations** sends each delivery confirmation more than once, which
+    helps on a busy or lossy mesh.
+  - **Location & GPS:** the position it advertises (0 and 0 for none), with **Use this browser's location**. For a
+    radio with a GPS, **GPS** on or off and how often it reads it.
+  - **Contacts:** whether it adds new contacts by itself.
+  - **Advanced:** **path hash size** (newer firmware): 1, 2 or 3 bytes for each repeater on a route. Bigger hashes
+    mix up fewer repeaters on a large mesh, but every radio on the route needs firmware that knows them.
+  - **Actions:** **Sync clock** sets the radio's clock from this PC and says how far off it was. **Reboot** restarts
+    the radio (Watch reconnects by itself). **Forget all routes** clears the saved route to every contact, so the
+    next message finds a new one. **Remove all contacts** empties the radio's contact list; it can't be undone.
+    Watch asks before each of the last three, and shows the progress of the long ones.
 - **MeshCore region (flood scope):** many meshes set their repeaters to pass on only messages tagged with their
   region, so a message sent without one stops at the first such repeater (often the one right next to you), while
   the same radio gets through from the MeshCore app, which tags its messages. Set the region the MeshCore app uses
@@ -206,7 +227,7 @@ Then open http://localhost:3000 and pick a radio on the page, or set it in `dock
   tagged with a region that isn't listed shows **?**. Your own region is always recognized. A packet only carries a
   code worked out from the region name, so a region can't be named unless it is listed. The list is kept with the
   radio's history, not on the radio.
-- **MeshCore command line:** under the settings, for firmware that has a command line (the phone apps' command
+- **MeshCore command line:** a section of its own, for firmware that has a command line (the phone apps' command
   screen uses the same one). Type a command (`ver`, `get radio`, `get tx.media`...) and its reply shows below. The firmware's documentation lists
   them: `help` works only in a USB text terminal, not here. It goes
   over the connection Watch already has, so Watch stays connected and the radio keeps working. Commands that restart,
@@ -219,12 +240,15 @@ The browser asks first. Its position comes from Wi-Fi or the computer's location
 before you **Save**. Browsers only share a location with a secure page, which `http://localhost` counts as, and that
 is where the settings can be changed anyway.
 
+**Appearance**, last in the list, picks the page's colour theme (the same as **🎨**). It is kept in the browser, not
+on the radio, so it is there for every radio and also on a PC that can't change the radio's settings.
+
 A changed field is highlighted until you **Save** or **Reset**. Fields marked *may restart the radio* do that.
 Every node you talk to needs the same region and preset (Meshtastic) or the same frequency, bandwidth, spreading
 factor and coding rate (MeshCore), so change those with care.
 
 Anyone who can open the page can **see** the settings, but only a page opened **on the PC running Meshtastic Watch**
-can change them. From a phone or another computer the form is read-only. (Behind a reverse proxy on the same PC,
+can change them. From a phone or another computer the form and its actions are read-only. (Behind a reverse proxy on the same PC,
 every page counts as local: don't use one if others can reach it.) In Docker, see [Docker](#docker).
 
 ## MeshCore radios

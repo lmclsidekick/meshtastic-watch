@@ -69,7 +69,7 @@ describe("map page", () => {
     page = await bootPage();
     page.send(snapshot());
     await page.wait(400);
-    expect(text(page.$("#status"))).toBe("Radio connected ble testRadio ▾🎨"); // status text + the Radio and theme buttons
+    expect(text(page.$("#status"))).toBe("Radio connected ble testRadio ▾⚙🎨"); // status text + the Radio, settings and theme buttons
     expect(page.$$("#nodes .row").length).toBe(3);
     expect(page.$$("#feed .row.hist").length).toBe(1);
     expect(page.$("#msgs .row").innerHTML).toContain("hello &lt;b&gt;mesh&lt;/b&gt;"); // escaped, not rendered
@@ -1396,7 +1396,8 @@ describe("radio picker", () => {
     { key: "lora.txEnabled", section: "LoRa", label: "Transmit", type: "bool", value: true },
   ] };
   const openSettings = async (p: Page) => { p.click(p.$("#radioBtn")); await p.wait(50); p.click(p.$("#pSettings")); await p.wait(20); };
-  const field = (p: Page, key: string) => p.$(`#radios [data-set="${key}"]`);
+  const field = (p: Page, key: string) => p.$(`#settingsPage [data-set="${key}"]`);
+  const sections = (p: Page) => [...p.$$("#settingsPage .sp-sec h2")].map(text);
   const change = (p: Page, el: any, v: string | boolean) => {
     if (typeof v === "boolean") el.checked = v; else el.value = v;
     el.dispatchEvent(new p.window.Event(el.tagName === "SELECT" || el.type === "checkbox" ? "change" : "input", { bubbles: true }));
@@ -1407,10 +1408,14 @@ describe("radio picker", () => {
     page.send(snapshot({ radio: DD24, caps: { settings: true }, settings: SETTINGS, canEditSettings: true }));
     await page.wait(100);
     await openSettings(page);
-    expect(text(page.$("#radios .rp-hd"))).toContain("Radio settings");
-    expect([...page.$$("#radios h4")].map(text)).toEqual(["Owner", "Device", "LoRa"]);
-    expect(text(page.$("#radios"))).toContain("Hop limitmay restart the radio");
-    expect(text(page.$("#radios"))).toContain("How many times others pass it on");
+    expect(page.$("#settingsPage").hidden).toBe(false);                       // the settings screen, over the map
+    expect(page.$("#radios").classList.contains("show")).toBe(false);
+    expect(text(page.$("#settingsPage .sp-hd"))).toContain("Settings");
+    expect(sections(page)).toEqual(["Owner", "Device", "LoRa", "Appearance"]);
+    expect([...page.$$("#settingsPage .sp-nav button")].map(text)).toEqual(["Owner", "Device", "LoRa", "Appearance"]);
+    expect(text(page.$("#settingsPage"))).toContain("Hop limitmay restart the radio");
+    expect(text(page.$("#settingsPage"))).toContain("How many times others pass it on");
+    expect(text(page.$("#settingsPage .sp-bar .n"))).toBe("No changes");
     expect(field(page, "device.role").value).toBe("0");
     expect(page.$("#sSave").disabled).toBe(true);                             // nothing changed yet
 
@@ -1419,6 +1424,7 @@ describe("radio picker", () => {
     change(page, field(page, "lora.txEnabled"), false);
     change(page, field(page, "owner.shortName"), "BASE");                     // back to what it was: not a change
     expect(page.$("#sSave").disabled).toBe(false);
+    expect(text(page.$("#settingsPage .sp-bar .n"))).toBe("3 changes not saved");
     page.click(page.$("#sSave"));
     expect(page.sent()).toContainEqual({ type: "saveSettings", settings: { "lora.hopLimit": 5, "device.role": 1, "lora.txEnabled": false } });
     expect(text(page.$("#sSave"))).toBe("Saving…");
@@ -1427,12 +1433,14 @@ describe("radio picker", () => {
     page.send({ type: "settings", settings: saved });
     page.send({ type: "settingsSaved" });
     await page.wait(20);
-    expect(text(page.$("#radios .saved"))).toBe("Saved. The radio may restart: it reconnects by itself.");
+    expect(text(page.$("#settingsPage .saved"))).toBe("Saved. The radio may restart: it reconnects by itself.");
     expect(field(page, "lora.hopLimit").value).toBe("5");
     expect(page.$("#sSave").disabled).toBe(true);
 
-    page.click(page.$("#sBack"));                                             // back to the radio
-    expect(page.$("#pDisc")).not.toBeNull();
+    page.click(page.$("#spClose"));                                           // back to the map
+    expect(page.$("#settingsPage").hidden).toBe(true);
+    page.click(page.$("#setBtn"));                                            // ⚙ opens it too
+    expect(page.$("#settingsPage").hidden).toBe(false);
     expect(page.errors).toEqual([]);
   });
 
@@ -1441,7 +1449,7 @@ describe("radio picker", () => {
     page.send(snapshot({ radio: DD24, caps: { settings: true, radioCommand: true }, settings: SETTINGS, canEditSettings: true }));
     await page.wait(100);
     await openSettings(page);
-    expect([...page.$$("#radios h4")].map(text)).toEqual(["Owner", "Device", "LoRa", "Command line"]);
+    expect(sections(page)).toEqual(["Owner", "Device", "LoRa", "Command line", "Appearance"]);
     expect(page.$("#sCmdLog").hidden).toBe(true);                             // nothing run yet
     page.$("#sCmd").value = " get tx.media ";
     page.$("#sCmd").dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
@@ -1477,7 +1485,7 @@ describe("radio picker", () => {
     page.send(snapshot({ radio: DD24, caps: { settings: true, radioCommand: true }, settings: SETTINGS, canEditSettings: false }));
     await page.wait(50);
     expect(page.$("#sCmd").disabled).toBe(true);                              // another PC
-    expect(text(page.$("#radios"))).toContain("The radio’s command line can only be used on the PC running Meshtastic Watch.");
+    expect(text(page.$("#settingsPage"))).toContain("The radio’s command line can only be used on the PC running Meshtastic Watch.");
     expect(page.errors).toEqual([]);
   });
 
@@ -1514,7 +1522,7 @@ describe("radio picker", () => {
       expect(field(p, "position.lat").value).toBe("47.60621");
       expect(field(p, "position.lon").value).toBe("-122.332071");
       expect(field(p, "position.fixed").checked).toBe(true);
-      expect(text(p.$("#radios .saved"))).toBe("Filled in this browser’s location (within about 18 m). Save to send it to the radio.");
+      expect(text(p.$("#settingsPage .saved"))).toBe("Filled in this browser’s location (within about 18 m). Save to send it to the radio.");
       p.click(p.$("#sSave"));
       expect(p.sent()).toContainEqual({ type: "saveSettings", settings: { "position.lat": 47.60621, "position.lon": -122.332071, "position.fixed": true } });
       expect(p.errors).toEqual([]);
@@ -1525,11 +1533,11 @@ describe("radio picker", () => {
       geo(p, { code: 1, message: "denied" });
       p.click(p.$("#sHere"));
       await p.wait(40);
-      expect(text(p.$("#radios .err"))).toMatch(/^Location access was blocked: allow it for this p/);
+      expect(text(p.$("#settingsPage .err"))).toMatch(/^Location access was blocked: allow it for this p/);
       expect(p.$("#sSave").disabled).toBe(true);                             // nothing filled in
       geo(p, { coords: { latitude: 1, longitude: 2 } }, false);              // not a secure p: not even asked
       p.click(p.$("#sHere"));
-      expect(text(p.$("#radios .err"))).toMatch(/only shares its location on a secure p/);
+      expect(text(p.$("#settingsPage .err"))).toMatch(/only shares its location on a secure p/);
       expect(p.errors).toEqual([]);
     });
 
@@ -1556,12 +1564,12 @@ describe("radio picker", () => {
     page.click(page.$("#sSave"));
     page.send({ type: "error", text: "Settings not saved: Short name: at most 4 bytes" });
     await page.wait(20);
-    expect(text(page.$("#radios .err"))).toBe("Settings not saved: Short name: at most 4 bytes");
+    expect(text(page.$("#settingsPage .err"))).toBe("Settings not saved: Short name: at most 4 bytes");
     expect(field(page, "owner.shortName").value).toBe("TOOLONG");                // the edit is kept, to fix it
     expect(page.$("#sSave").disabled).toBe(false);
 
-    page.$("#radios").dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    expect(page.$("#radios").classList.contains("show")).toBe(false);
+    field(page, "lora.hopLimit").dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(page.$("#settingsPage").hidden).toBe(true);
     expect(page.errors).toEqual([]);
   });
 
@@ -1575,7 +1583,7 @@ describe("radio picker", () => {
     await page.wait(50);
     await openSettings(page);
     expect(field(page, "lora.hopLimit").disabled).toBe(false);
-    expect(text(page.$("#radios"))).not.toContain("Settings can only be changed");
+    expect(text(page.$("#settingsPage"))).not.toContain("Settings can only be changed");
     expect(page.errors).toEqual([]);
   });
 
@@ -1586,19 +1594,90 @@ describe("radio picker", () => {
     await openSettings(page);
     expect(field(page, "lora.hopLimit").disabled).toBe(true);
     expect(page.$("#sSave").disabled).toBe(true);
-    expect(text(page.$("#radios"))).toContain("Settings can only be changed on the PC running Meshtastic Watch.");
+    expect(text(page.$("#settingsPage"))).toContain("Settings can only be changed on the PC running Meshtastic Watch.");
 
     page.send(snapshot({ radio: DD24, caps: { settings: true }, settings: null, canEditSettings: true }));
     await page.wait(50);
-    expect(text(page.$("#radios"))).toContain("Waiting for the radio’s settings…");
+    expect(text(page.$("#settingsPage"))).toContain("Waiting for the radio’s settings…");
     page.send({ type: "settings", settings: SETTINGS });
     await page.wait(20);
     expect(field(page, "lora.hopLimit").disabled).toBe(false);
 
-    page.click(page.$("#sBack"));
-    page.send(snapshot({ radio: DD24, caps: { settings: false } }));               // a radio without settings: no button
+    page.send(snapshot({ radio: DD24, caps: { settings: false } }));               // a radio without settings
     await page.wait(50);
-    expect(page.$("#pSettings")).toBeNull();
+    expect(sections(page)).toEqual(["Appearance"]);                             // only how the page looks
+    expect(text(page.$("#settingsPage"))).not.toContain("Waiting");
+    page.click(page.$("#spClose"));
+    page.click(page.$("#radioBtn")); await page.wait(50);
+    expect(page.$("#pSettings")).toBeNull();                                      // and no Settings in the radio panel
+    expect(page.errors).toEqual([]);
+  });
+
+  const MC = { fields: [
+    { key: "radio.preset", section: "Radio", label: "Preset", type: "select", value: "", options: [
+      { value: "", label: "Custom" },
+      { value: "USA/Canada (Recommended)", label: "USA/Canada (Recommended)", sets: { "radio.freq": 910.525, "radio.bw": 62.5, "radio.sf": 7, "radio.cr": 5 } }] },
+    { key: "radio.freq", section: "Radio", label: "Frequency", type: "number", value: 915, unit: "MHz", restart: true },
+    { key: "radio.bw", section: "Radio", label: "Bandwidth", type: "number", value: 250, unit: "kHz", restart: true },
+    { key: "radio.sf", section: "Radio", label: "Spreading factor", type: "number", value: 10, restart: true },
+    { key: "radio.cr", section: "Radio", label: "Coding rate", type: "number", value: 5, restart: true },
+    { key: "privacy.multiAck", section: "Privacy", label: "Extra delivery confirmations", type: "bool", value: false },
+  ], actions: [
+    { key: "syncClock", label: "Sync clock", help: "Sets the radio's clock from this PC" },
+    { key: "removeContacts", label: "Remove all contacts", confirm: "Remove every contact from the radio? This can't be undone.", danger: true },
+  ] };
+
+  it("fills in a preset's values, and runs the radio's actions, asking first where it can't be undone", async () => {
+    page = await bootPage({ api: radiosApi });
+    page.send(snapshot({ radio: DD24, caps: { settings: true }, settings: MC, canEditSettings: true }));
+    await page.wait(100);
+    page.click(page.$("#setBtn")); await page.wait(20);
+    expect(sections(page)).toEqual(["Radio", "Privacy", "Actions", "Appearance"]);
+    change(page, field(page, "radio.preset"), "USA/Canada (Recommended)");
+    expect(field(page, "radio.freq").value).toBe("910.525");
+    expect(field(page, "radio.bw").value).toBe("62.5");
+    expect(field(page, "radio.sf").value).toBe("7");
+    expect(text(page.$("#settingsPage .sp-bar .n"))).toBe("4 changes not saved"); // cr 5 was already 5
+    page.click(page.$("#sSave"));
+    expect(page.sent()).toContainEqual({ type: "saveSettings", settings: { "radio.freq": 910.525, "radio.bw": 62.5, "radio.sf": 7, "radio.preset": "USA/Canada (Recommended)" } });
+
+    page.click(page.$('[data-act="syncClock"]'));
+    expect(page.sent()).toContainEqual({ type: "radioAction", action: "syncClock" });
+    expect(text(page.$("#settingsPage .sp-act .res"))).toBe("Working…");
+    page.send({ type: "radioAction", action: "syncClock", state: "ok", text: "Its clock was 2 min behind; set it to this PC's time" }); await page.wait(20);
+    expect(text(page.$("#settingsPage .sp-act .res"))).toBe("Its clock was 2 min behind; set it to this PC's time");
+
+    let asked = "";
+    page.window.confirm = (q: string) => { asked = q; return false; };
+    const before = page.sent().length;
+    page.click(page.$('[data-act="removeContacts"]'));
+    expect(asked).toBe("Remove every contact from the radio? This can't be undone.");
+    expect(page.sent()).toHaveLength(before);                                 // cancelled: not sent
+    page.window.confirm = () => true;
+    page.click(page.$('[data-act="removeContacts"]'));
+    expect(page.sent().at(-1)).toEqual({ type: "radioAction", action: "removeContacts" });
+    page.send({ type: "radioAction", action: "removeContacts", state: "running", done: 3, total: 9 }); await page.wait(20);
+    expect(page.$$("#settingsPage .sp-act .res").map(text)).toContain("Working… 3 of 9");
+    expect(page.$('[data-act="removeContacts"]').disabled).toBe(true);
+    page.send({ type: "radioAction", action: "removeContacts", state: "fail", error: "Not done: the radio is busy" }); await page.wait(20);
+    expect(text(page.$("#settingsPage .sp-act .res.err"))).toBe("Not done: the radio is busy");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("jumps to a section from the list, and picks the colour theme in Appearance", async () => {
+    page = await bootPage({ api: radiosApi });
+    page.send(snapshot({ radio: DD24, caps: { settings: true }, settings: MC, canEditSettings: false }));
+    await page.wait(100);
+    page.click(page.$("#setBtn")); await page.wait(20);
+    expect(page.$('[data-act="syncClock"]').disabled).toBe(true);           // read-only on another PC
+    const p = page;
+    const nav = (t: string) => [...p.$$("#settingsPage .sp-nav button")].find((b: any) => text(b) === t);
+    page.click(nav("Appearance"));
+    expect(nav("Appearance").classList.contains("on")).toBe(true);
+    expect(nav("Radio").classList.contains("on")).toBe(false);
+    page.click(page.$('#settingsPage [data-theme-id="crimson"]'));
+    expect(page.window.document.documentElement.dataset.theme).toBe("crimson");
+    expect(page.$('#settingsPage [data-theme-id="crimson"]').getAttribute("aria-checked")).toBe("true");
     expect(page.errors).toEqual([]);
   });
 

@@ -363,6 +363,21 @@ describe("switching radios", () => {
       { type: "radioCmd", id: 7, state: "ok", reply: "> get tx.media = 1" },
       { type: "radioCmd", id: 8, state: "fail", error: "No answer from the radio within 15s" }]);
     expect(away.got.some((m) => m.type === "radioCmd")).toBe(false);
+    // The settings' actions (sync the clock, reboot, remove all contacts...): this PC only; progress to the page that asked
+    state.radioAction = async (a, progress) => { if (a === "bad") throw new Error("Unknown action: bad"); progress(1, 2); progress(2, 2); return "Done it"; };
+    away.ws.send(JSON.stringify({ type: "radioAction", action: "removeContacts" }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(away.got.find((m) => m.type === "error" && /^Not done/.test(m.text))?.text)
+      .toBe("Not done: The radio's settings can only be changed on the PC running Meshtastic Watch");
+    here.ws.send(JSON.stringify({ type: "radioAction", action: "forgetRoutes" }));
+    here.ws.send(JSON.stringify({ type: "radioAction", action: "bad" }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(here.got.filter((m) => m.type === "radioAction")).toEqual([
+      { type: "radioAction", action: "forgetRoutes", state: "running", done: 1, total: 2 },
+      { type: "radioAction", action: "forgetRoutes", state: "running", done: 2, total: 2 },
+      { type: "radioAction", action: "forgetRoutes", state: "ok", text: "Done it" },
+      { type: "radioAction", action: "bad", state: "fail", error: "Unknown action: bad" }]);
+    expect(away.got.some((m) => m.type === "radioAction")).toBe(false);
     // A photo takes a channel's air for a while: from this PC only, and no bigger than the phone apps' largest
     const photos: unknown[] = [];
     state.sendPhoto = async (channel, payload, aspect, caption) => { photos.push({ channel, bytes: payload.length, aspect, caption }); return "0000abcd"; };

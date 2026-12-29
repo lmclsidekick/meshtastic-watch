@@ -155,7 +155,15 @@ export class FakeMeshCore {
   contactWrites: FakeContact[] = [];
   private ack = 0x1000;
   /** The radio's own settings (as in its SelfInfo), changed by the app's set commands. */
-  radio = { txPower: 22, maxTxPower: 22, freq: 869525, bw: 250000, sf: 11, cr: 5, manualAdd: 0 };
+  radio = { txPower: 22, maxTxPower: 22, freq: 869525, bw: 250000, sf: 11, cr: 5, manualAdd: 0, multiAcks: 0, advertLoc: 0, telemetry: 0 };
+  /**
+   * Newer firmware: client repeat and the path hash mode (device-info bytes 80 and 81), the frequencies it allows
+   * client repeat on (kHz), and its custom settings (gps...). Unset: older firmware without them.
+   */
+  extras?: { clientRepeat: number; pathHashMode: number; repeatFreqs?: [number, number][] };
+  customVars?: Record<string, string>;
+  /** Restarts asked for (command 19). */
+  reboots = 0;
   /** Set commands (by code) the radio answers with an error. */
   refuse = new Set<number>();
   /**
@@ -268,21 +276,24 @@ export class FakeMeshCore {
     const o = this.opts;
     switch (f[0]) {
       case 22: // DeviceQuery -> DeviceInfo
+        if (this.extras) return reply(new W().u8(13).i8(o.firmwareVer ?? 12).u8(this.maxContacts / 2).u8(o.channelSlots ?? 8).bytes(new Uint8Array(4)).cstr("1 Dec 2026", 12)
+          .cstr(o.model ?? "Heltec V3", 40).cstr("v1.19.0", 20).u8(this.extras.clientRepeat).u8(this.extras.pathHashMode).done());
         return reply(new W().u8(13).i8(o.firmwareVer ?? 8).u8(this.maxContacts / 2).u8(o.channelSlots ?? 8).bytes(new Uint8Array(4)).cstr("1 Dec 2026", 12).str(o.model ?? "Heltec V3").done());
       case 1: // AppStart -> SelfInfo
       {
         const r = this.radio;
         return reply(new W().u8(5).u8(1).u8(r.txPower).u8(r.maxTxPower).bytes(o.key).i32(Math.round((o.lat ?? 0) * 1e6)).i32(Math.round((o.lon ?? 0) * 1e6))
-          .bytes([0, 0, 0]).u8(r.manualAdd).u32(r.freq).u32(r.bw).u8(r.sf).u8(r.cr).str(o.name).done());
+          .bytes([r.multiAcks, r.advertLoc, r.telemetry]).u8(r.manualAdd).u32(r.freq).u32(r.bw).u8(r.sf).u8(r.cr).str(o.name).done());
       }
       case 8: case 11: case 12: case 14: case 38: { // SetAdvertName, SetRadioParams, SetTxPower, SetAdvertLatLon, SetOtherParams
         if (this.refuse.has(f[0])) return reply(Uint8Array.of(1));
         const b = Buffer.from(f), r = this.radio;
         if (f[0] === 8) o.name = b.subarray(1).toString("utf8");
         if (f[0] === 11) Object.assign(r, { freq: b.readUInt32LE(1), bw: b.readUInt32LE(5), sf: b[9], cr: b[10] });
+        if (f[0] === 11 && f.length >= 12 && this.extras) this.extras.clientRepeat = b[11];
         if (f[0] === 12) r.txPower = b[1];
         if (f[0] === 14) { o.lat = b.readInt32LE(1) / 1e6; o.lon = b.readInt32LE(5) / 1e6; }
-        if (f[0] === 38) r.manualAdd = b[1];
+        if (f[0] === 38) { r.manualAdd = b[1]; if (f.length >= 5) Object.assign(r, { telemetry: b[2], advertLoc: b[3], multiAcks: b[4] }); }
         return reply(Uint8Array.of(0));
       }
       case 54: // SetFloodScopeKey: 0, key(16) or nothing to clear
@@ -444,6 +455,25 @@ export class FakeMeshCore {
         if (answer === null) return;
         return reply(new W().u8(29).str((m && this.radioCliTags ? m[1] : "") + answer).done());
       }
+      case 19: this.reboots++; return; // Reboot "reboot": restarts without answering
+      case 40: // GetCustomVars -> 21, "name:value,..." NUL-ended
+        if (!this.customVars) return reply(Uint8Array.of(1, 1));
+        return reply(new W().u8(21).str(Object.entries(this.customVars).map(([k, v]) => `${k}:${v}`).join(",")).u8(0).done());
+      case 41: { // SetCustomVar "name:value" NUL-ended
+        const t = Buffer.from(f.subarray(1)).toString("utf8").replace(/\0.*$/s, ""), i = t.indexOf(":");
+        if (!this.customVars || i < 1 || !(t.slice(0, i) in this.customVars)) return reply(Uint8Array.of(1, 6));
+        this.customVars[t.slice(0, i)] = t.slice(i + 1);
+        return reply(Uint8Array.of(0));
+      }
+      case 60: { // GetAllowedRepeatFreq -> 26, (low kHz, high kHz) pairs
+        if (!this.extras?.repeatFreqs) return reply(Uint8Array.of(1, 1));
+        const w = new W().u8(26); for (const [lo, hi] of this.extras.repeatFreqs) w.u32(lo).u32(hi);
+        return reply(w.done());
+      }
+      case 61: // SetPathHashMode: 0, mode (0-2)
+        if (!this.extras || f[2] > 2) return reply(Uint8Array.of(1, 6));
+        this.extras.pathHashMode = f[2];
+        return reply(Uint8Array.of(0));
       case 56: { // GetStats: type (1 = radio)
         const st = this.radioStats;
         if (f[1] !== 1 || !st) return reply(Uint8Array.of(1, 1));

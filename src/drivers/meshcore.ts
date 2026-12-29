@@ -13,6 +13,7 @@ import { MEDIA_DATA_TYPE, mediaPiece, mediaRequest, mediaRequestOf } from "../me
 import { MCOIMG_DATA_TYPE, MCOIMG_CHANNEL_DATA_MAX, CHANNEL_DATA_MIN_FIRMWARE, mcoimgChannelData, mcoimgFromChannelData, mcoimgText } from "../mcoimg.js";
 import { TEAM_DATA_TYPE, parseTeamData, parseTeamTel, type TeamAlert, type TeamInfo, type TeamPosition } from "../team.js";
 import { isOneEmoji, checkPatch, tooLong, type Caps, type NodeStatus, type RadioDriver, type Reply, type RadioSettings, type SettingField } from "./types.js";
+import { MESHCORE_PRESETS } from "./meshcore-presets.js";
 
 /** A meshcore.js connection (Connection subclass), already connected. */
 export type MeshCoreConnection = any;
@@ -162,6 +163,31 @@ const SET_FLOOD_SCOPE = 54, SET_DEFAULT_FLOOD_SCOPE = 63, GET_DEFAULT_FLOOD_SCOP
 const ERR_UNSUPPORTED = 1;
 /** A command for the radio's own command line: [0x42][text]; its reply: [29][text], starting with the tag sent. */
 const RUN_CLI_COMMAND = 0x42, CLI_REPLY = 29;
+/**
+ * Newer settings commands: 38 the "other" settings in one (adding contacts by hand, who may ask for telemetry, the
+ * position in adverts, extra delivery confirmations), 40/41 read and set the radio's custom settings (21 answers), 60
+ * the frequencies it allows client repeat on (26 answers), 61 the path hash size, 19 restart.
+ */
+const SET_OTHER_PARAMS = 38, GET_CUSTOM_VARS = 40, SET_CUSTOM_VAR = 41, CUSTOM_VARS = 21, GET_REPEAT_FREQS = 60, REPEAT_FREQS = 26,
+  SET_PATH_HASH_MODE = 61, REBOOT = 19;
+/** Who may ask this radio for each kind of telemetry: 2 bits each in its telemetry byte (battery, location, sensors). */
+const TELEMETRY_CHOICES = [{ value: 0, label: "Nobody" }, { value: 1, label: "Only contacts you allow" }, { value: 2, label: "Everyone" }];
+/** The radio's custom settings, as it lists them ("gps:1,gps_interval:900", NUL-ended): by name. */
+export function parseCustomVars(data: Uint8Array): Record<string, string> {
+  const end = data.indexOf(0), text = Buffer.from(data.subarray(0, end < 0 ? data.length : end)).toString("utf8"), out: Record<string, string> = {};
+  for (const part of text.split(",")) {
+    const i = part.indexOf(":");
+    if (i > 0) out[part.slice(0, i).trim()] = part.slice(i + 1).trim();
+  }
+  return out;
+}
+/** The frequency ranges a radio allows client repeat on: pairs of kHz (u32 little-endian). */
+export function parseRepeatFreqs(data: Uint8Array): { lo: number; hi: number }[] {
+  const b = Buffer.from(data), out: { lo: number; hi: number }[] = [];
+  for (let i = 0; i + 8 <= b.length; i += 8) out.push({ lo: b.readUInt32LE(i), hi: b.readUInt32LE(i + 4) });
+  return out;
+}
+const fmtMhz = (khz: number) => `${+(khz / 1000).toFixed(3)}`;
 /** Send channel data (pictures): [62][channel][path length, 0xFF: flood][data type u16 LE][data]. */
 const SEND_CHANNEL_DATA = 62, FLOOD = 0xff;
 /**
@@ -374,6 +400,15 @@ export class MeshCoreDriver implements RadioDriver {
    */
   private region?: string;
   private regionSaved = false;
+  /**
+   * Device-info bytes newer firmware sends past what meshcore.js reads: client repeat (byte 80) and the path hash mode
+   * (81: 0-2, one to three bytes per hop). Undefined: older firmware, which has neither.
+   */
+  private devExtra?: { clientRepeat: number; pathHashMode: number };
+  /** The radio's custom settings (gps, gps_interval...); undefined: its firmware has none. */
+  private customVars?: Record<string, string>;
+  /** The frequency ranges it allows client repeat on (kHz). */
+  private repeatFreqs?: { lo: number; hi: number }[];
   /** How many contacts the radio can keep (newer firmware says). */
   contactsMax?: number;
   /** Whether the radio's firmware sends channel data: pictures then go out as it, as MeshCore Open sends them. */
@@ -498,6 +533,7 @@ export class MeshCoreDriver implements RadioDriver {
       const chans = Number(info?.reserved?.[1]);                // how many channel slots it has (8 on older firmware, 40 now)
       if (chans > 0) this.channelMax = Math.min(chans, MAX_CHANNEL_SLOTS);
     } catch { /* older firmware: no device info */ }
+    await this.loadExtras();
     await st.run("region", () => this.loadRegion());
     await st.run("clock", () => this.syncClock());
     await st.run("channels", () => this.loadChannels(), (n) => `${n} slot${n === 1 ? "" : "s"}`);
@@ -550,7 +586,10 @@ export class MeshCoreDriver implements RadioDriver {
     c.on(0x92, (d: { data: Uint8Array }) => { this.radio2Next = d.data[0] === 0xa1; });
     c.on(CLI_REPLY, (d: { data: Uint8Array }) => this.radioCliReply(d.data));
     // Newer firmware (see NEWER_PUSHES in meshcore-link.ts). A contact the radio dropped to make room stays in the app.
-    c.on("rx", (f: ArrayLike<number>) => { if (f[0] === 7 || f[0] === 16) this.lastMsgFrame = Uint8Array.from(f); });
+    c.on("rx", (f: ArrayLike<number>) => {
+      if (f[0] === 7 || f[0] === 16) this.lastMsgFrame = Uint8Array.from(f);
+      if (f[0] === Constants.ResponseCodes.DeviceInfo) this.devExtra = f.length >= 82 ? { clientRepeat: f[80], pathHashMode: f[81] } : undefined;
+    });
     c.on(P.LoginSuccess, (d: any) => { if (!this.stopped) this.answer("login", d.pubKeyPrefix, { ok: true, admin: !!d.reserved }); });
     c.on(0x86, (d: { data: Uint8Array }) => { if (!this.stopped) this.answer("login", d.data.subarray(1, 7), { ok: false }); });
     c.on(P.StatusResponse, (d: any) => { if (!this.stopped) this.answer("status", d.pubKeyPrefix, d.statusData); });
@@ -1850,22 +1889,62 @@ export class MeshCoreDriver implements RadioDriver {
 
   // ---- settings ----
 
-  /** Name, radio, the position it advertises, and whether it adds contacts by itself, as form fields. */
+  /** Settings newer firmware has: its custom settings (GPS) and the frequencies it allows client repeat on. Best effort. */
+  private async loadExtras() {
+    try {
+      const r = await this.run("its custom settings", () => this.sendExpecting(Uint8Array.of(GET_CUSTOM_VARS), CUSTOM_VARS));
+      this.customVars = parseCustomVars(r?.data ?? new Uint8Array());
+    } catch { this.customVars = undefined; }
+    if (!this.devExtra) return;
+    try {
+      const r = await this.run("its repeat frequencies", () => this.sendExpecting(Uint8Array.of(GET_REPEAT_FREQS), REPEAT_FREQS));
+      this.repeatFreqs = parseRepeatFreqs(r?.data ?? new Uint8Array());
+    } catch { this.repeatFreqs = undefined; }
+  }
+
+  /**
+   * Its settings as form fields: name; radio (with the phone apps' presets) and client repeat; who may ask it for
+   * telemetry; the position it advertises and its GPS; adding contacts; region; path hash size. Plus its actions.
+   */
   settings(): RadioSettings | null {
     const x = this.self;
     if (!x) return null;
-    const restart = true, fields: SettingField[] = [
+    const restart = true, r: ArrayLike<number> = x.reserved ?? [0, 0, 0], tm = Number(r[2]) || 0, ex = this.devExtra, vars = this.customVars;
+    const mhz = x.radioFreq / 1000, khz = x.radioBw / 1000;
+    const preset = MESHCORE_PRESETS.find((p) => Math.abs(p.freq - mhz) < 0.0005 && p.bw === khz && p.sf === x.radioSf && p.cr === x.radioCr);
+    const who = (bits: number) => Math.min(2, (tm >> bits) & 3);
+    const ranges = this.repeatFreqs?.length ? ` (${this.repeatFreqs.map((f) => f.lo === f.hi ? fmtMhz(f.lo) : `${fmtMhz(f.lo)}–${fmtMhz(f.hi)}`).join(", ")} MHz)` : "";
+    const fields: SettingField[] = [
       { key: "owner.name", section: "Owner", label: "Name", type: "text", value: x.name ?? "", maxBytes: 31, help: "Sent in its adverts and before its channel messages" },
-      { key: "radio.freq", section: "Radio", label: "Frequency", type: "number", value: x.radioFreq / 1000, min: 150, max: 2500, step: 0.001, unit: "MHz", restart },
-      { key: "radio.bw", section: "Radio", label: "Bandwidth", type: "select", value: x.radioBw / 1000, unit: "kHz", restart,
-        options: withCurrent(BANDWIDTHS, x.radioBw / 1000).map((v) => ({ value: v, label: String(v) })) },
+      { key: "radio.preset", section: "Radio", label: "Preset", type: "select", value: preset?.name ?? "", restart,
+        options: [{ value: "", label: "Custom" }, ...MESHCORE_PRESETS.map((p) => ({ value: p.name, label: `${p.name} (${p.freq} MHz)`,
+          sets: { "radio.freq": p.freq, "radio.bw": p.bw, "radio.sf": p.sf, "radio.cr": p.cr } }))],
+        help: "The usual radio settings for an area, as the phone apps list them. Picking one fills in the four below. Off-Grid ones are for client repeat" },
+      { key: "radio.freq", section: "Radio", label: "Frequency", type: "number", value: mhz, min: 150, max: 2500, step: 0.001, unit: "MHz", restart },
+      { key: "radio.bw", section: "Radio", label: "Bandwidth", type: "select", value: khz, unit: "kHz", restart,
+        options: withCurrent(BANDWIDTHS, khz).map((v) => ({ value: v, label: String(v) })) },
       { key: "radio.sf", section: "Radio", label: "Spreading factor", type: "number", value: x.radioSf, min: 5, max: 12, restart },
       { key: "radio.cr", section: "Radio", label: "Coding rate", type: "number", value: x.radioCr, min: 5, max: 8, restart,
         help: "Every node you talk to needs the same frequency, bandwidth, spreading factor and coding rate" },
+      ...(ex ? [{ key: "radio.repeat", section: "Radio", label: "Client repeat", type: "bool" as const, value: !!ex.clientRepeat, restart,
+        help: `Pass on other radios' packets, for meshing off-grid without repeaters. Only on the frequencies the radio allows${ranges}` }] : []),
       { key: "radio.txPower", section: "Radio", label: "TX power", type: "number", value: x.txPower, min: 1, max: Math.max(1, x.maxTxPower || 30), unit: "dBm" },
-      { key: "position.lat", section: "Position it advertises", label: "Latitude", type: "number", value: x.advLat / 1e6, min: -90, max: 90, step: 0.000001 },
-      { key: "position.lon", section: "Position it advertises", label: "Longitude", type: "number", value: x.advLon / 1e6, min: -180, max: 180, step: 0.000001,
+      { key: "privacy.base", section: "Privacy", label: "Who can ask for its battery", type: "select", value: who(0), options: TELEMETRY_CHOICES,
+        help: "Basic telemetry: battery level and similar" },
+      { key: "privacy.location", section: "Privacy", label: "Who can ask for its location", type: "select", value: who(2), options: TELEMETRY_CHOICES },
+      { key: "privacy.sensors", section: "Privacy", label: "Who can ask for its sensors", type: "select", value: who(4), options: TELEMETRY_CHOICES,
+        help: "Only contacts you allow: the contacts given that permission in the phone apps" },
+      { key: "privacy.advertPosition", section: "Privacy", label: "Share its position in adverts", type: "bool", value: (Number(r[1]) || 0) !== 0,
+        help: "Off: its adverts carry no position, whatever is set under Location" },
+      { key: "privacy.multiAck", section: "Privacy", label: "Extra delivery confirmations", type: "bool", value: (Number(r[0]) || 0) !== 0,
+        help: "Confirm each direct message it receives more than once, so fewer confirmations are lost on a busy mesh" },
+      { key: "position.lat", section: "Location & GPS", label: "Latitude", type: "number", value: x.advLat / 1e6, min: -90, max: 90, step: 0.000001 },
+      { key: "position.lon", section: "Location & GPS", label: "Longitude", type: "number", value: x.advLon / 1e6, min: -180, max: 180, step: 0.000001,
         help: "0 and 0: it shares no position" },
+      ...(vars && "gps" in vars ? [{ key: "gps.on", section: "Location & GPS", label: "GPS", type: "bool" as const, value: vars.gps === "1",
+        help: "On: the radio takes its position from its GPS" }] : []),
+      ...(vars && "gps_interval" in vars ? [{ key: "gps.interval", section: "Location & GPS", label: "GPS update every", type: "number" as const,
+        value: Number(vars.gps_interval) || 0, min: 0, max: 86400, unit: "s" }] : []),
       { key: "contacts.autoAdd", section: "Contacts", label: "Add new contacts automatically", type: "bool", value: !x.manualAddContacts,
         help: "Off: nodes heard advertising show here, and you add the ones you want from their card" },
     ];
@@ -1876,7 +1955,17 @@ export class MeshCoreDriver implements RadioDriver {
     fields.push({ key: "region.labels", section: "Region", label: "Regions to recognize", type: "text", value: this.regionLabelsText(), maxBytes: 200,
       optional: true, help: "Region names to show on Traffic packets tagged with them, separated by spaces or commas, e.g. west pnw wa sea. " +
         "Your own region is always recognized. A packet tagged with a region not listed shows as ?. Kept by this app, not on the radio." });
-    return { fields };
+    if (ex) fields.push({ key: "advanced.pathHash", section: "Advanced", label: "Path hash size", type: "select", value: Math.min(2, ex.pathHashMode) + 1, unit: "bytes",
+      options: [1, 2, 3].map((v) => ({ value: v, label: String(v) })),
+      help: "How many bytes name each repeater in a route. More tells repeaters apart better; use what your mesh uses" });
+    return { fields, actions: [
+      { key: "syncClock", label: "Sync clock", help: "Set the radio's clock to this PC's time. Watch also does this when it connects, if the clock is off" },
+      { key: "reboot", label: "Reboot", help: "Restart the radio", confirm: "Restart the radio? Watch reconnects to it by itself." },
+      { key: "forgetRoutes", label: "Forget all routes", help: "Clear the route the radio keeps to each contact. It finds new ones by flooding",
+        confirm: "Forget the route to every contact? The radio finds new ones by flooding its next message to each." },
+      { key: "removeContacts", label: "Remove all contacts", danger: true, help: "Take every contact off the radio. They show here again as they advertise",
+        confirm: "Remove every contact from the radio? This can't be undone: their saved routes go too. Nodes show here again as they advertise." },
+    ] };
   }
 
   private regionLabelsText() {
@@ -1897,14 +1986,31 @@ export class MeshCoreDriver implements RadioDriver {
         throw new Error(why ? `The radio refused ${what}: ${why}` : `The radio refused ${what}`);
       }
     };
+    const R = Constants.ResponseCodes, on = (k: string) => !!(k in p ? p[k] : now.fields.find((f) => f.key === k)?.value);
+    const preset = p["radio.preset"] ? MESHCORE_PRESETS.find((x) => x.name === p["radio.preset"]) : undefined;
+    if (preset) for (const [k, v] of Object.entries({ "radio.freq": preset.freq, "radio.bw": preset.bw, "radio.sf": preset.sf, "radio.cr": preset.cr })) if (!(k in p)) p[k] = v;
     try {
       if (has("owner.name")) await step("the name", () => c.setAdvertName(p["owner.name"]));
-      if (has("radio.freq", "radio.bw", "radio.sf", "radio.cr"))
-        await step("the radio settings", () => c.setRadioParams(Math.round(val("radio.freq") * 1000), Math.round(val("radio.bw") * 1000), val("radio.sf"), val("radio.cr")));
+      if (has("radio.freq", "radio.bw", "radio.sf", "radio.cr", "radio.repeat")) {
+        // [11][freq kHz][bw Hz][sf][cr], and client repeat after them on firmware that has it
+        const f = Buffer.alloc(this.devExtra ? 12 : 11);
+        f[0] = 11; f.writeUInt32LE(Math.round(val("radio.freq") * 1000), 1); f.writeUInt32LE(Math.round(val("radio.bw") * 1000), 5);
+        f[9] = val("radio.sf"); f[10] = val("radio.cr");
+        if (this.devExtra) f[11] = on("radio.repeat") ? 1 : 0;
+        await step("the radio settings", () => this.sendExpecting(f, R.Ok, { 6: "a value it doesn't take (client repeat works only on the frequencies it allows)" }));
+      }
       if (has("radio.txPower")) await step("the TX power", () => c.setTxPower(val("radio.txPower")));
       if (has("position.lat", "position.lon"))
         await step("the position", () => c.setAdvertLatLong(Math.round(val("position.lat") * 1e6), Math.round(val("position.lon") * 1e6)));
-      if (has("contacts.autoAdd")) await step("the contacts setting", () => c.setOtherParams(p["contacts.autoAdd"] ? 0 : 1));
+      if (has("contacts.autoAdd", "privacy.base", "privacy.location", "privacy.sensors", "privacy.advertPosition", "privacy.multiAck")) {
+        // all of them in one: [38][add contacts by hand][telemetry: sensors<<4 | location<<2 | battery][position in adverts][extra acks]
+        const telemetry = (val("privacy.sensors") << 4) | (val("privacy.location") << 2) | val("privacy.base");
+        await step(has("contacts.autoAdd") && !has("privacy.base", "privacy.location", "privacy.sensors", "privacy.advertPosition", "privacy.multiAck") ? "the contacts setting" : "the privacy settings",
+          () => this.sendExpecting(Uint8Array.of(SET_OTHER_PARAMS, on("contacts.autoAdd") ? 0 : 1, telemetry, on("privacy.advertPosition") ? 1 : 0, on("privacy.multiAck") ? 1 : 0), R.Ok));
+      }
+      if (has("gps.on")) await step("the GPS setting", () => this.setCustomVar("gps", on("gps.on") ? "1" : "0"));
+      if (has("gps.interval")) await step("the GPS interval", () => this.setCustomVar("gps_interval", String(Math.round(val("gps.interval")))));
+      if (has("advanced.pathHash")) await step("the path hash size", () => this.sendExpecting(Uint8Array.of(SET_PATH_HASH_MODE, 0, val("advanced.pathHash") - 1), R.Ok));
       if (has("region.name")) {
         const name = String(p["region.name"]).trim().replace(/^#/, "");
         if (/[\s#]/.test(name)) throw new Error("Region: one name, without spaces (e.g. sea)");
@@ -1918,11 +2024,52 @@ export class MeshCoreDriver implements RadioDriver {
       // What the radio took, even when one part was refused
       try {
         const self = this.self = await this.run("its own details", () => c.getSelfInfo());
+        if (has("radio.repeat", "advanced.pathHash")) await this.run("device info", () => c.deviceQuery(Constants.SupportedCompanionProtocolVersion)).catch(() => {});
+        if (has("gps.on", "gps.interval")) await this.loadExtras();
         if (has("region.name") && this.regionSaved) this.region = (await this.run("its region", () => this.savedRegion())) ?? this.region;
         if (s.myNode != null) s.emit({ type: "node", node: s.touch(s.myNode, { name: self.name || undefined, short: shortName(self.name), ...position(self.advLat, self.advLon) }) });
         s.emit({ type: "settings", settings: this.settings() });
       } catch { /* the radio went away: it is read again on reconnect */ }
     }
+  }
+
+  private setCustomVar(name: string, value: string) {
+    return this.sendExpecting(Uint8Array.from([SET_CUSTOM_VAR, ...Buffer.from(`${name}:${value}`, "utf8"), 0]), Constants.ResponseCodes.Ok);
+  }
+
+  /** Do one of the settings' actions (see settings()): what happened, in words. */
+  async radioAction(action: string, progress: (done: number, total: number) => void): Promise<string> {
+    const s = this.state, c = this.conn, R = Constants.ResponseCodes;
+    if (this.stopped) throw new Error("Radio is not connected right now");
+    if (action === "syncClock") {
+      const r = await this.run("its clock", () => c.getDeviceTime());
+      const now = Math.floor(s.now() / 1000), off = (Number(r?.epochSecs) >>> 0) - now;
+      await this.run("setting its clock", () => c.setDeviceTime(now));
+      return Math.abs(off) <= 1 ? "Its clock was already right (within a second of this PC's)" : `Its clock was ${fmtSkew(off)}; set it to this PC's time`;
+    }
+    if (action === "reboot") {
+      // it restarts without answering
+      await this.run("restarting it", () => Promise.resolve(c.sendToRadioFrame(Uint8Array.from([REBOOT, ...Buffer.from("reboot")]))));
+      return "Restarting: Watch reconnects to it by itself";
+    }
+    if (action === "forgetRoutes" || action === "removeContacts") {
+      const remove = action === "removeContacts", nums = [...this.contacts].filter((n) => this.keys.has(n) && n !== s.myNode);
+      let done = 0, failed = 0;
+      progress(0, nums.length);
+      for (const num of nums) {
+        if (this.stopped) throw new Error("Radio disconnected before it finished");
+        const key = this.keys.get(num)!;
+        try {
+          await this.run(remove ? "removing a contact" : "clearing its path", () => this.sendExpecting(Uint8Array.from([remove ? 15 : 13, ...key]), R.Ok));
+          this.routes.delete(num);
+          if (remove) { this.uncache([num]); const m = this.markContact(num, false); if (m) s.emit({ type: "node", node: m }); }
+        } catch (e) { if ((e as any)?.code !== 2) failed++; }  // 2: not in its list any more
+        progress(++done, nums.length);
+      }
+      const what = remove ? `Removed ${done - failed} contact${done - failed === 1 ? "" : "s"}` : `Forgot the routes to ${done - failed} contact${done - failed === 1 ? "" : "s"}`;
+      return failed ? `${what}; the radio refused ${failed}` : what;
+    }
+    throw new Error(`Unknown action: ${action}`);
   }
 
   detach() {
