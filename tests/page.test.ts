@@ -37,11 +37,39 @@ describe("page colours", () => {
 });
 
 describe("map page", () => {
+  it("switches colour themes from the 🎨 menu, remembers the choice, and puts it on before the page draws", async () => {
+    page = await bootPage();
+    page.send(snapshot());
+    await page.wait(50);
+    const root = page.window.document.documentElement;
+    expect(root.dataset.theme).toBeUndefined();                                         // Navy by default
+    page.click(page.$("#themeBtn"));
+    expect(page.$("#themes").classList.contains("show")).toBe(true);
+    expect(page.$$("#themes [data-theme-id]").map((b: any) => [b.dataset.themeId, b.getAttribute("aria-checked")])).toEqual(
+      [["", "true"], ["crimson", "false"], ["black", "false"], ["forest", "false"], ["slate", "false"]]);
+    expect(text(page.$('#themes [data-theme-id="crimson"]'))).toBe("Dark red on blackBlack, with red accents");
+    page.click(page.$('#themes [data-theme-id="crimson"]'));
+    expect(root.dataset.theme).toBe("crimson");
+    expect(page.window.localStorage.getItem("theme")).toBe("crimson");
+    expect(page.$('#themes [data-theme-id="crimson"]').getAttribute("aria-checked")).toBe("true");
+    page.window.document.dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Escape" }));
+    expect(page.$("#themes").classList.contains("show")).toBe(false);
+    page.click(page.$("#themeBtn")); page.click(page.$('#themes [data-theme-id=""]'));  // back to Navy
+    expect(root.dataset.theme).toBeUndefined();
+    expect(page.window.localStorage.getItem("theme")).toBeNull();
+    page.click(page.$("#map"));                                                         // a click elsewhere closes it
+    expect(page.$("#themes").classList.contains("show")).toBe(false);
+    page.close();
+    page = await bootPage({ localStorage: { theme: "forest" } });
+    expect(page.window.document.documentElement.dataset.theme).toBe("forest");          // from the saved choice, at load
+    expect(page.errors).toEqual([]);
+  });
+
   it("boots and renders a snapshot with history", async () => {
     page = await bootPage();
     page.send(snapshot());
     await page.wait(400);
-    expect(text(page.$("#status"))).toBe("Radio connected ble testRadio ▾"); // status text + the Radio button
+    expect(text(page.$("#status"))).toBe("Radio connected ble testRadio ▾🎨"); // status text + the Radio and theme buttons
     expect(page.$$("#nodes .row").length).toBe(3);
     expect(page.$$("#feed .row.hist").length).toBe(1);
     expect(page.$("#msgs .row").innerHTML).toContain("hello &lt;b&gt;mesh&lt;/b&gt;"); // escaped, not rendered

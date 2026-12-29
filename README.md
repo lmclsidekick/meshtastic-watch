@@ -59,6 +59,11 @@ arrange it to suit your screen, and the page remembers your layout on that brows
 - **Show the legend**: it starts folded to its title at the bottom right of the map, so it doesn't cover the map. Click
   **Legend** to open it; it stays open until you fold it again.
 - **Hide the timeline**: click ▾ at the left of the timeline bar. Click **Timeline ▸** to show it again.
+- **Change the colours**: click 🎨 next to **Radio ▾** at the top of the map and pick a theme: **Navy** (the default,
+  the phone apps' colours), **Dark red on black**, **Black** (pure black, for dark rooms and OLED screens), **Forest**
+  (dark green) or **Slate** (soft grey with violet). The page puts your choice on before it draws, so it doesn't flash
+  the default first. Node colours, map links and status colours (green for OK, red for trouble) stay the same in
+  every theme.
 
 On a narrow screen (a phone) the columns stack and the dividers are hidden.
 
