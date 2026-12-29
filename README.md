@@ -201,6 +201,13 @@ Then open http://localhost:3000 and pick a radio on the page, or set it in `dock
   tagged with a region that isn't listed shows **?**. Your own region is always recognized. A packet only carries a
   code worked out from the region name, so a region can't be named unless it is listed. The list is kept with the
   radio's history, not on the radio.
+- **MeshCore command line:** under the settings, for firmware that has a command line (the phone apps' command
+  screen uses the same one). Type a command (`ver`, `get radio`, `get tx.media`...) and its reply shows below. The firmware's documentation lists
+  them: `help` works only in a USB text terminal, not here. It goes
+  over the connection Watch already has, so Watch stays connected and the radio keeps working. Commands that restart,
+  turn off or erase the radio are asked about first. Watch never asks for the radio's private key (`get prv.key`).
+  A reply goes only to the page that sent the command, and only a page on the PC running Watch can send one.
+  Firmware without a command line says so.
 
 **Use this browser's location** (next to the position fields) fills in the latitude and longitude from the browser.
 The browser asks first. Its position comes from Wi-Fi or the computer's location services, so check it is close enough
