@@ -158,6 +158,8 @@ export const regionKey = (name: string) => createHash("sha256").update(`#${name}
 /** Command codes for the region: 54 set it for this connection (v8+), 63 save it on the radio, 64 read the saved one. */
 const SET_FLOOD_SCOPE = 54, SET_DEFAULT_FLOOD_SCOPE = 63, GET_DEFAULT_FLOOD_SCOPE = 64, DEFAULT_FLOOD_SCOPE = 28;
 const ERR_UNSUPPORTED = 1;
+/** A command for the radio's own command line: [0x42][text]; its reply: [29][text], starting with the tag sent. */
+const RUN_CLI_COMMAND = 0x42, CLI_REPLY = 29;
 /** Send channel data (pictures): [62][channel][path length, 0xFF: flood][data type u16 LE][data]. */
 const SEND_CHANNEL_DATA = 62, FLOOD = 0xff;
 /**
@@ -320,7 +322,7 @@ type Ping = { t0: number; timer?: NodeJS.Timeout; tag?: number; prefix?: string;
 export class MeshCoreDriver implements RadioDriver {
   readonly kind = "meshcore" as const;
   readonly caps: Caps = { traffic: true, neighbors: false, ping: true, favorites: false, refresh: false, scan: true, login: true, settings: true,
-    channels: true, text: { maxBytes: MESHCORE_TEXT_MAX, prefix: true } };
+    channels: true, radioCommand: true, text: { maxBytes: MESHCORE_TEXT_MAX, prefix: true } };
   /** How many channel slots the radio answered for (read on connect), and how many it says it has. */
   private slotCount = 0;
   private channelMax?: number;
@@ -338,6 +340,8 @@ export class MeshCoreDriver implements RadioDriver {
   private lastVia = new Map<number, "flood" | "direct">();
   /** One command at a time per repeater (its replies come back in order, and each fills a packet). */
   private cliChains = new Map<number, Promise<unknown>>();
+  /** The command for this radio's own command line waiting for its reply (one at a time), by the tag it was sent with. */
+  private radioCmd?: { tag: string; resolve: (v: string) => void; reject: (e: Error) => void };
   /** The last contact-message frame the radio sent, as it came (room posts carry their author in it). */
   private lastMsgFrame?: Uint8Array;
   /** When the next advert is allowed (ms epoch). */
@@ -514,6 +518,7 @@ export class MeshCoreDriver implements RadioDriver {
     c.on(0x8d, (d: { data: Uint8Array }) => { if (!this.stopped) this.discoveryAnswer(d.data); });
     // MediaMesh firmware: the packet log that comes next was heard on the radio's second radio (profile 0xA1)
     c.on(0x92, (d: { data: Uint8Array }) => { this.radio2Next = d.data[0] === 0xa1; });
+    c.on(CLI_REPLY, (d: { data: Uint8Array }) => this.radioCliReply(d.data));
     // Newer firmware (see NEWER_PUSHES in meshcore-link.ts). A contact the radio dropped to make room stays in the app.
     c.on("rx", (f: ArrayLike<number>) => { if (f[0] === 7 || f[0] === 16) this.lastMsgFrame = Uint8Array.from(f); });
     c.on(P.LoginSuccess, (d: any) => { if (!this.stopped) this.answer("login", d.pubKeyPrefix, { ok: true, admin: !!d.reserved }); });
@@ -1545,6 +1550,50 @@ export class MeshCoreDriver implements RadioDriver {
     s.emit({ type: "node", node: s.touch(num) }); s.alerts?.heard(num);
   }
 
+  /**
+   * Run a command on this radio's own command line ("get tx.media", "ver", "get radio"), as the phone apps' command screen
+   * does, and resolve with its reply. Firmware that has a command line takes it over this connection (command 0x42),
+   * so Watch stays connected; older firmware refuses it. Each starts with a tag ("3F|") the radio copies into its
+   * reply, so a late reply isn't taken for the next command's. The radio's private key is never asked for here.
+   */
+  radioCommand(text: string): Promise<string> {
+    const line = text.trim();
+    if (!line) throw new Error("Enter a command");
+    if (/[\r\n\0]/.test(line)) throw new Error("One command at a time (no line breaks)");
+    if (Buffer.byteLength(line, "utf8") > REPEATER_COMMAND_MAX) throw new Error(`Commands are at most ${REPEATER_COMMAND_MAX} bytes`);
+    if (/^get\s+prv\.key\b/i.test(line)) throw new Error("Watch doesn't show the radio's private key: anyone who has it can pose as this radio");
+    if (this.stopped) throw new Error("Radio is not connected right now");
+    const tag = `${(this.cliTag++ & 0xff).toString(16).toUpperCase().padStart(2, "0")}|`, R = Constants.ResponseCodes;
+    const restarts = /^(reboot|poweroff|shutdown)\b/i.test(line), ms = this.opts.commandTimeoutMs;
+    // Its own wait (not run's), so a command that gets no answer stops waiting for one before the next goes
+    return this.run(`radio command "${describeCommand(line)}"`, () => new Promise<string>((resolve, reject) => {
+      const c = this.conn;
+      if (this.stopped) return reject(new Error("Radio is not connected right now"));
+      const end = () => { clearTimeout(timer); c.off(R.Err, onErr); if (this.radioCmd === p) this.radioCmd = undefined; };
+      const p = { tag, resolve: (v: string) => { end(); resolve(v); }, reject: (e: Error) => { end(); reject(e); } };
+      const onErr = (r: any) => p.reject(new Error(r?.errCode === ERR_UNSUPPORTED
+        ? "This radio's firmware has no command line Watch can use: update its firmware" : `The radio refused it (error ${r?.errCode ?? "?"})`));
+      const timer = setTimeout(() => p.reject(new Error(`No answer from the radio within ${Math.round(ms / 1000)}s`)), ms);
+      this.radioCmd = p;
+      c.once(R.Err, onErr);
+      Promise.resolve(c.sendToRadioFrame(Uint8Array.from([RUN_CLI_COMMAND, ...Buffer.from(tag + line, "utf8")])))
+        .catch((e: unknown) => p.reject(e instanceof Error ? e : new Error(String(e))));
+    }), 0).catch((e) => {
+      // A radio told to restart may go before it answers
+      if (restarts && this.stopped) return "Sent: the radio restarts now";
+      throw e;
+    });
+  }
+
+  /** The radio's reply to a command for its own command line: to the one waiting, by its tag (or untagged, from firmware that doesn't copy it). */
+  private radioCliReply(data: Uint8Array) {
+    const p = this.radioCmd;
+    if (!p || this.stopped) return; // a late reply to one that gave up
+    const text = Buffer.from(data).toString("utf8").replace(/\0+$/, "");
+    if (text.startsWith(p.tag)) p.resolve(text.slice(p.tag.length).replace(/^ /, ""));
+    else if (!/^[0-9A-F]{2}\|/i.test(text)) p.resolve(text);
+  }
+
   /** The route chosen for each repeater, kept with this radio's history ("direct", the radio's saved path, isn't kept). */
   private savedRepeaterRoutes(): Map<number, RepeaterRoute> {
     try {
@@ -1794,5 +1843,6 @@ export class MeshCoreDriver implements RadioDriver {
     this.awaiting.clear(); this.logins.clear();
     for (const p of new Set(this.cliPending.values())) { clearTimeout(p.timer); p.reject(new Error("Radio disconnected before the answer arrived")); }
     this.cliPending.clear(); this.cliChains.clear();
+    this.radioCmd?.reject(new Error("Radio disconnected before the answer arrived"));
   }
 }

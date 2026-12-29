@@ -138,6 +138,14 @@ export class FakeMeshCore {
     if (verb === "time") return "OK - clock set";
     return "Unknown command";
   };
+  /**
+   * The radio's own command line (command 0x42, reply 29): its reply to a command, null for none. Unset: firmware
+   * without one (it refuses the command). Commands it was sent, with their tag, are in radioCommands.
+   */
+  radioCli?: (cmd: string) => string | null;
+  radioCommands: string[] = [];
+  /** When false, the radio's command line copies no reply tag. */
+  radioCliTags = true;
   /** When false, repeaters copy no reply tag (older firmware). */
   cliTags = true;
   /** The route each login, status request and repeater command went by when sent (null: flooded) */
@@ -424,6 +432,14 @@ export class FakeMeshCore {
         if (i < 0) return reply(Uint8Array.of(1, 2)); // Err NotFound
         list.splice(i, 1);
         return reply(Uint8Array.of(0));
+      }
+      case 0x42: { // RunCliCommand: text (tag "XX|" first) -> 29, the reply (with the tag)
+        if (!this.radioCli || f.length < 2) return reply(Uint8Array.of(1, 1));
+        const text = Buffer.from(f.subarray(1)).toString("utf8").replace(/\0$/, "");
+        this.radioCommands.push(text);
+        const m = /^([0-9A-F]{2}\|)(.*)$/s.exec(text), answer = this.radioCli(m ? m[2] : text);
+        if (answer === null) return;
+        return reply(new W().u8(29).str((m && this.radioCliTags ? m[1] : "") + answer).done());
       }
       case 56: { // GetStats: type (1 = radio)
         const st = this.radioStats;

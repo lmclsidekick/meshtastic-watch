@@ -21,6 +21,8 @@ export type Caps = {
   settings?: boolean;
   /** add, rename and remove the radio's channels (MeshCore) */
   channels?: boolean;
+  /** run commands on the radio's own command line, as its phone apps' command screen does (MeshCore) */
+  radioCommand?: boolean;
   /**
    * The longest message the radio sends, in UTF-8 bytes. prefix: MeshCore counts "<radio name>: " before channel text,
    * and "@[<name>] " before a reply, inside the same limit.
@@ -64,6 +66,8 @@ export interface RadioDriver {
   status?(num: number): Promise<NodeStatus>;
   /** Send a text command to a repeater or room server logged in to as admin; its reply. */
   repeaterCommand?(num: number, text: string): Promise<string>;
+  /** Run a command on the radio's own command line; its reply. */
+  radioCommand?(text: string): Promise<string>;
   /** The radio's own settings as form fields; null until the radio has sent them. */
   settings?(): RadioSettings | null;
   /** Change some of them: keys from settings(), checked with checkPatch. Resolves once the radio took them. */

@@ -509,6 +509,55 @@ describe("a MeshCore radio", () => {
     await expect(s.saveSettings({ "radio.bw": 99 })).rejects.toThrow("Bandwidth: not one of the choices");
   });
 
+  describe("the radio's own command line", () => {
+    const saved = MESHCORE.commandTimeoutMs;
+    afterEach(() => { MESHCORE.commandTimeoutMs = saved; });
+
+    it("runs commands on it and shows its replies, staying connected", async () => {
+      const s = mgr.state, log = vi.spyOn(console, "log");
+      try {
+        expect(s.snapshot()).toMatchObject({ caps: { radioCommand: true } });
+        radio.radioCli = (cmd) => cmd === "get tx.media" ? "> auto (active=radio2)" : cmd === "ver" ? "1.19.0.2-halo-keym" : "Unknown command";
+        expect(await s.radioCommand("  get tx.media ")).toBe("> auto (active=radio2)");
+        expect(radio.radioCommands).toEqual([expect.stringMatching(/^[0-9A-F]{2}\|get tx\.media$/)]);
+        // Two at once: each gets its own reply, by its tag
+        expect(await Promise.all([s.radioCommand("ver"), s.radioCommand("frob")])).toEqual(["1.19.0.2-halo-keym", "Unknown command"]);
+        expect(new Set(radio.radioCommands.map((c) => c.slice(0, 3))).size).toBe(3);
+        // Firmware that doesn't copy the tag
+        radio.radioCliTags = false;
+        expect(await s.radioCommand("ver")).toBe("1.19.0.2-halo-keym");
+        expect(mgr.status.state).toBe("connected");
+        // meshcore.js doesn't know the reply: it isn't logged as an unknown frame (its bytes could be a password)
+        expect(log.mock.calls.some((c) => /unhandled frame/.test(String(c[0])))).toBe(false);
+      } finally { log.mockRestore(); }
+    });
+
+    it("never asks for the radio's private key, and takes one line at a time", () => {
+      const s = mgr.state;
+      radio.radioCli = () => "OK";
+      expect(() => s.radioCommand("GET prv.key")).toThrow("Watch doesn't show the radio's private key");
+      expect(() => s.radioCommand("  ")).toThrow("Enter a command");
+      expect(() => s.radioCommand("ver\nreboot")).toThrow("One command at a time");
+      expect(() => s.radioCommand("set name " + "x".repeat(150))).toThrow("Commands are at most 150 bytes");
+      expect(radio.radioCommands).toEqual([]);
+    });
+
+    it("says when the radio's firmware has none, or doesn't answer", async () => {
+      const s = mgr.state;
+      await expect(s.radioCommand("ver")).rejects.toThrow("This radio's firmware has no command line Watch can use: update its firmware");
+      MESHCORE.commandTimeoutMs = 200;
+      radio.radioCli = (cmd) => (cmd === "slow" ? null : "OK");
+      await expect(s.radioCommand("slow")).rejects.toThrow(/^No answer from the radio within/);
+      expect(await s.radioCommand("ver")).toBe("OK");                               // the next one isn't held up
+    });
+
+    it("takes a restart the radio doesn't answer as sent", async () => {
+      radio.radioCli = (cmd) => { if (cmd === "reboot") { setTimeout(() => radio.drop(), 20); return null; } return "OK"; };
+      expect(await mgr.state.radioCommand("reboot")).toBe("Sent: the radio restarts now");
+      await until(() => mgr.status.state === "connected");
+    });
+  });
+
   describe("region (flood scope)", () => {
     const key = (name: string) => Buffer.from(createHash("sha256").update(`#${name}`).digest().subarray(0, 16));
     const value = () => mgr.state.settings()!.fields.find((f) => f.key === "region.name");

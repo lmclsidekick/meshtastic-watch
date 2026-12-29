@@ -1277,7 +1277,34 @@ function settingsView(){
   const n=Object.keys(E).length;
   return head+html+`<div class="s-acts"><button class="act" id="sSave"${!n||off?' disabled':''}>${setForm.saving?'Saving…':'Save'}</button><button class="act" id="sReset"${!n||setForm.saving?' disabled':''}>Reset</button></div>`
     +(canEditSettings?'':'<div class="note">Settings can only be changed on the PC running Meshtastic Watch.</div>')
-    +(setForm.msg?`<div class="saved">${esc(setForm.msg)}</div>`:'')+(setForm.err?`<div class="err">${esc(setForm.err)}</div>`:'');
+    +(setForm.msg?`<div class="saved">${esc(setForm.msg)}</div>`:'')+(setForm.err?`<div class="err">${esc(setForm.err)}</div>`:'')
+    +radioCmdHtml();
+}
+// ---- the radio's own command line (MeshCore firmware that has one), under its settings. Replies come to this page only ----
+let radioCmds=[], radioCmdId=1;
+const RADIO_CMD_ASK={reboot:'Restart the radio? Watch reconnects to it by itself.',
+  erase:'Erase the radio’s settings and identity? This can’t be undone: it gets a new key, and its contacts and channels are gone.',
+  poweroff:'Turn the radio off? Watch can’t reach it until it is turned back on.',shutdown:'Turn the radio off? Watch can’t reach it until it is turned back on.'};
+const radioCmdLog=()=>radioCmds.map(c=>`<div><b>&gt; ${esc(c.text)}</b> <small>${hhmm(c.at)}</small><pre class="${c.state==='fail'?'err':''}">${esc(c.state==='sending'?'Waiting for its answer…':c.state==='ok'?c.reply||'(no text)':c.error)}</pre></div>`).join('');
+function radioCmdHtml(){
+  if(!caps.radioCommand)return '';
+  const off=canEditSettings?'':' disabled';
+  return `<h4>Command line</h4><div class="wifi"><input id="sCmd" placeholder="e.g. ver, get radio, get tx.media" maxlength="150" autocomplete="off" spellcheck="false" aria-label="Command for the radio"${off}><button class="act" id="sCmdSend"${off}>Send</button></div>`
+    +`<div class="sh">Commands for this radio’s own command line (its firmware’s docs list them; help works only in a USB terminal). Watch stays connected while they run.</div>`
+    +`<div class="r-log" id="sCmdLog"${radioCmds.length?'':' hidden'}>${radioCmdLog()}</div>`
+    +(canEditSettings?'':'<div class="note">The radio’s command line can only be used on the PC running Meshtastic Watch.</div>');
+}
+function radioCommand(text){
+  text=text.trim(); if(!text||!canEditSettings)return;
+  const ask=RADIO_CMD_ASK[text.split(/\s+/)[0].toLowerCase()];
+  if(ask&&!confirm(ask))return;
+  const id=radioCmdId++;
+  radioCmds=[{id,text,state:'sending',at:Date.now()},...radioCmds].slice(0,30);
+  send({type:'radioCmd',text,id}); renderPicker(); document.getElementById('sCmd')?.focus();
+}
+function onRadioCmd(m){
+  const c=radioCmds.find(x=>x.id===m.id); if(c)Object.assign(c,{state:m.state,reply:m.reply,error:m.error});
+  const el=document.getElementById('sCmdLog'); if(el){el.hidden=!radioCmds.length;el.innerHTML=radioCmdLog()} // not a redraw: it would clear a command being typed
 }
 /** A settings form row: label, input (the edit if there is one, else the value read), unit and help. */
 function fieldRow(f,E,attrs,restartNote){
@@ -1340,7 +1367,7 @@ function saveSettings(){
   setForm.saving=true; setForm.msg=''; setForm.err=''; setForm.restart=Object.keys(E).some(k=>setField(k)?.restart);
   send({type:'saveSettings',settings:{...E}}); renderPicker();
 }
-function onSettings(m){radioSettings=m.settings||null; if(!$p().contains(document.activeElement)||!document.activeElement?.dataset?.set)renderPicker()}
+function onSettings(m){radioSettings=m.settings||null; const a=document.activeElement; if(!$p().contains(a)||!(a?.dataset?.set||a?.id==='sCmd'))renderPicker()}
 function onSettingsSaved(){setForm.saving=false;setForm.edits={};setForm.err='';setForm.msg=setForm.restart?'Saved. The radio may restart: it reconnects by itself.':'Saved.';renderPicker()}
 // ---- managing a MeshCore repeater logged in to as admin: settings, actions and a command line, in this panel ----
 const repSettings=new Map(); // num -> {state:'loading'|'ok'|'fail', fields, failed, read, of, error}
@@ -1476,6 +1503,7 @@ $p().addEventListener('click',e=>{
   if(t.id==='sBack'){picker.view=null;renderPicker();return}
   if(t.id==='sSave')return saveSettings();
   if(t.id==='sHere')return useBrowserLocation();
+  if(t.id==='sCmdSend')return radioCommand(document.getElementById('sCmd').value);
   if(t.id==='sReset'){setForm.edits={};setForm.msg='';setForm.err='';renderPicker();return}
   if(t.id==='rReload'){send({type:'repeaterSettings',num:picker.rep});return}
   if(t.id==='rSave')return repSave();
@@ -1496,7 +1524,7 @@ $p().addEventListener('click',e=>{
 });
 $p().addEventListener('input',e=>{if(e.target.dataset?.set)settingInput(e.target);else if(e.target.dataset?.rset)repInput(e.target)});
 $p().addEventListener('change',e=>{if(e.target.dataset?.set)settingInput(e.target);else if(e.target.dataset?.rset)repInput(e.target)});
-$p().addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='rCmd'){e.preventDefault();repCommand(e.target.value)}});
+$p().addEventListener('keydown',e=>{if(e.key!=='Enter')return; if(e.target.id==='rCmd'){e.preventDefault();repCommand(e.target.value)} else if(e.target.id==='sCmd'){e.preventDefault();radioCommand(e.target.value)}});
 $p().addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();closePicker();return}const o=e.target.closest('.opt[data-mode]');if(o&&!e.target.closest('[data-rm]')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();connectTo(o.dataset.mode,o.dataset.target,o.dataset.kind)}});
 $p().addEventListener('submit',e=>{e.preventDefault();const h=document.getElementById('pHost').value.trim();if(h)connectTo('tcp',h,picker.kind)});
 
@@ -2787,6 +2815,7 @@ function connect(){
     else if(m.type==='repeaterSettings')onRepeaterSettings(m);
     else if(m.type==='repeaterSaved')onRepeaterSaved(m);
     else if(m.type==='repeaterCmd')onRepeaterCmd(m);
+    else if(m.type==='radioCmd')onRadioCmd(m);
     else if(m.type==='status')onNodeStatus(m);
     else if(m.type==='contactsMax'){contactsMax=m.max;renderNodes()}
     else if(m.type==='channelData'){channelData=!!m.on;renderPic();renderDraw()}

@@ -1329,6 +1329,51 @@ describe("radio picker", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("runs commands on the radio's own command line, under its settings", async () => {
+    page = await bootPage({ api: radiosApi });
+    page.send(snapshot({ radio: DD24, caps: { settings: true, radioCommand: true }, settings: SETTINGS, canEditSettings: true }));
+    await page.wait(100);
+    await openSettings(page);
+    expect([...page.$$("#radios h4")].map(text)).toEqual(["Owner", "Device", "LoRa", "Command line"]);
+    expect(page.$("#sCmdLog").hidden).toBe(true);                             // nothing run yet
+    page.$("#sCmd").value = " get tx.media ";
+    page.$("#sCmd").dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    const sent = page.sent().at(-1);
+    expect(sent).toMatchObject({ type: "radioCmd", text: "get tx.media" });
+    expect(text(page.$("#sCmdLog pre"))).toBe("Waiting for its answer…");
+    expect(page.window.document.activeElement?.id).toBe("sCmd");             // ready for the next one
+    page.$("#sCmd").value = "ver";                                            // typing the next one while the reply comes
+    page.send({ type: "radioCmd", id: sent.id, state: "ok", reply: "> auto (active=radio2)" }); await page.wait(30);
+    expect(text(page.$("#sCmdLog pre"))).toBe("> auto (active=radio2)");
+    expect(text(page.$("#sCmdLog b"))).toBe("> get tx.media");
+    expect(page.$("#sCmd").value).toBe("ver");                                // not cleared by the reply
+    page.click(page.$("#sCmdSend"));
+    page.send({ type: "radioCmd", id: page.sent().at(-1).id, state: "fail", error: "No answer from the radio within 15s" }); await page.wait(30);
+    expect(page.$("#sCmdLog pre.err") && text(page.$("#sCmdLog pre.err"))).toBe("No answer from the radio within 15s");
+    // Ones that restart, turn off or wipe the radio are asked about first
+    let asked = "";
+    page.window.confirm = (q: string) => { asked = q; return false; };
+    const before = page.sent().length;
+    page.$("#sCmd").value = "erase";
+    page.click(page.$("#sCmdSend"));
+    expect(asked).toMatch(/^Erase the radio’s settings and identity\?/);
+    expect(page.sent()).toHaveLength(before);                                 // cancelled: not sent
+    expect(page.errors).toEqual([]);
+  });
+
+  it("offers the radio's command line only where it can be used", async () => {
+    page = await bootPage({ api: radiosApi });
+    page.send(snapshot({ radio: DD24, caps: { settings: true }, settings: SETTINGS, canEditSettings: true }));
+    await page.wait(100);
+    await openSettings(page);
+    expect(page.$("#sCmd")).toBeNull();                                       // a radio without one
+    page.send(snapshot({ radio: DD24, caps: { settings: true, radioCommand: true }, settings: SETTINGS, canEditSettings: false }));
+    await page.wait(50);
+    expect(page.$("#sCmd").disabled).toBe(true);                              // another PC
+    expect(text(page.$("#radios"))).toContain("The radio’s command line can only be used on the PC running Meshtastic Watch.");
+    expect(page.errors).toEqual([]);
+  });
+
   describe("this browser's location", () => {
     const POSITIONED = { fields: [...SETTINGS.fields,
       { key: "position.fixed", section: "Fixed position", label: "Use a fixed position", type: "bool", value: false },
