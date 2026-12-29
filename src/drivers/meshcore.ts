@@ -9,7 +9,7 @@ import type { MeshState, NodeState, TelemetryReading } from "../state.js";
 import { Stages, secs } from "../stages.js";
 import type { MessagePath, PathHop } from "../db.js";
 import { channelKind } from "../channels.js";
-import { MEDIA_DATA_TYPE, mediaPiece, mediaRequest } from "../media.js";
+import { MEDIA_DATA_TYPE, mediaPiece, mediaRequest, mediaRequestOf } from "../media.js";
 import { MCOIMG_DATA_TYPE, MCOIMG_CHANNEL_DATA_MAX, CHANNEL_DATA_MIN_FIRMWARE, mcoimgChannelData, mcoimgFromChannelData, mcoimgText } from "../mcoimg.js";
 import { TEAM_DATA_TYPE, parseTeamData, parseTeamTel, type TeamAlert, type TeamInfo, type TeamPosition } from "../team.js";
 import { isOneEmoji, checkPatch, tooLong, type Caps, type NodeStatus, type RadioDriver, type Reply, type RadioSettings, type SettingField } from "./types.js";
@@ -322,7 +322,7 @@ type Ping = { t0: number; timer?: NodeJS.Timeout; tag?: number; prefix?: string;
 export class MeshCoreDriver implements RadioDriver {
   readonly kind = "meshcore" as const;
   readonly caps: Caps = { traffic: true, neighbors: false, ping: true, favorites: false, refresh: false, scan: true, login: true, settings: true,
-    channels: true, radioCommand: true, text: { maxBytes: MESHCORE_TEXT_MAX, prefix: true } };
+    channels: true, radioCommand: true, photos: true, text: { maxBytes: MESHCORE_TEXT_MAX, prefix: true } };
   /** How many channel slots the radio answered for (read on connect), and how many it says it has. */
   private slotCount = 0;
   private channelMax?: number;
@@ -517,8 +517,10 @@ export class MeshCoreDriver implements RadioDriver {
     // a piece of a photo or video sent straight to this radio along a route (raw data), as phone apps answer a
     // request from a radio they have a route to, or send a whole clip to one contact
     c.on(P.RawData, (d: { payload: Uint8Array }) => {
-      const piece = this.stopped ? null : mediaPiece(new Uint8Array(d.payload));
+      if (this.stopped) return;
+      const data = new Uint8Array(d.payload), piece = mediaPiece(data), req = piece ? null : mediaRequestOf(data);
       if (piece) this.state.mediaPiece(piece);
+      else if (req) this.state.mediaRequest(req, 0); // asked straight: answered on the photo's channel, where it listens too
     });
     c.on(P.TraceData, (d: any) => { if (!this.stopped) this.traceAnswer(d); });
     c.on(0x8d, (d: { data: Uint8Array }) => { if (!this.stopped) this.discoveryAnswer(d.data); });
@@ -1051,9 +1053,13 @@ export class MeshCoreDriver implements RadioDriver {
    * Channel data the radio opened on one of its channels and queued (firmware 11 on). A photo's pieces mostly come
    * this way: a full piece makes a packet too big for the radio's packet log, so rxPacket only sees the short last one.
    */
-  private queuedChannelData(m: { dataType?: number; data?: Uint8Array }) {
-    const piece = m.dataType === MEDIA_DATA_TYPE && m.data ? mediaPiece(new Uint8Array(m.data)) : null;
-    if (piece) this.state.mediaPiece(piece);
+  private queuedChannelData(m: { dataType?: number; data?: Uint8Array; pathLen?: number }) {
+    if (m.dataType !== MEDIA_DATA_TYPE || !m.data) return;
+    const data = new Uint8Array(m.data), piece = mediaPiece(data);
+    if (piece) return this.state.mediaPiece(piece);
+    // Someone asking for a photo's pieces: answered when it is one this radio sent. How far it came: its flood path
+    const req = mediaRequestOf(data), len = Number(m.pathLen);
+    if (req) this.state.mediaRequest(req, Number.isInteger(len) && len !== 0xff ? len & 63 : 0);
   }
 
   private directMessage(m: any) {
@@ -1132,6 +1138,14 @@ export class MeshCoreDriver implements RadioDriver {
    * way the phone apps ask there. Whoever holds the clip answers with the pieces on that channel. Resolves once the
    * radio has taken it.
    */
+  async sendMediaPiece(channel: number, data: Uint8Array) {
+    if (this.stopped) throw new Error("Radio is not connected right now");
+    if (!this.channelData) throw new Error("This radio's firmware can't send channel data, which photos need");
+    const frame = Uint8Array.from([SEND_CHANNEL_DATA, channel, FLOOD, MEDIA_DATA_TYPE & 0xff, MEDIA_DATA_TYPE >> 8, ...data]);
+    await this.run("send a photo piece", () => this.sendExpecting(frame, Constants.ResponseCodes.Ok,
+      { 2: "no such channel on the radio", 3: "the radio is busy" }));
+  }
+
   async sendMediaRequest(channel: number, sid: string, missing: number[], salt: number) {
     if (this.stopped) throw new Error("Radio is not connected right now");
     if (!this.channelData) throw new Error("This radio's firmware can't send channel data, which asking for photo pieces needs");

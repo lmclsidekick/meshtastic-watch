@@ -384,6 +384,32 @@ message announced) and shows the photo under its message once all of them are in
 - The photos are AV1 pictures, decoded by the browser (WebCodecs): current Chrome and Edge can, some other browsers
   can't. The pieces are kept in the history with the messages.
 
+**Sending one.** **📷** (next to **GIF**) on a channel tab opens **📷 MediaMesh photo**: Watch encodes the picture as
+the phone apps do, at their four detail levels, and sends it the same way:
+
+| Detail | Bytes | Pieces | On air, about |
+|---|---|---|---|
+| **Standard** (picked first) | 2,750 | 18 | 15 s |
+| **More detail** | 5,500 | 36 | 30 s |
+| **Sharp** | 11,000 | 71 | 1 min |
+| **Super Sharp** | 38,500 | 247 | 4 min |
+
+- Each photo carries a small preview first, so listeners see something from the first two pieces. Watch tries sizes
+  up to 768 px (1,024 px for Super Sharp) and keeps the one that looks best in the level's bytes. That takes a few
+  seconds, in the background. The dialog shows the photo as listeners will see it, its size, pieces and air time.
+  Add a caption if you like: it goes in the announcement, cut to what fits.
+- **Send** posts the announcement on the channel, then about a second later sends every piece, one at a time and
+  spaced for the repeaters around (under the photo: **📤 Sending 12 of 18 pieces…**). Listeners who miss some
+  pieces ask for them, and Watch answers with those, on the same channel (**📤 Answering a request**). It answers a
+  few requests per photo every 10 minutes at most, for as long as the photo is in the history.
+- Photos only go out on MediaMesh, the radio's second radio (radio2) set up for photos and voice: Watch asks the
+  radio first (`get tx.media` on its command line) and refuses when the photo would go out on the main mesh, where
+  it would hold up everyone's messages. Firmware without a command line can't say, so Watch doesn't send photos with
+  it. Photos aren't sent on the Public channel either, as phone apps don't.
+- Encoding needs a browser that encodes AV1 (WebCodecs): current Chrome and Edge do. Elsewhere, and in direct
+  messages or replies, **Small picture (one packet)** is still there (below).
+- Only from the PC running Watch, like changing the radio's settings: a photo takes the channel's air for a while.
+
 #### MeshCore Open's small pictures
 
 MeshCore Open can squeeze a small picture (up to 256×256, with a limited palette) into a single message. Watch shows

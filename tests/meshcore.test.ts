@@ -11,6 +11,7 @@ import { MESHCORE, MESHCORE_TEXT_MAX, advertName, batteryPercent, channelKey, nu
 import { FakeMeshCore, advertPayload, fakeKey, rawPacket, sealChannelData, sealChannelText } from "./helpers/fake-meshcore.js";
 import { teamAlert, teamPosition, teamTel } from "./helpers/team-wire.js";
 import { BleConnection } from "../src/meshcore-link.js";
+import { mediaPiece, mediaRequest } from "../src/media.js";
 
 const ME = 0x1a2b3c01, ALICE = 0x2c4e6a81, RELAY = 0x7f00ae55;
 const until = async (ok: () => boolean, ms = 5000) => {
@@ -977,6 +978,39 @@ describe("a MeshCore radio", () => {
     radio.refuse.add(62);
     await s.sendPicture(app, 0);
     await until(() => out.some((m) => m.type === "textStatus" && m.ok === false));
+  });
+
+  it("sends a photo on MediaMesh as the phone apps do: announced, pushed, and its missing pieces given to whoever asks", async () => {
+    const s = mgr.state, payload = Uint8Array.from({ length: 200 }, (_, i) => i & 0xff);  // two pieces
+    radio.opts.firmwareVer = 11;
+    radio.drop();
+    await until(() => mgr.status.state === "reconnecting");
+    await until(() => mgr.status.state === "connected" && (s.snapshot() as { channelData?: boolean }).channelData === true);
+    expect(s.snapshot()).toMatchObject({ caps: { photos: true } });
+    // Only where photos go on radio2: the radio's command line says
+    await expect(s.sendPhoto(1, payload, 1.5)).rejects.toThrow(/can't say whether photos go out on MediaMesh/); // no command line
+    radio.radioCli = () => "> tx.media radio; active=radio";
+    await expect(s.sendPhoto(1, payload, 1.5)).rejects.toThrow(/^Photos would go out on the main mesh, not MediaMesh \(the radio says “tx.media radio; active=radio”\)/);
+    radio.radioCli = (cmd) => cmd === "get tx.media" ? "> tx.media radio2; active=radio2" : cmd === "get radio2" ? "> 911.150,250.000,7,5,rxtx,72 (auto)" : "Unknown command";
+    await expect(s.sendPhoto(0, payload, 1.5)).rejects.toThrow(/Public channel/);
+    expect(radio.sent).toEqual([]);
+
+    const before = radio.received.length;
+    const sid = await s.sendPhoto(1, payload, 1.5, "  camp   by the lake ");
+    await until(() => radio.sent.length === 1);                                     // queued with the radio's commands
+    expect(radio.sent.at(-1)).toEqual({ channel: 1, text: `VI1:${parseInt(sid, 16).toString(36)}:14:2:46 IMAGE camp by the lake` });
+    expect(out).toContainEqual({ type: "media", sid, have: 2, pieces: 2 });
+    const pieces = () => radio.received.slice(before).filter((f) => f[0] === 62).map((f) => ({ head: [...f.subarray(0, 5)], piece: mediaPiece(f.subarray(5)), magic: f[5] }));
+    await until(() => pieces().length === 2, 6000);
+    expect(pieces().map((p) => [p.head, p.magic, p.piece?.sid, p.piece?.index])).toEqual([
+      [[62, 1, 0xff, 0x43, 0x56], 0x57, sid, 0], [[62, 1, 0xff, 0x43, 0x56], 0x57, sid, 1]]);  // flooded channel data, salted
+    expect(Buffer.concat(pieces().map((p) => p.piece!.data))).toEqual(Buffer.from(payload));
+    await until(() => out.some((m) => m.type === "mediaSend" && m.sid === sid && m.state === "sent"));
+    // A listener asks for piece 1 on the channel: answered there, marked as the last of the answer
+    radio.deliver({ kind: "channelData", channel: 1, dataType: 0x5643, data: mediaRequest(sid, Uint8Array.of(9, 9, 9, 9, 9, 9), [1], 3), pathLen: 0 });
+    await until(() => pieces().length === 3, 4000);
+    expect(pieces()[2]).toMatchObject({ magic: 0x58, piece: { sid, index: 1, left: 0 } });
+    expect(s.database!.mediaPieces(sid).size).toBe(2);                              // kept with this radio's history
   });
 
   it("asks on the channel for the missing pieces of an announced photo, and stops once all are in", async () => {
