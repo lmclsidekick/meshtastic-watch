@@ -102,6 +102,8 @@ export function splitMention(text: string): { name?: string; text: string } {
 const MENTION_WINDOW_MS = 24 * 3600_000;
 /** A channel message's logged packet still gives its route if the radio hands the message over within this. */
 const HEARD_TEXT_MS = 10 * 60_000;
+/** Someone else's channel message heard as a packet: its route and repeats so far, and its message once the radio hands it over. */
+interface HeardText { path: MessagePath; at: number; mid?: number }
 /**
  * What a received message itself says about its way here: hops (path length; 0xFF when it came along a known route,
  * which doesn't say how many), and the signal (newer firmware).
@@ -403,7 +405,9 @@ export class MeshCoreDriver implements RadioDriver {
   /** Our channel messages that repeaters passed on, by packet fingerprint: how many copies came back, from whom, and their routes. */
   private echoes = new Map<string, { id: number; mid?: number; copies: number; by: Set<number>; routes: { route: PathHop[]; snr?: number }[] }>();
   /** Others' channel messages heard lately ("channel\nName: text"), with their route, until the radio hands the message over. */
-  private heardTexts = new Map<string, { path: MessagePath; at: number }>();
+  private heardTexts = new Map<string, HeardText>();
+  /** The same, by packet fingerprint: more copies of one count as its repeats (on its message, once the radio hands it over). */
+  private heardByPid = new Map<string, HeardText>();
   /** Region names to recognize on packets heard (besides the radio's own region), and their keys by name. */
   private regionLabels?: string[];
   private regionKeys = new Map<string, Uint8Array>();
@@ -929,6 +933,12 @@ export class MeshCoreDriver implements RadioDriver {
     const last = p.flood ? p.path.at(-1) : undefined;
     // A copy of a channel message we sent: a repeater passed it on (our radio doesn't log what it sends itself)
     const echo = p.type === "GRP_TXT" ? this.echoes.get(pid) : undefined;
+    // A copy of someone else's channel message: one more repeat of it
+    const other = repeat && !echo && p.type === "GRP_TXT" ? this.heardByPid.get(pid) : undefined;
+    if (other) {
+      other.path = { ...other.path, repeats: (other.path.repeats ?? 0) + 1 };
+      if (other.mid != null) s.setMessagePath(other.mid, other.path);
+    }
     if (echo) {
       echo.copies++;
       const by = last ? this.byPrefix(last) : 0;
@@ -979,8 +989,11 @@ export class MeshCoreDriver implements RadioDriver {
       if (i < 0 || Math.abs(m.at / 1000 - opened.ts) < Math.abs(this.sentOnChannel[i].at / 1000 - opened.ts)) i = k;
     });
     if (i < 0) {
-      this.heardTexts.set(`${opened.channel}\n${opened.text}`, { path, at: now });
+      const heard: HeardText = { path, at: now };
+      this.heardTexts.set(`${opened.channel}\n${opened.text}`, heard);
       if (this.heardTexts.size > 200) this.heardTexts.delete(this.heardTexts.keys().next().value!);
+      this.heardByPid.set(pid, heard);
+      if (this.heardByPid.size > 200) this.heardByPid.delete(this.heardByPid.keys().next().value!);
       return false;
     }
     const sent = this.sentOnChannel[i];
@@ -1125,8 +1138,10 @@ export class MeshCoreDriver implements RadioDriver {
     // Its route, from the packet the radio logged as it heard it (the message itself says only how many hops)
     const key = `${channel}\n${String(m.text)}`, heard = this.heardTexts.get(key);
     this.heardTexts.delete(key);
-    const path = heardPath ?? (heard && s.now() - heard.at < HEARD_TEXT_MS ? heard.path : arrived(m));
-    s.recordMessage({ from, to: BROADCAST, channel, ...(from ? {} : name ? { fromName: name } : {}), ...this.mention(text, { channel }), path });
+    const fresh = heard && s.now() - heard.at < HEARD_TEXT_MS ? heard : undefined;
+    const path = heardPath ?? fresh?.path ?? arrived(m);
+    const row = s.recordMessage({ from, to: BROADCAST, channel, ...(from ? {} : name ? { fromName: name } : {}), ...this.mention(text, { channel }), path });
+    if (fresh && !heardPath) fresh.mid = row.mid; // copies heard from now on update this message's repeats
   }
 
   /**
