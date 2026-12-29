@@ -310,6 +310,14 @@ export function createWeb(opts: {
           const id = Number.isInteger(m.id) ? m.id : 0;
           try { reply({ type: "radioCmd", id, state: "ok", reply: await state.radioCommand(m.text) }); }
           catch (e) { reply({ type: "radioCmd", id, state: "fail", error: (e as Error)?.message ?? String(e) }); }
+        } else if (m.type === "radioAction" && typeof m.action === "string") {
+          if (!canEditSettings) throw new Error("The radio's settings can only be changed on the PC running Meshtastic Watch");
+          // Its progress and result go to the page that asked
+          const action = m.action;
+          try {
+            const text = await state.radioAction(action, (done, total) => reply({ type: "radioAction", action, state: "running", done, total }));
+            reply({ type: "radioAction", action, state: "ok", text });
+          } catch (e) { reply({ type: "radioAction", action, state: "fail", error: (e as Error)?.message ?? String(e) }); }
         } else if (m.type === "connect") {
           if (!opts.radios) throw new Error("Switching radios is not available");
           await opts.radios.connect(validConnection(m));
@@ -354,7 +362,7 @@ export function createWeb(opts: {
           : m.type === "removeChannel" ? "Channel not removed" : m.type === "shareChannel" ? "Could not show the channel's key"
           : m.type === "addContact" || m.type === "removeContact" ? "Could not change the radio's contacts"
           : m.type === "repeaterSettings" ? "Could not read its settings" : m.type === "saveRepeater" ? "Repeater settings not saved"
-          : m.type === "repeaterCmd" || m.type === "radioCmd" ? "Command not sent" : m.type === "repeaterRoute" ? "Route not changed"
+          : m.type === "repeaterCmd" || m.type === "radioCmd" ? "Command not sent" : m.type === "radioAction" ? "Not done" : m.type === "repeaterRoute" ? "Route not changed"
           : m.type === "login" ? "Could not log in" : m.type === "nodeStatus" ? "Could not ask for its status" : "Request failed";
         reply({ type: "error", text: `${what}: ${routingError(e)}` });
         if (m.type === "favorite") { const n = state.nodes.get(m.num >>> 0); if (n) reply({ type: "node", node: n }); } // undo optimistic star

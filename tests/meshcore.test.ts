@@ -533,6 +533,86 @@ describe("a MeshCore radio", () => {
     await expect(s.saveSettings({ "radio.bw": 99 })).rejects.toThrow("Bandwidth: not one of the choices");
   });
 
+  describe("newer settings: presets, privacy, GPS, client repeat, path hash size, and actions", () => {
+    const field = (k: string) => mgr.state.settings()!.fields.find((f) => f.key === k);
+    const value = (k: string) => field(k)?.value;
+    const newer = async () => {                         // the same radio on newer firmware, reconnected
+      radio.extras = { clientRepeat: 0, pathHashMode: 0, repeatFreqs: [[433000, 433000], [869495, 869495], [918000, 918000]] };
+      radio.customVars = { gps: "0", gps_interval: "900" };
+      Object.assign(radio.radio, { telemetry: (2 << 4) | (1 << 2) | 0, advertLoc: 1, multiAcks: 0 });
+      radio.drop();
+      await until(() => mgr.status.state === "reconnecting");
+      await until(() => mgr.status.state === "connected" && field("radio.repeat") !== undefined && field("gps.on") !== undefined);
+    };
+
+    it("offers the phone apps' presets, showing the one in use, and a preset fills in the radio settings", async () => {
+      expect(value("radio.preset")).toBe("EU/UK (Long Range)");                       // 869.525 MHz, 250 kHz, SF11, CR5
+      const opt = field("radio.preset")!.options!.find((o) => o.value === "USA/Canada")!;
+      expect(opt.sets).toEqual({ "radio.freq": 910.525, "radio.bw": 62.5, "radio.sf": 7, "radio.cr": 5 });
+      await mgr.state.saveSettings({ "radio.preset": "USA/Canada" });                  // on its own: the server fills in the rest
+      expect(radio.radio).toMatchObject({ freq: 910525, bw: 62500, sf: 7, cr: 5 });
+      expect(value("radio.preset")).toBe("USA/Canada");
+      await mgr.state.saveSettings({ "radio.sf": 8 });
+      expect(value("radio.preset")).toBe("");                                          // none matches: Custom
+    });
+
+    it("reads and saves who may ask for telemetry, the position in adverts and extra confirmations, in one command", async () => {
+      await newer();
+      expect([value("privacy.base"), value("privacy.location"), value("privacy.sensors"), value("privacy.advertPosition"), value("privacy.multiAck")])
+        .toEqual([0, 1, 2, true, false]);
+      expect(field("privacy.base")!.options!.map((o) => o.label)).toEqual(["Nobody", "Only contacts you allow", "Everyone"]);
+      radio.received.length = 0;
+      await mgr.state.saveSettings({ "privacy.base": 2, "privacy.multiAck": true });
+      expect(radio.received.filter((f) => f[0] === 38).map((f) => [...f])).toEqual([[38, 0, (2 << 4) | (1 << 2) | 2, 1, 1]]); // the others kept as they were
+      expect([value("privacy.base"), value("privacy.multiAck"), value("contacts.autoAdd")]).toEqual([2, true, true]);
+      await mgr.state.saveSettings({ "contacts.autoAdd": false });
+      expect(radio.radio).toMatchObject({ manualAdd: 1, telemetry: (2 << 4) | (1 << 2) | 2, advertLoc: 1, multiAcks: 1 }); // not reset by it
+    });
+
+    it("shows GPS settings only on radios that have them, and saves them as the radio's custom settings", async () => {
+      expect(field("gps.on")).toBeUndefined();                                         // older firmware: none
+      await newer();
+      expect([value("gps.on"), value("gps.interval")]).toEqual([false, 900]);
+      expect(field("gps.on")!.section).toBe("Location & GPS");
+      await mgr.state.saveSettings({ "gps.on": true, "gps.interval": 300 });
+      expect(radio.customVars).toEqual({ gps: "1", gps_interval: "300" });
+      expect([value("gps.on"), value("gps.interval")]).toEqual([true, 300]);
+    });
+
+    it("turns client repeat on with the radio settings, and sets the path hash size, on firmware that has them", async () => {
+      expect([field("radio.repeat"), field("advanced.pathHash")]).toEqual([undefined, undefined]);
+      await newer();
+      expect(field("radio.repeat")!.help).toContain("(433, 869.495, 918 MHz)");      // the frequencies it allows
+      await mgr.state.saveSettings({ "radio.preset": "Off-Grid 869", "radio.repeat": true });
+      expect(radio.radio).toMatchObject({ freq: 869495, bw: 250000, sf: 11, cr: 8 });
+      expect(radio.extras!.clientRepeat).toBe(1);
+      expect(value("radio.repeat")).toBe(true);                                        // read back from the radio
+      expect(value("advanced.pathHash")).toBe(1);
+      await mgr.state.saveSettings({ "advanced.pathHash": 2 });
+      expect(radio.extras!.pathHashMode).toBe(1);
+      expect(value("advanced.pathHash")).toBe(2);
+    });
+
+    it("syncs the clock, reboots, forgets routes and removes contacts, with progress", async () => {
+      const s = mgr.state, progress: [number, number][] = [];
+      expect(s.settings()!.actions!.map((a) => [a.key, !!a.confirm, !!a.danger])).toEqual(
+        [["syncClock", false, false], ["reboot", true, false], ["forgetRoutes", true, false], ["removeContacts", true, true]]);
+      radio.clockOffsetSecs = -125;
+      expect(await s.radioAction("syncClock", () => {})).toBe("Its clock was 2 min behind; set it to this PC's time");
+      expect(Math.abs(radio.clockOffsetSecs!)).toBeLessThanOrEqual(1);
+      const before = radio.pathResets, inRadio = radio.opts.contacts!.length;
+      expect(await s.radioAction("forgetRoutes", (d, t) => progress.push([d, t]))).toBe(`Forgot the routes to ${inRadio} contacts`);
+      expect(radio.pathResets - before).toBe(inRadio);
+      expect(progress.at(-1)).toEqual([inRadio, inRadio]);
+      expect(await s.radioAction("removeContacts", () => {})).toBe(`Removed ${inRadio} contacts`);
+      expect(radio.opts.contacts).toEqual([]);
+      expect(s.nodes.get(ALICE)!.contact).toBe(false);                               // still shown, not in the radio
+      expect(await s.radioAction("reboot", () => {})).toBe("Restarting: Watch reconnects to it by itself");
+      await until(() => radio.reboots === 1);
+      await expect(s.radioAction("explode", () => {})).rejects.toThrow("Unknown action: explode");
+    });
+  });
+
   describe("the radio's own command line", () => {
     const saved = MESHCORE.commandTimeoutMs;
     afterEach(() => { MESHCORE.commandTimeoutMs = saved; });

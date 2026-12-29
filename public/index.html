@@ -276,21 +276,21 @@
  #radios .opt{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:6px;cursor:pointer} #radios .opt:hover{background:var(--bg2)}
  #radios .opt span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #radios .opt small{color:var(--mut)}
  #radios .opt.cur{box-shadow:inset 3px 0 var(--acc)} #radios .cur-line{font-size:12px;color:var(--mut);margin-top:4px}
- #radios .wifi{display:flex;gap:6px} #radios .wifi input{flex:1;min-width:0;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:5px 7px;font:inherit}
- #radios .note{font-size:12px;color:var(--mut);padding:2px 6px}
+ :is(#radios,#settingsPage) .wifi{display:flex;gap:6px} :is(#radios,#settingsPage) .wifi input{flex:1;min-width:0;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:5px 7px;font:inherit}
+ :is(#radios,#settingsPage) .note{font-size:12px;color:var(--mut);padding:2px 6px}
  #radios .rp-kind{display:flex;gap:6px;margin:6px 0 2px} #radios .rp-kind button{flex:1;padding:7px;border:1px solid var(--line2);border-radius:8px;background:transparent;color:var(--mut);font:600 12px var(--sans);cursor:pointer}
  #radios .rp-kind button.on{border-color:var(--acc);color:var(--acc);background:color-mix(in srgb,var(--acc) 12%,transparent)}
- #radios .sf{display:flex;align-items:center;gap:8px;margin:7px 0 0;font-size:13px} #radios .sf>span{flex:1;min-width:0}
- #radios .sf input[type=text],#radios .sf input[type=number],#radios .sf select{width:140px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px 6px;font:inherit}
- #radios .sf input:disabled,#radios .sf select:disabled{opacity:.6} #radios .sf .u{color:var(--mut);font-size:12px;width:30px;flex:none}
- #radios .sh{color:var(--mut);font-size:11px;margin:2px 0 0;line-height:1.4} #radios .rs{display:block;font-style:normal;color:#ffd166;font-size:10px;margin-top:1px}
- #radios .sf.ch>span{color:var(--acc)} #radios .saved{color:var(--ok);font-size:12px;margin-top:6px} #radios .s-acts{display:flex;gap:6px;margin-top:12px} #radios .s-here{margin:6px 0 2px}
+ :is(#radios,#settingsPage) .sf{display:flex;align-items:center;gap:8px;margin:7px 0 0;font-size:13px} :is(#radios,#settingsPage) .sf>span{flex:1;min-width:0}
+ :is(#radios,#settingsPage) .sf input[type=text],:is(#radios,#settingsPage) .sf input[type=number],:is(#radios,#settingsPage) .sf select{width:140px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px 6px;font:inherit}
+ :is(#radios,#settingsPage) .sf input:disabled,:is(#radios,#settingsPage) .sf select:disabled{opacity:.6} :is(#radios,#settingsPage) .sf .u{color:var(--mut);font-size:12px;width:30px;flex:none}
+ :is(#radios,#settingsPage) .sh{color:var(--mut);font-size:11px;margin:2px 0 0;line-height:1.4} :is(#radios,#settingsPage) .rs{display:block;font-style:normal;color:#ffd166;font-size:10px;margin-top:1px}
+ :is(#radios,#settingsPage) .sf.ch>span{color:var(--acc)} :is(#radios,#settingsPage) .saved{color:var(--ok);font-size:12px;margin-top:6px} :is(#radios,#settingsPage) .s-acts{display:flex;gap:6px;margin-top:12px} :is(#radios,#settingsPage) .s-here{margin:6px 0 2px}
  #radios h5{margin:12px 0 0;font-size:12px;color:var(--mut);font-weight:600} #radios h4 .act.sm{padding:1px 8px;font-size:11px;margin-left:6px;vertical-align:1px}
  #radios .r-acts{display:flex;flex-wrap:wrap;gap:6px} #radios .r-acts .act{font-size:12px;padding:4px 9px}
- #radios .r-log{margin-top:8px;max-height:240px;overflow:auto;font-size:12px} #radios .r-log>div{padding:5px 0;border-top:1px solid color-mix(in srgb,var(--line) 60%,var(--panel))}
- #radios .r-log small{color:var(--mut)} #radios .r-log pre{margin:3px 0 0;white-space:pre-wrap;word-break:break-word;font:12px ui-monospace,monospace;color:var(--fg)} #radios .r-log pre.err{color:#ff8080}
- #radios .s-acts .act{padding:4px 12px;font-size:13px} #radios .s-acts .act:disabled{opacity:.5;cursor:default}
- #radios details.other summary{cursor:pointer;font-size:12px;color:var(--mut);padding:4px 6px} #radios details.other summary small{opacity:.8} #radios .err{color:#ff8080;font-size:12px;margin-top:6px}
+ :is(#radios,#settingsPage) .r-log{margin-top:8px;max-height:240px;overflow:auto;font-size:12px} :is(#radios,#settingsPage) .r-log>div{padding:5px 0;border-top:1px solid color-mix(in srgb,var(--line) 60%,var(--panel))}
+ :is(#radios,#settingsPage) .r-log small{color:var(--mut)} :is(#radios,#settingsPage) .r-log pre{margin:3px 0 0;white-space:pre-wrap;word-break:break-word;font:12px ui-monospace,monospace;color:var(--fg)} :is(#radios,#settingsPage) .r-log pre.err{color:#ff8080}
+ :is(#radios,#settingsPage) .s-acts .act{padding:4px 12px;font-size:13px} :is(#radios,#settingsPage) .s-acts .act:disabled{opacity:.5;cursor:default}
+ #radios details.other summary{cursor:pointer;font-size:12px;color:var(--mut);padding:4px 6px} #radios details.other summary small{opacity:.8} :is(#radios,#settingsPage) .err{color:#ff8080;font-size:12px;margin-top:6px}
  #legend{right:10px;bottom:76px;line-height:1.7;min-width:170px;max-height:calc(100% - 140px);overflow:auto}
  #wrap.tlFolded #legend{bottom:22px;max-height:calc(100% - 86px)}
  /* timeline */
@@ -371,6 +371,38 @@
  #themes button:hover{background:var(--bg2)} #themes button[aria-checked=true]{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 12%,transparent)}
  #themes .sw{display:flex;flex:none;width:46px;height:22px;border-radius:6px;overflow:hidden;box-shadow:inset 0 0 0 1px rgba(255,255,255,.15)} #themes .sw i{flex:1}
  #themes small{display:block;color:var(--mut);font-size:11px}
+
+ /* the settings screen: the whole window, sections listed on the left, Save at the bottom */
+ #settingsPage{position:fixed;inset:0;z-index:2500;display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:var(--bg)} #settingsPage[hidden]{display:none}
+ #settingsPage .sp-hd{display:flex;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid var(--line);background:var(--panel)}
+ #settingsPage .sp-hd b{font-size:17px} #settingsPage .sp-hd small{color:var(--mut)} #settingsPage .sp-hd .led{vertical-align:1px}
+ #settingsPage .sp-hd .x{margin-left:auto;background:none;border:0;color:var(--mut);font-size:22px;line-height:1;cursor:pointer;padding:2px 8px;border-radius:8px} #settingsPage .sp-hd .x:hover{color:var(--fg);background:var(--bg3)}
+ #settingsPage .sp-body{display:grid;grid-template-columns:220px minmax(0,1fr);min-height:0}
+ #settingsPage .sp-nav{display:flex;flex-direction:column;gap:2px;padding:14px 10px;border-right:1px solid var(--line);background:var(--panel);overflow:auto}
+ #settingsPage .sp-nav button{all:unset;padding:8px 12px;border-radius:10px;color:var(--mut);cursor:pointer;font:500 13px var(--sans)}
+ #settingsPage .sp-nav button:hover{background:var(--bg2);color:var(--fg)} #settingsPage .sp-nav button.on{background:color-mix(in srgb,var(--acc) 16%,transparent);color:var(--fg)}
+ #settingsPage .sp-nav button:focus-visible{outline:2px solid var(--acc)}
+ #settingsPage .sp-main{overflow:auto;padding:8px 28px 40px;scroll-behavior:smooth}
+ #settingsPage .sp-sec{max-width:720px;margin:18px auto 0} #settingsPage .sp-sec h2{margin:0 0 8px 4px;font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
+ #settingsPage .sp-card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:6px 16px 14px}
+ #settingsPage .sf{font-size:13px;margin:12px 0 0;padding:0;border:0} #settingsPage .sp-card>h4:first-child{display:none} #settingsPage .sf input[type=text],#settingsPage .sf input[type=number],#settingsPage .sf select{width:220px;background:var(--bg2);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font:inherit}
+ #settingsPage .sf input[type=checkbox]{width:18px;height:18px;accent-color:var(--acc)} #settingsPage .sf .u{color:var(--mut);font-size:12px;width:40px;flex:none}
+ #settingsPage .sf.ch>span{color:var(--acc)} #settingsPage .sh{color:var(--mut);font-size:12px;margin:3px 0 0;line-height:1.4;max-width:560px}
+ #settingsPage .rs{display:block;font-style:normal;color:#ffd166;font-size:11px;margin-top:1px}
+ #settingsPage .sp-act{display:flex;align-items:center;gap:12px;padding:12px 0 0} #settingsPage .sp-act>div{flex:1;min-width:0} #settingsPage .sp-act small{display:block;color:var(--mut);font-size:12px}
+ #settingsPage .sp-act .act{padding:6px 14px;font-size:13px} #settingsPage .sp-act .act.danger{color:#ff8080} #settingsPage .sp-act .act.danger:hover:not(:disabled){background:#5c2630;color:#fff}
+ #settingsPage .sp-act .res{display:block;margin-top:3px;font-size:12px;color:var(--ok)} #settingsPage .sp-act .res.err{color:#ff8080} #settingsPage .sp-act .res.run{color:var(--mut)}
+ #settingsPage .sp-themes{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;padding-top:12px}
+ #settingsPage .sp-themes button{display:flex;align-items:center;gap:10px;padding:8px;border:1px solid var(--line);border-radius:12px;background:var(--bg2);color:var(--fg);font:13px var(--sans);cursor:pointer;text-align:left}
+ #settingsPage .sp-themes button[aria-checked=true]{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 12%,transparent)} #settingsPage .sp-themes small{display:block;color:var(--mut);font-size:11px}
+ #settingsPage .sp-themes .sw{display:flex;flex:none;width:46px;height:22px;border-radius:6px;overflow:hidden;box-shadow:inset 0 0 0 1px rgba(255,255,255,.15)} #settingsPage .sp-themes .sw i{flex:1}
+ #settingsPage .r-log{max-height:300px} #settingsPage .wifi{margin-top:12px}
+ #settingsPage .sp-bar{display:flex;align-items:center;gap:10px;padding:10px 18px;border-top:1px solid var(--line);background:var(--panel)}
+ #settingsPage .sp-bar .n{color:var(--mut);font-size:13px} #settingsPage .sp-bar .saved,#settingsPage .sp-bar .err{margin:0;font-size:13px} #settingsPage .sp-bar .grow{flex:1}
+ #settingsPage .sp-bar .act{padding:7px 16px;font-size:13px} #settingsPage .sp-bar #sSave:not(:disabled){background:var(--acc);color:#0b1220;font-weight:600}
+ #setBtn{margin-left:4px;background:var(--bg3);color:var(--fg);border:0;border-radius:8px;padding:1px 7px;font:12px var(--sans);cursor:pointer;vertical-align:1px} #setBtn:hover{background:var(--bg4)}
+ @media(max-width:800px){#settingsPage .sp-body{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)} #settingsPage .sp-nav{flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);padding:8px}
+  #settingsPage .sp-nav button{white-space:nowrap} #settingsPage .sp-main{padding:4px 12px 30px} #settingsPage .sf{flex-wrap:wrap} #settingsPage .sf>span:first-child{flex-basis:100%} #settingsPage .sf input[type=text],#settingsPage .sf input[type=number],#settingsPage .sf select{flex:1;width:auto;min-width:0}}
 </style></head><body>
 <aside id="left">
  <h3>Nodes <span class="n" id="ncount"></span><button class="hb" id="nRefresh" title="Refresh the node list from the radio">↻</button><button class="hb" id="nScan">Scan</button><button class="hb" id="nTable" title="Every node's readings in one table: battery, signal, sensors…" aria-expanded="false" aria-controls="rtable">Table</button><button class="hb" id="nHealth" title="Mesh health: low batteries, quiet repeaters, weak or one-way links…" aria-expanded="false" aria-controls="health">Health</button></h3>
@@ -383,7 +415,7 @@
 </aside>
 <div class="gutter" id="gL" data-col="left" role="separator" aria-orientation="vertical" aria-label="Resize the node list" tabindex="0" title="Drag to resize (double-click: default width)"></div>
 <div id="mview" hidden role="dialog" aria-label="Photo"><img alt=""><div></div></div>
-<div id="wrap"><div id="map"></div><button class="edge" id="edgeL" data-edge="left"></button><button class="edge" id="edgeR" data-edge="right"></button><div id="themes" class="box" role="menu" aria-labelledby="themesT"></div><div id="status" class="box">connecting…</div><div id="card" class="box"></div><div id="radios" class="box" role="dialog" aria-label="Choose a radio"></div><div id="legend" class="box"></div><div id="rtable" class="box" role="dialog" aria-label="Node readings"></div><div id="health" class="box" role="dialog" aria-label="Mesh health"></div><div id="chdlg" class="box" role="dialog" aria-label="Channels" tabindex="-1"></div>
+<div id="wrap"><div id="map"></div><button class="edge" id="edgeL" data-edge="left"></button><button class="edge" id="edgeR" data-edge="right"></button><div id="themes" class="box" role="menu" aria-labelledby="themesT"></div><div id="settingsPage" role="dialog" aria-modal="true" aria-labelledby="spTitle" hidden></div><div id="status" class="box">connecting…</div><div id="card" class="box"></div><div id="radios" class="box" role="dialog" aria-label="Choose a radio"></div><div id="legend" class="box"></div><div id="rtable" class="box" role="dialog" aria-label="Node readings"></div><div id="health" class="box" role="dialog" aria-label="Mesh health"></div><div id="chdlg" class="box" role="dialog" aria-label="Channels" tabindex="-1"></div>
  <div id="timeline" class="box" aria-label="Timeline">
   <button id="tlFold" aria-expanded="true" title="Hide the timeline">▾</button>
   <button id="tlLive" class="on" title="Back to live">Live</button>
@@ -1315,23 +1347,95 @@ function radioHeader(){
 let radioSettings=null, canEditSettings=false;
 const setForm={edits:{},saving:false,msg:'',err:'',restart:false,locating:false};
 const setField=k=>radioSettings?.fields.find(f=>f.key===k);
-function settingsView(){
-  const head=`<div class="rp-hd"><button class="x" id="sBack" title="Back to the radio" aria-label="Back to the radio">‹</button>
-    <div class="rp-t"><b>Radio settings</b> <small>${esc(radioInfo?.name||radioInfo?.label||'')}</small></div> <button class="x" id="pClose" title="Close" aria-label="Close">×</button></div>`;
-  if(!radioSettings)return head+'<div class="note">Waiting for the radio’s settings…</div>';
+// ---- the settings screen: the whole window, a section per heading of the radio's settings, plus its actions, its
+// command line and how the page looks. Opened from ⚙ (by Radio ▾) or the radio panel's Settings; Esc closes it ----
+let settingsOpen=false, setActs={}, spPicked=null; // spPicked: the section last picked in the list // setActs: action key -> {state:'running'|'ok'|'fail', done, total, text, error}
+const $sp=()=>document.getElementById('settingsPage');
+const spSlug=t=>'sp-'+String(t).toLowerCase().replace(/[^a-z0-9]+/g,'-');
+function openSettings(){settingsOpen=true;$sp().hidden=false;toggleThemes(false);renderSettingsPage();document.getElementById('spClose')?.focus()}
+function closeSettings(){settingsOpen=false;$sp().hidden=true;setForm.msg='';setForm.err='';document.getElementById('setBtn')?.focus()}
+/** The sections shown, in order: the radio's (by its fields' headings), then actions, command line, appearance. */
+function spSections(){
+  const out=[];
+  for(const f of radioSettings?.fields||[])if(!out.includes(f.section))out.push(f.section);
+  if(radioSettings?.actions?.length)out.push('Actions');
+  if(caps.radioCommand)out.push('Command line');
+  out.push('Appearance');
+  return out;
+}
+function spSectionHtml(title){
   const off=!canEditSettings||setForm.saving?' disabled':'', E=setForm.edits;
-  let html='', section=null;
-  for(const f of radioSettings.fields){
-    if(f.section!==section){section=f.section;html+=`<h4>${esc(section)}</h4>`}
-    html+=fieldRow(f,E,`data-set="${esc(f.key)}"`+off,'may restart the radio');
+  let body='';
+  if(title==='Actions')body=radioSettings.actions.map(a=>{
+    const st=setActs[a.key], busy=st?.state==='running';
+    const res=!st?'':st.state==='running'?`<span class="res run">${st.total?`Working… ${st.done} of ${st.total}`:'Working…'}</span>`
+      :st.state==='ok'?`<span class="res">${esc(st.text||'Done')}</span>`:`<span class="res err">${esc(st.error||'Failed')}</span>`;
+    return `<div class="sp-act"><div><b>${esc(a.label)}</b>${a.help?`<small>${esc(a.help)}</small>`:''}${res}</div><button class="act${a.danger?' danger':''}" data-act="${esc(a.key)}"${off||busy?' disabled':''}>${esc(a.label)}</button></div>`}).join('')
+    +(canEditSettings?'':'<div class="note">Only on the PC running Meshtastic Watch.</div>');
+  else if(title==='Command line')body=radioCmdHtml();
+  else if(title==='Appearance')body=`<div class="sh">Colours for this page, saved in this browser. Node colours, map lines and status colours stay the same.</div><div class="sp-themes" role="radiogroup" aria-label="Theme">`
+    +THEMES.map(t=>`<button type="button" role="radio" aria-checked="${t.id===curTheme()}" data-theme-id="${t.id}"><span class="sw">${t.sw.map(c=>`<i style="background:${c}"></i>`).join('')}</span><span>${esc(t.name)}<small>${esc(t.note)}</small></span></button>`).join('')+'</div>';
+  else for(const f of radioSettings.fields.filter(x=>x.section===title)){
+    body+=fieldRow(f,E,`data-set="${esc(f.key)}"`+off,'may restart the radio');
     if(f.key==='position.lon'&&setField('position.lat'))
-      html+=`<div class="s-here"><button class="act" id="sHere"${off||setForm.locating?' disabled':''}>${setForm.locating?'Finding this browser’s location…':'Use this browser’s location'}</button></div>`;
+      body+=`<div class="s-here"><button class="act" id="sHere"${off||setForm.locating?' disabled':''}>${setForm.locating?'Finding this browser’s location…':'Use this browser’s location'}</button></div>`;
   }
-  const n=Object.keys(E).length;
-  return head+html+`<div class="s-acts"><button class="act" id="sSave"${!n||off?' disabled':''}>${setForm.saving?'Saving…':'Save'}</button><button class="act" id="sReset"${!n||setForm.saving?' disabled':''}>Reset</button></div>`
-    +(canEditSettings?'':'<div class="note">Settings can only be changed on the PC running Meshtastic Watch.</div>')
-    +(setForm.msg?`<div class="saved">${esc(setForm.msg)}</div>`:'')+(setForm.err?`<div class="err">${esc(setForm.err)}</div>`:'')
-    +radioCmdHtml();
+  return `<section class="sp-sec" id="${spSlug(title)}" aria-labelledby="${spSlug(title)}-h"><h2 id="${spSlug(title)}-h">${esc(title)}</h2><div class="sp-card">${body}</div></section>`;
+}
+function spBarHtml(){
+  const n=Object.keys(setForm.edits).length, off=!canEditSettings||setForm.saving;
+  return `<span class="n">${!radioSettings?'':n?`${n} change${n>1?'s':''} not saved`:canEditSettings?'No changes':'Settings can only be changed on the PC running Meshtastic Watch.'}</span>`
+    +(setForm.msg?`<span class="saved">${esc(setForm.msg)}</span>`:'')+(setForm.err?`<span class="err">${esc(setForm.err)}</span>`:'')
+    +`<span class="grow"></span><button class="act" id="sReset"${!n||setForm.saving?' disabled':''}>Reset</button><button class="act" id="sSave"${!n||off?' disabled':''}>${setForm.saving?'Saving…':'Save'}</button>`;
+}
+function renderSettingsPage(){
+  if(!settingsOpen)return;
+  const el=$sp(), main=el.querySelector('.sp-main'), top=main?.scrollTop||0, secs=spSections();
+  const led=linkStatus?.state==='connected'?'st-ok':linkStatus?.state==='reconnecting'||linkStatus?.state==='connecting'?'st-warn':'st-bad';
+  el.innerHTML=`<header class="sp-hd"><div><b id="spTitle">Settings</b> <small class="${led}"><i class="led"></i>${esc(radioInfo?.name||radioInfo?.label||'No radio')}${linkStatus?.state&&linkStatus.state!=='connected'?` · ${esc(linkStatus.state)}`:''}</small></div><button class="x" id="spClose" title="Close (Esc)" aria-label="Close settings">×</button></header>`
+    +`<div class="sp-body"><nav class="sp-nav" aria-label="Settings sections">${secs.map((t,i)=>`<button type="button" data-sp="${spSlug(t)}"${i===0?' class="on"':''}>${esc(t)}</button>`).join('')}</nav>`
+    +`<main class="sp-main">${radioSettings||!caps.settings?'':'<div class="sp-sec"><div class="note">Waiting for the radio’s settings…</div></div>'}${secs.filter(t=>radioSettings||t==='Appearance').map(spSectionHtml).join('')}</main></div>`
+    +`<footer class="sp-bar" aria-live="polite">${spBarHtml()}</footer>`;
+  el.querySelector('.sp-main').scrollTop=top; spSpy();
+}
+/** Light up the section scrolled to in the list. */
+function spSpy(){
+  const main=$sp().querySelector('.sp-main'); if(!main)return;
+  let cur=null; for(const sec of main.querySelectorAll('.sp-sec[id]'))if(sec.offsetTop-main.offsetTop<=main.scrollTop+40)cur=sec.id;
+  if(!cur)cur=main.querySelector('.sp-sec[id]')?.id;
+  // Scrolled to the end: the last sections can't reach the top, so keep the one picked, or else the last one
+  const end=main.scrollTop>0&&main.scrollTop+main.clientHeight>=main.scrollHeight-2;
+  if(spPicked&&(end||main.dataset.jumping))cur=spPicked;                    // on its way there, or as near as it gets
+  else if(end)cur=[...main.querySelectorAll('.sp-sec[id]')].at(-1)?.id||cur;
+  else spPicked=null;                                                          // scrolled by hand since
+  for(const b of $sp().querySelectorAll('.sp-nav [data-sp]'))b.classList.toggle('on',b.dataset.sp===cur);
+}
+function radioActionClick(key){
+  const a=radioSettings?.actions?.find(x=>x.key===key); if(!a||!canEditSettings)return;
+  if(a.confirm&&!confirm(a.confirm))return;
+  setActs[key]={state:'running',done:0,total:0}; send({type:'radioAction',action:key}); renderSettingsPage();
+}
+function onRadioAction(m){setActs[m.action]={...setActs[m.action],...m};renderSettingsPage()}
+{const el=$sp();
+  el.addEventListener('click',e=>{
+    const t=e.target, nav=t.closest('[data-sp]');
+    if(nav){spPicked=nav.dataset.sp;const m=el.querySelector('.sp-main');m.dataset.jumping='1';setTimeout(()=>delete m.dataset.jumping,800);document.getElementById(nav.dataset.sp)?.scrollIntoView?.({block:'start'});for(const b of el.querySelectorAll('[data-sp]'))b.classList.toggle('on',b===nav);return}
+    if(t.id==='spClose')return closeSettings();
+    if(t.id==='sSave')return saveSettings();
+    if(t.id==='sReset'){setForm.edits={};setForm.msg='';setForm.err='';renderSettingsPage();return}
+    if(t.id==='sHere')return useBrowserLocation();
+    if(t.id==='sCmdSend')return radioCommand(document.getElementById('sCmd').value);
+    const act=t.closest('[data-act]'); if(act)return radioActionClick(act.dataset.act);
+    const th=t.closest('[data-theme-id]'); if(th)return setTheme(th.dataset.themeId);
+  });
+  el.addEventListener('input',e=>{if(e.target.dataset?.set)settingInput(e.target)});
+  el.addEventListener('change',e=>{if(e.target.dataset?.set)settingInput(e.target)});
+  el.addEventListener('keydown',e=>{
+    if(e.key==='Escape'){e.preventDefault();closeSettings();return}
+    if(e.key==='Enter'&&e.target.id==='sCmd'){e.preventDefault();radioCommand(e.target.value)}
+  });
+  el.addEventListener('scroll',e=>{if(e.target.classList?.contains('sp-main'))spSpy()},true);
+  document.addEventListener('keydown',e=>{if(settingsOpen&&e.key==='Escape'&&!el.contains(e.target))closeSettings()}); // focus left the screen
 }
 // ---- the radio's own command line (MeshCore firmware that has one), under its settings. Replies come to this page only ----
 let radioCmds=[], radioCmdId=1;
@@ -1353,7 +1457,7 @@ function radioCommand(text){
   if(ask&&!confirm(ask))return;
   const id=radioCmdId++;
   radioCmds=[{id,text,state:'sending',at:Date.now()},...radioCmds].slice(0,30);
-  send({type:'radioCmd',text,id}); renderPicker(); document.getElementById('sCmd')?.focus();
+  send({type:'radioCmd',text,id}); renderSettingsPage(); document.getElementById('sCmd')?.focus();
 }
 function onRadioCmd(m){
   const c=radioCmds.find(x=>x.id===m.id); if(c)Object.assign(c,{state:m.state,reply:m.reply,error:m.error});
@@ -1382,9 +1486,9 @@ function settingInput(el){
   if(v===f.value)delete setForm.edits[f.key]; else setForm.edits[f.key]=v;
   setForm.msg=''; setForm.err='';
   el.closest('.sf')?.classList.toggle('ch',f.key in setForm.edits);
-  const n=Object.keys(setForm.edits).length;
-  document.getElementById('sSave').disabled=!n||!canEditSettings||setForm.saving; document.getElementById('sReset').disabled=!n||setForm.saving;
-  for(const x of $p().querySelectorAll('.saved,.err'))x.remove();
+  const sets=f.type==='select'&&f.options.find(o=>o.value===v)?.sets;
+  if(sets){for(const [k,x] of Object.entries(sets))setEdit(k,x);renderSettingsPage();return} // a preset: fills in the radio's values
+  const bar=$sp().querySelector('.sp-bar'); if(bar)bar.innerHTML=spBarHtml();
 }
 /** Set an edit as if typed (dropped when it is the radio's value). */
 function setEdit(k,v){const f=setField(k); if(!f)return; if(v===f.value)delete setForm.edits[k]; else setForm.edits[k]=v}
@@ -1393,16 +1497,16 @@ function useBrowserLocation(){
   setForm.msg=''; setForm.err='';
   if(!navigator.geolocation||!window.isSecureContext){
     setForm.err=NO_SECURE_LOCATION;
-    return renderPicker();
+    return renderSettingsPage();
   }
-  setForm.locating=true; renderPicker();
+  setForm.locating=true; renderSettingsPage();
   locate((lat,lon,within)=>{
     setForm.locating=false;
     setEdit('position.lat',lat); setEdit('position.lon',lon);
     if(setField('position.fixed'))setEdit('position.fixed',true);
     setForm.msg=`Filled in this browser’s location${within}. Save to send it to the radio.`;
-    renderPicker();
-  },err=>{setForm.locating=false;setForm.err=err;renderPicker()});
+    renderSettingsPage();
+  },err=>{setForm.locating=false;setForm.err=err;renderSettingsPage()});
 }
 const NO_SECURE_LOCATION='This browser only shares its location on a secure page: open Meshtastic Watch at http://localhost on the PC running it.';
 /** This browser's location (it asks the user first), to 6 decimals, and " (within about N m)"; or why not. */
@@ -1418,10 +1522,10 @@ function locate(ok,fail){
 function saveSettings(){
   const E=setForm.edits; if(!Object.keys(E).length||!canEditSettings)return;
   setForm.saving=true; setForm.msg=''; setForm.err=''; setForm.restart=Object.keys(E).some(k=>setField(k)?.restart);
-  send({type:'saveSettings',settings:{...E}}); renderPicker();
+  send({type:'saveSettings',settings:{...E}}); renderSettingsPage();
 }
-function onSettings(m){radioSettings=m.settings||null; const a=document.activeElement; if(!$p().contains(a)||!(a?.dataset?.set||a?.id==='sCmd'))renderPicker()}
-function onSettingsSaved(){setForm.saving=false;setForm.edits={};setForm.err='';setForm.msg=setForm.restart?'Saved. The radio may restart: it reconnects by itself.':'Saved.';renderPicker()}
+function onSettings(m){radioSettings=m.settings||null; const a=document.activeElement; if(!$sp().contains(a)||!(a?.dataset?.set||a?.id==='sCmd'))renderSettingsPage()}
+function onSettingsSaved(){setForm.saving=false;setForm.edits={};setForm.err='';setForm.msg=setForm.restart?'Saved. The radio may restart: it reconnects by itself.':'Saved.';renderSettingsPage()}
 // ---- managing a MeshCore repeater logged in to as admin: settings, actions and a command line, in this panel ----
 const repSettings=new Map(); // num -> {state:'loading'|'ok'|'fail', fields, failed, read, of, error}
 const repCmds=new Map();     // num -> [{id, text, state:'sending'|'ok'|'fail', reply, error, at}], newest first
@@ -1519,7 +1623,6 @@ function onRepeaterCmd(m){
 }
 function renderPicker(){
   const el=$p(); if(!el.classList.contains('show'))return;
-  if(picker.view==='settings'){el.innerHTML=settingsView();return}
   if(picker.view==='repeater'){el.innerHTML=repeaterView();return}
   const ck=radioInfo?.key, mc=picker.kind==='meshcore', key=(mode,target)=>connKeyOf(picker.kind,mode,target);
   const cur=radioHeader();
@@ -1545,7 +1648,7 @@ function renderPicker(){
     <p class="rp-foot">Meshtastic or MeshCore; Bluetooth, USB or WiFi. Each radio keeps its own history.</p>
     ${picker.err?`<div class="err">${esc(picker.err)}</div>`:''}`;
 }
-document.getElementById('status').addEventListener('click',e=>{if(e.target.id==='radioBtn')$p().classList.contains('show')?closePicker():openPicker();if(e.target.id==='themeBtn')toggleThemes()});
+document.getElementById('status').addEventListener('click',e=>{if(e.target.id==='radioBtn')$p().classList.contains('show')?closePicker():openPicker();if(e.target.id==='themeBtn')toggleThemes();if(e.target.id==='setBtn')openSettings()});
 // ---- colour themes: saved on this browser; the head script puts it on before the page draws ----
 const THEMES=[
   {id:'',name:'Navy',note:'Deep blue, as the phone apps',sw:['#0b1220','#162033','#0ea5e9','#0c4a6e']},
@@ -1559,7 +1662,7 @@ function setTheme(id){
   if(!THEMES.some(t=>t.id===id))id='';
   if(id)document.documentElement.dataset.theme=id;else delete document.documentElement.dataset.theme;
   try{id?localStorage.setItem('theme',id):localStorage.removeItem('theme')}catch{}
-  renderThemes();
+  renderThemes(); renderSettingsPage();
 }
 function renderThemes(){
   const el=document.getElementById('themes'); el.classList.toggle('show',themesOpen);
@@ -1577,12 +1680,7 @@ $p().addEventListener('click',e=>{
   if(t.id==='pScan')return scanBle();
   if(t.id==='pUsb')return loadSerial();
   if(t.id==='pDisc'){send({type:'disconnect'});closePicker();return}
-  if(t.id==='pSettings'){picker.view='settings';renderPicker();return}
-  if(t.id==='sBack'){picker.view=null;renderPicker();return}
-  if(t.id==='sSave')return saveSettings();
-  if(t.id==='sHere')return useBrowserLocation();
-  if(t.id==='sCmdSend')return radioCommand(document.getElementById('sCmd').value);
-  if(t.id==='sReset'){setForm.edits={};setForm.msg='';setForm.err='';renderPicker();return}
+  if(t.id==='pSettings'){closePicker();openSettings();return}
   if(t.id==='rReload'){send({type:'repeaterSettings',num:picker.rep});return}
   if(t.id==='rSave')return repSave();
   if(t.id==='rReset'){repForm.edits={};repForm.msg='';repForm.err='';repForm.results=null;renderPicker();return}
@@ -1600,9 +1698,9 @@ $p().addEventListener('click',e=>{
   const k=t.closest('.rp-kind [data-kind]'); if(k){if(picker.kind!==k.dataset.kind){picker.kind=k.dataset.kind;if(!picker.scanning)picker.ble=null}renderPicker();return}
   const o=t.closest('.opt[data-mode]'); if(o)connectTo(o.dataset.mode,o.dataset.target,o.dataset.kind);
 });
-$p().addEventListener('input',e=>{if(e.target.dataset?.set)settingInput(e.target);else if(e.target.dataset?.rset)repInput(e.target)});
-$p().addEventListener('change',e=>{if(e.target.dataset?.set)settingInput(e.target);else if(e.target.dataset?.rset)repInput(e.target)});
-$p().addEventListener('keydown',e=>{if(e.key!=='Enter')return; if(e.target.id==='rCmd'){e.preventDefault();repCommand(e.target.value)} else if(e.target.id==='sCmd'){e.preventDefault();radioCommand(e.target.value)}});
+$p().addEventListener('input',e=>{if(e.target.dataset?.rset)repInput(e.target)});
+$p().addEventListener('change',e=>{if(e.target.dataset?.rset)repInput(e.target)});
+$p().addEventListener('keydown',e=>{if(e.key!=='Enter')return; if(e.target.id==='rCmd'){e.preventDefault();repCommand(e.target.value)}});
 $p().addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();closePicker();return}const o=e.target.closest('.opt[data-mode]');if(o&&!e.target.closest('[data-rm]')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();connectTo(o.dataset.mode,o.dataset.target,o.dataset.kind)}});
 $p().addEventListener('submit',e=>{e.preventDefault();const h=document.getElementById('pHost').value.trim();if(h)connectTo('tcp',h,picker.kind)});
 
@@ -1848,7 +1946,7 @@ function renderStatus(){
     else text='Radio stopped';
   }
   s.className='box st-'+cls;
-  s.innerHTML=(flash?`${esc(flash)}`:`<i class="led"></i>${text}`)+(sock?.readyState===1?'<button id="radioBtn" title="Switch to another radio">Radio ▾</button>':'')+`<button id="themeBtn" title="Colour theme" aria-label="Colour theme" aria-haspopup="true" aria-expanded="${themesOpen}" aria-controls="themes">🎨</button>`;
+  s.innerHTML=(flash?`${esc(flash)}`:`<i class="led"></i>${text}`)+(sock?.readyState===1?'<button id="radioBtn" title="Switch to another radio">Radio ▾</button>':'')+`<button id="setBtn" title="Settings: the radio's settings, channels and regions, and how the page looks" aria-label="Settings" aria-haspopup="dialog" aria-controls="settingsPage">⚙</button>`+`<button id="themeBtn" title="Colour theme" aria-label="Colour theme" aria-haspopup="true" aria-expanded="${themesOpen}" aria-controls="themes">🎨</button>`;
   renderComposer();
 }
 setInterval(()=>{if(linkStatus?.state==='reconnecting'&&!flash)renderStatus()},1000);
@@ -3038,7 +3136,7 @@ function connect(){
   const ws=sock=new WebSocket('ws://'+location.host);
   ws.onopen=renderStatus; ws.onclose=()=>{renderStatus();checkSignedIn();setTimeout(connect,2000)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);
-    if(m.type==='snapshot'){if(m.radio&&onRadio(m.radio))return;applyCaps(m);if(TL.mode==='history')leaveHistory();loadAlerts(m);if('firmware' in m)firmware=m.firmware??null;if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);if('staleDays' in m)staleDays=m.staleDays;if('scanReadyAt' in m)scanReadyAt=m.scanReadyAt||0;contactsMax=m.contactsMax??null;channelData=!!m.channelData;showPicBtn();mediaFetches.clear();(m.mediaFetches||[]).forEach(f=>mediaFetches.set(f.sid,f));(m.mediaSends||[]).forEach(s=>mediaSends.set(s.sid,s));contactBusy.clear();logins.clear();nodeStatus.clear();(m.logins||[]).forEach(l=>logins.set(l.num,{state:'ok',admin:l.admin}));repRoutes.clear();routeDraft.clear();(m.repeaterRoutes||[]).forEach(r=>repRoutes.set(r.num,{mode:r.mode,path:r.path}));renderRefreshBtns();linkStatus=m.link||null;radioSettings=m.settings||null;if('canEditSettings' in m)canEditSettings=!!m.canEditSettings;setForm.edits={};setForm.saving=false;renderStatus();renderPicker();loadHistory(m)}
+    if(m.type==='snapshot'){if(m.radio&&onRadio(m.radio))return;applyCaps(m);if(TL.mode==='history')leaveHistory();loadAlerts(m);if('firmware' in m)firmware=m.firmware??null;if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);if('staleDays' in m)staleDays=m.staleDays;if('scanReadyAt' in m)scanReadyAt=m.scanReadyAt||0;contactsMax=m.contactsMax??null;channelData=!!m.channelData;showPicBtn();mediaFetches.clear();(m.mediaFetches||[]).forEach(f=>mediaFetches.set(f.sid,f));(m.mediaSends||[]).forEach(s=>mediaSends.set(s.sid,s));contactBusy.clear();logins.clear();nodeStatus.clear();(m.logins||[]).forEach(l=>logins.set(l.num,{state:'ok',admin:l.admin}));repRoutes.clear();routeDraft.clear();(m.repeaterRoutes||[]).forEach(r=>repRoutes.set(r.num,{mode:r.mode,path:r.path}));renderRefreshBtns();linkStatus=m.link||null;radioSettings=m.settings||null;if('canEditSettings' in m)canEditSettings=!!m.canEditSettings;setForm.edits={};setForm.saving=false;renderStatus();renderPicker();renderSettingsPage();loadHistory(m)}
     else if(m.type==='link'){linkStatus=m.link;if(m.link?.state!=='connected'&&logins.size){logins.clear();if(selected!=null)renderCard()}renderStatus();renderPicker()}
     else if(m.type==='firmware'){firmware=m.firmware;renderPicker()}
     else if(m.type==='me')setMe(m.num);
@@ -3055,6 +3153,7 @@ function connect(){
     else if(m.type==='repeaterSaved')onRepeaterSaved(m);
     else if(m.type==='repeaterCmd')onRepeaterCmd(m);
     else if(m.type==='radioCmd')onRadioCmd(m);
+    else if(m.type==='radioAction')onRadioAction(m);
     else if(m.type==='status')onNodeStatus(m);
     else if(m.type==='contactsMax'){contactsMax=m.max;renderNodes()}
     else if(m.type==='channelData'){channelData=!!m.on;renderPic();renderDraw()}
@@ -3073,7 +3172,8 @@ function connect(){
     else if(m.type==='error'&&/^GIPHY key not saved/.test(m.text)){gifP.keyErr=m.text.replace(/^[^:]+: /,'');renderGifs()}
     else if(m.type==='error'&&/^Photo not asked for/.test(m.text)&&lastFetch){const sid=lastFetch;lastFetch=null;
       const f=mediaFetches.get(sid);if(!f||f.state==='asking')mediaFetches.set(sid,{state:'failed',error:m.text.replace(/^[^:]+: /,'')});paintClip(sid)}
-    else if(m.type==='error'&&/^Settings not saved/.test(m.text)){setForm.saving=false;setForm.err=m.text;renderPicker()}
+    else if(m.type==='error'&&/^Settings not saved/.test(m.text)){setForm.saving=false;setForm.err=m.text;renderSettingsPage()}
+    else if(m.type==='error'&&/^Not done/.test(m.text)){for(const k in setActs)if(setActs[k].state==='running')setActs[k]={state:'fail',error:m.text};renderSettingsPage()}
     else if(m.type==='error'&&chd.busy&&/^(Channel not|Could not show the channel)/.test(m.text)){chd.busy='';chd.err=m.text.replace(/^[^:]+: /,'');renderChannels()}
     else if(m.type==='channelAdded'){chd.busy='';chd.err='';chd.fresh=m.index;chd.draft={};status(`Added ${m.name}`);msgTab='ch'+m.index;try{localStorage.setItem('msgTab',msgTab)}catch{};renderMsgs();renderComposer();renderChannels()}
     else if(m.type==='channelSaved'||m.type==='channelRemoved'){chd.busy='';chd.err='';chd.rename=null;chd.confirm=null;if(chd.share?.index===m.index)chd.share=null;renderChannels()}
