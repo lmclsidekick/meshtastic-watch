@@ -153,6 +153,7 @@
  #msgs .quote{display:block;margin:2px 0 1px;padding:1px 7px;border-left:2px solid #3a4a5c;color:var(--mut);font-size:12px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
  #mediaBtn.on{background:var(--acc);color:#0b1016}
  #msgs .mimg{display:block;margin-top:4px;font-size:11px;color:var(--mut);font-style:normal} #msgs .mimg:empty{display:none}
+ #msgs .mimg .fetch{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:3px} #msgs .mimg .fetch .err{color:var(--fair)}
  #msgs .mimg img{display:block;max-width:min(240px,100%);max-height:240px;border-radius:6px;cursor:zoom-in;background:#111820} #msgs .mimg img.thumb{filter:blur(1px);width:160px;image-rendering:auto}
  #msgs .row.media .where{margin-right:4px} #msgs .sr-head [data-media-close]{float:right;margin-left:6px;background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 7px;font:11px system-ui,sans-serif;cursor:pointer}
  #mview{position:fixed;inset:0;z-index:3000;background:rgba(5,8,12,.88);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:8px;cursor:zoom-out} #mview[hidden]{display:none}
@@ -2130,7 +2131,7 @@ function msgBody(m){
   if(c.lat!=null)return `<span class="coded" data-latlon="${c.lat},${c.lon}" title="Show it on the map${esc(raw)}">${esc(c.label)}</span>`;
   if(/^im3:/.test(m.text.trim()))return `<span class="coded" title="A picture sent from MeshCore Open (sent as “${esc(clip(m.text,60))}”)">${esc(c.label)}</span>${mcoSlot(m.text)}`;
   const cl=clipOf(m.text);
-  if(cl)return `<span class="coded" title="A ${cl.kind} sent from a phone app. The apps fetch it on request; Watch shows it once it hears its pieces, when someone fetches it on this channel${esc(raw)}">${esc(c.label)}</span>${clipSlot(cl)}`;
+  if(cl)return `<span class="coded" title="A ${cl.kind} sent from a phone app. The apps fetch it on request; Watch shows it once it hears its pieces, when someone fetches it on this channel or Watch asks for them${esc(raw)}">${esc(c.label)}</span>${clipSlot(cl,m.to>>>0===BROADCAST)}`;
   if(/^im4:/.test(m.text.trim()))return `<span class="coded" title="A drawing sent from MeshCore Open${esc(raw)}">${esc(c.label)}</span>${mcoSlot(m.text)}`;
   return `<span class="coded" title="${c.kind==='gif'?'A GIF':'A clip'} sent from a phone app. Watch can't ${c.kind==='photo'||c.kind==='gif'?'show':'play'} it: open it in the app${esc(raw)}">${esc(c.label)}</span>`;
 }
@@ -2499,14 +2500,34 @@ function clipOf(text){
   return {kind:m[1]==='VI1'?'photo':'video', sid:sid.toString(16).padStart(8,'0'), pieces:n};
 }
 const clips=new Map(); // sid -> {state:'loading'|'done'|'none', have, pieces, complete, thumb, photo (image URLs), why, stale}
-const clipSlot=c=>`<span class="mimg" data-sid="${c.sid}" data-kind="${c.kind}" data-pieces="${c.pieces}">${clipHtml(c.sid,c.kind,c.pieces)}</span>`;
-function clipHtml(sid,kind,pieces){
-  const c=clips.get(sid); if(!c||c.state==='none')return '';
-  if(c.state==='loading'&&!c.thumb&&!c.photo)return '';
+const mediaFetches=new Map(); // sid -> the latest {state:'asking'|'failed', asks, asked, have, pieces, error} of asking for its pieces
+const clipSlot=(c,chan)=>`<span class="mimg" data-sid="${c.sid}" data-kind="${c.kind}" data-pieces="${c.pieces}"${chan?' data-chan="1"':''}>${clipHtml(c.sid,c.kind,c.pieces,chan)}</span>`;
+function clipHtml(sid,kind,pieces,chan){
+  const c=clips.get(sid), ask=chan?fetchHtml(sid,kind,c):'';
+  if(!c||c.state==='none'||(c.state==='loading'&&!c.thumb&&!c.photo))return ask;
   const img=c.photo||c.thumb, of=`${c.have} of ${c.pieces||pieces} pieces heard`;
   const pic=img?`<img src="${img}" data-view="${sid}" class="${c.photo?'':'thumb'}" alt="${kind==='video'?'Video preview':'Photo'}" title="${c.photo?'Show it larger':kind==='video'?'The video\'s preview: Watch can\'t play videos':'A preview, while the rest is on its way'}">`:'';
   const note=c.photo?'':c.why?esc(c.why):kind==='video'&&c.thumb?'Video preview (Watch can\'t play videos)':c.have?`📥 ${of}`:'';
-  return pic+(note?`<span title="Pieces are heard when someone fetches the ${kind} on this channel">${note}</span>`:'');
+  return pic+(note?`<span title="Pieces are heard when someone fetches the ${kind} on this channel">${note}</span>`:'')+ask;
+}
+/** Asking for a channel photo's missing pieces (MeshCore): the button, or how the asking goes. */
+function fetchHtml(sid,kind,c){
+  if(radioKind!=='meshcore'||c?.complete)return '';
+  const f=mediaFetches.get(sid);
+  if(f?.state==='asking'){
+    const what=f.asks?`Asking for ${f.asked} missing piece${f.asked===1?'':'s'}… (ask ${f.asks})`:'Asking…';
+    return `<span class="fetch">📥 ${what}</span>`;
+  }
+  const why=f?.state==='failed'&&f.error?`<span class="err">${esc(f.error)}</span>`:'';
+  return `<span class="fetch"><button class="act" data-fetch="${sid}" title="Ask on this channel for the pieces Watch hasn't heard. Whoever has the ${kind} sends them, which uses some of the channel's airtime">📥 ${why?'Try again':'Get '+kind}</button>${why}</span>`;
+}
+function askClip(sid){mediaFetches.set(sid,{state:'asking',asks:0,asked:0});lastFetch=sid;paintClip(sid);send({type:'fetchMedia',sid})}
+let lastFetch=null;
+/** How asking for a clip's pieces goes (from the server). */
+function onMediaFetch(f){
+  if(f.state==='done'){mediaFetches.delete(f.sid);const c=clips.get(f.sid);if(c&&c.state==='loading')c.stale=true;else loadClip(f.sid)}
+  else mediaFetches.set(f.sid,f);
+  paintClip(f.sid);
 }
 const b64bytes=s=>Uint8Array.from(atob(s||''),ch=>ch.charCodeAt(0));
 /** A clip's parts: [1][photo] or [2][thumbnail length][thumbnail][photo]; videos start [3 or 4][length][thumbnail]. */
@@ -2552,7 +2573,7 @@ async function loadClip(sid){
   }catch{c.state='none'}
   finally{paintClip(sid); if(c.stale)loadClip(sid)}
 }
-function paintClip(sid){for(const el of document.querySelectorAll(`#msgs .mimg[data-sid="${sid}"]`))el.innerHTML=clipHtml(sid,el.dataset.kind,+el.dataset.pieces)}
+function paintClip(sid){for(const el of document.querySelectorAll(`#msgs .mimg[data-sid="${sid}"]`))el.innerHTML=clipHtml(sid,el.dataset.kind,+el.dataset.pieces,!!el.dataset.chan)}
 /** After the messages are drawn: fetch what Watch has of each photo or video shown. */
 function fillClips(){for(const el of document.querySelectorAll('#msgs .mimg[data-sid]')){const sid=el.dataset.sid;if(!clips.has(sid))loadClip(sid)}}
 /** More pieces of a clip were heard. */
@@ -2675,6 +2696,7 @@ function notePace(){
 }
 document.getElementById('msgs').onclick=e=>{
   const pic=e.target.closest('img[data-view]'); if(pic){viewClip(pic.dataset.view);return}
+  const fb=e.target.closest('[data-fetch]'); if(fb){askClip(fb.dataset.fetch);return}
   if(e.target.closest('a[href]'))return; // a link opens in a new tab, and doesn't pick the person to answer
   const sp=e.target.closest('[data-showpic]'); if(sp){shownPics.add(sp.dataset.showpic);renderMsgs();return}
   if(e.target.closest('[data-media-close]')){closeMedia();return}
@@ -2771,7 +2793,7 @@ function connect(){
   const ws=sock=new WebSocket('ws://'+location.host);
   ws.onopen=renderStatus; ws.onclose=()=>{renderStatus();checkSignedIn();setTimeout(connect,2000)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);
-    if(m.type==='snapshot'){if(m.radio&&onRadio(m.radio))return;applyCaps(m);if(TL.mode==='history')leaveHistory();loadAlerts(m);if('firmware' in m)firmware=m.firmware??null;if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);if('staleDays' in m)staleDays=m.staleDays;if('scanReadyAt' in m)scanReadyAt=m.scanReadyAt||0;contactsMax=m.contactsMax??null;channelData=!!m.channelData;showPicBtn();contactBusy.clear();logins.clear();nodeStatus.clear();(m.logins||[]).forEach(l=>logins.set(l.num,{state:'ok',admin:l.admin}));repRoutes.clear();routeDraft.clear();(m.repeaterRoutes||[]).forEach(r=>repRoutes.set(r.num,{mode:r.mode,path:r.path}));renderRefreshBtns();linkStatus=m.link||null;radioSettings=m.settings||null;if('canEditSettings' in m)canEditSettings=!!m.canEditSettings;setForm.edits={};setForm.saving=false;renderStatus();renderPicker();loadHistory(m)}
+    if(m.type==='snapshot'){if(m.radio&&onRadio(m.radio))return;applyCaps(m);if(TL.mode==='history')leaveHistory();loadAlerts(m);if('firmware' in m)firmware=m.firmware??null;if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);if('staleDays' in m)staleDays=m.staleDays;if('scanReadyAt' in m)scanReadyAt=m.scanReadyAt||0;contactsMax=m.contactsMax??null;channelData=!!m.channelData;showPicBtn();mediaFetches.clear();(m.mediaFetches||[]).forEach(f=>mediaFetches.set(f.sid,f));contactBusy.clear();logins.clear();nodeStatus.clear();(m.logins||[]).forEach(l=>logins.set(l.num,{state:'ok',admin:l.admin}));repRoutes.clear();routeDraft.clear();(m.repeaterRoutes||[]).forEach(r=>repRoutes.set(r.num,{mode:r.mode,path:r.path}));renderRefreshBtns();linkStatus=m.link||null;radioSettings=m.settings||null;if('canEditSettings' in m)canEditSettings=!!m.canEditSettings;setForm.edits={};setForm.saving=false;renderStatus();renderPicker();loadHistory(m)}
     else if(m.type==='link'){linkStatus=m.link;if(m.link?.state!=='connected'&&logins.size){logins.clear();if(selected!=null)renderCard()}renderStatus();renderPicker()}
     else if(m.type==='firmware'){firmware=m.firmware;renderPicker()}
     else if(m.type==='me')setMe(m.num);
@@ -2803,6 +2825,8 @@ function connect(){
     else if(m.type==='radios')onRadios(m);
     else if(m.type==='gifConfig')onGifConfig(m);
     else if(m.type==='error'&&/^GIPHY key not saved/.test(m.text)){gifP.keyErr=m.text.replace(/^[^:]+: /,'');renderGifs()}
+    else if(m.type==='error'&&/^Photo not asked for/.test(m.text)&&lastFetch){const sid=lastFetch;lastFetch=null;
+      const f=mediaFetches.get(sid);if(!f||f.state==='asking')mediaFetches.set(sid,{state:'failed',error:m.text.replace(/^[^:]+: /,'')});paintClip(sid)}
     else if(m.type==='error'&&/^Settings not saved/.test(m.text)){setForm.saving=false;setForm.err=m.text;renderPicker()}
     else if(m.type==='error'&&chd.busy&&/^(Channel not|Could not show the channel)/.test(m.text)){chd.busy='';chd.err=m.text.replace(/^[^:]+: /,'');renderChannels()}
     else if(m.type==='channelAdded'){chd.busy='';chd.err='';chd.fresh=m.index;chd.draft={};status(`Added ${m.name}`);msgTab='ch'+m.index;try{localStorage.setItem('msgTab',msgTab)}catch{};renderMsgs();renderComposer();renderChannels()}
@@ -2814,6 +2838,7 @@ function connect(){
     else if(m.type==='textHeard')textHeard(m);
     else if(m.type==='messagePath')onMessagePath(m);
     else if(m.type==='media')onMedia(m);
+    else if(m.type==='mediaFetch')onMediaFetch(m);
     else if(m.type==='packet')traffic(m); else if(m.type==='text')text(m)};
 }
 document.getElementById('chat').onsubmit=()=>{

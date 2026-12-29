@@ -272,6 +272,26 @@ describe("switching radios", () => {
     } finally { await w2.close(); }
   });
 
+  it("asks for a photo's missing pieces over the WebSocket, and says why it can't", async () => {
+    const asked: string[] = [];
+    const state = new MeshState(() => {}, () => undefined);
+    (state as any).fetchMedia = async (sid: string) => { asked.push(sid); if (sid === "00000000") throw new Error("No message announced that photo"); };
+    const w2 = createWeb({ port: 0, state: () => state, link: () => ({ state: "none", label: "", attempt: 0, since: 0 }), radios: control, thisPc: () => false });
+    await w2.listen();
+    try {
+      const ws = new WebSocket(`ws://127.0.0.1:${w2.port()}`), got: any[] = [];
+      ws.on("message", (d) => got.push(JSON.parse(String(d))));
+      await new Promise((r) => ws.once("open", r));
+      for (const m of [{ type: "fetchMedia", sid: "1a2b3c4d" }, { type: "fetchMedia", sid: "00000000" }, { type: "fetchMedia", sid: 5 }]) ws.send(JSON.stringify(m));
+      await new Promise((r) => setTimeout(r, 80));
+      ws.close();
+      expect(asked).toEqual(["1a2b3c4d", "00000000"]);                     // a sid that isn't text isn't passed on
+      expect(got.filter((m) => m.type === "error").map((m) => m.text)).toEqual(["Photo not asked for: No message announced that photo"]);
+    } finally { await w2.close(); }
+    // on a radio that can't (Meshtastic)
+    await expect(new MeshState(() => {}, () => undefined).fetchMedia("1a2b3c4d")).rejects.toThrow(/Asking for photo pieces/);
+  });
+
   it("validates the scan and refuses a second scan while one runs", async () => {
     expect((await j("/api/radios/ble?seconds=99")).status).toBe(400);
     const first = fetch(`http://${url}/api/radios/ble?seconds=1`);

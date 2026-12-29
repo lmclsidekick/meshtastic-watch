@@ -356,7 +356,7 @@ Alerts and keyword alerts use the same labels.
 messages, newest first, with who sent it and where. Click one to open its conversation at that message; click a
 marker's label to see it on the map. **Close** (or 🖼 Media again) goes back to the channel.
 
-#### Photos caught by listening (MeshCore)
+#### Photos on a channel (MeshCore)
 
 A photo message (`VI1:`) only announces the photo: each phone that wants it asks for it, and the sender sends it in
 pieces. When the sender can't be reached directly, the request and the pieces are flooded on the channel the photo
@@ -366,9 +366,14 @@ message announced) and shows the photo under its message once all of them are in
 - From the first pieces, a small blurry preview shows while the rest is on its way, with how many pieces are in
   (**📥 12 of 31 pieces heard**). Click the photo to see it larger.
 - A video (`VV1:`) shows only its preview: Watch can't play videos.
-- Watch never asks for a photo itself: you see it when someone else on the channel fetches it that way.
-- Pieces a phone sends straight to your radio (along a route, not on the channel) are kept too. Pieces sent straight
-  to another radio never reach Watch.
+- **📥 Get photo**, under a channel photo that isn't all here, asks for the missing pieces the way the phone apps do:
+  a request flooded on that channel, answered on it by whoever has the photo. Watch asks again for what's still
+  missing while answers keep coming, and says so when no one answers (the photo is old, or no one who has it is in
+  reach). Each ask uses some of the channel's airtime, so Watch only asks when you click. If your radio is set up
+  for MediaMesh (a second frequency for photos and voice, set in a phone app), the request and the answer go there.
+- Pieces a phone sends straight to your radio (along a route, not on the channel) are kept too: phone apps answer
+  that way when they have a route to the radio that asked. Pieces sent straight to another radio can't be heard,
+  and photos in direct messages can't be asked for.
 - The photos are AV1 pictures, decoded by the browser (WebCodecs): current Chrome and Edge can, some other browsers
   can't. The pieces are kept in the history with the messages.
 
