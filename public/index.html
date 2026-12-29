@@ -1929,7 +1929,8 @@ function traffic(p,mode='live'){
   const rg=p.region==null?'':p.region?`<span class="rg" title="Tagged with the region ${esc(p.region)}">${esc(p.region)}</span>`
     :`<span class="rg unk" title="Tagged with a region that isn't in your list (Radio settings → Regions to recognize)">?</span>`;
   d.innerHTML=`<time${hist||replay?'':` data-t="${p.time}"`} title="${esc(new Date(p.time).toLocaleString())}">${hist||replay?hhmm(p.time):agoText(p.time)}</time>`+
-    `<span class="ty" style="color:${color}" title="${esc(ti.name)}${ti.desc?': '+esc(ti.desc):''}">${ti.icon||''} ${esc(portLabel(p.port))}</span> `+
+    (p.media?`<span class="ty" style="color:${color}" title="${p.media==='piece'?'A piece of a photo or video sent on a channel (channel data)':'Someone asking for the pieces of a photo or video they’re missing (channel data)'}">📷 ${p.media==='piece'?'photo piece':'piece request'}</span> `
+      :`<span class="ty" style="color:${color}" title="${esc(ti.name)}${ti.desc?': '+esc(ti.desc):''}">${ti.icon||''} ${esc(portLabel(p.port))}</span> `)+
     `<span class="hp" title="${hopsTip}">${p.hops!=null?p.hops:radioKind==='meshcore'?'rt':'?'}→</span> ${rg}<span class="heard"></span> `+
     `<span class="wh">${esc(who(p.from,p.fromName,p.fromKey))} → ${p.to===BROADCAST?'all':esc(who(p.to,null,p.toKey))}`+
     `<small>${r!=null&&r!==p.from?` · via ${esc(label(r))}`:''}${p.mqtt?' · MQTT':''}${p.snr?` · ${p.snr} dB`:''}</small></span>`;

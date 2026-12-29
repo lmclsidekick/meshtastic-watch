@@ -875,6 +875,7 @@ export class MeshCoreDriver implements RadioDriver {
     if (!repeat) this.heardPackets.set(pid, now);
     if (this.heardPackets.size > 2000) for (const [k, t] of this.heardPackets) if (now - t >= this.opts.repeatWindowMs) this.heardPackets.delete(k);
     let from = 0, to = 0, fromName: string | undefined;
+    let media: "piece" | "ask" | undefined; // channel data that is a photo piece, or a request for pieces
     // A sender or recipient that isn't a node seen before (or several share its key prefix): the start of its key instead
     let fromKey: string | undefined, toKey: string | undefined;
     const keyStart = (k: Uint8Array) => keyHex(k.subarray(0, 1));
@@ -914,6 +915,7 @@ export class MeshCoreDriver implements RadioDriver {
         // carries the start of the asker's key. Copies of it count as the same sender's.
         const req = opened?.type === MEDIA_DATA_TYPE && !piece ? mediaRequestOf(opened.data) : null;
         const asker = req ? this.byPrefix(Buffer.from(req.key6, "hex")) : 0;
+        media = piece ? "piece" : req ? "ask" : undefined;
         const sender: { from: number; fromName?: string; fromKey?: string } | undefined = repeat ? this.dataSenders.get(pid)
           : piece ? s.clipSender(piece.sid)
           : req ? (asker ? { from: asker } : { from: 0, fromKey: req.key6.slice(0, 2) })
@@ -974,7 +976,7 @@ export class MeshCoreDriver implements RadioDriver {
     s.recordPacket({ type: "packet", from, to, hops: p.flood ? p.path.length : null, relay: last ? this.byPrefix(last) || null : null,
       ...(route ? { route } : {}), ...(region != null ? { region } : {}), ...(radio2 ? { radio2: true } : {}),
       mqtt: false, port: p.type, snr, rssi: Number.isFinite(d.lastRssi) ? d.lastRssi : undefined, time: now, pid,
-      ...(repeat ? { repeat: true } : {}), ...(fromName ? { fromName } : {}),
+      ...(repeat ? { repeat: true } : {}), ...(fromName ? { fromName } : {}), ...(media ? { media } : {}),
       ...(fromKey ? { fromKey } : {}), ...(toKey ? { toKey } : {}) }, snr);
   }
 

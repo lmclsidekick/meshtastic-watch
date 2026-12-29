@@ -2554,6 +2554,20 @@ describe("MeshCore radios", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("labels photo pieces and requests for pieces in the Traffic feed", async () => {
+    page = await bootPage({ api: mcApi });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, links: [], pings: [], neighbors: [], messages: [],
+      packets: [{ time: Date.now() - 5000, from: A, to: BCAST, relay: null, hops: 0, port: "GRP_DATA", mqtt: false, media: "ask" }] }));
+    page.send({ type: "packet", time: Date.now(), from: B, to: BCAST, relay: null, hops: 1, port: "GRP_DATA", mqtt: false, pid: "p1", media: "piece", radio2: true });
+    page.send({ type: "packet", time: Date.now(), from: B, to: BCAST, relay: null, hops: 0, port: "GRP_DATA", mqtt: false, pid: "p2" });
+    await page.wait(200);
+    const types = page.$$("#feed .row .ty").map((e: any) => text(e));
+    expect(types).toEqual(["▦ channel data", "📷 photo piece", "📷 piece request"]); // newest first; the oldest from history
+    expect(page.$$("#feed .row .ty")[1].title).toContain("A piece of a photo or video");
+    expect(text(page.$$("#feed .row")[1])).toContain("Bravo → all");
+    expect(page.errors).toEqual([]);
+  });
+
   it("counts a channel message as sent once a repeater passes it on, even after the radio's answer timed out", async () => {
     page = await bootPage({ api: mcApi });
     page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, links: [], pings: [], neighbors: [], messages: [], packets: [] }));
