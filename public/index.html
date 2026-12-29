@@ -1253,11 +1253,12 @@ function radioHeader(){
   const l=linkStatus?.state, m=nodes.get(me);
   const [dot,word]=l==='connected'?['ok','Connected']:l==='configuring'?['warn','Loading node data…']:l==='connecting'?['warn','Connecting…']
     :l==='reconnecting'?['bad','Reconnecting…']:l==='failed'?['bad','Not usable']:['bad','Not connected'];
-  const fw=(firmware||'').match(/^(\d+\.\d+\.\d+)\.?(.*)$/);
-  const stat=(name,val,extra='')=>`<div><small>${name}</small> <b>${val==null?'—':esc(val)}</b> ${extra}</div>`;
+  // "2.7.26.54e0d8d" (Meshtastic: version, commit) or "1.19.0.1-halo-keym, built 05-Dec-2026" (MeshCore: version, build, date)
+  const fw=(firmware||'').match(/^v?(\d+\.\d+\.\d+(?:\.\d+)?)(?=[-.\s,]|$)(?:[.-]([^\s,]*))?,?\s*(.*)$/);
+  const stat=(name,val,extra='',tip='')=>`<div${tip?` title="${esc(tip)}"`:''}><small>${name}</small> <b>${val==null?'—':esc(val)}</b> ${extra}</div>`;
   return `<div class="rp-hd">${badge(m?.num??radioInfo.nodeNum??null,m?.short||KIND_BADGE[radioInfo.connection.mode])}
       <div class="rp-t"><b>${esc(radioInfo.name||radioInfo.label)}</b> <small><i class="${dot}"></i>${word} · ${esc(radioInfo.label)}</small></div> ${close}</div>
-    <div class="rp-stats">${stat('Power',m?fmtBattery(m.battery):null)}${stat('Firmware',fw?fw[1]:firmware,fw?.[2]?`<em>${esc(fw[2])}</em>`:'')}
+    <div class="rp-stats">${stat('Power',m?fmtBattery(m.battery):null)}${stat('Firmware',fw?fw[1]:firmware,fw?.[2]?`<em>${esc(fw[2])}</em>`:'',fw?.[3]?firmware:'')}
       ${stat('Channel util.',m?.channelUtil!=null?m.channelUtil+'%':null)}${stat('Air time TX',m?.airUtilTx!=null?m.airUtilTx+'%':null)}</div>
     ${m?.hw||m?.role?`<div class="rp-hw">${esc([m.hw,m.role].filter(Boolean).join(' · '))}</div>`:''}
     <div class="rp-acts">${caps.settings&&l==='connected'?'<button class="act" id="pSettings">Settings</button>':''}<button class="act" id="pDisc">Disconnect</button></div>`;

@@ -201,6 +201,21 @@ export function regionCode(key: Uint8Array, typeNum: number, payload: Uint8Array
 }
 
 /** Region names as typed in the settings ("#sea, pnw wa"): without "#", one each, in order. */
+/**
+ * The model and firmware version in the radio's device info: the firmware sends the model padded with zero bytes
+ * (40), then its version (20, e.g. "v1.19.0.1-halo-keym"), and newer firmware a few setting bytes after.
+ */
+export function deviceModel(raw: string): { model?: string; version?: string } {
+  const parts = String(raw).split("\0").map((p) => p.replace(/[\x00-\x1f\x7f]/g, "").trim()).filter(Boolean);
+  const version = parts.slice(1).find((p) => /^v?\d+\.\d+/i.test(p));
+  return { ...(parts[0] ? { model: parts[0] } : {}), ...(version ? { version } : {}) };
+}
+
+/** The firmware as shown: its version and build date ("1.19.0.1-halo-keym, built 05-Dec-2026"), else its version code. */
+export function firmwareLabel(code: unknown, built: string, version?: string): string {
+  return version ? `${version.replace(/^v/i, "")}${built ? `, built ${built}` : ""}` : `v${code} ${built}`.trim();
+}
+
 export function regionNames(text: string): string[] {
   return [...new Set(text.split(/[\s,]+/).map((n) => n.replace(/^#+/, "")).filter(Boolean))];
 }
@@ -467,10 +482,11 @@ export class MeshCoreDriver implements RadioDriver {
     s.emit({ type: "settings", settings: this.settings() });
     try {
       const info = await st.run("device info", () => this.run("device info", () => c.deviceQuery(Constants.SupportedCompanionProtocolVersion)));
-      if (info?.firmware_build_date) s.setFirmware(`v${info.firmwareVer} ${info.firmware_build_date}`.trim());
+      const { model, version } = deviceModel(info?.manufacturerModel ?? "");
+      if (info?.firmware_build_date) s.setFirmware(firmwareLabel(info.firmwareVer, String(info.firmware_build_date).trim(), version));
       this.channelData = Number(info?.firmwareVer) >= CHANNEL_DATA_MIN_FIRMWARE;
       s.emit({ type: "channelData", on: this.channelData });
-      if (info?.manufacturerModel) s.updateOwn({ hw: String(info.manufacturerModel).trim() });
+      if (model) s.updateOwn({ hw: model });
       const max = Number(info?.reserved?.[0]) * 2; // the firmware sends its contact capacity halved, to fit a byte
       if (max > 0) { this.contactsMax = max; s.emit({ type: "contactsMax", max }); }
       const chans = Number(info?.reserved?.[1]);                // how many channel slots it has (8 on older firmware, 40 now)

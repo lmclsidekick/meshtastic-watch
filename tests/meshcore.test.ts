@@ -7,7 +7,7 @@ import { RadioManager } from "../src/radios.js";
 import { AppConfig } from "../src/app-config.js";
 import { MeshDb } from "../src/db.js";
 import { connKey, connLabel, validConnection } from "../src/connections.js";
-import { MESHCORE, MESHCORE_TEXT_MAX, advertName, batteryPercent, channelKey, numOfKey, openChannelText, parseRxPacket, regionCode, regionKey, regionNames, routeHops, shortName, splitSender } from "../src/drivers/meshcore.js";
+import { MESHCORE, MESHCORE_TEXT_MAX, advertName, batteryPercent, channelKey, deviceModel, firmwareLabel, numOfKey, openChannelText, parseRxPacket, regionCode, regionKey, regionNames, routeHops, shortName, splitSender } from "../src/drivers/meshcore.js";
 import { FakeMeshCore, advertPayload, fakeKey, rawPacket, sealChannelData, sealChannelText } from "./helpers/fake-meshcore.js";
 import { teamAlert, teamPosition, teamTel } from "./helpers/team-wire.js";
 import { BleConnection } from "../src/meshcore-link.js";
@@ -61,6 +61,18 @@ describe("MeshCore helpers", () => {
   it("reads a list of region names", () => {
     expect(regionNames("#sea, pnw  wa,,w-wa sea")).toEqual(["sea", "pnw", "wa", "w-wa"]);
     expect(regionNames("  ")).toEqual([]);
+  });
+
+  it("reads the model and firmware version from the radio's device info", () => {
+    // as a Heltec V4 on KeyMind firmware sends it: the model padded to 40 bytes, the version to 20, then setting bytes
+    const pad = (s: string, n: number) => s + "\0".repeat(n - s.length);
+    const raw = pad("Heltec V4.3 OLED", 40) + pad("v1.19.0.1-halo-keym", 20) + "\0\0\x01";
+    expect(deviceModel(raw)).toEqual({ model: "Heltec V4.3 OLED", version: "v1.19.0.1-halo-keym" });
+    expect(deviceModel("Heltec V3")).toEqual({ model: "Heltec V3" });                   // older firmware: the model only
+    expect(deviceModel(pad("Heltec V3", 40) + "\x01")).toEqual({ model: "Heltec V3" });
+    expect(deviceModel("")).toEqual({});
+    expect(firmwareLabel(14, "05-Dec-2026", "v1.19.0.1-halo-keym")).toBe("1.19.0.1-halo-keym, built 05-Dec-2026");
+    expect(firmwareLabel(8, "1 Dec 2026")).toBe("v8 1 Dec 2026");
   });
   it("reads a channel packet with the right channel key, and the name in an advert", () => {
     const pub = new Uint8Array(16).fill(7), other = new Uint8Array(16).fill(9);
@@ -155,6 +167,17 @@ describe("a MeshCore radio", () => {
     mgr.state.database!.addMessage({ time: Date.now(), from: 5, to: 0xffffffff, channel: 9, text: "from a channel that was here" });
     expect(await mgr.state.addChannel({ kind: "hashtag", name: "new" })).toEqual({ index: 10, name: "#new" });
     expect(mgr.state.driver.channelSlots!().slots).toBe(12);
+  });
+
+  it("shows the radio's model and firmware version apart, not run together", async () => {
+    await mgr.disconnect(false); await radio.close();
+    const pad = (s: string, n: number) => s + "\0".repeat(n - s.length);
+    radio = new FakeMeshCore({ key: fakeKey(ME), name: "Demo Base", firmwareVer: 14, model: pad("Heltec V4.3 OLED", 40) + pad("v1.19.0.2-halo-keym", 20) + "\0\0\x01" });
+    port = await radio.listen();
+    await mgr.connect({ kind: "meshcore", mode: "tcp", target: `127.0.0.1:${port}` });
+    await until(() => mgr.status.state === "connected");
+    expect(mgr.state.nodes.get(ME)!.hw).toBe("Heltec V4.3 OLED");
+    expect(mgr.state.firmware).toBe("1.19.0.2-halo-keym, built 1 Dec 2026");
   });
 
   it("loads this radio, its contacts, channels and battery into its own history", async () => {
