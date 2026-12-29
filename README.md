@@ -527,6 +527,13 @@ The Messages box has a tab for each channel configured on your radio, named like
 primary channel shows its preset, e.g. **LongFast**, when it has no name), plus **Direct** for direct messages in
 both directions. Tabs show how many unread messages arrived since you last opened them.
 
+A conversation reads like a chat in the phone apps: oldest at the top, newest at the bottom next to the box you type
+in. Your messages are blue bubbles on the right. Everyone else's are on the left, under their name and a round
+avatar in that node's colour (the same colour as its badge and map marker). A run of messages from one sender within
+five minutes sits together under one name. Each bubble has its time and, below it, how it arrived (hops, repeats) or
+how yours went out. A line marks where each day starts (**Today**, **Yesterday**, then the date). The list stays at
+the newest message as new ones come in, unless you've scrolled up to read older ones.
+
 ### GIFs and pictures
 
 **GIF**, next to **Send**, searches GIPHY (an empty search shows what's trending). Click a GIF to send it where the

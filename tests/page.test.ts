@@ -541,7 +541,8 @@ describe("message channel tabs", () => {
     expect(page.window.eval("__draws")).toBeLessThan(5);
     expect(rows(page)).toHaveLength(51);
     const when = new Intl.DateTimeFormat([], { month: "short", day: "numeric" }).format(day) + " " + new Intl.DateTimeFormat([], { hour: "2-digit", minute: "2-digit" }).format(day);
-    expect(text(page.$("#msgs .row time"))).toBe(when);                         // not today: the date comes first
+    expect(text(page.$$("#msgs .row").find((r) => text(r).includes("older")).querySelector("time"))).toBe(when); // not today: the date comes first
+    expect(page.$$("#msgs .day").map(text)).toEqual(["Today", new Intl.DateTimeFormat([], { weekday: "short", month: "short", day: "numeric" }).format(day)]); // a separator for each day
     expect(page.errors).toEqual([]);
   });
 
@@ -559,6 +560,31 @@ describe("message channel tabs", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("draws a chat as the phone apps do: your bubbles on the right, others under their avatar, runs of one sender together", async () => {
+    page = await bootPage();
+    const at = Date.now() - 20 * 60e3;
+    page.send(snapshot({ channels: CH, messages: [
+      msg(A, BCAST, 0, "one", { time: at }), msg(A, BCAST, 0, "two", { time: at + 30e3 }), msg(B, BCAST, 0, "three", { time: at + 60e3 }),
+      msg(ME, BCAST, 0, "mine", { time: at + 90e3 }), msg(A, BCAST, 0, "much later", { time: at + 12 * 60e3 }),
+      msg(0, BCAST, 0, "from the room", { time: at + 13 * 60e3, fromName: "Trail Crew" }),
+    ] }));
+    await page.wait(100);
+    const rs = page.$$("#msgs .row.msg");
+    expect(rs.map((r: any) => r.querySelector(".bub").textContent)).toEqual(["one", "two", "three", "mine", "much later", "from the room"]); // newest last
+    expect(rs.map((r: any) => [r.classList.contains("mine"), r.classList.contains("cont")])).toEqual(
+      [[false, false], [false, true], [false, false], [true, false], [false, false], [false, false]]);   // "two" joins "one"; 11 minutes on, a new run
+    expect(rs.map((r: any) => r.querySelector(".av")?.textContent ?? null)).toEqual(["A", "A", "B", null, "A", "TC"]);  // no avatar on your own
+    expect(text(rs[0].querySelector(".who"))).toBe("Alpha");                                           // the full name over the bubble
+    expect(text(rs[0].querySelector(".meta"))).toMatch(/^\d/);                                         // its time under it
+    const hue = page.$('#nodes .row[data-n="' + A + '"] .badge').style.getPropertyValue("--bh");
+    expect(rs[0].style.getPropertyValue("--ah")).toBe(hue);                                           // the node's own colour, as on its badge
+    let h = 2166136261n; for (const c of "Trail Crew") h = ((h ^ BigInt(c.charCodeAt(0))) * 16777619n) % 2n ** 32n;
+    expect(rs[5].style.getPropertyValue("--ah")).toBe(String(h % 360n));                              // a room poster: the phone apps' name hue
+    expect(page.window.eval("[avatarText('Media Relay North'),avatarText('🚗 Car'),avatarText('  ')]")).toEqual(["MR", "🚗", "?"]);
+    expect(page.$$("#msgs .day").map(text)).toEqual(["Today"]);
+    expect(page.errors).toEqual([]);
+  });
+
   it("labels voice clips, photos and markers, and hides team beacons unless asked", async () => {
     page = await bootPage();
     page.send(snapshot({ channels: CH, messages: [
@@ -567,7 +593,7 @@ describe("message channel tabs", () => {
       msg(A, BCAST, 0, "m:47.6062,-122.3321|Rally point|"),
     ] }));
     await page.wait(100);
-    expect(rows(page)).toEqual([expect.stringContaining("📍 Map marker: Rally point"), expect.stringContaining("🎤 Voice message: on my way")]);
+    expect(rows(page)).toEqual([expect.stringContaining("🎤 Voice message: on my way"), expect.stringContaining("📍 Map marker: Rally point")]); // oldest first, as chats read
     expect(text(page.$("#msgs .beacons"))).toBe("1 team beacon hidden · Show");
     page.click(page.$("#msgs [data-latlon]"));                   // a marker shows where it is
     expect(text(page.$(".leaflet-popup-content"))).toBe("📍 Map marker: Rally point");
@@ -595,10 +621,10 @@ describe("message channel tabs", () => {
 
     page.send(msg(ME, BCAST, 1, "dinner at 6", { id: 901 })); // the radio echoes it back
     await page.wait(20);
-    expect(rows(page)[0]).toMatch(/You….*dinner at 6/); // "…" = sending
+    expect(rows(page).at(-1)).toMatch(/You.*dinner at 6.*…/); // "…" = sending, under the newest message
     page.send({ type: "textStatus", id: 901, ok: true });
     await page.wait(20);
-    expect(rows(page)[0]).toContain("✓ heard");                       // Meshtastic: only "sent" once another node passed it on
+    expect(rows(page).at(-1)).toContain("✓ heard");                   // Meshtastic: only "sent" once another node passed it on
     expect(page.$("#msgs .row.mine")).not.toBeNull();
     expect(page.errors).toEqual([]);
   });
@@ -667,7 +693,7 @@ describe("message channel tabs", () => {
     page.send(msg(ME, A, 0, "you there?", { id: 902 }));
     page.send({ type: "textStatus", id: 902, ok: false, error: "No response after retries" });
     await page.wait(20);
-    expect(rows(page)[0]).toMatch(/You → AL.*✕ No response after retries.*you there\?/);
+    expect(rows(page).at(-1)).toMatch(/You → AL.*you there\?.*✕ No response after retries/);
     expect(page.errors).toEqual([]);
   });
 
@@ -706,9 +732,9 @@ describe("message channel tabs", () => {
     clickTab(page, "ch1");
     expect(tabs(page)).toEqual(["LongFast", "Family", "Direct"]);                  // reactions aren't unread messages
     expect(rows(page)).toEqual([
+      expect.stringMatching(/Alpha.*Trail is muddy.*👍 2$/),                         // full name over the bubble; two reactions under it
+      expect.stringMatching(/Bravo↩ AL: Trail is muddyhow muddy\?/),
       expect.stringMatching(/^.*AL reacted 😂 to “a joke from last week”/),           // its message isn't shown: a row of its own
-      expect.stringMatching(/Bravo↩ AL: Trail is muddyhow muddy\?$/),
-      expect.stringMatching(/AL.*Trail is muddy👍 2$/),                              // two reactions, under the message
     ]);
     expect(page.$('#msgs .row[data-mid="10"] .rx').title).toBe("Bravo, You");
     page.click(page.$('#msgs .row[data-mid="11"] .quote'));
@@ -2737,7 +2763,7 @@ describe("GIFs and pictures in chat", () => {
       msg("map at https://example.com/x?a=1&b=2. ok", 3), msg("javascript:alert(1)", 4)] }));
     await page.wait(100);
     const imgs = page.$$("#msgs img[data-gif]").map((i) => i.getAttribute("src"));
-    expect(imgs).toEqual(["https://media.giphy.com/media/XyZ789/giphy.gif", "https://media.giphy.com/media/abc-123/giphy.gif"]);
+    expect(imgs).toEqual(["https://media.giphy.com/media/abc-123/giphy.gif", "https://media.giphy.com/media/XyZ789/giphy.gif"]);
     const a = page.$("#msgs a[href]");
     expect(a.getAttribute("href")).toBe("https://example.com/x?a=1&b=2");   // the full stop after it isn't part of it
     expect(a.getAttribute("rel")).toContain("noopener");
@@ -2806,9 +2832,9 @@ describe("GIFs and pictures in chat", () => {
     await page.wait(400);
     const imgs = page.$$("#msgs .mimg.mco img");
     expect(imgs.map((i) => [i.getAttribute("src"), i.getAttribute("width")])).toEqual([
-      [`data:image/png;base64,${big.width}x${big.height}`, String(big.width * Math.max(1, Math.min(8, Math.floor(160 / Math.max(big.width, big.height)))))],
-      ["data:image/png;base64,4x2", "32"]]);                                    // tiny: drawn 8× as big
-    expect(text(page.$$("#msgs .row")[0])).toContain("Can't show this picture");
+      ["data:image/png;base64,4x2", "32"],                                      // tiny: drawn 8× as big
+      [`data:image/png;base64,${big.width}x${big.height}`, String(big.width * Math.max(1, Math.min(8, Math.floor(160 / Math.max(big.width, big.height)))))]]);
+    expect(text(page.$$("#msgs .row").at(-1))).toContain("Can't show this picture");
     expect(page.$$('script[src*="mcoimg"]').map((e) => e.getAttribute("src"))).toEqual(["vendor/mcoimg/mcoimg-v3-codec.global.js", "mcoimg-view.js"]);
     page.send({ ...msg(fx[0].text, 5), type: "text" });                        // the same picture again: drawn already
     await page.wait(20);
@@ -2831,9 +2857,9 @@ describe("GIFs and pictures in chat", () => {
     page.send({ ...msg(of("truncated-1"), 4), type: "text" });                  // damaged
     await until(() => page!.$$("#msgs .mimg.mco img.drawing").length === 2);
     const rows = page.$$("#msgs .row");
-    expect(text(rows[0])).toContain("✏️ Drawing");
-    expect(text(rows[0])).toContain("Can't show this drawing");
-    const [bob, rects] = page.$$("#msgs .mimg.mco img.drawing");
+    expect(text(rows.at(-1))).toContain("✏️ Drawing");
+    expect(text(rows.at(-1))).toContain("Can't show this drawing");
+    const [rects, bob] = page.$$("#msgs .mimg.mco img.drawing");
     expect([rects.getAttribute("width"), rects.getAttribute("height"), rects.getAttribute("src")]).toEqual(["160", "120", "data:image/png;base64,320x240"]);
     expect(rects.title).toBe("64×48 drawing from MeshCore Open");
     expect(bob.title).toBe("64×48 drawing from MeshCore Open, for Bob");
