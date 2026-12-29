@@ -240,9 +240,10 @@ What you get for a MeshCore radio:
   first four letters of the name. ↻ re-reads the contacts. **Hops** come from the route your radio knows to each
   contact (Direct, or N hops; blank while it has none), so the **Direct** filter works too.
 - **Messages** on its channels and direct messages, in and out. A direct message shows as delivered once the other
-  node confirms it; a channel message counts the repeats of it heard from repeaters passing it on. Channel messages
-  only carry the sender's name, so a sender that isn't in the contacts is shown
-  by that name.
+  node confirms it; a channel message counts the repeats of it heard from repeaters passing it on. Someone else's
+  message shows on its card how it came ("direct", "2 hops") and, on a channel, how many more copies of it repeaters
+  passed on after the first ("2 hops · 3 repeats"). Channel messages only carry the sender's name, so a sender that
+  isn't in the contacts is shown by that name.
 - **This radio's battery** (read every 5 minutes; this also notices a radio that stopped answering), firmware and model.
   On newer firmware also its **channel use** and **air time TX** (from its airtime counters, so the first reading comes
   after 5 minutes), which feed the busy-channel alert, and the **noise** floor it hears.

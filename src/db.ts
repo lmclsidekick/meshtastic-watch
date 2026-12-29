@@ -56,6 +56,8 @@ export interface PathHop { id: string; num?: number }
 export interface MessagePath {
   hops?: number | null; route?: PathHop[]; relay?: PathHop; snr?: number; rssi?: number; mqtt?: boolean;
   copies?: { route: PathHop[]; snr?: number }[];
+  /** MeshCore, someone else's channel message: more copies heard after the first, as repeaters passed it on. */
+  repeats?: number;
 }
 export interface TelemetryRow {
   time: number; num: number; battery?: number | null; voltage?: number | null;
