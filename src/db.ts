@@ -6,13 +6,14 @@ import { dirname } from "node:path";
 import type { NodeState } from "./state.js";
 import type { TeamInfo } from "./team.js";
 
-export const SCHEMA_VERSION = 16; // 2: neighbor reports, 3: favorite alerts, 4: environment (sensor) telemetry, 5: node role, hardware, channel use, 6: altitude,
+export const SCHEMA_VERSION = 17; // 2: neighbor reports, 3: favorite alerts, 4: environment (sensor) telemetry, 5: node role, hardware, channel use, 6: altitude,
 // 7: node public keys (MeshCore) and sender names on messages, 8: MeshCore packets: sender name, copies heard, fingerprint,
 // 9: replies and reactions on messages (the radio's packet id, the message answered, a reaction flag), 10: message routes,
 // 11: MeshCore packet routes (the repeaters a flooded packet passed), 12: MeshCore packet regions,
 // 13: MeshCore packets heard on a MediaMesh radio's second radio, and the key start of a sender or recipient not known,
 // 14: what a node's team beacons say, 15: when a node was last heard on a MediaMesh radio's second radio, and which
-// radio heard each link, 16: pieces of photos and videos heard on a channel
+// radio heard each link, 16: pieces of photos and videos heard on a channel, 17: which MeshCore packets are photo pieces
+// or requests for them
 export const DEFAULT_RETENTION_DAYS = 7;
 
 export interface PacketRow {
@@ -28,6 +29,8 @@ export interface PacketRow {
   radio2?: boolean;
   /** MeshCore: the start of the sender's / recipient's key (hex) when it isn't a node seen before */
   fromKey?: string; toKey?: string;
+  /** MeshCore channel data: a piece of a photo or video ("piece"), or a request for pieces ("ask") */
+  media?: "piece" | "ask";
 }
 /** The message a reply answers, as shown above the reply. */
 export interface MessageQuote { from: number; fromName?: string; text: string }
@@ -56,6 +59,8 @@ export interface PathHop { id: string; num?: number }
 export interface MessagePath {
   hops?: number | null; route?: PathHop[]; relay?: PathHop; snr?: number; rssi?: number; mqtt?: boolean;
   copies?: { route: PathHop[]; snr?: number }[];
+  /** MeshCore, someone else's channel message: more copies heard after the first, as repeaters passed it on. */
+  repeats?: number;
 }
 export interface TelemetryRow {
   time: number; num: number; battery?: number | null; voltage?: number | null;
@@ -187,7 +192,7 @@ export class MeshDb {
       if (!msgCols.has(col)) this.db.exec(`ALTER TABLE messages ADD COLUMN ${col} ${type}`);
     this.db.exec("CREATE INDEX IF NOT EXISTS messages_pkt ON messages(pkt_id)");
     const pktCols = new Set((this.db.prepare("PRAGMA table_info(packets)").all() as any[]).map((c) => c.name));
-    for (const [col, type] of [["from_name", "TEXT"], ["pid", "TEXT"], ["heard", "INTEGER"], ["route", "TEXT"], ["region", "TEXT"], ["radio2", "INTEGER"], ["from_key", "TEXT"], ["to_key", "TEXT"]]) // v8, v11, v12, v13
+    for (const [col, type] of [["from_name", "TEXT"], ["pid", "TEXT"], ["heard", "INTEGER"], ["route", "TEXT"], ["region", "TEXT"], ["radio2", "INTEGER"], ["from_key", "TEXT"], ["to_key", "TEXT"], ["media", "TEXT"]]) // v8, v11, v12, v13, v17
       if (!pktCols.has(col)) this.db.exec(`ALTER TABLE packets ADD COLUMN ${col} ${type}`);
     const linkCols = new Set((this.db.prepare("PRAGMA table_info(links)").all() as any[]).map((c) => c.name));
     for (const col of ["heard1", "heard2"]) // v15: how often each radio heard the link
@@ -250,10 +255,10 @@ export class MeshDb {
 
   // ---- packets ----
   addPacket(p: PacketRow) {
-    this.db.prepare("INSERT INTO packets(time, from_num, to_num, relay, hops, port, snr, rssi, mqtt, from_name, pid, heard, route, region, radio2, from_key, to_key) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    this.db.prepare("INSERT INTO packets(time, from_num, to_num, relay, hops, port, snr, rssi, mqtt, from_name, pid, heard, route, region, radio2, from_key, to_key, media) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .run(p.time, p.from >>> 0, p.to >>> 0, p.relay, p.hops, p.port, p.snr ?? null, p.rssi ?? null, p.mqtt ? 1 : 0,
         p.fromName ?? null, p.pid ?? null, p.pid ? 1 : null, p.route?.length ? JSON.stringify(p.route.map((n) => n >>> 0)) : null, p.region ?? null,
-        p.radio2 ? 1 : null, p.fromKey ?? null, p.toKey ?? null);
+        p.radio2 ? 1 : null, p.fromKey ?? null, p.toKey ?? null, p.media ?? null);
   }
   /** Another copy of a packet already saved (a MeshCore repeater passing it on): counted on the newest one with that fingerprint since `since`. */
   countCopy(pid: string, since: number) {
@@ -577,7 +582,8 @@ function packetFromRow(r: any): PacketRow {
     port: r.port, snr: num(r.snr), rssi: num(r.rssi), mqtt: !!r.mqtt,
     ...(r.from_name != null ? { fromName: r.from_name } : {}), ...(r.pid != null ? { pid: r.pid, heard: Number(r.heard ?? 1) } : {}),
     ...routeFromRow(r.route), ...(typeof r.region === "string" ? { region: r.region } : {}),
-    ...(r.radio2 ? { radio2: true } : {}), ...(r.from_key ? { fromKey: r.from_key } : {}), ...(r.to_key ? { toKey: r.to_key } : {}) };
+    ...(r.radio2 ? { radio2: true } : {}), ...(r.from_key ? { fromKey: r.from_key } : {}), ...(r.to_key ? { toKey: r.to_key } : {}),
+    ...(r.media === "piece" || r.media === "ask" ? { media: r.media } : {}) };
 }
 /** A node's saved team details, or nothing when there are none or they can't be read. */
 function teamFromRow(v: unknown): TeamInfo | undefined {

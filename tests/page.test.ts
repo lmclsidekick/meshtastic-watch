@@ -855,6 +855,49 @@ describe("media", () => {
     expect(text(pg.$('#msgs .mimg[data-sid="00000001"]'))).toBe("");
     expect(pg.errors).toEqual([]);
   });
+  it("offers to ask for a channel photo's missing pieces on MeshCore, and shows how the asking goes", async () => {
+    const NONE = "00000001";
+    pg = page = await bootPage({ api: (url) => url.pathname === `/api/media/${SID}` ? { body: { sid: SID, kind: "photo", pieces: 3, have: 1, complete: false, data: b64([1]) } }
+      : url.pathname.startsWith("/api/media/") ? { status: 404, body: { error: "No message announced that clip" } } : undefined });
+    pg.send(snapshot({ channels: CH, kind: "meshcore", messages: [msg(A, 4, PHOTO, 12), msg(B, 4, "VI1:1:14:3:64 IMAGE", 13),
+      { type: "text", time: now - 50e3, from: A, to: ME, channel: 0, text: "VI1:2:14:3:64 IMAGE for you", mid: 14 }] }));
+    pg.click(pg.$('#msgtabs [data-mt="ch4"]'));
+    await pg.wait(100);
+    const slot = (sid = SID) => pg.$(`#msgs .mimg[data-sid="${sid}"]`);
+    expect(text(slot())).toBe("📥 1 of 3 pieces heard📥 Get photo");
+    expect(text(slot(NONE))).toBe("📥 Get photo");                           // none heard yet: still offered
+    pg.click(slot().querySelector("[data-fetch]"));
+    expect(page.sent()).toContainEqual({ type: "fetchMedia", sid: SID });
+    expect(text(slot())).toBe("📥 1 of 3 pieces heard📥 Asking…");
+    pg.send({ type: "mediaFetch", sid: SID, state: "asking", asks: 2, asked: 2, have: 1, pieces: 3 });
+    expect(text(slot())).toBe("📥 1 of 3 pieces heard📥 Asking for 2 missing pieces… (ask 2)");
+    pg.send({ type: "mediaFetch", sid: SID, state: "failed", asks: 2, asked: 2, have: 1, pieces: 3, error: "No one answered: 1 of 3 pieces here" });
+    expect(text(slot())).toBe("📥 1 of 3 pieces heard📥 Try againNo one answered: 1 of 3 pieces here");
+    pg.click(slot(NONE).querySelector("[data-fetch]"));                      // refused by the server
+    pg.send({ type: "error", text: "Photo not asked for: No message announced that photo" });
+    expect(text(slot(NONE))).toBe("📥 Try againNo message announced that photo");
+    pg.send({ type: "mediaFetch", sid: SID, state: "done", asks: 3, asked: 2, have: 3, pieces: 3 });
+    await pg.wait(50);
+    expect(pg.fetched.filter((u) => u === `/api/media/${SID}`).length).toBeGreaterThan(1);   // then the photo loads as usual
+
+    pg.click(pg.$('#msgtabs [data-mt="dm"]')); await pg.wait(50);
+    expect(pg.$('#msgs .mimg[data-sid="00000002"]')).not.toBeNull();
+    expect(pg.$('#msgs .mimg[data-sid="00000002"] [data-fetch]')).toBeNull();   // not for a DM
+    expect(pg.errors).toEqual([]);
+  });
+
+  it("doesn't offer it on Meshtastic, and picks up asking still going after a reload", async () => {
+    pg = page = await bootPage({ api: (url) => url.pathname === `/api/media/${SID}` ? { body: { sid: SID, kind: "photo", pieces: 3, have: 1, complete: false, data: b64([1]) } } : undefined });
+    pg.send(snapshot({ channels: CH, messages: [msg(A, 4, PHOTO, 12)] }));
+    pg.click(pg.$('#msgtabs [data-mt="ch4"]'));
+    await pg.wait(100);
+    expect(pg.$$("#msgs [data-fetch]")).toHaveLength(0);
+    pg.send(snapshot({ channels: CH, kind: "meshcore", messages: [msg(A, 4, PHOTO, 12)],
+      mediaFetches: [{ type: "mediaFetch", sid: SID, state: "asking", asks: 1, asked: 2, have: 1, pieces: 3 }] }));
+    await pg.wait(100);
+    expect(text(pg.$(`#msgs .mimg[data-sid="${SID}"]`))).toBe("📥 1 of 3 pieces heard📥 Asking for 2 missing pieces… (ask 1)");
+    expect(pg.errors).toEqual([]);
+  });
 });
 
 describe("message search", () => {
@@ -1329,6 +1372,51 @@ describe("radio picker", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("runs commands on the radio's own command line, under its settings", async () => {
+    page = await bootPage({ api: radiosApi });
+    page.send(snapshot({ radio: DD24, caps: { settings: true, radioCommand: true }, settings: SETTINGS, canEditSettings: true }));
+    await page.wait(100);
+    await openSettings(page);
+    expect([...page.$$("#radios h4")].map(text)).toEqual(["Owner", "Device", "LoRa", "Command line"]);
+    expect(page.$("#sCmdLog").hidden).toBe(true);                             // nothing run yet
+    page.$("#sCmd").value = " get tx.media ";
+    page.$("#sCmd").dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    const sent = page.sent().at(-1);
+    expect(sent).toMatchObject({ type: "radioCmd", text: "get tx.media" });
+    expect(text(page.$("#sCmdLog pre"))).toBe("Waiting for its answer…");
+    expect(page.window.document.activeElement?.id).toBe("sCmd");             // ready for the next one
+    page.$("#sCmd").value = "ver";                                            // typing the next one while the reply comes
+    page.send({ type: "radioCmd", id: sent.id, state: "ok", reply: "> auto (active=radio2)" }); await page.wait(30);
+    expect(text(page.$("#sCmdLog pre"))).toBe("> auto (active=radio2)");
+    expect(text(page.$("#sCmdLog b"))).toBe("> get tx.media");
+    expect(page.$("#sCmd").value).toBe("ver");                                // not cleared by the reply
+    page.click(page.$("#sCmdSend"));
+    page.send({ type: "radioCmd", id: page.sent().at(-1).id, state: "fail", error: "No answer from the radio within 15s" }); await page.wait(30);
+    expect(page.$("#sCmdLog pre.err") && text(page.$("#sCmdLog pre.err"))).toBe("No answer from the radio within 15s");
+    // Ones that restart, turn off or wipe the radio are asked about first
+    let asked = "";
+    page.window.confirm = (q: string) => { asked = q; return false; };
+    const before = page.sent().length;
+    page.$("#sCmd").value = "erase";
+    page.click(page.$("#sCmdSend"));
+    expect(asked).toMatch(/^Erase the radio’s settings and identity\?/);
+    expect(page.sent()).toHaveLength(before);                                 // cancelled: not sent
+    expect(page.errors).toEqual([]);
+  });
+
+  it("offers the radio's command line only where it can be used", async () => {
+    page = await bootPage({ api: radiosApi });
+    page.send(snapshot({ radio: DD24, caps: { settings: true }, settings: SETTINGS, canEditSettings: true }));
+    await page.wait(100);
+    await openSettings(page);
+    expect(page.$("#sCmd")).toBeNull();                                       // a radio without one
+    page.send(snapshot({ radio: DD24, caps: { settings: true, radioCommand: true }, settings: SETTINGS, canEditSettings: false }));
+    await page.wait(50);
+    expect(page.$("#sCmd").disabled).toBe(true);                              // another PC
+    expect(text(page.$("#radios"))).toContain("The radio’s command line can only be used on the PC running Meshtastic Watch.");
+    expect(page.errors).toEqual([]);
+  });
+
   describe("this browser's location", () => {
     const POSITIONED = { fields: [...SETTINGS.fields,
       { key: "position.fixed", section: "Fixed position", label: "Use a fixed position", type: "bool", value: false },
@@ -1491,6 +1579,15 @@ describe("radio picker", () => {
     expect(text(page.$("#radios .rp-hd small"))).toBe("Reconnecting… · Bluetooth Meshtastic_dd24");
     expect(page.$$("#radios .rp-stats > div").map((d) => text(d))).toContain("Firmware 2.8.0 abc1234");
     expect(page.$$("#radios .rp-stats > div").map((d) => text(d))).toContain("Channel util. 31%");
+
+    page.send({ type: "firmware", firmware: "1.19.0.1-halo-keym, built 05-Dec-2026" }); // MeshCore: version, build, date
+    await page.wait(20);
+    const fw = page.$$("#radios .rp-stats > div").find((d) => text(d).startsWith("Firmware"))!;
+    expect(text(fw)).toBe("Firmware 1.19.0.1 halo-keym");
+    expect(fw.getAttribute("title")).toBe("1.19.0.1-halo-keym, built 05-Dec-2026");
+    page.send({ type: "firmware", firmware: "v8 1 Dec 2026" });                       // older MeshCore: the version code
+    await page.wait(20);
+    expect(page.$$("#radios .rp-stats > div").map((d) => text(d))).toContain("Firmware v8 1 Dec 2026");
     expect(page.errors).toEqual([]);
   });
 
@@ -2431,6 +2528,46 @@ describe("MeshCore radios", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("shows on others' message cards how many hops they came and how many repeats were heard", async () => {
+    page = await bootPage({ api: mcApi });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, links: [], pings: [], neighbors: [], messages: [], packets: [] }));
+    await page.wait(100);
+    const t = Date.now();
+    page.send({ type: "text", mid: 51, time: t, from: B, to: BCAST, channel: 0, text: "over the ridge", path: { hops: 2, route: [{ id: "99" }, { id: "7f" }], repeats: 1 } });
+    page.send({ type: "text", mid: 52, time: t, from: A, to: BCAST, channel: 0, text: "right here", path: { hops: 0, snr: 6 } });
+    page.send({ type: "text", mid: 53, time: t, from: A, to: BCAST, channel: 0, text: "hops not known", path: { hops: null } });
+    page.send({ type: "text", mid: 54, time: t, from: A, to: BCAST, channel: 0, text: "no route at all" });
+    await page.wait(20);
+    const tag = (s: string) => page!.$$("#msgs .row").find((r: any) => text(r).includes(s)).querySelector(".st.hops");
+    expect(text(tag("over the ridge"))).toBe("2 hops · 1 repeat");
+    expect(tag("over the ridge").title).toBe("Came through 2 repeaters, then heard 1 more time as other repeaters passed it on");
+    expect(text(tag("right here"))).toBe("direct");
+    expect(tag("hops not known")).toBeNull();
+    expect(tag("no route at all")).toBeNull();
+    // more copies heard later update the card, and the route says so too
+    page.send({ type: "messagePath", mid: 51, path: { hops: 2, route: [{ id: "99" }, { id: "7f" }], repeats: 3 } });
+    await page.wait(20);
+    expect(text(tag("over the ridge"))).toBe("2 hops · 3 repeats");
+    page.click(page.$('#msgs [data-path="51"]'));
+    await page.wait(20);
+    expect(text(page.$("#msgs .mpath"))).toContain("2 hops · heard 3 more times from repeaters");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("labels photo pieces and requests for pieces in the Traffic feed", async () => {
+    page = await bootPage({ api: mcApi });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, links: [], pings: [], neighbors: [], messages: [],
+      packets: [{ time: Date.now() - 5000, from: A, to: BCAST, relay: null, hops: 0, port: "GRP_DATA", mqtt: false, media: "ask" }] }));
+    page.send({ type: "packet", time: Date.now(), from: B, to: BCAST, relay: null, hops: 1, port: "GRP_DATA", mqtt: false, pid: "p1", media: "piece", radio2: true });
+    page.send({ type: "packet", time: Date.now(), from: B, to: BCAST, relay: null, hops: 0, port: "GRP_DATA", mqtt: false, pid: "p2" });
+    await page.wait(200);
+    const types = page.$$("#feed .row .ty").map((e: any) => text(e));
+    expect(types).toEqual(["▦ channel data", "📷 photo piece", "📷 piece request"]); // newest first; the oldest from history
+    expect(page.$$("#feed .row .ty")[1].title).toContain("A piece of a photo or video");
+    expect(text(page.$$("#feed .row")[1])).toContain("Bravo → all");
+    expect(page.errors).toEqual([]);
+  });
+
   it("counts a channel message as sent once a repeater passes it on, even after the radio's answer timed out", async () => {
     page = await bootPage({ api: mcApi });
     page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, links: [], pings: [], neighbors: [], messages: [], packets: [] }));
@@ -2739,6 +2876,76 @@ describe("GIFs and pictures in chat", () => {
     const pic = page.sent().filter((m: any) => m.type === "sendPicture").at(-1);
     expect(pic.channel).toBe(0);
     expect(Buffer.from(pic.data, "base64")[0]).toBe(0x13);
+    w.HTMLCanvasElement.prototype.getContext = draw;
+    expect(page.errors).toEqual([]);
+  }, 60_000);
+
+  it("sends a MediaMesh photo on a channel at the phone apps' detail levels, Standard first", async () => {
+    page = await bootPage();
+    const w = page.window, W = 40, H = 30, data = new Uint8ClampedArray(W * H * 4).fill(128);
+    w.createImageBitmap = async () => ({ width: W, height: H });               // jsdom can't read picture files
+    const draw = w.HTMLCanvasElement.prototype.getContext;
+    w.HTMLCanvasElement.prototype.getContext = function (this: any, ...a: any[]) {
+      const ctx = draw.apply(this, a);
+      return new Proxy(ctx, { get: (t: any, k) => (k === "getImageData" ? () => ({ width: W, height: H, data }) : t[k]) });
+    };
+    // The encoder runs in a worker with WebCodecs: stood in for here
+    const posted: any[] = [];
+    class FakeWorker { onmessage: ((e: { data: unknown }) => void) | null = null; constructor(readonly url: string) { workers.push(this); } postMessage(m: unknown) { posted.push(m); } }
+    const workers: FakeWorker[] = [];
+    w.Worker = FakeWorker; w.VideoEncoder = function () {};
+    const CHS = [{ index: 0, name: "Public", role: "primary", named: true }, { index: 4, name: "#mediamesh", role: "secondary", named: true }];
+    page.send(snapshot({ channels: CHS, kind: "meshcore", channelData: true, caps: { traffic: true, photos: true, text: { maxBytes: 160, prefix: true } } }));
+    await page.wait(100);
+    // On Public: only the small picture
+    page.evalInPage("openPic(new File(['x'], 'lake.png', { type: 'image/png' }))");
+    await until(() => !!page!.$("#picdlg [data-pmode]"));
+    expect(page.$('#picdlg [data-pmode="photo"]').disabled).toBe(true);
+    expect(page.$('#picdlg [data-pmode="photo"]').title).toMatch(/aren’t sent on the Public channel/);
+    page.evalInPage("closePic()");
+
+    page.click(page.$('#msgtabs [data-mt="ch4"]'));
+    page.evalInPage("openPic(new File(['x'], 'lake.png', { type: 'image/png' }))");
+    await until(() => posted.length === 1);
+    expect(workers[0]!.url).toBe("av1-photo.js");
+    expect(posted[0]).toMatchObject({ level: "standard", src: { width: W, height: H } });
+    expect([...page.$$("#pdLevel option")].map((o: any) => o.textContent)).toEqual(
+      ["Standard (2,750 bytes)", "More detail (5,500 bytes)", "Sharp (11,000 bytes)", "Super Sharp (38,500 bytes)"]);
+    expect(page.$("#pdSend").disabled).toBe(true);                             // still encoding
+    workers[0]!.onmessage!({ data: { id: posted[0].id, progress: "Trying 512 px…" } });
+    expect(text(page.$("#pdStatus"))).toBe("Encoding… Trying 512 px…");
+    const payload = Uint8Array.from({ length: 2700 }, (_, i) => (i === 0 ? 2 : i === 1 ? 10 : i & 0xff));
+    workers[0]!.onmessage!({ data: { id: posted[0].id, result: { payload, width: 576, height: 384, aspect: 1.5, thumbBytes: 10, photoBytes: 2688 } } });
+    await until(() => !page!.$("#pdSend").disabled);
+    expect(text(page.$("#picdlg"))).toContain("576×384 · 18 pieces · 2,700 bytes · about 16 s on air");
+    // Another level: encoded again (each once)
+    const level = page.$("#pdLevel"); level.value = "superSharp"; level.dispatchEvent(new w.Event("change", { bubbles: true }));
+    expect(posted.at(-1)).toMatchObject({ level: "superSharp" });
+    const again = page.$("#pdLevel"); again.value = "standard"; again.dispatchEvent(new w.Event("change", { bubbles: true })); // redrawn
+    expect(posted).toHaveLength(2);
+    const cap = page.$("#pdCap"); cap.value = " at the lake "; cap.dispatchEvent(new w.Event("input", { bubbles: true }));
+    page.click(page.$("#pdSend"));
+    const sent = page.sent().filter((m: any) => m.type === "sendPhoto").at(-1);
+    expect(sent).toMatchObject({ channel: 4, aspect: 1.5, caption: "at the lake" });
+    expect(Buffer.from(sent.data, "base64")).toEqual(Buffer.from(payload));
+    expect(page.$("#picdlg").hidden).toBe(true);
+
+    // How it goes, under the photo in the chat
+    const sid = "0000abcd";
+    page.send({ type: "text", mid: 9, from: ME, to: BCAST, channel: 4, time: Date.now(), text: `VI1:${parseInt(sid, 16).toString(36)}:14:i:46 IMAGE at the lake` });
+    page.send({ type: "mediaSend", sid, state: "pushing", sent: 5, pieces: 18 });
+    await page.wait(50);
+    expect(text(page.$(`#msgs .mimg[data-sid="${sid}"]`))).toContain("📤 Sending 5 of 18 pieces…");
+    page.send({ type: "mediaSend", sid, state: "failed", sent: 7, pieces: 18, error: "Radio disconnected" });
+    await page.wait(20);
+    expect(text(page.$(`#msgs .mimg[data-sid="${sid}"]`))).toContain("Stopped after 7 of 18 pieces: Radio disconnected");
+    // A browser without an AV1 encoder: the small picture only, and why
+    delete w.VideoEncoder;
+    page.evalInPage("openPic(new File(['x'], 'lake.png', { type: 'image/png' }))");
+    await until(() => !!page!.$("#picdlg [data-pmode]"));
+    expect(page.$('#picdlg [data-pmode="small"]').getAttribute("aria-checked")).toBe("true");
+    expect(page.$('#picdlg [data-pmode="photo"]').title).toBe("This browser can’t encode AV1 photos: use Chrome or Edge");
+    page.evalInPage("closePic()");
     w.HTMLCanvasElement.prototype.getContext = draw;
     expect(page.errors).toEqual([]);
   }, 60_000);

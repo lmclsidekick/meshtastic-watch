@@ -1,14 +1,16 @@
-// Photos and videos that phone apps send over MeshCore, as far as Watch can follow them by listening.
+// Photos and videos that phone apps send over MeshCore: the pieces Watch hears, and asking for the ones it lacks.
 //
 // The chat message only announces the clip: "VI1:{sid}:{mode}:{packets}:{aspect} IMAGE [caption]" for a photo,
 // "VV1:…:{seconds} VIDEO" for a video (fields base36; sid is a 32-bit session id). The clip itself is fetched on
 // request. When the sender can't be reached directly, the request and the answer are flooded on the channel the
 // announcement was posted in, as channel data (GRP_DATA) of type 0x5643 ('VC'). Every radio with that channel hears
-// those pieces, so Watch keeps them and puts the clip together, sending nothing itself.
+// those pieces, so Watch keeps them and puts the clip together. Asked to (src/media-fetch.ts), it also floods a
+// request of its own on that channel for the pieces it still lacks.
 //
 //   piece      [0x56][sid:4 BE][index:1][data]           (0x57: one salt byte after the data;
-//                                                          0x58: one countdown byte after the data)
-//   request    [0x72][sid:4][flags][key6][count][indices] (a listener asking: ignored)
+//                                                          0x58: a countdown byte after the data: resend << 6 | left)
+//   request    [0x72][sid:4][flags][key6][count][indices] ([path length][path] after them with flag 0x04;
+//                                                          Watch answers those for the photos it sent, src/media-send.ts)
 //
 // Every piece but the last carries 156 bytes. Repair pieces (a mix of others) go out under another session id,
 // so they never match an announced clip.
@@ -34,7 +36,83 @@ export interface MediaAnnouncement {
   seconds?: number;
 }
 
-export interface MediaPiece { sid: string; index: number; data: Uint8Array }
+/**
+ * One piece of a clip. `left`: on a marked piece (0x58), how many more pieces of the answer it belongs to are
+ * still to come (63: that many or more).
+ */
+export interface MediaPiece { sid: string; index: number; data: Uint8Array; left?: number }
+
+/** Request flags Watch sets: only the pieces listed (0x01), salted pieces read (0x02), marked pieces read (0x08). */
+export const MEDIA_REQUEST_FLAGS = 0x01 | 0x02 | 0x08;
+/** The most pieces one request lists, leaving room for the salt's repeats in one channel data packet. */
+export const MEDIA_REQUEST_MAX = 124;
+
+/**
+ * A request for the pieces of a clip `missing` (indexes), as channel data: [0x72][sid][flags][key6][count][indices].
+ * Repeaters drop a packet they've already passed on, so each request repeats one of the indexes (salt & 15) + 1
+ * times, the salt counting up from one request to the next, as the phone apps do: no two are alike.
+ */
+export function mediaRequest(sid: string, key6: Uint8Array, missing: number[], salt: number): Uint8Array {
+  if (!/^[0-9a-f]{8}$/.test(sid)) throw new Error("sid must be 8 hex digits");
+  if (key6.length < 6) throw new Error("The radio's key isn't known");
+  const want = [...new Set(missing.filter((i) => Number.isInteger(i) && i >= 0 && i < MEDIA_MAX_PIECES))].sort((a, b) => a - b)
+    .slice(0, MEDIA_REQUEST_MAX);
+  const listed = [...want];
+  if (want.length) for (let i = 0; i <= (salt & 15); i++) listed.push(want[((salt & 0xff) >> 4) % want.length]!);
+  return Uint8Array.from([0x72, ...Buffer.from(sid, "hex"), MEDIA_REQUEST_FLAGS, ...key6.subarray(0, 6), listed.length, ...listed]);
+}
+
+/** Data bytes in every piece but a clip's last. */
+export const MEDIA_PIECE_BYTES = 156;
+/** The most a photo carries: the phone apps' largest (Super Sharp), 247 pieces. */
+export const MEDIA_PHOTO_MAX_BYTES = 38_500;
+/** The mode id of an AV1 photo, in its announcement. */
+export const MEDIA_PHOTO_MODE = 40;
+
+/** A clip cut into its pieces' data: 156 bytes each, the last what's left. */
+export function splitPieces(payload: Uint8Array): Uint8Array[] {
+  const out: Uint8Array[] = [];
+  for (let i = 0; i < payload.length; i += MEDIA_PIECE_BYTES) out.push(payload.subarray(i, i + MEDIA_PIECE_BYTES));
+  return out;
+}
+
+/**
+ * One piece as channel data: plain [0x56][sid][index][data]; salted (`salt`, 0..255) [0x57]…[salt], so a resend
+ * is never a copy repeaters drop; or marked (`mark`: resend << 6 | min(left, 63)) [0x58]…[mark], saying how many
+ * more of the answer are coming.
+ */
+export function pieceData(sid: string, index: number, data: Uint8Array, extra?: { salt: number } | { mark: number }): Uint8Array {
+  const head = [extra === undefined ? 0x56 : "mark" in extra ? 0x58 : 0x57, ...Buffer.from(sid, "hex"), index];
+  const tail = extra === undefined ? [] : ["mark" in extra ? extra.mark & 0xff : extra.salt & 0xff];
+  return Uint8Array.from([...head, ...data, ...tail]);
+}
+
+/**
+ * The chat message that announces a photo: "VI1:{sid}:{mode}:{pieces}:{aspect} IMAGE caption" (fields base36,
+ * aspect = width * 100 / height), as the phone apps send it.
+ */
+export function photoAnnouncement(sid: string, pieces: number, aspect: number, caption = ""): string {
+  const a = Math.min(600, Math.max(1, Math.round((Number.isFinite(aspect) && aspect > 0 ? aspect : 1) * 100)));
+  const env = ["VI1", parseInt(sid, 16), MEDIA_PHOTO_MODE, pieces, a].map((v, i) => (i ? (v as number).toString(36) : v)).join(":");
+  return [env, "IMAGE", caption.trim()].filter(Boolean).join(" ");
+}
+
+/** A request someone sent for a clip's pieces. `indices` empty: all of them. */
+export interface MediaRequest { sid: string; flags: number; key6: string; indices: number[]; path?: Uint8Array }
+
+/** A request (channel data, or raw data sent straight to this radio): [0x72][sid][flags][key6][count][indices]; null otherwise. */
+export function mediaRequestOf(data: Uint8Array): MediaRequest | null {
+  if (data[0] !== 0x72 || data.length < 13) return null;
+  const count = data[12]!;
+  if (data.length < 13 + count) return null;
+  const req: MediaRequest = { sid: Buffer.from(data.subarray(1, 5)).toString("hex"), flags: data[5]!,
+    key6: Buffer.from(data.subarray(6, 12)).toString("hex"), indices: [...new Set(data.subarray(13, 13 + count))].sort((a, b) => a - b) };
+  if (req.flags & 0x04 && data.length > 13 + count) {
+    const n = data[13 + count]!, path = data.subarray(14 + count, 14 + count + n);
+    if (path.length === n) req.path = Uint8Array.from(path);
+  }
+  return req;
+}
 
 const MODES: Record<string, { kind: MediaKind; modes?: number[] }> = {
   VI1: { kind: "photo", modes: [40] },
@@ -65,7 +143,9 @@ export function mediaPiece(data: Uint8Array): MediaPiece | null {
   const end = magic === 0x56 ? data.length : data.length - 1;
   if (end <= 6) return null;
   const sid = Buffer.from(data.subarray(1, 5)).toString("hex");
-  return { sid, index: data[5]!, data: Uint8Array.from(data.subarray(6, end)) };
+  const piece: MediaPiece = { sid, index: data[5]!, data: Uint8Array.from(data.subarray(6, end)) };
+  if (magic === 0x58) piece.left = data[data.length - 1]! & 63;
+  return piece;
 }
 
 /** How much of a clip is here: the pieces held, and its leading pieces joined (all of it once `complete`). */

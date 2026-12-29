@@ -9,7 +9,7 @@ import type { MeshState, NodeState, TelemetryReading } from "../state.js";
 import { Stages, secs } from "../stages.js";
 import type { MessagePath, PathHop } from "../db.js";
 import { channelKind } from "../channels.js";
-import { MEDIA_DATA_TYPE, mediaPiece } from "../media.js";
+import { MEDIA_DATA_TYPE, mediaPiece, mediaRequest, mediaRequestOf } from "../media.js";
 import { MCOIMG_DATA_TYPE, MCOIMG_CHANNEL_DATA_MAX, CHANNEL_DATA_MIN_FIRMWARE, mcoimgChannelData, mcoimgFromChannelData, mcoimgText } from "../mcoimg.js";
 import { TEAM_DATA_TYPE, parseTeamData, parseTeamTel, type TeamAlert, type TeamInfo, type TeamPosition } from "../team.js";
 import { isOneEmoji, checkPatch, tooLong, type Caps, type NodeStatus, type RadioDriver, type Reply, type RadioSettings, type SettingField } from "./types.js";
@@ -102,6 +102,8 @@ export function splitMention(text: string): { name?: string; text: string } {
 const MENTION_WINDOW_MS = 24 * 3600_000;
 /** A channel message's logged packet still gives its route if the radio hands the message over within this. */
 const HEARD_TEXT_MS = 10 * 60_000;
+/** Someone else's channel message heard as a packet: its route and repeats so far, and its message once the radio hands it over. */
+interface HeardText { path: MessagePath; at: number; mid?: number }
 /**
  * What a received message itself says about its way here: hops (path length; 0xFF when it came along a known route,
  * which doesn't say how many), and the signal (newer firmware).
@@ -158,6 +160,8 @@ export const regionKey = (name: string) => createHash("sha256").update(`#${name}
 /** Command codes for the region: 54 set it for this connection (v8+), 63 save it on the radio, 64 read the saved one. */
 const SET_FLOOD_SCOPE = 54, SET_DEFAULT_FLOOD_SCOPE = 63, GET_DEFAULT_FLOOD_SCOPE = 64, DEFAULT_FLOOD_SCOPE = 28;
 const ERR_UNSUPPORTED = 1;
+/** A command for the radio's own command line: [0x42][text]; its reply: [29][text], starting with the tag sent. */
+const RUN_CLI_COMMAND = 0x42, CLI_REPLY = 29;
 /** Send channel data (pictures): [62][channel][path length, 0xFF: flood][data type u16 LE][data]. */
 const SEND_CHANNEL_DATA = 62, FLOOD = 0xff;
 /**
@@ -199,6 +203,21 @@ export function regionCode(key: Uint8Array, typeNum: number, payload: Uint8Array
 }
 
 /** Region names as typed in the settings ("#sea, pnw wa"): without "#", one each, in order. */
+/**
+ * The model and firmware version in the radio's device info: the firmware sends the model padded with zero bytes
+ * (40), then its version (20, e.g. "v1.19.0.1-halo-keym"), and newer firmware a few setting bytes after.
+ */
+export function deviceModel(raw: string): { model?: string; version?: string } {
+  const parts = String(raw).split("\0").map((p) => p.replace(/[\x00-\x1f\x7f]/g, "").trim()).filter(Boolean);
+  const version = parts.slice(1).find((p) => /^v?\d+\.\d+/i.test(p));
+  return { ...(parts[0] ? { model: parts[0] } : {}), ...(version ? { version } : {}) };
+}
+
+/** The firmware as shown: its version and build date ("1.19.0.1-halo-keym, built 05-Dec-2026"), else its version code. */
+export function firmwareLabel(code: unknown, built: string, version?: string): string {
+  return version ? `${version.replace(/^v/i, "")}${built ? `, built ${built}` : ""}` : `v${code} ${built}`.trim();
+}
+
 export function regionNames(text: string): string[] {
   return [...new Set(text.split(/[\s,]+/).map((n) => n.replace(/^#+/, "")).filter(Boolean))];
 }
@@ -320,7 +339,7 @@ type Ping = { t0: number; timer?: NodeJS.Timeout; tag?: number; prefix?: string;
 export class MeshCoreDriver implements RadioDriver {
   readonly kind = "meshcore" as const;
   readonly caps: Caps = { traffic: true, neighbors: false, ping: true, favorites: false, refresh: false, scan: true, login: true, settings: true,
-    channels: true, text: { maxBytes: MESHCORE_TEXT_MAX, prefix: true } };
+    channels: true, radioCommand: true, photos: true, text: { maxBytes: MESHCORE_TEXT_MAX, prefix: true } };
   /** How many channel slots the radio answered for (read on connect), and how many it says it has. */
   private slotCount = 0;
   private channelMax?: number;
@@ -338,6 +357,8 @@ export class MeshCoreDriver implements RadioDriver {
   private lastVia = new Map<number, "flood" | "direct">();
   /** One command at a time per repeater (its replies come back in order, and each fills a packet). */
   private cliChains = new Map<number, Promise<unknown>>();
+  /** The command for this radio's own command line waiting for its reply (one at a time), by the tag it was sent with. */
+  private radioCmd?: { tag: string; resolve: (v: string) => void; reject: (e: Error) => void };
   /** The last contact-message frame the radio sent, as it came (room posts carry their author in it). */
   private lastMsgFrame?: Uint8Array;
   /** When the next advert is allowed (ms epoch). */
@@ -384,7 +405,11 @@ export class MeshCoreDriver implements RadioDriver {
   /** Our channel messages that repeaters passed on, by packet fingerprint: how many copies came back, from whom, and their routes. */
   private echoes = new Map<string, { id: number; mid?: number; copies: number; by: Set<number>; routes: { route: PathHop[]; snr?: number }[] }>();
   /** Others' channel messages heard lately ("channel\nName: text"), with their route, until the radio hands the message over. */
-  private heardTexts = new Map<string, { path: MessagePath; at: number }>();
+  private heardTexts = new Map<string, HeardText>();
+  /** The same, by packet fingerprint: more copies of one count as its repeats (on its message, once the radio hands it over). */
+  private heardByPid = new Map<string, HeardText>();
+  /** Photo pieces and requests heard lately, by packet fingerprint: who sent them, for the copies repeaters pass on. */
+  private dataSenders = new Map<string, { from: number; fromName?: string; fromKey?: string }>();
   /** Region names to recognize on packets heard (besides the radio's own region), and their keys by name. */
   private regionLabels?: string[];
   private regionKeys = new Map<string, Uint8Array>();
@@ -463,10 +488,11 @@ export class MeshCoreDriver implements RadioDriver {
     s.emit({ type: "settings", settings: this.settings() });
     try {
       const info = await st.run("device info", () => this.run("device info", () => c.deviceQuery(Constants.SupportedCompanionProtocolVersion)));
-      if (info?.firmware_build_date) s.setFirmware(`v${info.firmwareVer} ${info.firmware_build_date}`.trim());
+      const { model, version } = deviceModel(info?.manufacturerModel ?? "");
+      if (info?.firmware_build_date) s.setFirmware(firmwareLabel(info.firmwareVer, String(info.firmware_build_date).trim(), version));
       this.channelData = Number(info?.firmwareVer) >= CHANNEL_DATA_MIN_FIRMWARE;
       s.emit({ type: "channelData", on: this.channelData });
-      if (info?.manufacturerModel) s.updateOwn({ hw: String(info.manufacturerModel).trim() });
+      if (model) s.updateOwn({ hw: model });
       const max = Number(info?.reserved?.[0]) * 2; // the firmware sends its contact capacity halved, to fit a byte
       if (max > 0) { this.contactsMax = max; s.emit({ type: "contactsMax", max }); }
       const chans = Number(info?.reserved?.[1]);                // how many channel slots it has (8 on older firmware, 40 now)
@@ -510,10 +536,19 @@ export class MeshCoreDriver implements RadioDriver {
     c.on(P.Advert, (a: any) => { if (!this.stopped) this.heard(a.publicKey); });
     c.on(P.PathUpdated, (a: any) => { if (!this.stopped) this.heard(a.publicKey); });
     c.on(P.LogRxData, (d: any) => { if (!this.stopped) this.rxPacket(d); });
+    // a piece of a photo or video sent straight to this radio along a route (raw data), as phone apps answer a
+    // request from a radio they have a route to, or send a whole clip to one contact
+    c.on(P.RawData, (d: { payload: Uint8Array }) => {
+      if (this.stopped) return;
+      const data = new Uint8Array(d.payload), piece = mediaPiece(data), req = piece ? null : mediaRequestOf(data);
+      if (piece) this.state.mediaPiece(piece);
+      else if (req) this.state.mediaRequest(req, 0); // asked straight: answered on the photo's channel, where it listens too
+    });
     c.on(P.TraceData, (d: any) => { if (!this.stopped) this.traceAnswer(d); });
     c.on(0x8d, (d: { data: Uint8Array }) => { if (!this.stopped) this.discoveryAnswer(d.data); });
     // MediaMesh firmware: the packet log that comes next was heard on the radio's second radio (profile 0xA1)
     c.on(0x92, (d: { data: Uint8Array }) => { this.radio2Next = d.data[0] === 0xa1; });
+    c.on(CLI_REPLY, (d: { data: Uint8Array }) => this.radioCliReply(d.data));
     // Newer firmware (see NEWER_PUSHES in meshcore-link.ts). A contact the radio dropped to make room stays in the app.
     c.on("rx", (f: ArrayLike<number>) => { if (f[0] === 7 || f[0] === 16) this.lastMsgFrame = Uint8Array.from(f); });
     c.on(P.LoginSuccess, (d: any) => { if (!this.stopped) this.answer("login", d.pubKeyPrefix, { ok: true, admin: !!d.reserved }); });
@@ -840,6 +875,7 @@ export class MeshCoreDriver implements RadioDriver {
     if (!repeat) this.heardPackets.set(pid, now);
     if (this.heardPackets.size > 2000) for (const [k, t] of this.heardPackets) if (now - t >= this.opts.repeatWindowMs) this.heardPackets.delete(k);
     let from = 0, to = 0, fromName: string | undefined;
+    let media: "piece" | "ask" | undefined; // channel data that is a photo piece, or a request for pieces
     // A sender or recipient that isn't a node seen before (or several share its key prefix): the start of its key instead
     let fromKey: string | undefined, toKey: string | undefined;
     const keyStart = (k: Uint8Array) => keyHex(k.subarray(0, 1));
@@ -875,6 +911,24 @@ export class MeshCoreDriver implements RadioDriver {
         // a piece of a photo or video someone is fetching on the channel: kept when its clip was announced
         const piece = opened?.type === MEDIA_DATA_TYPE ? mediaPiece(opened.data) : null;
         if (piece) s.mediaPiece(piece);
+        // Who sent it: a piece doesn't say, but whoever announced its photo or video sends it; a request for pieces
+        // carries the start of the asker's key. Copies of it count as the same sender's.
+        const req = opened?.type === MEDIA_DATA_TYPE && !piece ? mediaRequestOf(opened.data) : null;
+        const asker = req ? this.byPrefix(Buffer.from(req.key6, "hex")) : 0;
+        media = piece ? "piece" : req ? "ask" : undefined;
+        const sender: { from: number; fromName?: string; fromKey?: string } | undefined = repeat ? this.dataSenders.get(pid)
+          : piece ? s.clipSender(piece.sid)
+          : req ? (asker ? { from: asker } : { from: 0, fromKey: req.key6.slice(0, 2) })
+          : undefined;
+        if (sender) {
+          if (sender.from) from = sender.from;
+          else if (sender.fromName) fromName = sender.fromName;
+          else if (sender.fromKey) fromKey = sender.fromKey;
+          if (!repeat) {
+            this.dataSenders.set(pid, sender);
+            if (this.dataSenders.size > 500) this.dataSenders.delete(this.dataSenders.keys().next().value!);
+          }
+        }
         // a small picture from MeshCore Open: kept as the "im3:"/"im4:" message the app sends when binary won't do
         const pic = opened?.type === MCOIMG_DATA_TYPE ? mcoimgFromChannelData(opened.data) : null;
         if (pic && opened) {
@@ -900,6 +954,12 @@ export class MeshCoreDriver implements RadioDriver {
     const last = p.flood ? p.path.at(-1) : undefined;
     // A copy of a channel message we sent: a repeater passed it on (our radio doesn't log what it sends itself)
     const echo = p.type === "GRP_TXT" ? this.echoes.get(pid) : undefined;
+    // A copy of someone else's channel message: one more repeat of it
+    const other = repeat && !echo && p.type === "GRP_TXT" ? this.heardByPid.get(pid) : undefined;
+    if (other) {
+      other.path = { ...other.path, repeats: (other.path.repeats ?? 0) + 1 };
+      if (other.mid != null) s.setMessagePath(other.mid, other.path);
+    }
     if (echo) {
       echo.copies++;
       const by = last ? this.byPrefix(last) : 0;
@@ -916,7 +976,7 @@ export class MeshCoreDriver implements RadioDriver {
     s.recordPacket({ type: "packet", from, to, hops: p.flood ? p.path.length : null, relay: last ? this.byPrefix(last) || null : null,
       ...(route ? { route } : {}), ...(region != null ? { region } : {}), ...(radio2 ? { radio2: true } : {}),
       mqtt: false, port: p.type, snr, rssi: Number.isFinite(d.lastRssi) ? d.lastRssi : undefined, time: now, pid,
-      ...(repeat ? { repeat: true } : {}), ...(fromName ? { fromName } : {}),
+      ...(repeat ? { repeat: true } : {}), ...(fromName ? { fromName } : {}), ...(media ? { media } : {}),
       ...(fromKey ? { fromKey } : {}), ...(toKey ? { toKey } : {}) }, snr);
   }
 
@@ -950,8 +1010,11 @@ export class MeshCoreDriver implements RadioDriver {
       if (i < 0 || Math.abs(m.at / 1000 - opened.ts) < Math.abs(this.sentOnChannel[i].at / 1000 - opened.ts)) i = k;
     });
     if (i < 0) {
-      this.heardTexts.set(`${opened.channel}\n${opened.text}`, { path, at: now });
+      const heard: HeardText = { path, at: now };
+      this.heardTexts.set(`${opened.channel}\n${opened.text}`, heard);
       if (this.heardTexts.size > 200) this.heardTexts.delete(this.heardTexts.keys().next().value!);
+      this.heardByPid.set(pid, heard);
+      if (this.heardByPid.size > 200) this.heardByPid.delete(this.heardByPid.keys().next().value!);
       return false;
     }
     const sent = this.sentOnChannel[i];
@@ -1028,11 +1091,25 @@ export class MeshCoreDriver implements RadioDriver {
           got++;
           if (m.contactMessage) this.directMessage(m.contactMessage);
           else if (m.channelMessage) this.channelMessage(m.channelMessage);
+          else if (m.channelData) this.queuedChannelData(m.channelData);
         }
       } while (this.drainAgain);
       return got;
     })().finally(() => { this.draining = undefined; });
     return this.draining;
+  }
+
+  /**
+   * Channel data the radio opened on one of its channels and queued (firmware 11 on). A photo's pieces mostly come
+   * this way: a full piece makes a packet too big for the radio's packet log, so rxPacket only sees the short last one.
+   */
+  private queuedChannelData(m: { dataType?: number; data?: Uint8Array; pathLen?: number }) {
+    if (m.dataType !== MEDIA_DATA_TYPE || !m.data) return;
+    const data = new Uint8Array(m.data), piece = mediaPiece(data);
+    if (piece) return this.state.mediaPiece(piece);
+    // Someone asking for a photo's pieces: answered when it is one this radio sent. How far it came: its flood path
+    const req = mediaRequestOf(data), len = Number(m.pathLen);
+    if (req) this.state.mediaRequest(req, Number.isInteger(len) && len !== 0xff ? len & 63 : 0);
   }
 
   private directMessage(m: any) {
@@ -1082,8 +1159,10 @@ export class MeshCoreDriver implements RadioDriver {
     // Its route, from the packet the radio logged as it heard it (the message itself says only how many hops)
     const key = `${channel}\n${String(m.text)}`, heard = this.heardTexts.get(key);
     this.heardTexts.delete(key);
-    const path = heardPath ?? (heard && s.now() - heard.at < HEARD_TEXT_MS ? heard.path : arrived(m));
-    s.recordMessage({ from, to: BROADCAST, channel, ...(from ? {} : name ? { fromName: name } : {}), ...this.mention(text, { channel }), path });
+    const fresh = heard && s.now() - heard.at < HEARD_TEXT_MS ? heard : undefined;
+    const path = heardPath ?? fresh?.path ?? arrived(m);
+    const row = s.recordMessage({ from, to: BROADCAST, channel, ...(from ? {} : name ? { fromName: name } : {}), ...this.mention(text, { channel }), path });
+    if (fresh && !heardPath) fresh.mid = row.mid; // copies heard from now on update this message's repeats
   }
 
   /**
@@ -1104,6 +1183,30 @@ export class MeshCoreDriver implements RadioDriver {
     this.run("send picture", () => this.sendExpecting(frame, Constants.ResponseCodes.Ok, { 2: "no such channel on the radio", 3: "the radio is busy" })).then(
       () => { if (this.sending.delete(id)) s.emit({ type: "textStatus", id, ok: true }); },
       (e) => { if (this.sending.delete(id)) s.emit({ type: "textStatus", id, ok: false, error: e?.message ?? "The radio refused the picture" }); });
+  }
+
+  /**
+   * Ask for the pieces `missing` of an announced photo or video: a request flooded on `channel` as channel data, the
+   * way the phone apps ask there. Whoever holds the clip answers with the pieces on that channel. Resolves once the
+   * radio has taken it.
+   */
+  async sendMediaPiece(channel: number, data: Uint8Array) {
+    if (this.stopped) throw new Error("Radio is not connected right now");
+    if (!this.channelData) throw new Error("This radio's firmware can't send channel data, which photos need");
+    const frame = Uint8Array.from([SEND_CHANNEL_DATA, channel, FLOOD, MEDIA_DATA_TYPE & 0xff, MEDIA_DATA_TYPE >> 8, ...data]);
+    await this.run("send a photo piece", () => this.sendExpecting(frame, Constants.ResponseCodes.Ok,
+      { 2: "no such channel on the radio", 3: "the radio is busy" }));
+  }
+
+  async sendMediaRequest(channel: number, sid: string, missing: number[], salt: number) {
+    if (this.stopped) throw new Error("Radio is not connected right now");
+    if (!this.channelData) throw new Error("This radio's firmware can't send channel data, which asking for photo pieces needs");
+    const key = this.self?.publicKey as Uint8Array | undefined;
+    if (!key || key.length < 6) throw new Error("The radio's key isn't known yet");
+    const data = mediaRequest(sid, key, missing, salt);
+    const frame = Uint8Array.from([SEND_CHANNEL_DATA, channel, FLOOD, MEDIA_DATA_TYPE & 0xff, MEDIA_DATA_TYPE >> 8, ...data]);
+    await this.run("ask for photo pieces", () => this.sendExpecting(frame, Constants.ResponseCodes.Ok,
+      { 2: "no such channel on the radio", 3: "the radio is busy" }));
   }
 
   /**
@@ -1545,6 +1648,50 @@ export class MeshCoreDriver implements RadioDriver {
     s.emit({ type: "node", node: s.touch(num) }); s.alerts?.heard(num);
   }
 
+  /**
+   * Run a command on this radio's own command line ("get tx.media", "ver", "get radio"), as the phone apps' command screen
+   * does, and resolve with its reply. Firmware that has a command line takes it over this connection (command 0x42),
+   * so Watch stays connected; older firmware refuses it. Each starts with a tag ("3F|") the radio copies into its
+   * reply, so a late reply isn't taken for the next command's. The radio's private key is never asked for here.
+   */
+  radioCommand(text: string): Promise<string> {
+    const line = text.trim();
+    if (!line) throw new Error("Enter a command");
+    if (/[\r\n\0]/.test(line)) throw new Error("One command at a time (no line breaks)");
+    if (Buffer.byteLength(line, "utf8") > REPEATER_COMMAND_MAX) throw new Error(`Commands are at most ${REPEATER_COMMAND_MAX} bytes`);
+    if (/^get\s+prv\.key\b/i.test(line)) throw new Error("Watch doesn't show the radio's private key: anyone who has it can pose as this radio");
+    if (this.stopped) throw new Error("Radio is not connected right now");
+    const tag = `${(this.cliTag++ & 0xff).toString(16).toUpperCase().padStart(2, "0")}|`, R = Constants.ResponseCodes;
+    const restarts = /^(reboot|poweroff|shutdown)\b/i.test(line), ms = this.opts.commandTimeoutMs;
+    // Its own wait (not run's), so a command that gets no answer stops waiting for one before the next goes
+    return this.run(`radio command "${describeCommand(line)}"`, () => new Promise<string>((resolve, reject) => {
+      const c = this.conn;
+      if (this.stopped) return reject(new Error("Radio is not connected right now"));
+      const end = () => { clearTimeout(timer); c.off(R.Err, onErr); if (this.radioCmd === p) this.radioCmd = undefined; };
+      const p = { tag, resolve: (v: string) => { end(); resolve(v); }, reject: (e: Error) => { end(); reject(e); } };
+      const onErr = (r: any) => p.reject(new Error(r?.errCode === ERR_UNSUPPORTED
+        ? "This radio's firmware has no command line Watch can use: update its firmware" : `The radio refused it (error ${r?.errCode ?? "?"})`));
+      const timer = setTimeout(() => p.reject(new Error(`No answer from the radio within ${Math.round(ms / 1000)}s`)), ms);
+      this.radioCmd = p;
+      c.once(R.Err, onErr);
+      Promise.resolve(c.sendToRadioFrame(Uint8Array.from([RUN_CLI_COMMAND, ...Buffer.from(tag + line, "utf8")])))
+        .catch((e: unknown) => p.reject(e instanceof Error ? e : new Error(String(e))));
+    }), 0).catch((e) => {
+      // A radio told to restart may go before it answers
+      if (restarts && this.stopped) return "Sent: the radio restarts now";
+      throw e;
+    });
+  }
+
+  /** The radio's reply to a command for its own command line: to the one waiting, by its tag (or untagged, from firmware that doesn't copy it). */
+  private radioCliReply(data: Uint8Array) {
+    const p = this.radioCmd;
+    if (!p || this.stopped) return; // a late reply to one that gave up
+    const text = Buffer.from(data).toString("utf8").replace(/\0+$/, "");
+    if (text.startsWith(p.tag)) p.resolve(text.slice(p.tag.length).replace(/^ /, ""));
+    else if (!/^[0-9A-F]{2}\|/i.test(text)) p.resolve(text);
+  }
+
   /** The route chosen for each repeater, kept with this radio's history ("direct", the radio's saved path, isn't kept). */
   private savedRepeaterRoutes(): Map<number, RepeaterRoute> {
     try {
@@ -1794,5 +1941,6 @@ export class MeshCoreDriver implements RadioDriver {
     this.awaiting.clear(); this.logins.clear();
     for (const p of new Set(this.cliPending.values())) { clearTimeout(p.timer); p.reject(new Error("Radio disconnected before the answer arrived")); }
     this.cliPending.clear(); this.cliChains.clear();
+    this.radioCmd?.reject(new Error("Radio disconnected before the answer arrived"));
   }
 }

@@ -7,10 +7,11 @@ import { RadioManager } from "../src/radios.js";
 import { AppConfig } from "../src/app-config.js";
 import { MeshDb } from "../src/db.js";
 import { connKey, connLabel, validConnection } from "../src/connections.js";
-import { MESHCORE, MESHCORE_TEXT_MAX, advertName, batteryPercent, channelKey, numOfKey, openChannelText, parseRxPacket, regionCode, regionKey, regionNames, routeHops, shortName, splitSender } from "../src/drivers/meshcore.js";
+import { MESHCORE, MESHCORE_TEXT_MAX, advertName, batteryPercent, channelKey, deviceModel, firmwareLabel, numOfKey, openChannelText, parseRxPacket, regionCode, regionKey, regionNames, routeHops, shortName, splitSender } from "../src/drivers/meshcore.js";
 import { FakeMeshCore, advertPayload, fakeKey, rawPacket, sealChannelData, sealChannelText } from "./helpers/fake-meshcore.js";
 import { teamAlert, teamPosition, teamTel } from "./helpers/team-wire.js";
 import { BleConnection } from "../src/meshcore-link.js";
+import { mediaPiece, mediaRequest } from "../src/media.js";
 
 const ME = 0x1a2b3c01, ALICE = 0x2c4e6a81, RELAY = 0x7f00ae55;
 const until = async (ok: () => boolean, ms = 5000) => {
@@ -60,6 +61,18 @@ describe("MeshCore helpers", () => {
   it("reads a list of region names", () => {
     expect(regionNames("#sea, pnw  wa,,w-wa sea")).toEqual(["sea", "pnw", "wa", "w-wa"]);
     expect(regionNames("  ")).toEqual([]);
+  });
+
+  it("reads the model and firmware version from the radio's device info", () => {
+    // as a Heltec V4 on KeyMind firmware sends it: the model padded to 40 bytes, the version to 20, then setting bytes
+    const pad = (s: string, n: number) => s + "\0".repeat(n - s.length);
+    const raw = pad("Heltec V4.3 OLED", 40) + pad("v1.19.0.1-halo-keym", 20) + "\0\0\x01";
+    expect(deviceModel(raw)).toEqual({ model: "Heltec V4.3 OLED", version: "v1.19.0.1-halo-keym" });
+    expect(deviceModel("Heltec V3")).toEqual({ model: "Heltec V3" });                   // older firmware: the model only
+    expect(deviceModel(pad("Heltec V3", 40) + "\x01")).toEqual({ model: "Heltec V3" });
+    expect(deviceModel("")).toEqual({});
+    expect(firmwareLabel(14, "05-Dec-2026", "v1.19.0.1-halo-keym")).toBe("1.19.0.1-halo-keym, built 05-Dec-2026");
+    expect(firmwareLabel(8, "1 Dec 2026")).toBe("v8 1 Dec 2026");
   });
   it("reads a channel packet with the right channel key, and the name in an advert", () => {
     const pub = new Uint8Array(16).fill(7), other = new Uint8Array(16).fill(9);
@@ -154,6 +167,17 @@ describe("a MeshCore radio", () => {
     mgr.state.database!.addMessage({ time: Date.now(), from: 5, to: 0xffffffff, channel: 9, text: "from a channel that was here" });
     expect(await mgr.state.addChannel({ kind: "hashtag", name: "new" })).toEqual({ index: 10, name: "#new" });
     expect(mgr.state.driver.channelSlots!().slots).toBe(12);
+  });
+
+  it("shows the radio's model and firmware version apart, not run together", async () => {
+    await mgr.disconnect(false); await radio.close();
+    const pad = (s: string, n: number) => s + "\0".repeat(n - s.length);
+    radio = new FakeMeshCore({ key: fakeKey(ME), name: "Demo Base", firmwareVer: 14, model: pad("Heltec V4.3 OLED", 40) + pad("v1.19.0.2-halo-keym", 20) + "\0\0\x01" });
+    port = await radio.listen();
+    await mgr.connect({ kind: "meshcore", mode: "tcp", target: `127.0.0.1:${port}` });
+    await until(() => mgr.status.state === "connected");
+    expect(mgr.state.nodes.get(ME)!.hw).toBe("Heltec V4.3 OLED");
+    expect(mgr.state.firmware).toBe("1.19.0.2-halo-keym, built 1 Dec 2026");
   });
 
   it("loads this radio, its contacts, channels and battery into its own history", async () => {
@@ -509,6 +533,55 @@ describe("a MeshCore radio", () => {
     await expect(s.saveSettings({ "radio.bw": 99 })).rejects.toThrow("Bandwidth: not one of the choices");
   });
 
+  describe("the radio's own command line", () => {
+    const saved = MESHCORE.commandTimeoutMs;
+    afterEach(() => { MESHCORE.commandTimeoutMs = saved; });
+
+    it("runs commands on it and shows its replies, staying connected", async () => {
+      const s = mgr.state, log = vi.spyOn(console, "log");
+      try {
+        expect(s.snapshot()).toMatchObject({ caps: { radioCommand: true } });
+        radio.radioCli = (cmd) => cmd === "get tx.media" ? "> auto (active=radio2)" : cmd === "ver" ? "1.19.0.2-halo-keym" : "Unknown command";
+        expect(await s.radioCommand("  get tx.media ")).toBe("> auto (active=radio2)");
+        expect(radio.radioCommands).toEqual([expect.stringMatching(/^[0-9A-F]{2}\|get tx\.media$/)]);
+        // Two at once: each gets its own reply, by its tag
+        expect(await Promise.all([s.radioCommand("ver"), s.radioCommand("frob")])).toEqual(["1.19.0.2-halo-keym", "Unknown command"]);
+        expect(new Set(radio.radioCommands.map((c) => c.slice(0, 3))).size).toBe(3);
+        // Firmware that doesn't copy the tag
+        radio.radioCliTags = false;
+        expect(await s.radioCommand("ver")).toBe("1.19.0.2-halo-keym");
+        expect(mgr.status.state).toBe("connected");
+        // meshcore.js doesn't know the reply: it isn't logged as an unknown frame (its bytes could be a password)
+        expect(log.mock.calls.some((c) => /unhandled frame/.test(String(c[0])))).toBe(false);
+      } finally { log.mockRestore(); }
+    });
+
+    it("never asks for the radio's private key, and takes one line at a time", () => {
+      const s = mgr.state;
+      radio.radioCli = () => "OK";
+      expect(() => s.radioCommand("GET prv.key")).toThrow("Watch doesn't show the radio's private key");
+      expect(() => s.radioCommand("  ")).toThrow("Enter a command");
+      expect(() => s.radioCommand("ver\nreboot")).toThrow("One command at a time");
+      expect(() => s.radioCommand("set name " + "x".repeat(150))).toThrow("Commands are at most 150 bytes");
+      expect(radio.radioCommands).toEqual([]);
+    });
+
+    it("says when the radio's firmware has none, or doesn't answer", async () => {
+      const s = mgr.state;
+      await expect(s.radioCommand("ver")).rejects.toThrow("This radio's firmware has no command line Watch can use: update its firmware");
+      MESHCORE.commandTimeoutMs = 200;
+      radio.radioCli = (cmd) => (cmd === "slow" ? null : "OK");
+      await expect(s.radioCommand("slow")).rejects.toThrow(/^No answer from the radio within/);
+      expect(await s.radioCommand("ver")).toBe("OK");                               // the next one isn't held up
+    });
+
+    it("takes a restart the radio doesn't answer as sent", async () => {
+      radio.radioCli = (cmd) => { if (cmd === "reboot") { setTimeout(() => radio.drop(), 20); return null; } return "OK"; };
+      expect(await mgr.state.radioCommand("reboot")).toBe("Sent: the radio restarts now");
+      await until(() => mgr.status.state === "connected");
+    });
+  });
+
   describe("region (flood scope)", () => {
     const key = (name: string) => Buffer.from(createHash("sha256").update(`#${name}`).digest().subarray(0, 16));
     const value = () => mgr.state.settings()!.fields.find((f) => f.key === "region.name");
@@ -805,6 +878,28 @@ describe("a MeshCore radio", () => {
     expect(mgr.state.database!.message(texts()[0].mid)!.path).toEqual({ hops: 2, route, snr: 5.5 });
   });
 
+  it("counts the copies of someone else's channel message repeaters pass on as its repeats, before and after it arrives", async () => {
+    const pub = new Uint8Array(16).fill(7), texts = () => out.filter((m) => m.type === "text");
+    const paths = () => out.filter((m) => m.type === "messagePath");
+    const sealed = sealChannelText(pub, "Alice: smoke to the north");
+    radio.hear(rawPacket({ type: 5, path: [[0x7f]], payload: sealed }), 4);
+    radio.hear(rawPacket({ type: 5, path: [[0x7f], [0x99]], payload: sealed }), 2);   // a second repeater passed it on
+    await until(() => out.filter((m) => m.type === "packet").length === 2);
+    radio.deliver({ kind: "channel", channel: 0, text: "Alice: smoke to the north" });
+    await until(() => texts().length === 1);
+    const route = [{ id: "7f", num: RELAY }];
+    expect(texts()[0]).toMatchObject({ text: "smoke to the north", path: { hops: 1, route, snr: 4, repeats: 1 } });
+    const mid = texts()[0].mid;
+    radio.hear(rawPacket({ type: 5, path: [[0x99], [0x7f], [0x42]], payload: sealed }), 1);
+    await until(() => paths().length === 1);
+    expect(paths()[0]).toEqual({ type: "messagePath", mid, path: { hops: 1, route, snr: 4, repeats: 2 } });
+    expect(mgr.state.database!.message(mid)!.path).toEqual({ hops: 1, route, snr: 4, repeats: 2 });
+    // a different message isn't counted
+    radio.hear(rawPacket({ type: 5, path: [[0x7f]], payload: sealChannelText(pub, "Bob: all clear") }));
+    await until(() => out.filter((m) => m.type === "packet").length === 4);
+    expect(paths()).toHaveLength(1);
+  });
+
   it("names the sender of a channel packet on one of its channels, and of an advert from a node not in the contacts", async () => {
     const CAR = 0x66778899;
     const s = mgr.state, packets = () => out.filter((m) => m.type === "packet");
@@ -885,6 +980,37 @@ describe("a MeshCore radio", () => {
     expect(db.mediaPieceCounts()).toEqual(new Map([["1a2b3c4d", 3]]));
   });
 
+  it("names who sent a photo's pieces (whoever announced it) and who asked for them, copies included", async () => {
+    const pub = new Uint8Array(16).fill(7), A = 0x0a0b0c0d, B = 0x0e0f1011;
+    const sidBytes = (sid: number) => [sid >>> 24, (sid >> 16) & 255, (sid >> 8) & 255, sid & 255];
+    const piece = (sid: number, index: number, path: number[][] = [[0x7f]]) => rawPacket({ type: 6, path,
+      payload: sealChannelData(pub, 0x5643, Uint8Array.from([0x57, ...sidBytes(sid), index, 1, 2, 3, index])) });
+    const ask = (key6: number[]) => rawPacket({ type: 6, path: [[0x7f]],
+      payload: sealChannelData(pub, 0x5643, Uint8Array.from([0x72, ...sidBytes(A), 0x0b, ...key6, 1, 0])) });
+    const packets = () => out.filter((m) => m.type === "packet" && m.port === "GRP_DATA");
+    radio.deliver({ kind: "channel", channel: 0, text: `Alice: VI1:${A.toString(36)}:14:3:64 IMAGE camp` });
+    radio.deliver({ kind: "channel", channel: 0, text: `Bob: VI1:${B.toString(36)}:14:3:64 IMAGE trail` });  // not a node: by name
+    await until(() => out.filter((m) => m.type === "text").length === 2);
+    radio.hear(piece(A, 0));
+    radio.hear(piece(A, 0, [[0x7f], [0x99]]));                                 // a copy another repeater passed on
+    radio.hear(piece(B, 1));
+    radio.hear(piece(0x55555555, 0));                                         // a photo no one announced: not known
+    radio.hear(ask([0x2c, 0x4e, 0x6a, 0x81, 0x22, 0x22]));                     // Alice's key: Alice asked
+    radio.hear(ask([0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff]));                     // no node with that key: its start
+    await until(() => packets().length === 6);
+    const p = packets();
+    expect(p[0]).toMatchObject({ from: ALICE, route: [RELAY], hops: 1 });     // the map draws Alice -> Ridge Relay -> here
+    expect(p[1]).toMatchObject({ from: ALICE, repeat: true });
+    expect(p[2]).toMatchObject({ from: 0, fromName: "Bob" });
+    expect(p[3].from).toBe(0);
+    expect(p[3].fromName).toBeUndefined();
+    expect(p[4]).toMatchObject({ from: ALICE });
+    expect(p[5]).toMatchObject({ from: 0, fromKey: "aa" });
+    // each is marked as a photo piece or a request for pieces, and saved that way
+    expect(p.map((x) => x.media)).toEqual(["piece", undefined, "piece", "piece", "ask", "ask"]); // [1]: a copy, counted on [0]
+    expect(mgr.state.database!.allPackets().filter((x) => x.port === "GRP_DATA").map((x) => x.media)).toEqual(["piece", "piece", "piece", "ask", "ask"]);
+  });
+
   it("keeps a picture MeshCore Open sends as channel data as its im3: message, from the node with that name", async () => {
     const s = mgr.state, pub = new Uint8Array(16).fill(7);
     const fx = JSON.parse(readFileSync(new URL("./fixtures/mcoimg/v3-js-decoder-fixtures.json", import.meta.url), "utf8")).fixtures[0];
@@ -928,6 +1054,105 @@ describe("a MeshCore radio", () => {
     radio.refuse.add(62);
     await s.sendPicture(app, 0);
     await until(() => out.some((m) => m.type === "textStatus" && m.ok === false));
+  });
+
+  it("sends a photo on MediaMesh as the phone apps do: announced, pushed, and its missing pieces given to whoever asks", async () => {
+    const s = mgr.state, payload = Uint8Array.from({ length: 200 }, (_, i) => i & 0xff);  // two pieces
+    radio.opts.firmwareVer = 11;
+    radio.drop();
+    await until(() => mgr.status.state === "reconnecting");
+    await until(() => mgr.status.state === "connected" && (s.snapshot() as { channelData?: boolean }).channelData === true);
+    expect(s.snapshot()).toMatchObject({ caps: { photos: true } });
+    // Only where photos go on radio2: the radio's command line says
+    await expect(s.sendPhoto(1, payload, 1.5)).rejects.toThrow(/can't say whether photos go out on MediaMesh/); // no command line
+    radio.radioCli = () => "> tx.media radio; active=radio";
+    await expect(s.sendPhoto(1, payload, 1.5)).rejects.toThrow(/^Photos would go out on the main mesh, not MediaMesh \(the radio says “tx.media radio; active=radio”\)/);
+    radio.radioCli = (cmd) => cmd === "get tx.media" ? "> tx.media radio2; active=radio2" : cmd === "get radio2" ? "> 911.150,250.000,7,5,rxtx,72 (auto)" : "Unknown command";
+    await expect(s.sendPhoto(0, payload, 1.5)).rejects.toThrow(/Public channel/);
+    expect(radio.sent).toEqual([]);
+
+    const before = radio.received.length;
+    const sid = await s.sendPhoto(1, payload, 1.5, "  camp   by the lake ");
+    await until(() => radio.sent.length === 1);                                     // queued with the radio's commands
+    expect(radio.sent.at(-1)).toEqual({ channel: 1, text: `VI1:${parseInt(sid, 16).toString(36)}:14:2:46 IMAGE camp by the lake` });
+    expect(out).toContainEqual({ type: "media", sid, have: 2, pieces: 2 });
+    const pieces = () => radio.received.slice(before).filter((f) => f[0] === 62).map((f) => ({ head: [...f.subarray(0, 5)], piece: mediaPiece(f.subarray(5)), magic: f[5] }));
+    await until(() => pieces().length === 2, 6000);
+    expect(pieces().map((p) => [p.head, p.magic, p.piece?.sid, p.piece?.index])).toEqual([
+      [[62, 1, 0xff, 0x43, 0x56], 0x57, sid, 0], [[62, 1, 0xff, 0x43, 0x56], 0x57, sid, 1]]);  // flooded channel data, salted
+    expect(Buffer.concat(pieces().map((p) => p.piece!.data))).toEqual(Buffer.from(payload));
+    await until(() => out.some((m) => m.type === "mediaSend" && m.sid === sid && m.state === "sent"));
+    // A listener asks for piece 1 on the channel: answered there, marked as the last of the answer
+    radio.deliver({ kind: "channelData", channel: 1, dataType: 0x5643, data: mediaRequest(sid, Uint8Array.of(9, 9, 9, 9, 9, 9), [1], 3), pathLen: 0 });
+    await until(() => pieces().length === 3, 4000);
+    expect(pieces()[2]).toMatchObject({ magic: 0x58, piece: { sid, index: 1, left: 0 } });
+    expect(s.database!.mediaPieces(sid).size).toBe(2);                              // kept with this radio's history
+  });
+
+  it("asks on the channel for the missing pieces of an announced photo, and stops once all are in", async () => {
+    const s = mgr.state, pub = new Uint8Array(16).fill(7), SID = 0x1a2b3c4d, sid = "1a2b3c4d";
+    const piece = (index: number, data: number[], magic = 0x56, tail: number[] = []) => rawPacket({ type: 6,
+      payload: sealChannelData(pub, 0x5643, Uint8Array.from([magic, 0x1a, 0x2b, 0x3c, 0x4d, index, ...data, ...tail])) });
+    radio.deliver({ kind: "channel", channel: 0, text: `Bob: VI1:${SID.toString(36)}:14:3:64 IMAGE camp` });
+    radio.deliver({ kind: "dm", from: fakeKey(ALICE, 0x22), text: "VI1:abc:14:2:64 IMAGE just for you" });
+    await until(() => out.filter((m) => m.type === "text" && m.text.startsWith("VI1:")).length === 2);
+    radio.hear(piece(0, [1, 2]));
+    await until(() => out.some((m) => m.type === "media"));
+    await expect(s.fetchMedia(sid)).rejects.toThrow(/can't send channel data/);   // the fake says firmware 8
+    expect(out.at(-1)).toMatchObject({ type: "mediaFetch", sid, state: "failed" });
+
+    radio.opts.firmwareVer = 11;
+    radio.drop();
+    await until(() => mgr.status.state === "reconnecting");
+    await until(() => mgr.status.state === "connected" && (s.snapshot() as { channelData?: boolean }).channelData === true);
+    await expect(s.fetchMedia(parseInt("abc", 36).toString(16).padStart(8, "0"))).rejects.toThrow(/on a channel/);
+    await expect(s.fetchMedia("nothex")).rejects.toThrow(/8 hex/);
+    const before = radio.received.length;
+    await s.fetchMedia(sid);
+    const frame = radio.received.slice(before).find((f) => f[0] === 62)!;
+    // flood on channel 0, type 0x5643, then [0x72][sid][flags 0x0b][our key's first 6][count][1, 2][a salt repeat or more]
+    expect(Array.from(frame.subarray(0, 18))).toEqual([62, 0, 0xff, 0x43, 0x56, 0x72, 0x1a, 0x2b, 0x3c, 0x4d, 0x0b, ...radio.opts.key.subarray(0, 6), frame[17]]);
+    expect(Array.from(frame.subarray(18, 20))).toEqual([1, 2]);
+    expect(frame.length).toBe(18 + frame[17]!);
+    expect((s.snapshot() as { mediaFetches: unknown[] }).mediaFetches).toEqual([expect.objectContaining({ sid, state: "asking", asked: 2 })]);
+
+    radio.hear(piece(1, [3], 0x58, [0x41]));                                // an answer: one more to come
+    radio.hear(piece(2, [4], 0x58, [0x00]));                                // and the last
+    await until(() => out.some((m) => m.type === "mediaFetch" && m.state === "done"));
+    expect(out.filter((m) => m.type === "mediaFetch").at(-1)).toMatchObject({ sid, state: "done", have: 3, pieces: 3, asks: 1 });
+    expect(radio.received.slice(before).filter((f) => f[0] === 62)).toHaveLength(1);
+    await expect(s.fetchMedia(sid)).rejects.toThrow(/already/);
+  });
+
+  it("keeps the full-size pieces the radio queues as channel data, which its packet log can't carry", async () => {
+    const sid = "1a2b3c4d", sidBytes = [0x1a, 0x2b, 0x3c, 0x4d], full = Array.from({ length: 156 }, (_, i) => i & 255);
+    const queued = (dataType: number, bytes: number[]) => radio.deliver({ kind: "channelData", channel: 1, dataType, data: Uint8Array.from(bytes) });
+    radio.deliver({ kind: "channel", channel: 1, text: `Bob: VI1:${(0x1a2b3c4d).toString(36)}:14:3:1a IMAGE Test image` });
+    await until(() => out.some((m) => m.type === "text" && m.text.startsWith("VI1:")));
+    queued(0x5643, [0x56, ...sidBytes, 0, ...full]);
+    queued(0x5643, [0x58, ...sidBytes, 1, ...full, 0x41]);                 // marked: the last byte isn't data
+    queued(0x5643, [0x72, ...sidBytes, 0x0b, 1, 2, 3, 4, 5, 6, 1, 2]);     // someone's request: not a piece
+    queued(0x1234, [0x56, ...sidBytes, 2, 9]);                              // another kind of data
+    queued(0x5643, [0x57, ...sidBytes, 2, 7, 8, 0x33]);
+    await until(() => out.filter((m) => m.type === "media").length === 3);
+    const db = mgr.state.database!;
+    expect([...db.mediaPieces(sid)].sort((a, b) => a[0] - b[0])).toEqual([[0, Uint8Array.from(full)], [1, Uint8Array.from(full)], [2, Uint8Array.of(7, 8)]]);
+    expect(out.filter((m) => m.type === "media").at(-1)).toMatchObject({ sid, have: 3, pieces: 3 });
+  });
+
+  it("keeps the pieces of an announced photo sent straight to this radio (raw data)", async () => {
+    const sidNum = parseInt("7c2ehp", 36), sid = sidNum.toString(16).padStart(8, "0"), sidBytes = Buffer.from(sid, "hex");
+    const raw = (magic: number, index: number, data: number[], tail: number[] = []) =>
+      radio.push(Uint8Array.of(0x84, 40, 0xb0, 0xff, magic, ...sidBytes, index, ...data, ...tail));
+    raw(0x56, 0, [9]);                                                      // not announced yet: not kept
+    radio.deliver({ kind: "channel", channel: 0, text: "Bob: VI1:7c2ehp:14:2:1a IMAGE Test image" });
+    await until(() => out.some((m) => m.type === "text" && m.text.startsWith("VI1:7c2ehp")));
+    expect(mgr.state.database!.mediaPieces(sid).size).toBe(0);
+    raw(0x56, 0, [1, 2]);
+    raw(0x57, 1, [3], [0x5a]);                                              // salted: the last byte isn't data
+    raw(0x72, 0, [1]);                                                      // a request, not a piece
+    await until(() => mgr.state.database!.mediaPieces(sid).size === 2);
+    expect([...mgr.state.database!.mediaPieces(sid)].sort((a, b) => a[0] - b[0])).toEqual([[0, Uint8Array.of(1, 2)], [1, Uint8Array.of(3)]]);
   });
 
   it("explains a full contact list once, and quietly takes notice of contacts the radio drops (newer firmware)", async () => {

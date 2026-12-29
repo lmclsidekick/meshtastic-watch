@@ -63,6 +63,12 @@ describe("CSV", () => {
     expect(csv[1]).toBe("2026-11-30T12:00:00.000Z,!fedcba98,,,,telemetry,2,0x2c,-11.25,-118,no");
     expect(csv[2]).toBe("2026-11-30T12:00:00.000Z,!00000007,,!7574036c,,encrypted,,,,,yes");
   });
+
+  it("packets: photo pieces and requests for pieces are named as such", () => {
+    const row = (media?: "piece" | "ask") => ({ time: T, from: RIDGE, to: 0xffffffff, relay: null, hops: 0, port: "GRP_DATA", mqtt: false, ...(media ? { media } : {}) });
+    const csv = packetsCsv([row("piece"), row("ask"), row()], () => "").slice(1).trim().split("\r\n");
+    expect(csv.slice(1).map((l) => l.split(",")[5])).toEqual(["photo piece", "piece request", "grp_data"]);
+  });
 });
 
 describe("GPX", () => {

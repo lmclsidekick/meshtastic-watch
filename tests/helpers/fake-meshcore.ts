@@ -12,7 +12,8 @@ export interface FakeContact { key: Uint8Array; name: string; type?: number; lat
   outPathLen?: number; flags?: number }
 export interface FakeChannel { name: string; secret?: Uint8Array }
 /** author: a room server's post (the text is "signed": the author's key prefix comes first) */
-type Queued = { kind: "dm"; from: Uint8Array; text: string; snr?: number; txtType?: number; author?: Uint8Array } | { kind: "channel"; channel: number; text: string; snr?: number };
+type Queued = { kind: "dm"; from: Uint8Array; text: string; snr?: number; txtType?: number; author?: Uint8Array } | { kind: "channel"; channel: number; text: string; snr?: number }
+  | { kind: "channelData"; channel: number; dataType: number; data: Uint8Array; snr?: number; pathLen?: number };
 
 /** A 32-byte key whose first 4 bytes are `num` (so its node number is `num`). */
 export function fakeKey(num: number, fill = 0x11) {
@@ -138,6 +139,14 @@ export class FakeMeshCore {
     if (verb === "time") return "OK - clock set";
     return "Unknown command";
   };
+  /**
+   * The radio's own command line (command 0x42, reply 29): its reply to a command, null for none. Unset: firmware
+   * without one (it refuses the command). Commands it was sent, with their tag, are in radioCommands.
+   */
+  radioCli?: (cmd: string) => string | null;
+  radioCommands: string[] = [];
+  /** When false, the radio's command line copies no reply tag. */
+  radioCliTags = true;
   /** When false, repeaters copy no reply tag (older firmware). */
   cliTags = true;
   /** The route each login, status request and repeater command went by when sent (null: flooded) */
@@ -326,6 +335,8 @@ export class FakeMeshCore {
         const snr = Math.round((m.snr ?? 0) * 4);
         if (m.kind === "dm") return reply(new W().u8(16).i8(snr).u8(0).u8(0).bytes(m.from.slice(0, 6)).u8(0).u8(m.txtType ?? (m.author ? 2 : 0)).u32(1)
           .bytes(m.author ? m.author.slice(0, 4) : []).str(m.text).done());
+        if (m.kind === "channelData") // ChannelDataRecv: snr, 2 reserved, channel, path length, type, length, data
+          return reply(new W().u8(27).i8(snr).u8(0).u8(0).i8(m.channel).u8(m.pathLen ?? 2).u16(m.dataType).u8(m.data.length).bytes(m.data).done());
         return reply(new W().u8(17).i8(snr).u8(0).u8(0).i8(m.channel).u8(0).u8(0).u32(1).str(m.text).done());
       }
       case 2: { // SendTxtMsg: type, attempt, ts(4), prefix(6), text
@@ -424,6 +435,14 @@ export class FakeMeshCore {
         if (i < 0) return reply(Uint8Array.of(1, 2)); // Err NotFound
         list.splice(i, 1);
         return reply(Uint8Array.of(0));
+      }
+      case 0x42: { // RunCliCommand: text (tag "XX|" first) -> 29, the reply (with the tag)
+        if (!this.radioCli || f.length < 2) return reply(Uint8Array.of(1, 1));
+        const text = Buffer.from(f.subarray(1)).toString("utf8").replace(/\0$/, "");
+        this.radioCommands.push(text);
+        const m = /^([0-9A-F]{2}\|)(.*)$/s.exec(text), answer = this.radioCli(m ? m[2] : text);
+        if (answer === null) return;
+        return reply(new W().u8(29).str((m && this.radioCliTags ? m[1] : "") + answer).done());
       }
       case 56: { // GetStats: type (1 = radio)
         const st = this.radioStats;
