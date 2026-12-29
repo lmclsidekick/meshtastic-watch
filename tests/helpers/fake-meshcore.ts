@@ -12,7 +12,8 @@ export interface FakeContact { key: Uint8Array; name: string; type?: number; lat
   outPathLen?: number; flags?: number }
 export interface FakeChannel { name: string; secret?: Uint8Array }
 /** author: a room server's post (the text is "signed": the author's key prefix comes first) */
-type Queued = { kind: "dm"; from: Uint8Array; text: string; snr?: number; txtType?: number; author?: Uint8Array } | { kind: "channel"; channel: number; text: string; snr?: number };
+type Queued = { kind: "dm"; from: Uint8Array; text: string; snr?: number; txtType?: number; author?: Uint8Array } | { kind: "channel"; channel: number; text: string; snr?: number }
+  | { kind: "channelData"; channel: number; dataType: number; data: Uint8Array; snr?: number };
 
 /** A 32-byte key whose first 4 bytes are `num` (so its node number is `num`). */
 export function fakeKey(num: number, fill = 0x11) {
@@ -326,6 +327,8 @@ export class FakeMeshCore {
         const snr = Math.round((m.snr ?? 0) * 4);
         if (m.kind === "dm") return reply(new W().u8(16).i8(snr).u8(0).u8(0).bytes(m.from.slice(0, 6)).u8(0).u8(m.txtType ?? (m.author ? 2 : 0)).u32(1)
           .bytes(m.author ? m.author.slice(0, 4) : []).str(m.text).done());
+        if (m.kind === "channelData") // ChannelDataRecv: snr, 2 reserved, channel, path length, type, length, data
+          return reply(new W().u8(27).i8(snr).u8(0).u8(0).i8(m.channel).u8(2).u16(m.dataType).u8(m.data.length).bytes(m.data).done());
         return reply(new W().u8(17).i8(snr).u8(0).u8(0).i8(m.channel).u8(0).u8(0).u32(1).str(m.text).done());
       }
       case 2: { // SendTxtMsg: type, attempt, ts(4), prefix(6), text

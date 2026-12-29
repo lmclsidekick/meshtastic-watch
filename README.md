@@ -366,8 +366,9 @@ message announced) and shows the photo under its message once all of them are in
 - From the first pieces, a small blurry preview shows while the rest is on its way, with how many pieces are in
   (**📥 12 of 31 pieces heard**). Click the photo to see it larger.
 - A video (`VV1:`) shows only its preview: Watch can't play videos.
-- Watch never asks for a photo itself: you see it when someone else on the channel fetches it that way. Photos sent
-  straight from one phone to another (not flooded) never reach Watch.
+- Watch never asks for a photo itself: you see it when someone else on the channel fetches it that way.
+- Pieces a phone sends straight to your radio (along a route, not on the channel) are kept too. Pieces sent straight
+  to another radio never reach Watch.
 - The photos are AV1 pictures, decoded by the browser (WebCodecs): current Chrome and Edge can, some other browsers
   can't. The pieces are kept in the history with the messages.
 

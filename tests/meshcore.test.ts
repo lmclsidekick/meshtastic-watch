@@ -930,6 +930,37 @@ describe("a MeshCore radio", () => {
     await until(() => out.some((m) => m.type === "textStatus" && m.ok === false));
   });
 
+  it("keeps the full-size pieces the radio queues as channel data, which its packet log can't carry", async () => {
+    const sid = "1a2b3c4d", sidBytes = [0x1a, 0x2b, 0x3c, 0x4d], full = Array.from({ length: 156 }, (_, i) => i & 255);
+    const queued = (dataType: number, bytes: number[]) => radio.deliver({ kind: "channelData", channel: 1, dataType, data: Uint8Array.from(bytes) });
+    radio.deliver({ kind: "channel", channel: 1, text: `Bob: VI1:${(0x1a2b3c4d).toString(36)}:14:3:1a IMAGE Test image` });
+    await until(() => out.some((m) => m.type === "text" && m.text.startsWith("VI1:")));
+    queued(0x5643, [0x56, ...sidBytes, 0, ...full]);
+    queued(0x5643, [0x58, ...sidBytes, 1, ...full, 0x41]);                 // marked: the last byte isn't data
+    queued(0x5643, [0x72, ...sidBytes, 0x0b, 1, 2, 3, 4, 5, 6, 1, 2]);     // someone's request: not a piece
+    queued(0x1234, [0x56, ...sidBytes, 2, 9]);                              // another kind of data
+    queued(0x5643, [0x57, ...sidBytes, 2, 7, 8, 0x33]);
+    await until(() => out.filter((m) => m.type === "media").length === 3);
+    const db = mgr.state.database!;
+    expect([...db.mediaPieces(sid)].sort((a, b) => a[0] - b[0])).toEqual([[0, Uint8Array.from(full)], [1, Uint8Array.from(full)], [2, Uint8Array.of(7, 8)]]);
+    expect(out.filter((m) => m.type === "media").at(-1)).toMatchObject({ sid, have: 3, pieces: 3 });
+  });
+
+  it("keeps the pieces of an announced photo sent straight to this radio (raw data)", async () => {
+    const sidNum = parseInt("7c2ehp", 36), sid = sidNum.toString(16).padStart(8, "0"), sidBytes = Buffer.from(sid, "hex");
+    const raw = (magic: number, index: number, data: number[], tail: number[] = []) =>
+      radio.push(Uint8Array.of(0x84, 40, 0xb0, 0xff, magic, ...sidBytes, index, ...data, ...tail));
+    raw(0x56, 0, [9]);                                                      // not announced yet: not kept
+    radio.deliver({ kind: "channel", channel: 0, text: "Bob: VI1:7c2ehp:14:2:1a IMAGE Test image" });
+    await until(() => out.some((m) => m.type === "text" && m.text.startsWith("VI1:7c2ehp")));
+    expect(mgr.state.database!.mediaPieces(sid).size).toBe(0);
+    raw(0x56, 0, [1, 2]);
+    raw(0x57, 1, [3], [0x5a]);                                              // salted: the last byte isn't data
+    raw(0x72, 0, [1]);                                                      // a request, not a piece
+    await until(() => mgr.state.database!.mediaPieces(sid).size === 2);
+    expect([...mgr.state.database!.mediaPieces(sid)].sort((a, b) => a[0] - b[0])).toEqual([[0, Uint8Array.of(1, 2)], [1, Uint8Array.of(3)]]);
+  });
+
   it("explains a full contact list once, and quietly takes notice of contacts the radio drops (newer firmware)", async () => {
     const log = vi.spyOn(console, "log");
     try {
