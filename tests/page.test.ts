@@ -2831,6 +2831,76 @@ describe("GIFs and pictures in chat", () => {
     expect(page.errors).toEqual([]);
   }, 60_000);
 
+  it("sends a MediaMesh photo on a channel at the phone apps' detail levels, Standard first", async () => {
+    page = await bootPage();
+    const w = page.window, W = 40, H = 30, data = new Uint8ClampedArray(W * H * 4).fill(128);
+    w.createImageBitmap = async () => ({ width: W, height: H });               // jsdom can't read picture files
+    const draw = w.HTMLCanvasElement.prototype.getContext;
+    w.HTMLCanvasElement.prototype.getContext = function (this: any, ...a: any[]) {
+      const ctx = draw.apply(this, a);
+      return new Proxy(ctx, { get: (t: any, k) => (k === "getImageData" ? () => ({ width: W, height: H, data }) : t[k]) });
+    };
+    // The encoder runs in a worker with WebCodecs: stood in for here
+    const posted: any[] = [];
+    class FakeWorker { onmessage: ((e: { data: unknown }) => void) | null = null; constructor(readonly url: string) { workers.push(this); } postMessage(m: unknown) { posted.push(m); } }
+    const workers: FakeWorker[] = [];
+    w.Worker = FakeWorker; w.VideoEncoder = function () {};
+    const CHS = [{ index: 0, name: "Public", role: "primary", named: true }, { index: 4, name: "#mediamesh", role: "secondary", named: true }];
+    page.send(snapshot({ channels: CHS, kind: "meshcore", channelData: true, caps: { traffic: true, photos: true, text: { maxBytes: 160, prefix: true } } }));
+    await page.wait(100);
+    // On Public: only the small picture
+    page.evalInPage("openPic(new File(['x'], 'lake.png', { type: 'image/png' }))");
+    await until(() => !!page!.$("#picdlg [data-pmode]"));
+    expect(page.$('#picdlg [data-pmode="photo"]').disabled).toBe(true);
+    expect(page.$('#picdlg [data-pmode="photo"]').title).toMatch(/aren’t sent on the Public channel/);
+    page.evalInPage("closePic()");
+
+    page.click(page.$('#msgtabs [data-mt="ch4"]'));
+    page.evalInPage("openPic(new File(['x'], 'lake.png', { type: 'image/png' }))");
+    await until(() => posted.length === 1);
+    expect(workers[0]!.url).toBe("av1-photo.js");
+    expect(posted[0]).toMatchObject({ level: "standard", src: { width: W, height: H } });
+    expect([...page.$$("#pdLevel option")].map((o: any) => o.textContent)).toEqual(
+      ["Standard (2,750 bytes)", "More detail (5,500 bytes)", "Sharp (11,000 bytes)", "Super Sharp (38,500 bytes)"]);
+    expect(page.$("#pdSend").disabled).toBe(true);                             // still encoding
+    workers[0]!.onmessage!({ data: { id: posted[0].id, progress: "Trying 512 px…" } });
+    expect(text(page.$("#pdStatus"))).toBe("Encoding… Trying 512 px…");
+    const payload = Uint8Array.from({ length: 2700 }, (_, i) => (i === 0 ? 2 : i === 1 ? 10 : i & 0xff));
+    workers[0]!.onmessage!({ data: { id: posted[0].id, result: { payload, width: 576, height: 384, aspect: 1.5, thumbBytes: 10, photoBytes: 2688 } } });
+    await until(() => !page!.$("#pdSend").disabled);
+    expect(text(page.$("#picdlg"))).toContain("576×384 · 18 pieces · 2,700 bytes · about 16 s on air");
+    // Another level: encoded again (each once)
+    const level = page.$("#pdLevel"); level.value = "superSharp"; level.dispatchEvent(new w.Event("change", { bubbles: true }));
+    expect(posted.at(-1)).toMatchObject({ level: "superSharp" });
+    const again = page.$("#pdLevel"); again.value = "standard"; again.dispatchEvent(new w.Event("change", { bubbles: true })); // redrawn
+    expect(posted).toHaveLength(2);
+    const cap = page.$("#pdCap"); cap.value = " at the lake "; cap.dispatchEvent(new w.Event("input", { bubbles: true }));
+    page.click(page.$("#pdSend"));
+    const sent = page.sent().filter((m: any) => m.type === "sendPhoto").at(-1);
+    expect(sent).toMatchObject({ channel: 4, aspect: 1.5, caption: "at the lake" });
+    expect(Buffer.from(sent.data, "base64")).toEqual(Buffer.from(payload));
+    expect(page.$("#picdlg").hidden).toBe(true);
+
+    // How it goes, under the photo in the chat
+    const sid = "0000abcd";
+    page.send({ type: "text", mid: 9, from: ME, to: BCAST, channel: 4, time: Date.now(), text: `VI1:${parseInt(sid, 16).toString(36)}:14:i:46 IMAGE at the lake` });
+    page.send({ type: "mediaSend", sid, state: "pushing", sent: 5, pieces: 18 });
+    await page.wait(50);
+    expect(text(page.$(`#msgs .mimg[data-sid="${sid}"]`))).toContain("📤 Sending 5 of 18 pieces…");
+    page.send({ type: "mediaSend", sid, state: "failed", sent: 7, pieces: 18, error: "Radio disconnected" });
+    await page.wait(20);
+    expect(text(page.$(`#msgs .mimg[data-sid="${sid}"]`))).toContain("Stopped after 7 of 18 pieces: Radio disconnected");
+    // A browser without an AV1 encoder: the small picture only, and why
+    delete w.VideoEncoder;
+    page.evalInPage("openPic(new File(['x'], 'lake.png', { type: 'image/png' }))");
+    await until(() => !!page!.$("#picdlg [data-pmode]"));
+    expect(page.$('#picdlg [data-pmode="small"]').getAttribute("aria-checked")).toBe("true");
+    expect(page.$('#picdlg [data-pmode="photo"]').title).toBe("This browser can’t encode AV1 photos: use Chrome or Edge");
+    page.evalInPage("closePic()");
+    w.HTMLCanvasElement.prototype.getContext = draw;
+    expect(page.errors).toEqual([]);
+  }, 60_000);
+
   it("offers pictures only on MeshCore radios", async () => {
     page = await bootPage();
     page.send(snapshot({ channels: CH }));

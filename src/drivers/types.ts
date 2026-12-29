@@ -23,6 +23,8 @@ export type Caps = {
   channels?: boolean;
   /** run commands on the radio's own command line, as its phone apps' command screen does (MeshCore) */
   radioCommand?: boolean;
+  /** send photos the way the phone apps do on MediaMesh, and answer requests for their pieces (MeshCore) */
+  photos?: boolean;
   /**
    * The longest message the radio sends, in UTF-8 bytes. prefix: MeshCore counts "<radio name>: " before channel text,
    * and "@[<name>] " before a reply, inside the same limit.
@@ -53,6 +55,8 @@ export interface RadioDriver {
   sendPicture?(app: Uint8Array, channel: number): Promise<void>;
   /** Flood a request for some pieces of an announced photo or video on `channel` (src/media.ts mediaRequest). */
   sendMediaRequest?(channel: number, sid: string, missing: number[], salt: number): Promise<void>;
+  /** Flood one piece of a photo (channel data of the media type) on a channel; resolves once the radio took it. */
+  sendMediaPiece?(channel: number, data: Uint8Array): Promise<void>;
   ping?(num: number): void;
   setFavorite?(num: number, fav: boolean): Promise<void>;
   refreshNodes?(clearStale: boolean): void;

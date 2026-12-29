@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import type { MeshState } from "./state.js";
 import { routingError } from "./state.js";
+import { MEDIA_PHOTO_MAX_BYTES } from "./media.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rm } from "node:fs/promises";
@@ -254,6 +255,14 @@ export function createWeb(opts: {
           await state.sendPicture(Uint8Array.from(Buffer.from(m.data, "base64")), m.channel === undefined ? 0 : m.channel);
         } else if (m.type === "fetchMedia" && typeof m.sid === "string") {
           await state.fetchMedia(m.sid);
+        } else if (m.type === "sendPhoto" && typeof m.data === "string" && Number.isInteger(m.channel)) {
+          // A photo takes its channel's air for a while: from the PC running Watch only
+          if (!canEditSettings) throw new Error("Photos can only be sent from the PC running Meshtastic Watch");
+          const bytes = m.data.length <= Math.ceil(MEDIA_PHOTO_MAX_BYTES / 3) * 4 + 4 ? Uint8Array.from(Buffer.from(m.data, "base64")) : null;
+          if (!bytes || bytes.length > MEDIA_PHOTO_MAX_BYTES) throw new Error(`A photo is at most ${MEDIA_PHOTO_MAX_BYTES.toLocaleString("en-US")} bytes`);
+          const sid = await state.sendPhoto(m.channel, bytes, Number(m.aspect) || 1,
+            typeof m.caption === "string" ? m.caption.slice(0, 200) : "");
+          reply({ type: "photoSent", id: Number.isInteger(m.id) ? m.id : 0, sid });
         } else if (m.type === "ping" && Number.isInteger(m.num)) {
           state.ping(m.num >>> 0);
         } else if (m.type === "favorite" && Number.isInteger(m.num)) {
@@ -337,7 +346,7 @@ export function createWeb(opts: {
       } catch (e) {
         const what = m.type === "favorite" ? "Could not update favorite" : m.type === "send" ? "Message not sent" : m.type === "sendPicture" ? "Picture not sent"
           : m.type === "fetchMedia" ? "Photo not asked for"
-          : m.type === "saveSettings" ? "Settings not saved" : m.type === "giphyKey" ? "GIPHY key not saved"
+          : m.type === "sendPhoto" ? "Photo not sent" : m.type === "saveSettings" ? "Settings not saved" : m.type === "giphyKey" ? "GIPHY key not saved"
           : m.type === "alertSettings" || m.type === "radioAlerts" ? "Could not save alert settings" : m.type === "connect" ? "Could not switch radio" : m.type === "forgetRadio" ? "Could not remove the radio"
           : m.type === "refreshNodes" || m.type === "refreshNode" ? "Could not refresh" : m.type === "scanNodes" ? "Could not scan"
           : m.type === "staleDays" ? "Could not save the setting"

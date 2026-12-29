@@ -205,6 +205,9 @@
  :is(#picdlg,#drawdlg) .pd-ctl{display:grid;grid-template-columns:auto auto;gap:4px 8px;align-items:center;font-size:12px;color:var(--mut)}
  :is(#picdlg,#drawdlg) select{background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:5px;padding:2px 4px;font:12px system-ui,sans-serif}
  :is(#picdlg,#drawdlg) .pd-fit{font-size:12px;color:var(--mut)} :is(#picdlg,#drawdlg) .pd-fit.ok{color:#7fd88f} :is(#picdlg,#drawdlg) .pd-fit.over{color:#ff8080} :is(#picdlg,#drawdlg) .err{color:#ff8080;font-size:12px}
+ #picdlg .pd-mode{display:flex;gap:4px} #picdlg .pd-mode button{background:#1c242e;color:var(--mut);border:1px solid #2b3848;border-radius:5px;padding:3px 9px;font:12px system-ui,sans-serif;cursor:pointer}
+ #picdlg .pd-mode button.on{background:#26313f;color:var(--fg);border-color:var(--acc)} #picdlg .pd-mode button:disabled{opacity:.45;cursor:default}
+ #picdlg #pdCap{min-width:0;background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:5px;padding:3px 6px;font:inherit}
  :is(#picdlg,#drawdlg) .pd-acts{display:flex;gap:6px;align-items:center} :is(#picdlg,#drawdlg) .pd-acts span{flex:1;font-size:11px;color:var(--mut)}
  :is(#picdlg,#drawdlg) .pd-acts button{background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:4px 12px;font:600 12px system-ui,sans-serif;cursor:pointer}
  :is(#picdlg,#drawdlg) .pd-acts button.go{background:var(--acc);color:#0b1016} :is(#picdlg,#drawdlg) .pd-acts button:disabled{opacity:.45;cursor:default}
@@ -2218,7 +2221,8 @@ function mediaPic(text){const t=String(text||'').trim(), g=gifIdOf(t);
 // ---- sending a small picture (MeshCore radios): shrunk and fitted into one packet by mcoimg-view.js, in a worker ----
 let channelData=false; // the radio sends channel data: on a channel, pictures go out as it (more room), as MeshCore Open sends them
 const PIC_DATA_MAX=163; // channel data in one packet, as MeshCore Open counts it (src/mcoimg.ts)
-const pic={open:false,src:null,name:'',busy:'',tries:0,opts:null,result:null,err:'',worker:null,seq:0,dither:false};
+const pic={open:false,src:null,name:'',busy:'',tries:0,opts:null,result:null,err:'',worker:null,seq:0,dither:false,
+  mode:'small',level:'standard',full:null,photo:null,photos:{},pbusy:'',perr:'',caption:'',pworker:null,pseq:0};
 /** How the picture will go and how much room it has: channel data on a channel (not a reply), else text. */
 function picBudget(){
   const onChannel=!replyingTo&&dmTarget()==null&&msgTab!=='dm';
@@ -2256,16 +2260,22 @@ async function openPic(file){
   if(!file||!/^image\//.test(file.type)){status('That isn\'t a picture');return}
   if(file.size>40e6){status('That picture file is too big');return}
   closeGifs(); if(draw.open)closeDraw(); pic.open=true; pic.name=file.name||'Pasted picture'; pic.src=null; pic.result=null; pic.err=''; pic.busy='read'; pic.opts=null;
+  pic.full=null; pic.photo=null; pic.photos={}; pic.pbusy=''; pic.perr=''; pic.pseq++; pic.mode=photoWhyNot()?'small':'photo';
+  const read=pic.read=(pic.read||0)+1; // a picture picked after this one wins
   document.getElementById('picdlg').hidden=false; document.getElementById('picBtn').setAttribute('aria-expanded','true'); renderPic();
   try{
-    const bmp=await createImageBitmap(file), k=Math.min(1,512/Math.max(bmp.width,bmp.height));
-    const c=document.createElement('canvas'); c.width=Math.max(1,Math.round(bmp.width*k)); c.height=Math.max(1,Math.round(bmp.height*k));
-    const g=c.getContext('2d'); g.drawImage(bmp,0,0,c.width,c.height);
-    const d=g.getImageData(0,0,c.width,c.height); pic.src={width:c.width,height:c.height,rgba:d.data};
-    loadMco().then(picFit,()=>{pic.busy='';pic.err='Watch couldn\'t load its picture encoder';renderPic()});
-  }catch{pic.busy='';pic.err='Couldn\'t read that picture';renderPic()}
+    const bmp=await createImageBitmap(file), at=side=>{ // the picture at most `side` px on its long side
+      const k=Math.min(1,side/Math.max(bmp.width,bmp.height)), c=document.createElement('canvas');
+      c.width=Math.max(1,Math.round(bmp.width*k)); c.height=Math.max(1,Math.round(bmp.height*k));
+      const g=c.getContext('2d'); g.drawImage(bmp,0,0,c.width,c.height);
+      return {width:c.width,height:c.height,rgba:g.getImageData(0,0,c.width,c.height).data};
+    };
+    if(read!==pic.read||!pic.open)return;
+    pic.src=at(512); pic.full=at(1024); pic.busy='';
+    if(pic.mode==='photo')photoEncode(); else picSmall();
+  }catch{if(read===pic.read){pic.busy='';pic.err='Couldn\'t read that picture';renderPic()}}
 }
-function closePic(){pic.open=false;pic.seq++;pic.busy='';document.getElementById('picdlg').hidden=true;document.getElementById('picBtn').setAttribute('aria-expanded','false')}
+function closePic(){pic.open=false;pic.seq++;pic.pseq++;pic.busy='';document.getElementById('picdlg').hidden=true;document.getElementById('picBtn').setAttribute('aria-expanded','false')}
 function picPreview(r){ // the picture as the other side will see it, drawn bigger pixel by pixel
   if(pic.preview?.r===r)return pic.preview.html;
   let html='';
@@ -2275,8 +2285,16 @@ function picPreview(r){ // the picture as the other side will see it, drawn bigg
     html=`<img src="${c.toDataURL('image/png')}" width="${r.img.width*z}" height="${r.img.height*z}" alt="Preview, ${r.img.width}×${r.img.height}">`}catch{}
   pic.preview={r,html}; return html;
 }
+/** The small picture: fitted by mcoimg-view.js the first time it's wanted. */
+function picSmall(){if(pic.result||pic.busy==='fit'||!pic.src)return renderPic();pic.busy='fit';renderPic();loadMco().then(picFit,()=>{pic.busy='';pic.err='Watch couldn\'t load its picture encoder';renderPic()})}
+/** The two ways a picture goes: a MediaMesh photo, or the small one-packet picture. */
+function picModes(){
+  const why=photoWhyNot(), b=(m,t,tip,off)=>`<button type="button" role="radio" data-pmode="${m}" aria-checked="${pic.mode===m}" class="${pic.mode===m?'on':''}"${tip?` title="${esc(tip)}"`:''}${off?' disabled':''}>${t}</button>`;
+  return `<div class="pd-mode" role="radiogroup" aria-label="How it goes">${b('photo','📷 MediaMesh photo',why||'As the phone apps send photos: up to 1,024 px',!!why)}${b('small','Small picture (one packet)','At most 64 px and 16 colours, in one message')}</div>`;
+}
 function renderPic(){
   const el=document.getElementById('picdlg'); if(!pic.open)return;
+  if(pic.mode==='photo')return renderPhoto(el);
   const b=picBudget(), r=pic.result, fits=picFits(r,b), V=window.MCOImgView;
   const sizes=(V?.SIZES||[64,48,32,24,16,8]), colors=(V?.COLORS||[16,8,4,2]);
   const working=pic.busy==='read'?'Reading the picture…':pic.busy==='fit'?`Finding the best fit… (${pic.tries} tried)`:pic.busy==='try'?'Encoding…':'';
@@ -2286,10 +2304,68 @@ function renderPic(){
     <label for="pdDither">Dither</label><input type="checkbox" id="pdDither"${pic.dither?' checked':''}>`:'';
   const how=b.how==='data'?'Goes out as channel data, as MeshCore Open sends pictures.':'Goes out as an im3: message.';
   el.innerHTML=`<div class="pd-hd"><b>Send a picture</b><small>${esc(pic.name)}</small><button type="button" class="x" id="pdX" title="Close (Esc)" aria-label="Close">×</button></div>
-    <div class="pd-body"><div class="pd-prev">${r?picPreview(r):working||'—'}</div><div class="pd-ctl">${ctl}</div></div>
+    ${picModes()}<div class="pd-body"><div class="pd-prev">${r?picPreview(r):working||'—'}</div><div class="pd-ctl">${ctl}</div></div>
     ${r&&r.img?`<div class="pd-fit">${r.img.width}×${r.img.height}, ${pic.opts.colors} colours · ${fit}</div>`:''}
     ${working&&r?`<div class="pd-fit">${working}</div>`:''}${pic.err?`<div class="err" role="alert">${esc(pic.err)}</div>`:''}
     <div class="pd-acts"><span>${how} MeshCore Open shows it; so does Watch.</span><button type="button" id="pdFit" ${pic.busy||!pic.src?'disabled':''} title="Find the largest, most faithful version that fits">Best fit</button><button type="button" class="go" id="pdSend" ${!fits||pic.busy?'disabled':''}>Send</button></div>`;
+}
+// ---- a MediaMesh photo (MeshCore radios, on a channel): AV1, as the phone apps send photos, encoded by av1-photo.js in a worker ----
+// The phone apps' four levels (av1-photo.js has the same list)
+const PHOTO_LEVELS=[{id:'standard',label:'Standard',bytes:2750},{id:'more',label:'More detail',bytes:5500},{id:'sharp',label:'Sharp',bytes:11000},{id:'superSharp',label:'Super Sharp',bytes:38500}];
+const PHOTO_PIECE=156, PHOTO_PIECE_SECS=0.9; // a piece's data; about how far apart pieces go out on MediaMesh
+/** The channel a photo would go to: the open channel tab, not a reply or a direct message. */
+function photoTab(){if(replyingTo||dmTarget()!=null||msgTab==='dm')return null;return msgTabs().find(x=>x.key===msgTab&&x.key!=='dm')||null}
+/** Why a MediaMesh photo can't go from here ('' when it can). */
+function photoWhyNot(){
+  if(radioKind!=='meshcore'||!caps.photos||!channelData)return 'MediaMesh photos need a MeshCore radio whose firmware sends channel data';
+  const t=photoTab(); if(!t)return 'MediaMesh photos go on a channel: direct messages and replies take the small picture';
+  if(/^#?public$/i.test(String(t.name||'').trim()))return 'Photos aren’t sent on the Public channel: use a channel for media, such as #mediamesh';
+  if(typeof VideoEncoder!=='function'||typeof Worker!=='function')return 'This browser can’t encode AV1 photos: use Chrome or Edge';
+  return '';
+}
+const fmtSecs=s=>s<90?`${Math.max(1,Math.round(s))} s`:`${Math.round(s/60)} min`;
+function photoWorker(){
+  if(pic.pworker)return pic.pworker;
+  pic.pworker=new Worker('av1-photo.js'); pic.pworker.onmessage=e=>photoReply(e.data);
+  return pic.pworker;
+}
+/** Encode the picture at the level chosen (once per level). */
+function photoEncode(){
+  const lv=pic.level; pic.perr='';
+  if(pic.photos[lv]){pic.photo=pic.photos[lv];pic.pbusy='';return renderPic()}
+  pic.photo=null; if(!pic.full)return renderPic(); // still reading it
+  const id=++pic.pseq; pic.pbusy='Starting…'; renderPic();
+  try{photoWorker().postMessage({id,src:pic.full,level:lv})}catch{pic.pbusy='';pic.perr='Watch couldn’t start its photo encoder';renderPic()}
+}
+async function photoReply(m){
+  if(m.id!==pic.pseq)return; // for a picture or level since left
+  if(m.progress){pic.pbusy=m.progress;const s=document.getElementById('pdStatus');if(s)s.textContent=`Encoding… ${m.progress}`;else renderPic();return}
+  if(m.error){pic.pbusy='';pic.perr=m.error;return renderPic()}
+  const r={...m.result,level:pic.level,url:''};
+  try{r.url=await av1Image(r.payload.subarray(2+r.payload[1]))}catch{} // as listeners will see it
+  if(m.id!==pic.pseq)return;
+  pic.pbusy=''; pic.photos[r.level]=r; pic.photo=r; renderPic();
+}
+function renderPhoto(el){
+  const why=photoWhyNot(), r=pic.photo, n=r?Math.ceil(r.payload.length/PHOTO_PIECE):0, typing=document.activeElement?.id==='pdCap';
+  const prev=r?.url?`<img src="${r.url}" alt="Preview, ${r.width}×${r.height}" style="image-rendering:auto;max-width:240px;max-height:180px">`:r?'Ready (this browser can’t show it)':pic.pbusy?'Encoding…':'—';
+  el.innerHTML=`<div class="pd-hd"><b>Send a photo</b><small>${esc(pic.name)}</small><button type="button" class="x" id="pdX" title="Close (Esc)" aria-label="Close">×</button></div>
+    ${picModes()}<div class="pd-body"><div class="pd-prev">${prev}</div><div class="pd-ctl">
+      <label for="pdLevel">Detail</label><select id="pdLevel">${PHOTO_LEVELS.map(l=>`<option value="${l.id}"${l.id===pic.level?' selected':''}>${l.label} (${l.bytes.toLocaleString('en-US')} bytes)</option>`).join('')}</select>
+      <label for="pdCap">Caption</label><input id="pdCap" maxlength="100" autocomplete="off" placeholder="optional" value="${esc(pic.caption)}"></div></div>
+    ${r?`<div class="pd-fit">${r.width}×${r.height} · ${n} pieces · ${r.payload.length.toLocaleString('en-US')} bytes · about ${fmtSecs(n*PHOTO_PIECE_SECS)} on air</div>`:''}
+    ${pic.pbusy?`<div class="pd-fit" id="pdStatus">Encoding… ${esc(pic.pbusy)}</div>`:''}
+    ${why?`<div class="err">${esc(why)}</div>`:''}${pic.perr?`<div class="err" role="alert">${esc(pic.perr)}</div>`:''}
+    <div class="pd-acts"><span>Announced on this channel, then its pieces go out on MediaMesh, as the phone apps send photos. Listeners who miss some ask for them, and Watch answers.</span><button type="button" class="go" id="pdSend" ${!r||why||pic.pbusy?'disabled':''}>Send</button></div>`;
+  if(typing){const c=document.getElementById('pdCap');c.focus();c.setSelectionRange(c.value.length,c.value.length)}
+}
+/** Send the photo encoded: announced on the channel, then its pieces (the server does both). */
+function sendPhoto(){
+  const r=pic.photo, t=photoTab(); if(!r||!t||photoWhyNot())return;
+  if(document.getElementById('send').disabled){status(linkStatus?.state==='connected'?'Choose a channel first':'Connect the radio to send a photo');return}
+  let bin=''; for(const b of r.payload)bin+=String.fromCharCode(b);
+  send({type:'sendPhoto',channel:t.index,data:btoa(bin),aspect:r.aspect,caption:pic.caption.trim()});
+  pic.caption=''; closePic(); document.getElementById('txt').focus(); status('Sending the photo…');
 }
 /** Send the fitted picture where the message box would: as channel data on a channel (when the radio can), else as text. */
 /** MeshCore Open shows a picture or drawing only when it's the whole message: a reply would put "@[name] " before it. */
@@ -2309,8 +2385,13 @@ document.getElementById('txt').addEventListener('paste',e=>{if(radioKind!=='mesh
   const f=[...(e.clipboardData?.files||[])].find(x=>/^image\//.test(x.type)); if(f){e.preventDefault();openPic(f)}});
 {const el=document.getElementById('picdlg');
   el.addEventListener('click',e=>{const id=e.target.id;
-    if(id==='pdX'){closePic();document.getElementById('picBtn').focus()} else if(id==='pdFit')picFit(); else if(id==='pdSend')sendPic()});
-  el.addEventListener('change',e=>{const id=e.target.id; if(!pic.opts)return;
+    const pm=e.target.closest('[data-pmode]');
+    if(pm){if(pic.mode!==pm.dataset.pmode){pic.mode=pm.dataset.pmode;if(pic.mode==='photo')photoEncode();else picSmall()}return}
+    if(id==='pdX'){closePic();document.getElementById('picBtn').focus()} else if(id==='pdFit')picFit(); else if(id==='pdSend')pic.mode==='photo'?sendPhoto():sendPic()});
+  el.addEventListener('input',e=>{if(e.target.id==='pdCap')pic.caption=e.target.value});
+  el.addEventListener('change',e=>{const id=e.target.id;
+    if(id==='pdLevel'){pic.level=e.target.value;photoEncode();return}
+    if(!pic.opts)return;
     if(id==='pdSize')pic.opts.longest=+e.target.value; else if(id==='pdColors')pic.opts.colors=+e.target.value; else if(id==='pdDither')pic.dither=e.target.checked; else return;
     picTry()});
   el.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();closePic();document.getElementById('picBtn').focus()}});
@@ -2529,9 +2610,19 @@ function clipOf(text){
 }
 const clips=new Map(); // sid -> {state:'loading'|'done'|'none', have, pieces, complete, thumb, photo (image URLs), why, stale}
 const mediaFetches=new Map(); // sid -> the latest {state:'asking'|'failed', asks, asked, have, pieces, error} of asking for its pieces
+const mediaSends=new Map(); // sid -> the latest {state, sent, pieces, error} of sending a photo from here, or answering for it
+/** How sending a photo from here goes, under it in the chat. */
+function sendHtml(sid){
+  const s=mediaSends.get(sid); if(!s)return '';
+  const t=s.state==='announcing'?'📤 Announcing…':s.state==='pushing'?`📤 Sending ${s.sent} of ${s.pieces} pieces…`
+    :s.state==='answering'?`📤 Answering a request: ${s.sent} of ${s.pieces} pieces`:s.state==='sent'?'📤 Sent'
+    :`Stopped after ${s.sent} of ${s.pieces} pieces${s.error?': '+s.error:''}`;
+  return `<span class="fetch${s.state==='failed'?' err':''}">${esc(t)}</span>`;
+}
+function onMediaSend(s){mediaSends.set(s.sid,s);paintClip(s.sid)}
 const clipSlot=(c,chan)=>`<span class="mimg" data-sid="${c.sid}" data-kind="${c.kind}" data-pieces="${c.pieces}"${chan?' data-chan="1"':''}>${clipHtml(c.sid,c.kind,c.pieces,chan)}</span>`;
 function clipHtml(sid,kind,pieces,chan){
-  const c=clips.get(sid), ask=chan?fetchHtml(sid,kind,c):'';
+  const c=clips.get(sid), ask=(chan?fetchHtml(sid,kind,c):'')+sendHtml(sid);
   if(!c||c.state==='none'||(c.state==='loading'&&!c.thumb&&!c.photo))return ask;
   const img=c.photo||c.thumb, of=`${c.have} of ${c.pieces||pieces} pieces heard`;
   const pic=img?`<img src="${img}" data-view="${sid}" class="${c.photo?'':'thumb'}" alt="${kind==='video'?'Video preview':'Photo'}" title="${c.photo?'Show it larger':kind==='video'?'The video\'s preview: Watch can\'t play videos':'A preview, while the rest is on its way'}">`:'';
@@ -2821,7 +2912,7 @@ function connect(){
   const ws=sock=new WebSocket('ws://'+location.host);
   ws.onopen=renderStatus; ws.onclose=()=>{renderStatus();checkSignedIn();setTimeout(connect,2000)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);
-    if(m.type==='snapshot'){if(m.radio&&onRadio(m.radio))return;applyCaps(m);if(TL.mode==='history')leaveHistory();loadAlerts(m);if('firmware' in m)firmware=m.firmware??null;if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);if('staleDays' in m)staleDays=m.staleDays;if('scanReadyAt' in m)scanReadyAt=m.scanReadyAt||0;contactsMax=m.contactsMax??null;channelData=!!m.channelData;showPicBtn();mediaFetches.clear();(m.mediaFetches||[]).forEach(f=>mediaFetches.set(f.sid,f));contactBusy.clear();logins.clear();nodeStatus.clear();(m.logins||[]).forEach(l=>logins.set(l.num,{state:'ok',admin:l.admin}));repRoutes.clear();routeDraft.clear();(m.repeaterRoutes||[]).forEach(r=>repRoutes.set(r.num,{mode:r.mode,path:r.path}));renderRefreshBtns();linkStatus=m.link||null;radioSettings=m.settings||null;if('canEditSettings' in m)canEditSettings=!!m.canEditSettings;setForm.edits={};setForm.saving=false;renderStatus();renderPicker();loadHistory(m)}
+    if(m.type==='snapshot'){if(m.radio&&onRadio(m.radio))return;applyCaps(m);if(TL.mode==='history')leaveHistory();loadAlerts(m);if('firmware' in m)firmware=m.firmware??null;if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);if('staleDays' in m)staleDays=m.staleDays;if('scanReadyAt' in m)scanReadyAt=m.scanReadyAt||0;contactsMax=m.contactsMax??null;channelData=!!m.channelData;showPicBtn();mediaFetches.clear();(m.mediaFetches||[]).forEach(f=>mediaFetches.set(f.sid,f));(m.mediaSends||[]).forEach(s=>mediaSends.set(s.sid,s));contactBusy.clear();logins.clear();nodeStatus.clear();(m.logins||[]).forEach(l=>logins.set(l.num,{state:'ok',admin:l.admin}));repRoutes.clear();routeDraft.clear();(m.repeaterRoutes||[]).forEach(r=>repRoutes.set(r.num,{mode:r.mode,path:r.path}));renderRefreshBtns();linkStatus=m.link||null;radioSettings=m.settings||null;if('canEditSettings' in m)canEditSettings=!!m.canEditSettings;setForm.edits={};setForm.saving=false;renderStatus();renderPicker();loadHistory(m)}
     else if(m.type==='link'){linkStatus=m.link;if(m.link?.state!=='connected'&&logins.size){logins.clear();if(selected!=null)renderCard()}renderStatus();renderPicker()}
     else if(m.type==='firmware'){firmware=m.firmware;renderPicker()}
     else if(m.type==='me')setMe(m.num);
@@ -2868,6 +2959,7 @@ function connect(){
     else if(m.type==='messagePath')onMessagePath(m);
     else if(m.type==='media')onMedia(m);
     else if(m.type==='mediaFetch')onMediaFetch(m);
+    else if(m.type==='mediaSend')onMediaSend(m);
     else if(m.type==='packet')traffic(m); else if(m.type==='text')text(m)};
 }
 document.getElementById('chat').onsubmit=()=>{
