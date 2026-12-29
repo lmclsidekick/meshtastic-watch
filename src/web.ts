@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import type { MeshState } from "./state.js";
 import { routingError } from "./state.js";
+import { MEDIA_PHOTO_MAX_BYTES } from "./media.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rm } from "node:fs/promises";
@@ -252,6 +253,16 @@ export function createWeb(opts: {
             { ...(Number.isInteger(m.replyTo) ? { replyTo: m.replyTo } : {}), reaction: m.reaction === true });
         } else if (m.type === "sendPicture" && typeof m.data === "string" && m.data.length <= 400) {
           await state.sendPicture(Uint8Array.from(Buffer.from(m.data, "base64")), m.channel === undefined ? 0 : m.channel);
+        } else if (m.type === "fetchMedia" && typeof m.sid === "string") {
+          await state.fetchMedia(m.sid);
+        } else if (m.type === "sendPhoto" && typeof m.data === "string" && Number.isInteger(m.channel)) {
+          // A photo takes its channel's air for a while: from the PC running Watch only
+          if (!canEditSettings) throw new Error("Photos can only be sent from the PC running Meshtastic Watch");
+          const bytes = m.data.length <= Math.ceil(MEDIA_PHOTO_MAX_BYTES / 3) * 4 + 4 ? Uint8Array.from(Buffer.from(m.data, "base64")) : null;
+          if (!bytes || bytes.length > MEDIA_PHOTO_MAX_BYTES) throw new Error(`A photo is at most ${MEDIA_PHOTO_MAX_BYTES.toLocaleString("en-US")} bytes`);
+          const sid = await state.sendPhoto(m.channel, bytes, Number(m.aspect) || 1,
+            typeof m.caption === "string" ? m.caption.slice(0, 200) : "");
+          reply({ type: "photoSent", id: Number.isInteger(m.id) ? m.id : 0, sid });
         } else if (m.type === "ping" && Number.isInteger(m.num)) {
           state.ping(m.num >>> 0);
         } else if (m.type === "favorite" && Number.isInteger(m.num)) {
@@ -293,6 +304,12 @@ export function createWeb(opts: {
         } else if (m.type === "repeaterCmd" && Number.isInteger(m.num) && typeof m.text === "string") {
           if (!canEditSettings) throw new Error("A repeater can only be managed on the PC running Meshtastic Watch");
           await state.repeaterCommand(m.num >>> 0, m.text, Number.isInteger(m.id) ? m.id : 0);
+        } else if (m.type === "radioCmd" && typeof m.text === "string") {
+          if (!canEditSettings) throw new Error("The radio's command line can only be used on the PC running Meshtastic Watch");
+          // Its reply goes to this page only: it can hold a WiFi password or other secrets
+          const id = Number.isInteger(m.id) ? m.id : 0;
+          try { reply({ type: "radioCmd", id, state: "ok", reply: await state.radioCommand(m.text) }); }
+          catch (e) { reply({ type: "radioCmd", id, state: "fail", error: (e as Error)?.message ?? String(e) }); }
         } else if (m.type === "connect") {
           if (!opts.radios) throw new Error("Switching radios is not available");
           await opts.radios.connect(validConnection(m));
@@ -328,7 +345,8 @@ export function createWeb(opts: {
         }
       } catch (e) {
         const what = m.type === "favorite" ? "Could not update favorite" : m.type === "send" ? "Message not sent" : m.type === "sendPicture" ? "Picture not sent"
-          : m.type === "saveSettings" ? "Settings not saved" : m.type === "giphyKey" ? "GIPHY key not saved"
+          : m.type === "fetchMedia" ? "Photo not asked for"
+          : m.type === "sendPhoto" ? "Photo not sent" : m.type === "saveSettings" ? "Settings not saved" : m.type === "giphyKey" ? "GIPHY key not saved"
           : m.type === "alertSettings" || m.type === "radioAlerts" ? "Could not save alert settings" : m.type === "connect" ? "Could not switch radio" : m.type === "forgetRadio" ? "Could not remove the radio"
           : m.type === "refreshNodes" || m.type === "refreshNode" ? "Could not refresh" : m.type === "scanNodes" ? "Could not scan"
           : m.type === "staleDays" ? "Could not save the setting"
@@ -336,7 +354,7 @@ export function createWeb(opts: {
           : m.type === "removeChannel" ? "Channel not removed" : m.type === "shareChannel" ? "Could not show the channel's key"
           : m.type === "addContact" || m.type === "removeContact" ? "Could not change the radio's contacts"
           : m.type === "repeaterSettings" ? "Could not read its settings" : m.type === "saveRepeater" ? "Repeater settings not saved"
-          : m.type === "repeaterCmd" ? "Command not sent" : m.type === "repeaterRoute" ? "Route not changed"
+          : m.type === "repeaterCmd" || m.type === "radioCmd" ? "Command not sent" : m.type === "repeaterRoute" ? "Route not changed"
           : m.type === "login" ? "Could not log in" : m.type === "nodeStatus" ? "Could not ask for its status" : "Request failed";
         reply({ type: "error", text: `${what}: ${routingError(e)}` });
         if (m.type === "favorite") { const n = state.nodes.get(m.num >>> 0); if (n) reply({ type: "node", node: n }); } // undo optimistic star

@@ -272,6 +272,26 @@ describe("switching radios", () => {
     } finally { await w2.close(); }
   });
 
+  it("asks for a photo's missing pieces over the WebSocket, and says why it can't", async () => {
+    const asked: string[] = [];
+    const state = new MeshState(() => {}, () => undefined);
+    (state as any).fetchMedia = async (sid: string) => { asked.push(sid); if (sid === "00000000") throw new Error("No message announced that photo"); };
+    const w2 = createWeb({ port: 0, state: () => state, link: () => ({ state: "none", label: "", attempt: 0, since: 0 }), radios: control, thisPc: () => false });
+    await w2.listen();
+    try {
+      const ws = new WebSocket(`ws://127.0.0.1:${w2.port()}`), got: any[] = [];
+      ws.on("message", (d) => got.push(JSON.parse(String(d))));
+      await new Promise((r) => ws.once("open", r));
+      for (const m of [{ type: "fetchMedia", sid: "1a2b3c4d" }, { type: "fetchMedia", sid: "00000000" }, { type: "fetchMedia", sid: 5 }]) ws.send(JSON.stringify(m));
+      await new Promise((r) => setTimeout(r, 80));
+      ws.close();
+      expect(asked).toEqual(["1a2b3c4d", "00000000"]);                     // a sid that isn't text isn't passed on
+      expect(got.filter((m) => m.type === "error").map((m) => m.text)).toEqual(["Photo not asked for: No message announced that photo"]);
+    } finally { await w2.close(); }
+    // on a radio that can't (Meshtastic)
+    await expect(new MeshState(() => {}, () => undefined).fetchMedia("1a2b3c4d")).rejects.toThrow(/Asking for photo pieces/);
+  });
+
   it("validates the scan and refuses a second scan while one runs", async () => {
     expect((await j("/api/radios/ble?seconds=99")).status).toBe(400);
     const first = fetch(`http://${url}/api/radios/ble?seconds=1`);
@@ -329,6 +349,32 @@ describe("switching radios", () => {
     expect(away.got.filter((m) => m.type === "error").map((m) => m.text)).toEqual(expect.arrayContaining([
       "Command not sent: A repeater can only be managed on the PC running Meshtastic Watch",
       "Repeater settings not saved: A repeater can only be managed on the PC running Meshtastic Watch"]));
+    // The radio's own command line: this PC only, and its reply to the page that asked only (it can hold a password)
+    state.radioCommand = async (t) => { if (t === "bad") throw new Error("No answer from the radio within 15s"); return `> ${t} = 1`; };
+    away.ws.send(JSON.stringify({ type: "radioCmd", text: "get wifi.pwd", id: 1 }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(away.got.find((m) => m.type === "error" && /^Command not sent: The radio's command line/.test(m.text))?.text)
+      .toBe("Command not sent: The radio's command line can only be used on the PC running Meshtastic Watch");
+    expect(away.got.some((m) => m.type === "radioCmd")).toBe(false);
+    here.ws.send(JSON.stringify({ type: "radioCmd", text: "get tx.media", id: 7 }));
+    here.ws.send(JSON.stringify({ type: "radioCmd", text: "bad", id: 8 }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(here.got.filter((m) => m.type === "radioCmd")).toEqual([
+      { type: "radioCmd", id: 7, state: "ok", reply: "> get tx.media = 1" },
+      { type: "radioCmd", id: 8, state: "fail", error: "No answer from the radio within 15s" }]);
+    expect(away.got.some((m) => m.type === "radioCmd")).toBe(false);
+    // A photo takes a channel's air for a while: from this PC only, and no bigger than the phone apps' largest
+    const photos: unknown[] = [];
+    state.sendPhoto = async (channel, payload, aspect, caption) => { photos.push({ channel, bytes: payload.length, aspect, caption }); return "0000abcd"; };
+    away.ws.send(JSON.stringify({ type: "sendPhoto", channel: 1, data: Buffer.alloc(10).toString("base64"), aspect: 1.5 }));
+    here.ws.send(JSON.stringify({ type: "sendPhoto", channel: 1, data: Buffer.alloc(38_501).toString("base64"), aspect: 1.5 }));
+    here.ws.send(JSON.stringify({ type: "sendPhoto", channel: 1, data: Buffer.alloc(2750).toString("base64"), aspect: 1.5, caption: "camp", id: 4 }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(photos).toEqual([{ channel: 1, bytes: 2750, aspect: 1.5, caption: "camp" }]);
+    expect(away.got.find((m) => m.type === "error" && /^Photo not sent/.test(m.text))?.text).toBe("Photo not sent: Photos can only be sent from the PC running Meshtastic Watch");
+    expect(here.got.find((m) => m.type === "error" && /^Photo not sent/.test(m.text))?.text).toBe("Photo not sent: A photo is at most 38,500 bytes");
+    expect(here.got).toContainEqual({ type: "photoSent", id: 4, sid: "0000abcd" });
+    here.got.length = 0;
     away.ws.send(JSON.stringify({ type: "addChannel", channel: { kind: "hashtag", name: "x" } }));
     away.ws.send(JSON.stringify({ type: "shareChannel", index: 1 }));
     await new Promise((r) => setTimeout(r, 50));

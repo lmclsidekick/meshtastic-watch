@@ -9,7 +9,9 @@ import { MeshtasticDriver } from "./drivers/meshtastic.js";
 import { NotSupportedError, MAX_CHANNEL, isOneEmoji, type RadioDriver, type Reply, type SettingField } from "./drivers/types.js";
 import { readRepeaterSettings, saveRepeaterSettings, settingCommands } from "./drivers/meshcore-admin.js";
 import { resolveChannel, privateName, channelLink, type ChannelKind, type ChannelRequest } from "./channels.js";
-import { mediaAnnouncement, type MediaAnnouncement, type MediaPiece } from "./media.js";
+import { mediaAnnouncement, photoAnnouncement, type MediaAnnouncement, type MediaPiece, type MediaRequest } from "./media.js";
+import { MediaFetcher } from "./media-fetch.js";
+import { MediaSender, loraAirMs, pieceAirBytes } from "./media-send.js";
 import "../public/mesh-paths.js"; // defines globalThis.MeshPaths (same path logic as the map)
 const BROADCAST = 0xffffffff;
 
@@ -44,6 +46,14 @@ const pct1 = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >
 
 export interface ChannelInfo { index: number; name: string; role: "primary" | "secondary"; named: boolean; kind?: ChannelKind }
 /** Display name: the channel's own name, else the preset for the primary channel, else "Channel N". */
+/** `text` cut, on a character, to at most `max` bytes of UTF-8. */
+export function fitBytes(text: string, max: number): string {
+  if (max <= 0) return "";
+  if (Buffer.byteLength(text, "utf8") <= max) return text;
+  let out = "", used = 0;
+  for (const ch of text) { const n = Buffer.byteLength(ch, "utf8"); if (used + n > max) break; out += ch; used += n; }
+  return out.trimEnd();
+}
 export function channelName(index: number, role: "primary" | "secondary", name: string | undefined, preset: string | undefined) {
   return name || (role === "primary" ? preset ?? "Primary" : `Channel ${index}`);
 }
@@ -85,13 +95,44 @@ export class MeshState {
   private recentMsgs = new Map<number, MessageRow>();
   /** Photos and videos announced in messages, by session id (null: none was), so pieces heard can be matched. */
   private clips = new Map<string, MediaAnnouncement | null>();
+  /** Who announced each clip, by session id (null: no announcement known), so its pieces can be shown as theirs. */
+  private clipSenders = new Map<string, { from: number; fromName?: string } | null>();
   /** Repeater settings last read, by node: what changes are checked against and saved over. */
   private repeaterFields = new Map<number, SettingField[]>();
   /** Message ids when there is no history file (negative, so they never match a saved row). */
   private memMid = 0;
+  /** Asking for the missing pieces of announced photos and videos ("Get photo"). */
+  readonly mediaFetcher: MediaFetcher;
+  /** Sending photos, and answering requests for the pieces of those this radio sent. */
+  readonly mediaSender: MediaSender;
 
   constructor(readonly emit: Emit, private getDevice: () => MeshDevice | undefined, readonly now = () => Date.now(), private db?: MeshDb) {
     this.driver = new MeshtasticDriver(this, getDevice);
+    this.mediaFetcher = new MediaFetcher({
+      clip: (sid) => this.fetchableClip(sid),
+      held: (sid) => new Set(this.db?.mediaPieces(sid).keys() ?? []),
+      send: (channel, sid, missing, salt) => {
+        if (!this.driver.sendMediaRequest) throw new NotSupportedError("Asking for photo pieces");
+        return this.driver.sendMediaRequest(channel, sid, missing, salt);
+      },
+      emit: (status) => this.emit(status),
+    });
+    this.mediaSender = new MediaSender({
+      route: () => this.mediaRoute(),
+      channelName: (channel) => this.channels().find((c) => c.index === channel)?.name,
+      announce: (channel, text) => this.sendText(text, undefined, channel),
+      keep: (sid, pieces) => {
+        this.save("photo", (db) => pieces.forEach((p, i) => db.addMediaPiece(sid, i, p, this.now())));
+        this.clips.delete(sid);
+        this.emit({ type: "media", sid, have: pieces.length, pieces: pieces.length });
+      },
+      own: (sid) => this.ownPhoto(sid),
+      sendPiece: (channel, data) => {
+        if (!this.driver.sendMediaPiece) throw new NotSupportedError("Sending photos");
+        return this.driver.sendMediaPiece(channel, data);
+      },
+      emit: (status) => this.emit(status),
+    });
     if (db) this.loadFrom(db);
   }
 
@@ -102,6 +143,8 @@ export class MeshState {
   useDriver(driver: RadioDriver) {
     if (driver === this.driver) return;
     this.driver.detach();
+    this.mediaFetcher.stopAll("Radio disconnected");
+    this.mediaSender.stopAll("Radio disconnected");
     this.driver = driver;
   }
 
@@ -181,7 +224,7 @@ export class MeshState {
   snapshot() {
     const base = { me: this.myNode, firmware: this.firmware, nodes: [...this.nodes.values()], channels: this.channels(),
       staleDays: this.staleDays, kind: this.driver.kind, caps: this.driver.caps, settings: this.settings(), ...this.driver.snapshot?.(),
-      ...this.alerts?.snapshot() };
+      ...this.alerts?.snapshot(), mediaFetches: this.mediaFetcher.list(), mediaSends: this.mediaSender.list() };
     if (!this.db) return base;
     return {
       ...base,
@@ -228,7 +271,7 @@ export class MeshState {
   }
 
   /** The radio went away: anything waiting on it fails now instead of timing out later. */
-  detach() { this.driver.detach(); }
+  detach() { this.driver.detach(); this.mediaFetcher.stopAll("Radio disconnected"); this.mediaSender.stopAll("Radio disconnected"); }
 
   /** The radio told us its own node number. */
   setMyNode(num: number) {
@@ -337,9 +380,21 @@ export class MeshState {
     this.emit({ type: "text", ...m, id });
     const clip = mediaAnnouncement(m.text);
     if (clip && clip.kind !== "voice") this.noteClip(clip.sid, clip);
+    if (clip) this.noteSender(clip.sid, m);
     // A reply or reaction to one of this radio's messages counts as a message to it
     this.alerts?.message(m, q != null && q.from === this.myNode && m.from !== this.myNode);
     return m;
+  }
+
+  /** Who announced the photo, video or voice clip with this session id: its pieces don't say who sends them. */
+  clipSender(sid: string): { from: number; fromName?: string } | undefined {
+    if (!this.clipSenders.has(sid)) this.noteSender(sid, this.db?.mediaAnnouncement(sid) ?? null);
+    return this.clipSenders.get(sid) ?? undefined;
+  }
+  private noteSender(sid: string, m: MessageRow | null) {
+    this.clipSenders.delete(sid);
+    this.clipSenders.set(sid, m ? { from: m.from, ...(m.fromName != null ? { fromName: m.fromName } : {}) } : null);
+    if (this.clipSenders.size > 500) this.clipSenders.delete(this.clipSenders.keys().next().value!);
   }
 
   private noteClip(sid: string, clip: MediaAnnouncement | null) {
@@ -363,9 +418,71 @@ export class MeshState {
     if (!clip || p.index >= clip.pieces) return;
     let added = false;
     this.save("media piece", (db) => { added = db.addMediaPiece(p.sid, p.index, p.data, this.now()); });
-    if (!added) return;
-    const have = this.db!.mediaPieces(p.sid).size;
-    this.emit({ type: "media", sid: p.sid, have, pieces: clip.pieces });
+    if (added) this.emit({ type: "media", sid: p.sid, have: this.db!.mediaPieces(p.sid).size, pieces: clip.pieces });
+    // a copy already kept can still be the last of an answer
+    if (added || p.left === 0) this.mediaFetcher.piece(p.sid, p.left);
+  }
+  /** A clip that can be asked for: announced in a channel message, with its channel; why not otherwise. */
+  private fetchableClip(sid: string): { pieces: number; channel: number } | string {
+    if (!this.db) return "Photos need the message history";
+    const m = this.db.mediaAnnouncement(sid), clip = m ? mediaAnnouncement(m.text) : null;
+    if (!m || !clip || clip.kind === "voice") return "No message announced that photo";
+    if (m.to >>> 0 !== BROADCAST) return "Only photos announced on a channel can be asked for";
+    return { pieces: clip.pieces, channel: m.channel };
+  }
+  /** Ask, on its channel, for the pieces of an announced photo or video that aren't here yet. */
+  async fetchMedia(sid: string) {
+    if (!this.driver.sendMediaRequest) throw new NotSupportedError("Asking for photo pieces");
+    if (!/^[0-9a-f]{8}$/.test(sid)) throw new Error("sid must be 8 hex digits");
+    await this.mediaFetcher.fetch(sid);
+  }
+
+  /**
+   * Send a photo (`payload` as the page encodes it: [2][preview length][preview][photo]) on a channel, the way the
+   * phone apps do: announced in a chat message with `caption` (cut to what fits), then its pieces pushed. Only on
+   * MediaMesh (the radio's radio2). Resolves with its session id once announced; progress follows as mediaSend.
+   */
+  async sendPhoto(channel: number, payload: Uint8Array, aspect: number, caption = "") {
+    if (!this.driver.sendMediaPiece) throw new NotSupportedError("Sending photos");
+    if (!Number.isInteger(channel) || channel < 0 || channel > MAX_CHANNEL) throw new Error(`Channel must be 0 to ${MAX_CHANNEL}`);
+    const text = this.driver.caps.text, name = this.myNode != null ? this.nodes.get(this.myNode)?.name ?? "" : "";
+    const room = (text?.maxBytes ?? 133) - (text?.prefix ? Buffer.byteLength(name, "utf8") + 2 : 0);
+    return this.mediaSender.send(channel, payload, (sid, pieces) => {
+      const env = photoAnnouncement(sid, pieces, aspect);
+      return photoAnnouncement(sid, pieces, aspect, fitBytes(caption.trim().replace(/\s+/g, " "), room - Buffer.byteLength(env, "utf8") - 1));
+    });
+  }
+  /** Someone asked for a photo's pieces (`hops`: through how many repeaters): answered for a photo this radio sent. */
+  mediaRequest(req: MediaRequest, hops: number) { this.mediaSender.request(req, hops); }
+  /** A photo this radio announced on a channel, with every piece kept: what answers for it are made from. */
+  private ownPhoto(sid: string): { channel: number; pieces: Uint8Array[] } | null {
+    const m = this.db?.mediaAnnouncement(sid), clip = m ? mediaAnnouncement(m.text) : null;
+    if (!m || !clip || clip.kind !== "photo" || m.from !== this.myNode || m.to >>> 0 !== BROADCAST) return null;
+    const held = this.db!.mediaPieces(sid), pieces: Uint8Array[] = [];
+    for (let i = 0; i < clip.pieces; i++) { const p = held.get(i); if (!p) return null; pieces.push(p); }
+    return { channel: m.channel, pieces };
+  }
+  /**
+   * Whether photos would go out on MediaMesh: the radio's command line says where (tx.media), and only radio2 is
+   * used, so a photo never takes over the main mesh. Then a piece's airtime there (radio2's settings), for the gap.
+   */
+  private async mediaRoute(): Promise<{ airMs: number } | string> {
+    const d = this.driver;
+    if (!d.radioCommand) return "This radio's firmware can't send photos on MediaMesh";
+    let tx: string;
+    try { tx = await d.radioCommand("get tx.media"); } catch {
+      return "This radio's firmware can't say whether photos go out on MediaMesh (radio2), so Watch doesn't send them: they'd take over the main mesh";
+    }
+    if (/\bactive=radio2\b/.test(tx) === false) {
+      return `Photos would go out on the main mesh, not MediaMesh (the radio says “${tx.replace(/^>\s*/, "").trim()}”). ` +
+        "Turn on its radio2 and set tx.media to auto or radio2 (Settings, Command line), then send again";
+    }
+    let airMs = loraAirMs(pieceAirBytes(163), 7, 250, 5, 16);
+    try {
+      const r = /(\d+(?:\.\d+)?),(\d+(?:\.\d+)?),(\d+),(\d+)(?:,[a-z]+)?(?:,(\d+))?/.exec(await d.radioCommand("get radio2"));
+      if (r) airMs = loraAirMs(pieceAirBytes(163), Number(r[3]), Number(r[2]), Number(r[4]), r[5] ? Number(r[5]) : 16);
+    } catch { /* radio2's settings unknown: MediaMesh's usual SF7 at 250 kHz */ }
+    return { airMs };
   }
 
   /** A message's route changed (copies of our own channel message heard): saved, and sent to the page. */
@@ -598,6 +715,13 @@ export class MeshState {
     } catch (e) {
       this.emit({ type: "repeaterCmd", num, id, text, state: "fail", error: (e as Error)?.message ?? String(e) });
     }
+  }
+
+  /** Run a command on the radio's own command line ("get tx.media"): its reply. */
+  radioCommand(text: string): Promise<string> {
+    const d = this.driver;
+    if (!d.radioCommand) throw new NotSupportedError("A command line on the radio");
+    return d.radioCommand(text);
   }
 
   /** The radio's own settings as form fields (null: not sent yet, or this kind of radio has none here). */

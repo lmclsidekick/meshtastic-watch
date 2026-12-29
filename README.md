@@ -201,6 +201,13 @@ Then open http://localhost:3000 and pick a radio on the page, or set it in `dock
   tagged with a region that isn't listed shows **?**. Your own region is always recognized. A packet only carries a
   code worked out from the region name, so a region can't be named unless it is listed. The list is kept with the
   radio's history, not on the radio.
+- **MeshCore command line:** under the settings, for firmware that has a command line (the phone apps' command
+  screen uses the same one). Type a command (`ver`, `get radio`, `get tx.media`...) and its reply shows below. The firmware's documentation lists
+  them: `help` works only in a USB text terminal, not here. It goes
+  over the connection Watch already has, so Watch stays connected and the radio keeps working. Commands that restart,
+  turn off or erase the radio are asked about first. Watch never asks for the radio's private key (`get prv.key`).
+  A reply goes only to the page that sent the command, and only a page on the PC running Watch can send one.
+  Firmware without a command line says so.
 
 **Use this browser's location** (next to the position fields) fills in the latitude and longitude from the browser.
 The browser asks first. Its position comes from Wi-Fi or the computer's location services, so check it is close enough
@@ -233,9 +240,10 @@ What you get for a MeshCore radio:
   first four letters of the name. ↻ re-reads the contacts. **Hops** come from the route your radio knows to each
   contact (Direct, or N hops; blank while it has none), so the **Direct** filter works too.
 - **Messages** on its channels and direct messages, in and out. A direct message shows as delivered once the other
-  node confirms it; a channel message counts the repeats of it heard from repeaters passing it on. Channel messages
-  only carry the sender's name, so a sender that isn't in the contacts is shown
-  by that name.
+  node confirms it; a channel message counts the repeats of it heard from repeaters passing it on. Someone else's
+  message shows on its card how it came ("direct", "2 hops") and, on a channel, how many more copies of it repeaters
+  passed on after the first ("2 hops · 3 repeats"). Channel messages only carry the sender's name, so a sender that
+  isn't in the contacts is shown by that name.
 - **This radio's battery** (read every 5 minutes; this also notices a radio that stopped answering), firmware and model.
   On newer firmware also its **channel use** and **air time TX** (from its airtime counters, so the first reading comes
   after 5 minutes), which feed the busy-channel alert, and the **noise** floor it hears.
@@ -272,10 +280,14 @@ What you get for a MeshCore radio:
   **MediaMesh firmware**, which also listens on a second radio (radio2): packets heard there are tagged **MM**, and
   a menu at the top of Traffic shows all of them, only the main radio's, or only MediaMesh's. It appears once the
   second radio hears something. A packet heard on both is tagged and shown under both.
-  On the map, a packet the second radio heard moves as a hollow dot (a ring in its type's colour), and the legend
+  On the map, a packet the second radio heard moves as a hollow pink dot along a pink dotted line of rings, a link
+  only the second radio heard is pink and dotted, and the legend
   gets a **show radio** menu (both, main radio, MediaMesh) for the moving packets and the heard links; point at a
   link to see which radio heard it. Nodes the second radio heard directly get a **MediaMesh** filter in the node
   list, and their card says when ("Heard on MediaMesh 2m ago").
+  **Photo pieces** don't say who sent them, so Watch names whoever announced the photo (its `VI1` message), and
+  for a request for pieces, the node whose key it carries. With the sender known, the map draws a piece's whole
+  route: the sender, each repeater it passed, then your radio.
 - **Click a Traffic row** to see who sent it: its card opens and the map zooms to it. A sender known only by the name
   in its message (not in your node list yet) is looked up in the node search instead.
 
@@ -356,7 +368,7 @@ Alerts and keyword alerts use the same labels.
 messages, newest first, with who sent it and where. Click one to open its conversation at that message; click a
 marker's label to see it on the map. **Close** (or 🖼 Media again) goes back to the channel.
 
-#### Photos caught by listening (MeshCore)
+#### Photos on a channel (MeshCore)
 
 A photo message (`VI1:`) only announces the photo: each phone that wants it asks for it, and the sender sends it in
 pieces. When the sender can't be reached directly, the request and the pieces are flooded on the channel the photo
@@ -366,10 +378,42 @@ message announced) and shows the photo under its message once all of them are in
 - From the first pieces, a small blurry preview shows while the rest is on its way, with how many pieces are in
   (**📥 12 of 31 pieces heard**). Click the photo to see it larger.
 - A video (`VV1:`) shows only its preview: Watch can't play videos.
-- Watch never asks for a photo itself: you see it when someone else on the channel fetches it that way. Photos sent
-  straight from one phone to another (not flooded) never reach Watch.
+- **📥 Get photo**, under a channel photo that isn't all here, asks for the missing pieces the way the phone apps do:
+  a request flooded on that channel, answered on it by whoever has the photo. Watch asks again for what's still
+  missing while answers keep coming, and says so when no one answers (the photo is old, or no one who has it is in
+  reach). Each ask uses some of the channel's airtime, so Watch only asks when you click. If your radio is set up
+  for MediaMesh (a second frequency for photos and voice, set in a phone app), the request and the answer go there.
+- Pieces a phone sends straight to your radio (along a route, not on the channel) are kept too: phone apps answer
+  that way when they have a route to the radio that asked. Pieces sent straight to another radio can't be heard,
+  and photos in direct messages can't be asked for.
 - The photos are AV1 pictures, decoded by the browser (WebCodecs): current Chrome and Edge can, some other browsers
   can't. The pieces are kept in the history with the messages.
+
+**Sending one.** **📷** (next to **GIF**) on a channel tab opens **📷 MediaMesh photo**: Watch encodes the picture as
+the phone apps do, at their four detail levels, and sends it the same way:
+
+| Detail | Bytes | Pieces | On air, about |
+|---|---|---|---|
+| **Standard** (picked first) | 2,750 | 18 | 15 s |
+| **More detail** | 5,500 | 36 | 30 s |
+| **Sharp** | 11,000 | 71 | 1 min |
+| **Super Sharp** | 38,500 | 247 | 4 min |
+
+- Each photo carries a small preview first, so listeners see something from the first two pieces. Watch tries sizes
+  up to 768 px (1,024 px for Super Sharp) and keeps the one that looks best in the level's bytes. That takes a few
+  seconds, in the background. The dialog shows the photo as listeners will see it, its size, pieces and air time.
+  Add a caption if you like: it goes in the announcement, cut to what fits.
+- **Send** posts the announcement on the channel, then about a second later sends every piece, one at a time and
+  spaced for the repeaters around (under the photo: **📤 Sending 12 of 18 pieces…**). Listeners who miss some
+  pieces ask for them, and Watch answers with those, on the same channel (**📤 Answering a request**). It answers a
+  few requests per photo every 10 minutes at most, for as long as the photo is in the history.
+- Photos only go out on MediaMesh, the radio's second radio (radio2) set up for photos and voice: Watch asks the
+  radio first (`get tx.media` on its command line) and refuses when the photo would go out on the main mesh, where
+  it would hold up everyone's messages. Firmware without a command line can't say, so Watch doesn't send photos with
+  it. Photos aren't sent on the Public channel either, as phone apps don't.
+- Encoding needs a browser that encodes AV1 (WebCodecs): current Chrome and Edge do. Elsewhere, and in direct
+  messages or replies, **Small picture (one packet)** is still there (below).
+- Only from the PC running Watch, like changing the radio's settings: a photo takes the channel's air for a while.
 
 #### MeshCore Open's small pictures
 

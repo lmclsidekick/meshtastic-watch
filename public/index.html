@@ -5,7 +5,7 @@
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="mesh-paths.js"></script>
 <style>
- :root{--bg:#10151c;--panel:#18202b;--fg:#e6edf3;--mut:#8b98a8;--acc:#3ddc97;--gold:#ffc84a;--ping:#5eead4;--nb:#c792ea;--good:#4ade80;--fair:#facc15;--poor:#f87171;--unk:#8b98a8;--chart:#6ab7ff}
+ :root{--bg:#10151c;--panel:#18202b;--fg:#e6edf3;--mut:#8b98a8;--acc:#3ddc97;--gold:#ffc84a;--ping:#5eead4;--nb:#c792ea;--mm:#ff6ad5;--good:#4ade80;--fair:#facc15;--poor:#f87171;--unk:#8b98a8;--chart:#6ab7ff}
  *{box-sizing:border-box} body{margin:0;height:100vh;display:grid;grid-template-columns:var(--lw,280px) var(--lg,5px) minmax(0,1fr) var(--rg,5px) var(--rw,340px);background:var(--bg);color:var(--fg);font:13px/1.4 system-ui,sans-serif}
  #wrap{position:relative;min-height:0;min-width:0} #map{height:100%;background:#0b1016}
  aside{display:flex;flex-direction:column;background:var(--panel);min-height:0;min-width:0}
@@ -153,6 +153,7 @@
  #msgs .quote{display:block;margin:2px 0 1px;padding:1px 7px;border-left:2px solid #3a4a5c;color:var(--mut);font-size:12px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
  #mediaBtn.on{background:var(--acc);color:#0b1016}
  #msgs .mimg{display:block;margin-top:4px;font-size:11px;color:var(--mut);font-style:normal} #msgs .mimg:empty{display:none}
+ #msgs .mimg .fetch{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:3px} #msgs .mimg .fetch .err{color:var(--fair)}
  #msgs .mimg img{display:block;max-width:min(240px,100%);max-height:240px;border-radius:6px;cursor:zoom-in;background:#111820} #msgs .mimg img.thumb{filter:blur(1px);width:160px;image-rendering:auto}
  #msgs .row.media .where{margin-right:4px} #msgs .sr-head [data-media-close]{float:right;margin-left:6px;background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:1px 7px;font:11px system-ui,sans-serif;cursor:pointer}
  #mview{position:fixed;inset:0;z-index:3000;background:rgba(5,8,12,.88);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:8px;cursor:zoom-out} #mview[hidden]{display:none}
@@ -204,6 +205,9 @@
  :is(#picdlg,#drawdlg) .pd-ctl{display:grid;grid-template-columns:auto auto;gap:4px 8px;align-items:center;font-size:12px;color:var(--mut)}
  :is(#picdlg,#drawdlg) select{background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:5px;padding:2px 4px;font:12px system-ui,sans-serif}
  :is(#picdlg,#drawdlg) .pd-fit{font-size:12px;color:var(--mut)} :is(#picdlg,#drawdlg) .pd-fit.ok{color:#7fd88f} :is(#picdlg,#drawdlg) .pd-fit.over{color:#ff8080} :is(#picdlg,#drawdlg) .err{color:#ff8080;font-size:12px}
+ #picdlg .pd-mode{display:flex;gap:4px} #picdlg .pd-mode button{background:#1c242e;color:var(--mut);border:1px solid #2b3848;border-radius:5px;padding:3px 9px;font:12px system-ui,sans-serif;cursor:pointer}
+ #picdlg .pd-mode button.on{background:#26313f;color:var(--fg);border-color:var(--acc)} #picdlg .pd-mode button:disabled{opacity:.45;cursor:default}
+ #picdlg #pdCap{min-width:0;background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:5px;padding:3px 6px;font:inherit}
  :is(#picdlg,#drawdlg) .pd-acts{display:flex;gap:6px;align-items:center} :is(#picdlg,#drawdlg) .pd-acts span{flex:1;font-size:11px;color:var(--mut)}
  :is(#picdlg,#drawdlg) .pd-acts button{background:#26313f;color:var(--fg);border:0;border-radius:5px;padding:4px 12px;font:600 12px system-ui,sans-serif;cursor:pointer}
  :is(#picdlg,#drawdlg) .pd-acts button.go{background:var(--acc);color:#0b1016} :is(#picdlg,#drawdlg) .pd-acts button:disabled{opacity:.45;cursor:default}
@@ -283,7 +287,8 @@
  #legend i{width:18px;height:3px;border-radius:2px;display:inline-block;flex:none}
  #legend .tn{display:block;min-width:0} #legend .k .d{display:block;max-width:230px;color:var(--mut);font-size:11px;line-height:1.25;margin-bottom:2px} #legend .k.desc{align-items:flex-start} #legend .k.desc i{margin-top:9px}
  #legend .ctl{display:flex;gap:10px;border-top:1px solid #2b3848;margin-top:5px;padding-top:5px;color:var(--mut)}
- #legend i.ring{background:none;border:2px solid #e6d4ff;border-radius:50%;width:8px;height:8px}
+ #legend i.ring{background:none;border:2px solid var(--mm);border-radius:50%;width:8px;height:8px}
+ #legend i.mmline{background:radial-gradient(circle,var(--bg) 1.5px,var(--mm) 2px,var(--mm) 3.5px,transparent 4px) 0 50%/10px 8px repeat-x;width:22px;height:8px;border-radius:0}
  #legend label{cursor:pointer} #legend select{background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:4px;font:12px system-ui,sans-serif;padding:1px 2px}
  /* the neighbor SVG sits above the links canvas: let the mouse through except on its own lines */
  .leaflet-neighbors-pane>svg{pointer-events:none}
@@ -465,7 +470,7 @@ function renderLegend(){
     (!caps.neighbors?'':`<div class="k${showNb?'':' off'}" data-nb title="Links from neighbor reports: who each node hears directly. Click to hide."><i style="background:var(--nb)"></i>Neighbor reports<b id="nbcount">${nbReporting()}</b></div>`)+
     (linkMode==='signal'?`<div class="sig">`+[['good',`good ≥ ${MeshPaths.SNR_GOOD} dB`],['fair',`fair ≥ ${MeshPaths.SNR_FAIR} dB`],['poor',`poor < ${MeshPaths.SNR_FAIR} dB`],['unknown','no reading']]
       .map(([q,t])=>`<div class="k"><i style="background:${sigColor(q)}"></i>${t}</div>`).join('')+`</div>`:'')+
-    (mmSeen?`<div class="k" style="cursor:default" title="Packets the MediaMesh second radio heard move as a hollow dot"><i class="ring"></i><small style="color:var(--mut)">heard on MediaMesh</small></div>`+
+    (mmSeen?`<div class="k" style="cursor:default" title="Packets the MediaMesh second radio heard move as a hollow pink dot along a pink dotted line, and links only it heard are pink and dotted"><i class="ring"></i><i class="mmline"></i><small style="color:var(--mut)">heard on MediaMesh</small></div>`+
       `<div class="ctl"><label for="mr">show radio</label><select id="mr" title="Show packets and links heard on the main radio, the MediaMesh second radio, or both"><option value="">both</option><option value="r1"${mapRadio==='r1'?' selected':''}>main radio</option><option value="r2"${mapRadio==='r2'?' selected':''}>MediaMesh</option></select></div>`:'')+
     `<div class="ctl"><label><input type="checkbox" id="cl" ${showLinks?'checked':''}> links</label><label><input type="checkbox" id="ca" ${animOn?'checked':''}> animate</label></div>`+
     `<div class="ctl mapopt"><label for="nc">color nodes by</label><select id="nc" title="The color of each node's badge on the map">`+
@@ -1249,11 +1254,12 @@ function radioHeader(){
   const l=linkStatus?.state, m=nodes.get(me);
   const [dot,word]=l==='connected'?['ok','Connected']:l==='configuring'?['warn','Loading node data…']:l==='connecting'?['warn','Connecting…']
     :l==='reconnecting'?['bad','Reconnecting…']:l==='failed'?['bad','Not usable']:['bad','Not connected'];
-  const fw=(firmware||'').match(/^(\d+\.\d+\.\d+)\.?(.*)$/);
-  const stat=(name,val,extra='')=>`<div><small>${name}</small> <b>${val==null?'—':esc(val)}</b> ${extra}</div>`;
+  // "2.7.26.54e0d8d" (Meshtastic: version, commit) or "1.19.0.1-halo-keym, built 05-Dec-2026" (MeshCore: version, build, date)
+  const fw=(firmware||'').match(/^v?(\d+\.\d+\.\d+(?:\.\d+)?)(?=[-.\s,]|$)(?:[.-]([^\s,]*))?,?\s*(.*)$/);
+  const stat=(name,val,extra='',tip='')=>`<div${tip?` title="${esc(tip)}"`:''}><small>${name}</small> <b>${val==null?'—':esc(val)}</b> ${extra}</div>`;
   return `<div class="rp-hd">${badge(m?.num??radioInfo.nodeNum??null,m?.short||KIND_BADGE[radioInfo.connection.mode])}
       <div class="rp-t"><b>${esc(radioInfo.name||radioInfo.label)}</b> <small><i class="${dot}"></i>${word} · ${esc(radioInfo.label)}</small></div> ${close}</div>
-    <div class="rp-stats">${stat('Power',m?fmtBattery(m.battery):null)}${stat('Firmware',fw?fw[1]:firmware,fw?.[2]?`<em>${esc(fw[2])}</em>`:'')}
+    <div class="rp-stats">${stat('Power',m?fmtBattery(m.battery):null)}${stat('Firmware',fw?fw[1]:firmware,fw?.[2]?`<em>${esc(fw[2])}</em>`:'',fw?.[3]?firmware:'')}
       ${stat('Channel util.',m?.channelUtil!=null?m.channelUtil+'%':null)}${stat('Air time TX',m?.airUtilTx!=null?m.airUtilTx+'%':null)}</div>
     ${m?.hw||m?.role?`<div class="rp-hw">${esc([m.hw,m.role].filter(Boolean).join(' · '))}</div>`:''}
     <div class="rp-acts">${caps.settings&&l==='connected'?'<button class="act" id="pSettings">Settings</button>':''}<button class="act" id="pDisc">Disconnect</button></div>`;
@@ -1277,7 +1283,34 @@ function settingsView(){
   const n=Object.keys(E).length;
   return head+html+`<div class="s-acts"><button class="act" id="sSave"${!n||off?' disabled':''}>${setForm.saving?'Saving…':'Save'}</button><button class="act" id="sReset"${!n||setForm.saving?' disabled':''}>Reset</button></div>`
     +(canEditSettings?'':'<div class="note">Settings can only be changed on the PC running Meshtastic Watch.</div>')
-    +(setForm.msg?`<div class="saved">${esc(setForm.msg)}</div>`:'')+(setForm.err?`<div class="err">${esc(setForm.err)}</div>`:'');
+    +(setForm.msg?`<div class="saved">${esc(setForm.msg)}</div>`:'')+(setForm.err?`<div class="err">${esc(setForm.err)}</div>`:'')
+    +radioCmdHtml();
+}
+// ---- the radio's own command line (MeshCore firmware that has one), under its settings. Replies come to this page only ----
+let radioCmds=[], radioCmdId=1;
+const RADIO_CMD_ASK={reboot:'Restart the radio? Watch reconnects to it by itself.',
+  erase:'Erase the radio’s settings and identity? This can’t be undone: it gets a new key, and its contacts and channels are gone.',
+  poweroff:'Turn the radio off? Watch can’t reach it until it is turned back on.',shutdown:'Turn the radio off? Watch can’t reach it until it is turned back on.'};
+const radioCmdLog=()=>radioCmds.map(c=>`<div><b>&gt; ${esc(c.text)}</b> <small>${hhmm(c.at)}</small><pre class="${c.state==='fail'?'err':''}">${esc(c.state==='sending'?'Waiting for its answer…':c.state==='ok'?c.reply||'(no text)':c.error)}</pre></div>`).join('');
+function radioCmdHtml(){
+  if(!caps.radioCommand)return '';
+  const off=canEditSettings?'':' disabled';
+  return `<h4>Command line</h4><div class="wifi"><input id="sCmd" placeholder="e.g. ver, get radio, get tx.media" maxlength="150" autocomplete="off" spellcheck="false" aria-label="Command for the radio"${off}><button class="act" id="sCmdSend"${off}>Send</button></div>`
+    +`<div class="sh">Commands for this radio’s own command line (its firmware’s docs list them; help works only in a USB terminal). Watch stays connected while they run.</div>`
+    +`<div class="r-log" id="sCmdLog"${radioCmds.length?'':' hidden'}>${radioCmdLog()}</div>`
+    +(canEditSettings?'':'<div class="note">The radio’s command line can only be used on the PC running Meshtastic Watch.</div>');
+}
+function radioCommand(text){
+  text=text.trim(); if(!text||!canEditSettings)return;
+  const ask=RADIO_CMD_ASK[text.split(/\s+/)[0].toLowerCase()];
+  if(ask&&!confirm(ask))return;
+  const id=radioCmdId++;
+  radioCmds=[{id,text,state:'sending',at:Date.now()},...radioCmds].slice(0,30);
+  send({type:'radioCmd',text,id}); renderPicker(); document.getElementById('sCmd')?.focus();
+}
+function onRadioCmd(m){
+  const c=radioCmds.find(x=>x.id===m.id); if(c)Object.assign(c,{state:m.state,reply:m.reply,error:m.error});
+  const el=document.getElementById('sCmdLog'); if(el){el.hidden=!radioCmds.length;el.innerHTML=radioCmdLog()} // not a redraw: it would clear a command being typed
 }
 /** A settings form row: label, input (the edit if there is one, else the value read), unit and help. */
 function fieldRow(f,E,attrs,restartNote){
@@ -1340,7 +1373,7 @@ function saveSettings(){
   setForm.saving=true; setForm.msg=''; setForm.err=''; setForm.restart=Object.keys(E).some(k=>setField(k)?.restart);
   send({type:'saveSettings',settings:{...E}}); renderPicker();
 }
-function onSettings(m){radioSettings=m.settings||null; if(!$p().contains(document.activeElement)||!document.activeElement?.dataset?.set)renderPicker()}
+function onSettings(m){radioSettings=m.settings||null; const a=document.activeElement; if(!$p().contains(a)||!(a?.dataset?.set||a?.id==='sCmd'))renderPicker()}
 function onSettingsSaved(){setForm.saving=false;setForm.edits={};setForm.err='';setForm.msg=setForm.restart?'Saved. The radio may restart: it reconnects by itself.':'Saved.';renderPicker()}
 // ---- managing a MeshCore repeater logged in to as admin: settings, actions and a command line, in this panel ----
 const repSettings=new Map(); // num -> {state:'loading'|'ok'|'fail', fields, failed, read, of, error}
@@ -1476,6 +1509,7 @@ $p().addEventListener('click',e=>{
   if(t.id==='sBack'){picker.view=null;renderPicker();return}
   if(t.id==='sSave')return saveSettings();
   if(t.id==='sHere')return useBrowserLocation();
+  if(t.id==='sCmdSend')return radioCommand(document.getElementById('sCmd').value);
   if(t.id==='sReset'){setForm.edits={};setForm.msg='';setForm.err='';renderPicker();return}
   if(t.id==='rReload'){send({type:'repeaterSettings',num:picker.rep});return}
   if(t.id==='rSave')return repSave();
@@ -1496,7 +1530,7 @@ $p().addEventListener('click',e=>{
 });
 $p().addEventListener('input',e=>{if(e.target.dataset?.set)settingInput(e.target);else if(e.target.dataset?.rset)repInput(e.target)});
 $p().addEventListener('change',e=>{if(e.target.dataset?.set)settingInput(e.target);else if(e.target.dataset?.rset)repInput(e.target)});
-$p().addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='rCmd'){e.preventDefault();repCommand(e.target.value)}});
+$p().addEventListener('keydown',e=>{if(e.key!=='Enter')return; if(e.target.id==='rCmd'){e.preventDefault();repCommand(e.target.value)} else if(e.target.id==='sCmd'){e.preventDefault();radioCommand(e.target.value)}});
 $p().addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();closePicker();return}const o=e.target.closest('.opt[data-mode]');if(o&&!e.target.closest('[data-rm]')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();connectTo(o.dataset.mode,o.dataset.target,o.dataset.kind)}});
 $p().addEventListener('submit',e=>{e.preventDefault();const h=document.getElementById('pHost').value.trim();if(h)connectTo('tcp',h,picker.kind)});
 
@@ -1795,7 +1829,8 @@ function noteLink(x,y,color,n=1,last=Date.now(),snr=null,h1=0,h2=0){
 }
 function styleLink(l){
   const age=Math.max(0,viewNow()-l.last), best=MeshPaths.bestSnr(l.snrs);
-  l.line.setStyle({color:linkMode==='signal'?sigColor(MeshPaths.snrQuality(best)):l.typeColor,
+  const mm=l.h2>0&&!l.h1; // heard only on MediaMesh: pink and dotted
+  l.line.setStyle({color:linkMode==='signal'?sigColor(MeshPaths.snrQuality(best)):mm?MM_COLOR:l.typeColor,dashArray:mm?'1 6':null,lineCap:'round',
     weight:Math.min(1+Math.log2(Math.max(1,l.count)),6),opacity:Math.max(.12,(linkMode==='signal'?.7:.45)*(1-age/LINK_TTL))});
 }
 /** Show or hide every link for the links switch and the radio choice. */
@@ -1813,18 +1848,21 @@ setInterval(()=>{const now=viewNow();links.forEach((l,k)=>{
 const anims=[], pulses=[]; let raf=0;
 const lerp=(a,b,f)=>[a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f];
 const ease=f=>f<.5?2*f*f:1-Math.pow(-2*f+2,2)/2;
-/** @param hollow heard on the MediaMesh second radio: the dot is a ring in the packet's colour */
+/** MediaMesh (the radio's second radio): pink, hollow and dotted on the map. */
+const MM_COLOR='#ff6ad5', MAP_BG='#10151c';
+/** @param hollow heard on the MediaMesh second radio: a pink ring along a pink dotted line of rings */
 function launch(segs,color,hollow=false){
   if(anims.length>=MAX_ANIMS)kill(anims.shift());
+  if(hollow)color=MM_COLOR;
   const dot=L.circleMarker(segs[0].a,hollow?{renderer:animR,interactive:false,radius:5,stroke:true,color,weight:2.5,fillOpacity:0}
     :{renderer:animR,interactive:false,radius:4,stroke:true,color:'#fff',weight:1,fillColor:color,fillOpacity:1}).addTo(map);
-  anims.push({segs,color,t0:performance.now(),dot,lines:[],hollow});kick();
+  anims.push({segs,color,t0:performance.now(),dot,lines:[],inner:[],hollow});kick();
 }
 function pulse(at,color){
   if(pulses.length>40)pulses.shift().c.remove();
   pulses.push({c:L.circleMarker(at,{renderer:animR,interactive:false,radius:6,color,weight:2,fill:false}).addTo(map),t0:performance.now()});kick();
 }
-function kill(a){a.dot.remove();a.lines.forEach(l=>l.remove())}
+function kill(a){a.dot.remove();a.lines.forEach(l=>l.remove());a.inner.forEach(l=>l.remove())}
 function kick(){if(!raf)raf=requestAnimationFrame(frame)}
 // A frame's time can be a little before an animation started (Chrome stamps a frame when it begins, which may be before
 // a packet that arrived just then was launched), so elapsed times are never below 0. One animation that fails is dropped
@@ -1838,14 +1876,19 @@ function frame(now){
       const s=Math.floor(el/SEG_MS), f=ease((el%SEG_MS)/SEG_MS);
       while(a.lines.length<=s){const g=a.segs[a.lines.length];
         if(a.lines.length)pulse(g.a,a.color); // packet rebroadcast at the relay
-        a.lines.push(L.polyline([g.a,g.a],{renderer:animR,interactive:false,color:a.color,weight:3,opacity:.9,dashArray:g.dashed?'6 6':null}).addTo(map))}
-      a.lines.forEach((l,j)=>{const g=a.segs[j];l.setLatLngs([g.a,j<s?g.b:lerp(g.a,g.b,f)])});
+        if(a.hollow){ // dots with a dark middle: a row of pink rings (sparser where the route is guessed)
+          const dash=g.dashed?'0 20':'0 12';
+          a.lines.push(L.polyline([g.a,g.a],{renderer:animR,interactive:false,color:a.color,weight:7,opacity:.9,lineCap:'round',dashArray:dash}).addTo(map));
+          a.inner.push(L.polyline([g.a,g.a],{renderer:animR,interactive:false,color:MAP_BG,weight:3,opacity:.9,lineCap:'round',dashArray:dash}).addTo(map));
+        }else a.lines.push(L.polyline([g.a,g.a],{renderer:animR,interactive:false,color:a.color,weight:3,opacity:.9,dashArray:g.dashed?'6 6':null}).addTo(map))}
+      const to=(j)=>[a.segs[j].a,j<s?a.segs[j].b:lerp(a.segs[j].a,a.segs[j].b,f)];
+      a.lines.forEach((l,j)=>l.setLatLngs(to(j)));a.inner.forEach((l,j)=>l.setLatLngs(to(j)));
       a.dot.setLatLng(lerp(a.segs[s].a,a.segs[s].b,f));
     }else{
       if(!a.arrived){a.arrived=true;a.dot.setLatLng(a.segs.at(-1).b);pulse(a.segs.at(-1).b,a.color)}
       const k=(el-total)/FADE_MS;
       if(k>=1){kill(a);anims.splice(i,1);continue}
-      a.lines.forEach(l=>l.setStyle({opacity:.9*(1-k)}));a.dot.setStyle({fillOpacity:a.hollow?0:1-k,opacity:1-k});
+      a.lines.forEach(l=>l.setStyle({opacity:.9*(1-k)}));a.inner.forEach(l=>l.setStyle({opacity:.9*(1-k)}));a.dot.setStyle({fillOpacity:a.hollow?0:1-k,opacity:1-k});
     }
     }catch(e){console.warn('traffic animation dropped',e);kill(a);anims.splice(i,1)}
   }
@@ -1875,7 +1918,7 @@ function traffic(p,mode='live'){
   segs.forEach(s=>{if(!s.dashed&&!s.relayed)noteLink(s.from,s.to,color,1,replay?p.time:Date.now(),s.to===me&&p.snr?p.snr:null,p.radio2?0:1,p.radio2?1:0)}); // links: hops our radio heard
   if(p.radio2)sawMM();
   if(!hist&&animOn&&shown[t]&&!document.hidden&&radioShown(p.radio2)){
-    const origin=pos(p.from); if(origin&&!p.mqtt&&!p.repeat)pulse(origin,color);
+    const origin=pos(p.from); if(origin&&!p.mqtt&&!p.repeat)pulse(origin,p.radio2?MM_COLOR:color);
     if(segs.length)launch(segs,color,!!p.radio2);
   }
   // Another copy of a packet already listed (a MeshCore repeater passing it on): count it on that row
@@ -1886,7 +1929,8 @@ function traffic(p,mode='live'){
   const rg=p.region==null?'':p.region?`<span class="rg" title="Tagged with the region ${esc(p.region)}">${esc(p.region)}</span>`
     :`<span class="rg unk" title="Tagged with a region that isn't in your list (Radio settings → Regions to recognize)">?</span>`;
   d.innerHTML=`<time${hist||replay?'':` data-t="${p.time}"`} title="${esc(new Date(p.time).toLocaleString())}">${hist||replay?hhmm(p.time):agoText(p.time)}</time>`+
-    `<span class="ty" style="color:${color}" title="${esc(ti.name)}${ti.desc?': '+esc(ti.desc):''}">${ti.icon||''} ${esc(portLabel(p.port))}</span> `+
+    (p.media?`<span class="ty" style="color:${color}" title="${p.media==='piece'?'A piece of a photo or video sent on a channel (channel data)':'Someone asking for the pieces of a photo or video they’re missing (channel data)'}">📷 ${p.media==='piece'?'photo piece':'piece request'}</span> `
+      :`<span class="ty" style="color:${color}" title="${esc(ti.name)}${ti.desc?': '+esc(ti.desc):''}">${ti.icon||''} ${esc(portLabel(p.port))}</span> `)+
     `<span class="hp" title="${hopsTip}">${p.hops!=null?p.hops:radioKind==='meshcore'?'rt':'?'}→</span> ${rg}<span class="heard"></span> `+
     `<span class="wh">${esc(who(p.from,p.fromName,p.fromKey))} → ${p.to===BROADCAST?'all':esc(who(p.to,null,p.toKey))}`+
     `<small>${r!=null&&r!==p.from?` · via ${esc(label(r))}`:''}${p.mqtt?' · MQTT':''}${p.snr?` · ${p.snr} dB`:''}</small></span>`;
@@ -1969,7 +2013,8 @@ function renderMsgTabs(){
 }
 function msgStatus(m){
   if(m.from===me&&!m.status&&m.path?.copies?.length)return heardTag(m.path.copies.length,[]);  // from history: no live status
-  if(m.from!==me||!m.status)return '';
+  if(m.from!==me)return arrivedTag(m);
+  if(!m.status)return '';
   if(m.status==='sending')return '<span class="st" title="Sending">…</span>';
   if(m.status==='ok'&&m.to!==BROADCAST)return '<span class="st" title="The other node confirmed it">✓ delivered</span>';
   if(m.status==='ok'&&m.heard)return heardTag(m.heard.copies,m.heard.by); // MeshCore: copies heard from repeaters passing it on
@@ -1980,6 +2025,16 @@ function msgStatus(m){
     ? '<span class="st" title="Sent. No repeater has been heard passing it on yet">✓ sent</span>'
     : '<span class="st" title="Another node was heard passing it on">✓ heard</span>';  // Meshtastic only reports it sent once it was
   return `<span class="st fail" title="${esc(m.error||'')}">✕ ${esc(m.error||'failed')}</span>`;
+}
+/** How someone else's message got here, on its card: hops, and (MeshCore channels) how many more copies repeaters passed on. */
+function arrivedTag(m){
+  const p=m.path; if(!p||p.mqtt)return '';
+  const hops=p.hops==null?'':p.hops===0?'direct':`${p.hops} hop${p.hops>1?'s':''}`, n=p.repeats||0;
+  const rep=n?`${n} repeat${n>1?'s':''}`:'';
+  if(!hops&&!rep)return '';
+  const title=[p.hops==null?'':p.hops===0?'Heard straight from the sender, no repeaters':`Came through ${p.hops} repeater${p.hops>1?'s':''}`,
+    n?`then heard ${n} more time${n>1?'s':''} as other repeaters passed it on`:''].filter(Boolean).join(', ');
+  return `<span class="st hops" title="${esc(title)}">${[hops,rep].filter(Boolean).join(' · ')}</span>`;
 }
 function heardTag(n,byNums){
   const by=byNums.map(x=>nodes.get(x)?.name||label(x)).join(', ');
@@ -2020,7 +2075,8 @@ function pathView(m){
     if(p.route?.length)lines.push(chain([who,...p.route.map(hopHtml),'You']));
     else if(p.relay&&p.hops>0)lines.push(chain([who,...(p.hops>1?['…']:[]),p.relay.num!=null?esc(fullName(p.relay.num)):`<span class="unk" title="No known node, or more than one, has a number ending in ${esc(p.relay.id)}">?${esc(p.relay.id)}</span>`,'You'])+
       ' <small title="The radio names only the last byte of its number">(last relay: a best guess)</small>');
-    lines.push([hops,signal(p),p.mqtt?'via MQTT (the internet), not the air':''].filter(Boolean).join(' · '));
+    const rep=p.repeats?`heard ${p.repeats} more time${p.repeats>1?'s':''} from repeaters`:'';
+    lines.push([hops,signal(p),rep,p.mqtt?'via MQTT (the internet), not the air':''].filter(Boolean).join(' · '));
   }
   const onMap=MeshPaths.routeSegments(routeNodes(m),nodes).length;
   return `<span class="mpath">${lines.join('<br>')}${onMap?`<br><button type="button" class="act" data-pathmap="${m.mid}">Show on map</button>`:''}</span>`;
@@ -2130,7 +2186,7 @@ function msgBody(m){
   if(c.lat!=null)return `<span class="coded" data-latlon="${c.lat},${c.lon}" title="Show it on the map${esc(raw)}">${esc(c.label)}</span>`;
   if(/^im3:/.test(m.text.trim()))return `<span class="coded" title="A picture sent from MeshCore Open (sent as “${esc(clip(m.text,60))}”)">${esc(c.label)}</span>${mcoSlot(m.text)}`;
   const cl=clipOf(m.text);
-  if(cl)return `<span class="coded" title="A ${cl.kind} sent from a phone app. The apps fetch it on request; Watch shows it once it hears its pieces, when someone fetches it on this channel${esc(raw)}">${esc(c.label)}</span>${clipSlot(cl)}`;
+  if(cl)return `<span class="coded" title="A ${cl.kind} sent from a phone app. The apps fetch it on request; Watch shows it once it hears its pieces, when someone fetches it on this channel or Watch asks for them${esc(raw)}">${esc(c.label)}</span>${clipSlot(cl,m.to>>>0===BROADCAST)}`;
   if(/^im4:/.test(m.text.trim()))return `<span class="coded" title="A drawing sent from MeshCore Open${esc(raw)}">${esc(c.label)}</span>${mcoSlot(m.text)}`;
   return `<span class="coded" title="${c.kind==='gif'?'A GIF':'A clip'} sent from a phone app. Watch can't ${c.kind==='photo'||c.kind==='gif'?'show':'play'} it: open it in the app${esc(raw)}">${esc(c.label)}</span>`;
 }
@@ -2189,7 +2245,8 @@ function mediaPic(text){const t=String(text||'').trim(), g=gifIdOf(t);
 // ---- sending a small picture (MeshCore radios): shrunk and fitted into one packet by mcoimg-view.js, in a worker ----
 let channelData=false; // the radio sends channel data: on a channel, pictures go out as it (more room), as MeshCore Open sends them
 const PIC_DATA_MAX=163; // channel data in one packet, as MeshCore Open counts it (src/mcoimg.ts)
-const pic={open:false,src:null,name:'',busy:'',tries:0,opts:null,result:null,err:'',worker:null,seq:0,dither:false};
+const pic={open:false,src:null,name:'',busy:'',tries:0,opts:null,result:null,err:'',worker:null,seq:0,dither:false,
+  mode:'small',level:'standard',full:null,photo:null,photos:{},pbusy:'',perr:'',caption:'',pworker:null,pseq:0};
 /** How the picture will go and how much room it has: channel data on a channel (not a reply), else text. */
 function picBudget(){
   const onChannel=!replyingTo&&dmTarget()==null&&msgTab!=='dm';
@@ -2227,16 +2284,22 @@ async function openPic(file){
   if(!file||!/^image\//.test(file.type)){status('That isn\'t a picture');return}
   if(file.size>40e6){status('That picture file is too big');return}
   closeGifs(); if(draw.open)closeDraw(); pic.open=true; pic.name=file.name||'Pasted picture'; pic.src=null; pic.result=null; pic.err=''; pic.busy='read'; pic.opts=null;
+  pic.full=null; pic.photo=null; pic.photos={}; pic.pbusy=''; pic.perr=''; pic.pseq++; pic.mode=photoWhyNot()?'small':'photo';
+  const read=pic.read=(pic.read||0)+1; // a picture picked after this one wins
   document.getElementById('picdlg').hidden=false; document.getElementById('picBtn').setAttribute('aria-expanded','true'); renderPic();
   try{
-    const bmp=await createImageBitmap(file), k=Math.min(1,512/Math.max(bmp.width,bmp.height));
-    const c=document.createElement('canvas'); c.width=Math.max(1,Math.round(bmp.width*k)); c.height=Math.max(1,Math.round(bmp.height*k));
-    const g=c.getContext('2d'); g.drawImage(bmp,0,0,c.width,c.height);
-    const d=g.getImageData(0,0,c.width,c.height); pic.src={width:c.width,height:c.height,rgba:d.data};
-    loadMco().then(picFit,()=>{pic.busy='';pic.err='Watch couldn\'t load its picture encoder';renderPic()});
-  }catch{pic.busy='';pic.err='Couldn\'t read that picture';renderPic()}
+    const bmp=await createImageBitmap(file), at=side=>{ // the picture at most `side` px on its long side
+      const k=Math.min(1,side/Math.max(bmp.width,bmp.height)), c=document.createElement('canvas');
+      c.width=Math.max(1,Math.round(bmp.width*k)); c.height=Math.max(1,Math.round(bmp.height*k));
+      const g=c.getContext('2d'); g.drawImage(bmp,0,0,c.width,c.height);
+      return {width:c.width,height:c.height,rgba:g.getImageData(0,0,c.width,c.height).data};
+    };
+    if(read!==pic.read||!pic.open)return;
+    pic.src=at(512); pic.full=at(1024); pic.busy='';
+    if(pic.mode==='photo')photoEncode(); else picSmall();
+  }catch{if(read===pic.read){pic.busy='';pic.err='Couldn\'t read that picture';renderPic()}}
 }
-function closePic(){pic.open=false;pic.seq++;pic.busy='';document.getElementById('picdlg').hidden=true;document.getElementById('picBtn').setAttribute('aria-expanded','false')}
+function closePic(){pic.open=false;pic.seq++;pic.pseq++;pic.busy='';document.getElementById('picdlg').hidden=true;document.getElementById('picBtn').setAttribute('aria-expanded','false')}
 function picPreview(r){ // the picture as the other side will see it, drawn bigger pixel by pixel
   if(pic.preview?.r===r)return pic.preview.html;
   let html='';
@@ -2246,8 +2309,16 @@ function picPreview(r){ // the picture as the other side will see it, drawn bigg
     html=`<img src="${c.toDataURL('image/png')}" width="${r.img.width*z}" height="${r.img.height*z}" alt="Preview, ${r.img.width}×${r.img.height}">`}catch{}
   pic.preview={r,html}; return html;
 }
+/** The small picture: fitted by mcoimg-view.js the first time it's wanted. */
+function picSmall(){if(pic.result||pic.busy==='fit'||!pic.src)return renderPic();pic.busy='fit';renderPic();loadMco().then(picFit,()=>{pic.busy='';pic.err='Watch couldn\'t load its picture encoder';renderPic()})}
+/** The two ways a picture goes: a MediaMesh photo, or the small one-packet picture. */
+function picModes(){
+  const why=photoWhyNot(), b=(m,t,tip,off)=>`<button type="button" role="radio" data-pmode="${m}" aria-checked="${pic.mode===m}" class="${pic.mode===m?'on':''}"${tip?` title="${esc(tip)}"`:''}${off?' disabled':''}>${t}</button>`;
+  return `<div class="pd-mode" role="radiogroup" aria-label="How it goes">${b('photo','📷 MediaMesh photo',why||'As the phone apps send photos: up to 1,024 px',!!why)}${b('small','Small picture (one packet)','At most 64 px and 16 colours, in one message')}</div>`;
+}
 function renderPic(){
   const el=document.getElementById('picdlg'); if(!pic.open)return;
+  if(pic.mode==='photo')return renderPhoto(el);
   const b=picBudget(), r=pic.result, fits=picFits(r,b), V=window.MCOImgView;
   const sizes=(V?.SIZES||[64,48,32,24,16,8]), colors=(V?.COLORS||[16,8,4,2]);
   const working=pic.busy==='read'?'Reading the picture…':pic.busy==='fit'?`Finding the best fit… (${pic.tries} tried)`:pic.busy==='try'?'Encoding…':'';
@@ -2257,10 +2328,68 @@ function renderPic(){
     <label for="pdDither">Dither</label><input type="checkbox" id="pdDither"${pic.dither?' checked':''}>`:'';
   const how=b.how==='data'?'Goes out as channel data, as MeshCore Open sends pictures.':'Goes out as an im3: message.';
   el.innerHTML=`<div class="pd-hd"><b>Send a picture</b><small>${esc(pic.name)}</small><button type="button" class="x" id="pdX" title="Close (Esc)" aria-label="Close">×</button></div>
-    <div class="pd-body"><div class="pd-prev">${r?picPreview(r):working||'—'}</div><div class="pd-ctl">${ctl}</div></div>
+    ${picModes()}<div class="pd-body"><div class="pd-prev">${r?picPreview(r):working||'—'}</div><div class="pd-ctl">${ctl}</div></div>
     ${r&&r.img?`<div class="pd-fit">${r.img.width}×${r.img.height}, ${pic.opts.colors} colours · ${fit}</div>`:''}
     ${working&&r?`<div class="pd-fit">${working}</div>`:''}${pic.err?`<div class="err" role="alert">${esc(pic.err)}</div>`:''}
     <div class="pd-acts"><span>${how} MeshCore Open shows it; so does Watch.</span><button type="button" id="pdFit" ${pic.busy||!pic.src?'disabled':''} title="Find the largest, most faithful version that fits">Best fit</button><button type="button" class="go" id="pdSend" ${!fits||pic.busy?'disabled':''}>Send</button></div>`;
+}
+// ---- a MediaMesh photo (MeshCore radios, on a channel): AV1, as the phone apps send photos, encoded by av1-photo.js in a worker ----
+// The phone apps' four levels (av1-photo.js has the same list)
+const PHOTO_LEVELS=[{id:'standard',label:'Standard',bytes:2750},{id:'more',label:'More detail',bytes:5500},{id:'sharp',label:'Sharp',bytes:11000},{id:'superSharp',label:'Super Sharp',bytes:38500}];
+const PHOTO_PIECE=156, PHOTO_PIECE_SECS=0.9; // a piece's data; about how far apart pieces go out on MediaMesh
+/** The channel a photo would go to: the open channel tab, not a reply or a direct message. */
+function photoTab(){if(replyingTo||dmTarget()!=null||msgTab==='dm')return null;return msgTabs().find(x=>x.key===msgTab&&x.key!=='dm')||null}
+/** Why a MediaMesh photo can't go from here ('' when it can). */
+function photoWhyNot(){
+  if(radioKind!=='meshcore'||!caps.photos||!channelData)return 'MediaMesh photos need a MeshCore radio whose firmware sends channel data';
+  const t=photoTab(); if(!t)return 'MediaMesh photos go on a channel: direct messages and replies take the small picture';
+  if(/^#?public$/i.test(String(t.name||'').trim()))return 'Photos aren’t sent on the Public channel: use a channel for media, such as #mediamesh';
+  if(typeof VideoEncoder!=='function'||typeof Worker!=='function')return 'This browser can’t encode AV1 photos: use Chrome or Edge';
+  return '';
+}
+const fmtSecs=s=>s<90?`${Math.max(1,Math.round(s))} s`:`${Math.round(s/60)} min`;
+function photoWorker(){
+  if(pic.pworker)return pic.pworker;
+  pic.pworker=new Worker('av1-photo.js'); pic.pworker.onmessage=e=>photoReply(e.data);
+  return pic.pworker;
+}
+/** Encode the picture at the level chosen (once per level). */
+function photoEncode(){
+  const lv=pic.level; pic.perr='';
+  if(pic.photos[lv]){pic.photo=pic.photos[lv];pic.pbusy='';return renderPic()}
+  pic.photo=null; if(!pic.full)return renderPic(); // still reading it
+  const id=++pic.pseq; pic.pbusy='Starting…'; renderPic();
+  try{photoWorker().postMessage({id,src:pic.full,level:lv})}catch{pic.pbusy='';pic.perr='Watch couldn’t start its photo encoder';renderPic()}
+}
+async function photoReply(m){
+  if(m.id!==pic.pseq)return; // for a picture or level since left
+  if(m.progress){pic.pbusy=m.progress;const s=document.getElementById('pdStatus');if(s)s.textContent=`Encoding… ${m.progress}`;else renderPic();return}
+  if(m.error){pic.pbusy='';pic.perr=m.error;return renderPic()}
+  const r={...m.result,level:pic.level,url:''};
+  try{r.url=await av1Image(r.payload.subarray(2+r.payload[1]))}catch{} // as listeners will see it
+  if(m.id!==pic.pseq)return;
+  pic.pbusy=''; pic.photos[r.level]=r; pic.photo=r; renderPic();
+}
+function renderPhoto(el){
+  const why=photoWhyNot(), r=pic.photo, n=r?Math.ceil(r.payload.length/PHOTO_PIECE):0, typing=document.activeElement?.id==='pdCap';
+  const prev=r?.url?`<img src="${r.url}" alt="Preview, ${r.width}×${r.height}" style="image-rendering:auto;max-width:240px;max-height:180px">`:r?'Ready (this browser can’t show it)':pic.pbusy?'Encoding…':'—';
+  el.innerHTML=`<div class="pd-hd"><b>Send a photo</b><small>${esc(pic.name)}</small><button type="button" class="x" id="pdX" title="Close (Esc)" aria-label="Close">×</button></div>
+    ${picModes()}<div class="pd-body"><div class="pd-prev">${prev}</div><div class="pd-ctl">
+      <label for="pdLevel">Detail</label><select id="pdLevel">${PHOTO_LEVELS.map(l=>`<option value="${l.id}"${l.id===pic.level?' selected':''}>${l.label} (${l.bytes.toLocaleString('en-US')} bytes)</option>`).join('')}</select>
+      <label for="pdCap">Caption</label><input id="pdCap" maxlength="100" autocomplete="off" placeholder="optional" value="${esc(pic.caption)}"></div></div>
+    ${r?`<div class="pd-fit">${r.width}×${r.height} · ${n} pieces · ${r.payload.length.toLocaleString('en-US')} bytes · about ${fmtSecs(n*PHOTO_PIECE_SECS)} on air</div>`:''}
+    ${pic.pbusy?`<div class="pd-fit" id="pdStatus">Encoding… ${esc(pic.pbusy)}</div>`:''}
+    ${why?`<div class="err">${esc(why)}</div>`:''}${pic.perr?`<div class="err" role="alert">${esc(pic.perr)}</div>`:''}
+    <div class="pd-acts"><span>Announced on this channel, then its pieces go out on MediaMesh, as the phone apps send photos. Listeners who miss some ask for them, and Watch answers.</span><button type="button" class="go" id="pdSend" ${!r||why||pic.pbusy?'disabled':''}>Send</button></div>`;
+  if(typing){const c=document.getElementById('pdCap');c.focus();c.setSelectionRange(c.value.length,c.value.length)}
+}
+/** Send the photo encoded: announced on the channel, then its pieces (the server does both). */
+function sendPhoto(){
+  const r=pic.photo, t=photoTab(); if(!r||!t||photoWhyNot())return;
+  if(document.getElementById('send').disabled){status(linkStatus?.state==='connected'?'Choose a channel first':'Connect the radio to send a photo');return}
+  let bin=''; for(const b of r.payload)bin+=String.fromCharCode(b);
+  send({type:'sendPhoto',channel:t.index,data:btoa(bin),aspect:r.aspect,caption:pic.caption.trim()});
+  pic.caption=''; closePic(); document.getElementById('txt').focus(); status('Sending the photo…');
 }
 /** Send the fitted picture where the message box would: as channel data on a channel (when the radio can), else as text. */
 /** MeshCore Open shows a picture or drawing only when it's the whole message: a reply would put "@[name] " before it. */
@@ -2280,8 +2409,13 @@ document.getElementById('txt').addEventListener('paste',e=>{if(radioKind!=='mesh
   const f=[...(e.clipboardData?.files||[])].find(x=>/^image\//.test(x.type)); if(f){e.preventDefault();openPic(f)}});
 {const el=document.getElementById('picdlg');
   el.addEventListener('click',e=>{const id=e.target.id;
-    if(id==='pdX'){closePic();document.getElementById('picBtn').focus()} else if(id==='pdFit')picFit(); else if(id==='pdSend')sendPic()});
-  el.addEventListener('change',e=>{const id=e.target.id; if(!pic.opts)return;
+    const pm=e.target.closest('[data-pmode]');
+    if(pm){if(pic.mode!==pm.dataset.pmode){pic.mode=pm.dataset.pmode;if(pic.mode==='photo')photoEncode();else picSmall()}return}
+    if(id==='pdX'){closePic();document.getElementById('picBtn').focus()} else if(id==='pdFit')picFit(); else if(id==='pdSend')pic.mode==='photo'?sendPhoto():sendPic()});
+  el.addEventListener('input',e=>{if(e.target.id==='pdCap')pic.caption=e.target.value});
+  el.addEventListener('change',e=>{const id=e.target.id;
+    if(id==='pdLevel'){pic.level=e.target.value;photoEncode();return}
+    if(!pic.opts)return;
     if(id==='pdSize')pic.opts.longest=+e.target.value; else if(id==='pdColors')pic.opts.colors=+e.target.value; else if(id==='pdDither')pic.dither=e.target.checked; else return;
     picTry()});
   el.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();closePic();document.getElementById('picBtn').focus()}});
@@ -2499,14 +2633,44 @@ function clipOf(text){
   return {kind:m[1]==='VI1'?'photo':'video', sid:sid.toString(16).padStart(8,'0'), pieces:n};
 }
 const clips=new Map(); // sid -> {state:'loading'|'done'|'none', have, pieces, complete, thumb, photo (image URLs), why, stale}
-const clipSlot=c=>`<span class="mimg" data-sid="${c.sid}" data-kind="${c.kind}" data-pieces="${c.pieces}">${clipHtml(c.sid,c.kind,c.pieces)}</span>`;
-function clipHtml(sid,kind,pieces){
-  const c=clips.get(sid); if(!c||c.state==='none')return '';
-  if(c.state==='loading'&&!c.thumb&&!c.photo)return '';
+const mediaFetches=new Map(); // sid -> the latest {state:'asking'|'failed', asks, asked, have, pieces, error} of asking for its pieces
+const mediaSends=new Map(); // sid -> the latest {state, sent, pieces, error} of sending a photo from here, or answering for it
+/** How sending a photo from here goes, under it in the chat. */
+function sendHtml(sid){
+  const s=mediaSends.get(sid); if(!s)return '';
+  const t=s.state==='announcing'?'📤 Announcing…':s.state==='pushing'?`📤 Sending ${s.sent} of ${s.pieces} pieces…`
+    :s.state==='answering'?`📤 Answering a request: ${s.sent} of ${s.pieces} pieces`:s.state==='sent'?'📤 Sent'
+    :`Stopped after ${s.sent} of ${s.pieces} pieces${s.error?': '+s.error:''}`;
+  return `<span class="fetch${s.state==='failed'?' err':''}">${esc(t)}</span>`;
+}
+function onMediaSend(s){mediaSends.set(s.sid,s);paintClip(s.sid)}
+const clipSlot=(c,chan)=>`<span class="mimg" data-sid="${c.sid}" data-kind="${c.kind}" data-pieces="${c.pieces}"${chan?' data-chan="1"':''}>${clipHtml(c.sid,c.kind,c.pieces,chan)}</span>`;
+function clipHtml(sid,kind,pieces,chan){
+  const c=clips.get(sid), ask=(chan?fetchHtml(sid,kind,c):'')+sendHtml(sid);
+  if(!c||c.state==='none'||(c.state==='loading'&&!c.thumb&&!c.photo))return ask;
   const img=c.photo||c.thumb, of=`${c.have} of ${c.pieces||pieces} pieces heard`;
   const pic=img?`<img src="${img}" data-view="${sid}" class="${c.photo?'':'thumb'}" alt="${kind==='video'?'Video preview':'Photo'}" title="${c.photo?'Show it larger':kind==='video'?'The video\'s preview: Watch can\'t play videos':'A preview, while the rest is on its way'}">`:'';
   const note=c.photo?'':c.why?esc(c.why):kind==='video'&&c.thumb?'Video preview (Watch can\'t play videos)':c.have?`📥 ${of}`:'';
-  return pic+(note?`<span title="Pieces are heard when someone fetches the ${kind} on this channel">${note}</span>`:'');
+  return pic+(note?`<span title="Pieces are heard when someone fetches the ${kind} on this channel">${note}</span>`:'')+ask;
+}
+/** Asking for a channel photo's missing pieces (MeshCore): the button, or how the asking goes. */
+function fetchHtml(sid,kind,c){
+  if(radioKind!=='meshcore'||c?.complete)return '';
+  const f=mediaFetches.get(sid);
+  if(f?.state==='asking'){
+    const what=f.asks?`Asking for ${f.asked} missing piece${f.asked===1?'':'s'}… (ask ${f.asks})`:'Asking…';
+    return `<span class="fetch">📥 ${what}</span>`;
+  }
+  const why=f?.state==='failed'&&f.error?`<span class="err">${esc(f.error)}</span>`:'';
+  return `<span class="fetch"><button class="act" data-fetch="${sid}" title="Ask on this channel for the pieces Watch hasn't heard. Whoever has the ${kind} sends them, which uses some of the channel's airtime">📥 ${why?'Try again':'Get '+kind}</button>${why}</span>`;
+}
+function askClip(sid){mediaFetches.set(sid,{state:'asking',asks:0,asked:0});lastFetch=sid;paintClip(sid);send({type:'fetchMedia',sid})}
+let lastFetch=null;
+/** How asking for a clip's pieces goes (from the server). */
+function onMediaFetch(f){
+  if(f.state==='done'){mediaFetches.delete(f.sid);const c=clips.get(f.sid);if(c&&c.state==='loading')c.stale=true;else loadClip(f.sid)}
+  else mediaFetches.set(f.sid,f);
+  paintClip(f.sid);
 }
 const b64bytes=s=>Uint8Array.from(atob(s||''),ch=>ch.charCodeAt(0));
 /** A clip's parts: [1][photo] or [2][thumbnail length][thumbnail][photo]; videos start [3 or 4][length][thumbnail]. */
@@ -2552,7 +2716,7 @@ async function loadClip(sid){
   }catch{c.state='none'}
   finally{paintClip(sid); if(c.stale)loadClip(sid)}
 }
-function paintClip(sid){for(const el of document.querySelectorAll(`#msgs .mimg[data-sid="${sid}"]`))el.innerHTML=clipHtml(sid,el.dataset.kind,+el.dataset.pieces)}
+function paintClip(sid){for(const el of document.querySelectorAll(`#msgs .mimg[data-sid="${sid}"]`))el.innerHTML=clipHtml(sid,el.dataset.kind,+el.dataset.pieces,!!el.dataset.chan)}
 /** After the messages are drawn: fetch what Watch has of each photo or video shown. */
 function fillClips(){for(const el of document.querySelectorAll('#msgs .mimg[data-sid]')){const sid=el.dataset.sid;if(!clips.has(sid))loadClip(sid)}}
 /** More pieces of a clip were heard. */
@@ -2675,6 +2839,7 @@ function notePace(){
 }
 document.getElementById('msgs').onclick=e=>{
   const pic=e.target.closest('img[data-view]'); if(pic){viewClip(pic.dataset.view);return}
+  const fb=e.target.closest('[data-fetch]'); if(fb){askClip(fb.dataset.fetch);return}
   if(e.target.closest('a[href]'))return; // a link opens in a new tab, and doesn't pick the person to answer
   const sp=e.target.closest('[data-showpic]'); if(sp){shownPics.add(sp.dataset.showpic);renderMsgs();return}
   if(e.target.closest('[data-media-close]')){closeMedia();return}
@@ -2771,7 +2936,7 @@ function connect(){
   const ws=sock=new WebSocket('ws://'+location.host);
   ws.onopen=renderStatus; ws.onclose=()=>{renderStatus();checkSignedIn();setTimeout(connect,2000)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);
-    if(m.type==='snapshot'){if(m.radio&&onRadio(m.radio))return;applyCaps(m);if(TL.mode==='history')leaveHistory();loadAlerts(m);if('firmware' in m)firmware=m.firmware??null;if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);if('staleDays' in m)staleDays=m.staleDays;if('scanReadyAt' in m)scanReadyAt=m.scanReadyAt||0;contactsMax=m.contactsMax??null;channelData=!!m.channelData;showPicBtn();contactBusy.clear();logins.clear();nodeStatus.clear();(m.logins||[]).forEach(l=>logins.set(l.num,{state:'ok',admin:l.admin}));repRoutes.clear();routeDraft.clear();(m.repeaterRoutes||[]).forEach(r=>repRoutes.set(r.num,{mode:r.mode,path:r.path}));renderRefreshBtns();linkStatus=m.link||null;radioSettings=m.settings||null;if('canEditSettings' in m)canEditSettings=!!m.canEditSettings;setForm.edits={};setForm.saving=false;renderStatus();renderPicker();loadHistory(m)}
+    if(m.type==='snapshot'){if(m.radio&&onRadio(m.radio))return;applyCaps(m);if(TL.mode==='history')leaveHistory();loadAlerts(m);if('firmware' in m)firmware=m.firmware??null;if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);if('staleDays' in m)staleDays=m.staleDays;if('scanReadyAt' in m)scanReadyAt=m.scanReadyAt||0;contactsMax=m.contactsMax??null;channelData=!!m.channelData;showPicBtn();mediaFetches.clear();(m.mediaFetches||[]).forEach(f=>mediaFetches.set(f.sid,f));(m.mediaSends||[]).forEach(s=>mediaSends.set(s.sid,s));contactBusy.clear();logins.clear();nodeStatus.clear();(m.logins||[]).forEach(l=>logins.set(l.num,{state:'ok',admin:l.admin}));repRoutes.clear();routeDraft.clear();(m.repeaterRoutes||[]).forEach(r=>repRoutes.set(r.num,{mode:r.mode,path:r.path}));renderRefreshBtns();linkStatus=m.link||null;radioSettings=m.settings||null;if('canEditSettings' in m)canEditSettings=!!m.canEditSettings;setForm.edits={};setForm.saving=false;renderStatus();renderPicker();loadHistory(m)}
     else if(m.type==='link'){linkStatus=m.link;if(m.link?.state!=='connected'&&logins.size){logins.clear();if(selected!=null)renderCard()}renderStatus();renderPicker()}
     else if(m.type==='firmware'){firmware=m.firmware;renderPicker()}
     else if(m.type==='me')setMe(m.num);
@@ -2787,6 +2952,7 @@ function connect(){
     else if(m.type==='repeaterSettings')onRepeaterSettings(m);
     else if(m.type==='repeaterSaved')onRepeaterSaved(m);
     else if(m.type==='repeaterCmd')onRepeaterCmd(m);
+    else if(m.type==='radioCmd')onRadioCmd(m);
     else if(m.type==='status')onNodeStatus(m);
     else if(m.type==='contactsMax'){contactsMax=m.max;renderNodes()}
     else if(m.type==='channelData'){channelData=!!m.on;renderPic();renderDraw()}
@@ -2803,6 +2969,8 @@ function connect(){
     else if(m.type==='radios')onRadios(m);
     else if(m.type==='gifConfig')onGifConfig(m);
     else if(m.type==='error'&&/^GIPHY key not saved/.test(m.text)){gifP.keyErr=m.text.replace(/^[^:]+: /,'');renderGifs()}
+    else if(m.type==='error'&&/^Photo not asked for/.test(m.text)&&lastFetch){const sid=lastFetch;lastFetch=null;
+      const f=mediaFetches.get(sid);if(!f||f.state==='asking')mediaFetches.set(sid,{state:'failed',error:m.text.replace(/^[^:]+: /,'')});paintClip(sid)}
     else if(m.type==='error'&&/^Settings not saved/.test(m.text)){setForm.saving=false;setForm.err=m.text;renderPicker()}
     else if(m.type==='error'&&chd.busy&&/^(Channel not|Could not show the channel)/.test(m.text)){chd.busy='';chd.err=m.text.replace(/^[^:]+: /,'');renderChannels()}
     else if(m.type==='channelAdded'){chd.busy='';chd.err='';chd.fresh=m.index;chd.draft={};status(`Added ${m.name}`);msgTab='ch'+m.index;try{localStorage.setItem('msgTab',msgTab)}catch{};renderMsgs();renderComposer();renderChannels()}
@@ -2814,6 +2982,8 @@ function connect(){
     else if(m.type==='textHeard')textHeard(m);
     else if(m.type==='messagePath')onMessagePath(m);
     else if(m.type==='media')onMedia(m);
+    else if(m.type==='mediaFetch')onMediaFetch(m);
+    else if(m.type==='mediaSend')onMediaSend(m);
     else if(m.type==='packet')traffic(m); else if(m.type==='text')text(m)};
 }
 document.getElementById('chat').onsubmit=()=>{
