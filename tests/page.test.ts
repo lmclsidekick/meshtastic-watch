@@ -2697,6 +2697,36 @@ describe("MeshCore radios", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("tags channel messages with their region, and says which region the composer sends in", async () => {
+    const regions = (ch0: string) => ({ fields: [
+      { key: "region.name", section: "Channels & regions", label: "Default region", type: "text", value: "sea" },
+      { key: "region.ch.0", section: "Channels & regions", label: "Public", type: "select", value: ch0,
+        options: [{ value: "", label: "Default (sea)" }, { value: "-", label: "No region" }, { value: "pnw", label: "pnw" }] },
+    ] });
+    page = await bootPage({ api: mcApi });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: { ...MC_CAPS, settings: true }, links: [], pings: [], neighbors: [], messages: [], packets: [], settings: regions("pnw"), canEditSettings: true }));
+    await page.wait(100);
+    const t = Date.now();
+    page.send({ type: "text", mid: 61, time: t, from: B, to: BCAST, channel: 0, text: "tagged sea", path: { hops: 1, region: "sea" } });
+    page.send({ type: "text", mid: 62, time: t, from: A, to: BCAST, channel: 0, text: "tagged unknown", path: { hops: 1, region: "" } });
+    page.send({ type: "text", mid: 63, time: t, from: A, to: BCAST, channel: 0, text: "not tagged", path: { hops: 1 } });
+    page.send({ type: "text", mid: 64, time: t, from: ME, to: BCAST, channel: 0, text: "mine untagged", path: { region: "-" } });
+    await page.wait(20);
+    const tag = (s: string) => page!.$$("#msgs .row").find((r: any) => text(r).includes(s))?.querySelector(".st.rgn");
+    expect(text(tag("tagged sea"))).toBe("sea");
+    expect(text(tag("tagged unknown"))).toBe("region ?");
+    expect(tag("not tagged")).toBeFalsy();
+    expect(text(tag("mine untagged"))).toBe("no region");
+    expect(page.$("#txt").placeholder).toMatch(/· region pnw$/);              // Public has its own region
+    page.send({ type: "settings", settings: regions("") });
+    await page.wait(20);
+    expect(page.$("#txt").placeholder).toMatch(/· region sea$/);              // back to the default
+    page.send({ type: "settings", settings: regions("-") });
+    await page.wait(20);
+    expect(page.$("#txt").placeholder).toMatch(/· no region$/);
+    expect(page.errors).toEqual([]);
+  });
+
   it("labels photo pieces and requests for pieces in the Traffic feed", async () => {
     page = await bootPage({ api: mcApi });
     page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, links: [], pings: [], neighbors: [], messages: [],

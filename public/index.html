@@ -146,6 +146,7 @@
  #msgs .mine .bub{background:var(--me);border-color:var(--meb);color:var(--me-ink);border-radius:16px 16px 4px 16px}
  #msgs .mine.cont .bub{border-top-right-radius:6px;border-top-left-radius:16px} #msgs .mine:has(+ .cont) .bub{border-bottom-left-radius:16px;border-bottom-right-radius:6px}
  #msgs .meta{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;margin:3px 10px 0;font-size:11px;color:var(--mut)}
+ #msgs .st.rgn{padding:0 6px;border-radius:6px;background:color-mix(in srgb,var(--acc) 14%,transparent);color:var(--fg)} #msgs .meta .st.rgn::before{content:none}
  #msgs .meta time{float:none;font-size:11px} #msgs .meta .st{margin-left:0} #msgs .meta time+.st::before{content:"·";margin-right:6px;color:var(--mut)}
  #msgs .msg .acts{position:absolute;top:4px;right:6px;float:none;margin:0;padding:2px 4px;border-radius:999px;background:var(--bg3);border:1px solid var(--line);box-shadow:0 2px 8px rgba(0,0,0,.35);z-index:2}
  #msgs .mine .acts{right:auto;left:6px} #msgs .msg .acts button{padding:1px 4px}
@@ -1524,7 +1525,7 @@ function saveSettings(){
   setForm.saving=true; setForm.msg=''; setForm.err=''; setForm.restart=Object.keys(E).some(k=>setField(k)?.restart);
   send({type:'saveSettings',settings:{...E}}); renderSettingsPage();
 }
-function onSettings(m){radioSettings=m.settings||null; const a=document.activeElement; if(!$sp().contains(a)||!(a?.dataset?.set||a?.id==='sCmd'))renderSettingsPage()}
+function onSettings(m){radioSettings=m.settings||null; renderComposer(); const a=document.activeElement; if(!$sp().contains(a)||!(a?.dataset?.set||a?.id==='sCmd'))renderSettingsPage()}
 function onSettingsSaved(){setForm.saving=false;setForm.edits={};setForm.err='';setForm.msg=setForm.restart?'Saved. The radio may restart: it reconnects by itself.':'Saved.';renderSettingsPage()}
 // ---- managing a MeshCore repeater logged in to as admin: settings, actions and a command line, in this panel ----
 const repSettings=new Map(); // num -> {state:'loading'|'ok'|'fail', fields, failed, read, of, error}
@@ -2206,6 +2207,20 @@ function arrivedTag(m){
     n?`then heard ${n} more time${n>1?'s':''} as other repeaters passed it on`:''].filter(Boolean).join(', ');
   return `<span class="st hops" title="${esc(title)}">${[hops,rep].filter(Boolean).join(' · ')}</span>`;
 }
+/** MeshCore channel message: the region it was tagged with (sent in, for ours), as a small tag after the status. */
+function regionTag(m){
+  const r=m.path?.region; if(r==null||m.to!==BROADCAST)return '';
+  const [txt,title]=r==='-'?['no region','Sent without a region: repeaters that pass on only their region’s messages drop it']
+    :r===''?['region ?','Tagged with a region not listed under Settings › Channels & regions › Regions used around you']
+    :[r,`Tagged with the region ${r}: ${m.from===me?'sent in it':'repeaters set to that region pass it on'}`];
+  return `<span class="st rgn" title="${esc(title)}">${esc(txt)}</span>`;
+}
+/** The region a message typed on this channel goes out in ("" for none), from the settings; null when not known. */
+function channelRegion(index){
+  const f=radioSettings?.fields?.find(x=>x.key===`region.ch.${index}`); if(!f)return null;
+  const v=f.key in setForm.edits?setForm.edits[f.key]:f.value, def=radioSettings.fields.find(x=>x.key==='region.name')?.value||'';
+  return v==='-'?'':v||def;
+}
 function heardTag(n,byNums){
   const by=byNums.map(x=>nodes.get(x)?.name||label(x)).join(', ');
   return `<span class="st heard" title="${esc(`Repeaters passed it on ${n} time${n>1?'s':''}${by?`, heard from ${by}`:''}`)}">✓ heard ${n} repeat${n>1?'s':''}</span>`;
@@ -2340,7 +2355,7 @@ function renderMsgs(){
     const picker=reactFor===m.mid?`<span class="picker">${REACTIONS.map(e=>`<button type="button" data-emoji="${e}" data-for="${m.mid}" aria-label="React ${e}">${e}</button>`).join('')}</span>`:'';
     const route=pathOpen===m.mid&&m.path?pathView(m):'';
     const mine=m.from===me, hue=senderHue(m), av=mine?'':`<span class="av" aria-hidden="true">${esc(avatarText(senderName(m)))}</span>`;
-    return day+`<div class="row msg${mine?' mine':''}${cont?' cont':''}"${dmAttr}${midAttr} style="--ah:${hue}">${av}<div class="col">${acts}<b class="who">${who}</b><div class="bub">${quote}${msgBody(m)}${route}${picker}</div><div class="meta"><time>${hhmm(m.time)}</time>${msgStatus(m)}</div>${chips}</div></div>`}).join('');
+    return day+`<div class="row msg${mine?' mine':''}${cont?' cont':''}"${dmAttr}${midAttr} style="--ah:${hue}">${av}<div class="col">${acts}<b class="who">${who}</b><div class="bub">${quote}${msgBody(m)}${route}${picker}</div><div class="meta"><time>${hhmm(m.time)}</time>${msgStatus(m)}${regionTag(m)}</div>${chips}</div></div>`}).join('');
   el.scrollTop=msgStick?el.scrollHeight:top;
   fillClips();
   if(msgTab==='dm')renderComposer();
@@ -2995,7 +3010,7 @@ function renderComposer(){
   else if(dm!=null&&t.dataset.to)t.placeholder=`Direct message to ${label(dm)}  (click the map to cancel)`;
   else if(dm!=null)t.placeholder=`Reply to ${label(dm)}  (click a message or node to change)`;
   else if(msgTab==='dm')t.placeholder='Click a node to send it a direct message';
-  else t.placeholder=`Message ${tab?tab.name:'channel'}…`;
+  else{const r=tab?.index!=null?channelRegion(tab.index):null; t.placeholder=`Message ${tab?tab.name:'channel'}…${r?` · region ${r}`:r===''&&radioSettings?.fields?.find(x=>x.key==='region.name')?.value?' · no region':''}`}
   b.disabled=!radioUp||(msgTab==='dm'&&dm==null&&!replyingTo);
   document.querySelectorAll('#msgs .row[data-peer]').forEach(r=>r.classList.toggle('to',+r.dataset.peer===dm));
   renderRoom();

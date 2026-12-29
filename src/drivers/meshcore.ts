@@ -400,6 +400,10 @@ export class MeshCoreDriver implements RadioDriver {
    */
   private region?: string;
   private regionSaved = false;
+  /** The firmware's version code from device info (0 when unknown): "No region" for a channel needs 12 or later. */
+  private fwVer = 0;
+  /** Each channel's own region, by channel name: a region name, or "-" for none. Others use the radio's region. */
+  private chanRegions?: Record<string, string>;
   /**
    * Device-info bytes newer firmware sends past what meshcore.js reads: client repeat (byte 80) and the path hash mode
    * (81: 0-2, one to three bytes per hop). Undefined: older firmware, which has neither.
@@ -526,6 +530,7 @@ export class MeshCoreDriver implements RadioDriver {
       const { model, version } = deviceModel(info?.manufacturerModel ?? "");
       if (info?.firmware_build_date) s.setFirmware(firmwareLabel(info.firmwareVer, String(info.firmware_build_date).trim(), version));
       this.channelData = Number(info?.firmwareVer) >= CHANNEL_DATA_MIN_FIRMWARE;
+      this.fwVer = Number(info?.firmwareVer) || 0;
       s.emit({ type: "channelData", on: this.channelData });
       if (model) s.updateOwn({ hw: model });
       const max = Number(info?.reserved?.[0]) * 2; // the firmware sends its contact capacity halved, to fit a byte
@@ -537,6 +542,7 @@ export class MeshCoreDriver implements RadioDriver {
     await st.run("region", () => this.loadRegion());
     await st.run("clock", () => this.syncClock());
     await st.run("channels", () => this.loadChannels(), (n) => `${n} slot${n === 1 ? "" : "s"}`);
+    s.emit({ type: "settings", settings: this.settings() });
     await st.run("battery", () => this.pollBattery());
     this.messagesThenContacts();
     this.pollTimer = setInterval(() => void this.pollBattery(), this.opts.pollMs);
@@ -811,6 +817,7 @@ export class MeshCoreDriver implements RadioDriver {
     // Read it back, so the list shows what the radio really keeps
     try { this.useSlot(index, await this.run(`channel ${index}`, () => this.conn.getChannel(index))); }
     catch { this.useSlot(index, { name: key ? name : "", secret: key ?? new Uint8Array(16) }); }
+    this.state.emit({ type: "settings", settings: this.settings() }); // its region menu
   }
 
   /**
@@ -931,8 +938,8 @@ export class MeshCoreDriver implements RadioDriver {
         const opened = repeat ? null : openChannelText(pl, this.channelKeys);
         if (opened) {
           const lastSnr = Number.isFinite(d.lastSnr) ? d.lastSnr : undefined;
-          const route = p.path.map((h) => this.hop(h));
-          this.ourMessage(pid, opened, { hops: route.length, route, ...(lastSnr != null ? { snr: lastSnr } : {}) });
+          const route = p.path.map((h) => this.hop(h)), region = p.scope ? this.regionOf(p.scope, p.typeNum, pl) : undefined;
+          this.ourMessage(pid, opened, { hops: route.length, route, ...(lastSnr != null ? { snr: lastSnr } : {}), ...(region != null ? { region } : {}) });
         }
         const said = opened ? splitSender(opened.text) : undefined, name = said?.name;
         if (name) { from = this.nodeNamed(name); if (!from) fromName = name; }
@@ -1006,7 +1013,7 @@ export class MeshCoreDriver implements RadioDriver {
       s.emit({ type: "textHeard", id: echo.id, copies: echo.copies, by: [...echo.by] });
       // the route this copy took: from us, through each repeater that passed it on
       echo.routes.push({ route: p.path.map((h) => this.hop(h)), ...(Number.isFinite(d.lastSnr) ? { snr: d.lastSnr } : {}) });
-      if (echo.mid != null) s.setMessagePath(echo.mid, { copies: echo.routes });
+      if (echo.mid != null) s.setMessagePath(echo.mid, { ...(s.message(echo.mid)?.path?.region != null ? { region: s.message(echo.mid)!.path!.region } : {}), copies: echo.routes });
     }
     const snr = Number.isFinite(d.lastSnr) ? d.lastSnr : undefined;
     // A flooded packet names every repeater it passed, oldest first (0: one that can't be told apart), for the map
@@ -1216,10 +1223,10 @@ export class MeshCoreDriver implements RadioDriver {
     if (!name) throw new Error("The radio's name isn't known yet");
     const data = mcoimgChannelData(name, app);
     if (data.length > MCOIMG_CHANNEL_DATA_MAX) throw new Error(`The picture is ${data.length - MCOIMG_CHANNEL_DATA_MAX} bytes too big to send in one packet`);
-    s.recordMessage({ from: me, to: BROADCAST, channel, text }, id);
+    s.recordMessage({ from: me, to: BROADCAST, channel, text, ...this.sentPath(channel) }, id);
     this.sending.set(id, "Radio disconnected before it sent the picture");
     const frame = Uint8Array.from([SEND_CHANNEL_DATA, channel, FLOOD, MCOIMG_DATA_TYPE & 0xff, MCOIMG_DATA_TYPE >> 8, ...data]);
-    this.run("send picture", () => this.sendExpecting(frame, Constants.ResponseCodes.Ok, { 2: "no such channel on the radio", 3: "the radio is busy" })).then(
+    this.run("send picture", () => this.scoped(channel, () => this.sendExpecting(frame, Constants.ResponseCodes.Ok, { 2: "no such channel on the radio", 3: "the radio is busy" }))).then(
       () => { if (this.sending.delete(id)) s.emit({ type: "textStatus", id, ok: true }); },
       (e) => { if (this.sending.delete(id)) s.emit({ type: "textStatus", id, ok: false, error: e?.message ?? "The radio refused the picture" }); });
   }
@@ -1233,8 +1240,8 @@ export class MeshCoreDriver implements RadioDriver {
     if (this.stopped) throw new Error("Radio is not connected right now");
     if (!this.channelData) throw new Error("This radio's firmware can't send channel data, which photos need");
     const frame = Uint8Array.from([SEND_CHANNEL_DATA, channel, FLOOD, MEDIA_DATA_TYPE & 0xff, MEDIA_DATA_TYPE >> 8, ...data]);
-    await this.run("send a photo piece", () => this.sendExpecting(frame, Constants.ResponseCodes.Ok,
-      { 2: "no such channel on the radio", 3: "the radio is busy" }));
+    await this.run("send a photo piece", () => this.scoped(channel, () => this.sendExpecting(frame, Constants.ResponseCodes.Ok,
+      { 2: "no such channel on the radio", 3: "the radio is busy" })));
   }
 
   async sendMediaRequest(channel: number, sid: string, missing: number[], salt: number) {
@@ -1244,8 +1251,8 @@ export class MeshCoreDriver implements RadioDriver {
     if (!key || key.length < 6) throw new Error("The radio's key isn't known yet");
     const data = mediaRequest(sid, key, missing, salt);
     const frame = Uint8Array.from([SEND_CHANNEL_DATA, channel, FLOOD, MEDIA_DATA_TYPE & 0xff, MEDIA_DATA_TYPE >> 8, ...data]);
-    await this.run("ask for photo pieces", () => this.sendExpecting(frame, Constants.ResponseCodes.Ok,
-      { 2: "no such channel on the radio", 3: "the radio is busy" }));
+    await this.run("ask for photo pieces", () => this.scoped(channel, () => this.sendExpecting(frame, Constants.ResponseCodes.Ok,
+      { 2: "no such channel on the radio", 3: "the radio is busy" })));
   }
 
   /**
@@ -1264,11 +1271,11 @@ export class MeshCoreDriver implements RadioDriver {
       onChannel ? `, counting "${radioName}: " in front` : "");
     if (long) throw new Error(long);
     if (onChannel) {
-      const { mid } = s.recordMessage({ from: me, to: BROADCAST, channel, text: shown, ...link }, id);
+      const { mid } = s.recordMessage({ from: me, to: BROADCAST, channel, text: shown, ...link, ...this.sentPath(channel) }, id);
       const myName = s.nodes.get(me)?.name; // the radio puts "Name: " before the text
       if (myName) this.sentOnChannel = [...this.sentOnChannel.slice(-49), { id, mid, channel, line: `${myName}: ${text}`, at: s.now() }];
       this.sending.set(id, "Radio disconnected before it sent the message");
-      this.run("send", () => this.conn.sendChannelTextMessage(channel, text)).then(
+      this.run("send", () => this.scoped(channel, () => this.conn.sendChannelTextMessage(channel, text))).then(
         () => { if (this.sending.delete(id)) s.emit({ type: "textStatus", id, ok: true }); },
         (e) => { if (this.sending.delete(id)) fail(e?.message ?? "The radio refused the message"); });
       return;
@@ -1462,6 +1469,50 @@ export class MeshCoreDriver implements RadioDriver {
     } catch (e) {
       // firmware before regions (v8): there is nothing to set
       if ((e as any)?.code !== ERR_UNSUPPORTED) console.warn(`[meshcore] couldn't set the radio's region: ${(e as Error)?.message ?? e}`);
+    }
+  }
+
+  /** What a channel's region setting is kept under: its name (slots can move), or its slot for an unnamed one. */
+  private chanKey(channel: number) {
+    const c = this.state.channels().find((x) => x.index === channel);
+    return c?.named && c.name ? c.name : `slot ${channel}`;
+  }
+  private channelRegions(): Record<string, string> {
+    if (!this.chanRegions) {
+      try { this.chanRegions = JSON.parse(this.state.database?.getMeta("channelRegions") ?? "{}") ?? {}; } catch { this.chanRegions = {}; }
+    }
+    return this.chanRegions!;
+  }
+  /**
+   * "No region" can be offered for a channel only where the radio can really send untagged: firmware 12 on has a
+   * command for it; firmware that doesn't keep a region falls back to none. Firmware 11 falls back to its saved one.
+   */
+  private noRegionOk() { return this.fwVer >= 12 || !this.regionSaved; }
+  /** The region a channel's messages go out in when it isn't the radio's own: a name, or "-" for none; else undefined. */
+  private channelScope(channel: number): string | undefined {
+    if (this.region === undefined) return undefined;           // firmware without regions
+    const v = this.channelRegions()[this.chanKey(channel)];
+    if (!v || (v === "-" && (!this.noRegionOk() || !this.region)) || v === this.region) return undefined;
+    return v;
+  }
+  /** For a message sent on a channel: the region it goes out in ("-" sent untagged while the radio has a region). */
+  private sentPath(channel: number): { path?: MessagePath } {
+    const r = this.channelScope(channel) ?? this.region;
+    return r ? { path: { region: r } } : {};
+  }
+  /**
+   * Run a send on a channel (inside run()) in that channel's region: set it, send, and put the radio's region back,
+   * all in one step of the command queue, so nothing else goes out in it. Channels in the radio's region just send.
+   */
+  private async scoped<T>(channel: number, send: () => Promise<T>): Promise<T> {
+    const want = this.channelScope(channel);
+    if (want === undefined) return send();
+    if (want === "-" && this.fwVer >= 12) await this.sendExpecting(Uint8Array.of(SET_FLOOD_SCOPE, 1), Constants.ResponseCodes.Ok);
+    else await this.useRegion(want === "-" ? "" : want);
+    try { return await send(); }
+    finally {
+      try { await this.useRegion(this.region ?? ""); }
+      catch (e) { console.warn(`[meshcore] couldn't put the radio's region back: ${(e as Error)?.message ?? e}`); }
     }
   }
 
@@ -1948,13 +1999,26 @@ export class MeshCoreDriver implements RadioDriver {
       { key: "contacts.autoAdd", section: "Contacts", label: "Add new contacts automatically", type: "bool", value: !x.manualAddContacts,
         help: "Off: nodes heard advertising show here, and you add the ones you want from their card" },
     ];
-    if (this.region !== undefined) fields.push({ key: "region.name", section: "Region", label: "Region", type: "text", value: this.region, maxBytes: 30, optional: true,
-      help: "The region your messages are tagged with, e.g. sea (as in the MeshCore app). Repeaters set to pass on only " +
+    if (this.region !== undefined) fields.push({ key: "region.name", section: "Channels & regions", label: "Default region", type: "text", value: this.region, maxBytes: 30, optional: true,
+      help: "The region messages are tagged with unless a channel picks another (below), e.g. sea (as in the MeshCore app). Repeaters set to pass on only " +
         "their region's messages drop untagged ones. Blank: none." +
         (this.regionSaved ? "" : " This radio's firmware can't keep it, so the app sets it each time it connects.") });
-    fields.push({ key: "region.labels", section: "Region", label: "Regions to recognize", type: "text", value: this.regionLabelsText(), maxBytes: 200,
-      optional: true, help: "Region names to show on Traffic packets tagged with them, separated by spaces or commas, e.g. west pnw wa sea. " +
-        "Your own region is always recognized. A packet tagged with a region not listed shows as ?. Kept by this app, not on the radio." });
+    fields.push({ key: "region.labels", section: "Channels & regions", label: "Regions used around you", type: "text", value: this.regionLabelsText(), maxBytes: 200,
+      optional: true, help: "Region names used on your mesh, separated by spaces or commas, e.g. west pnw wa sea. A channel can use any of them " +
+        "(below), and Traffic and messages tagged with one show its name. Your own region is always recognized; one not listed shows as ?. " +
+        "Kept by this app, not on the radio." });
+    if (this.region !== undefined) {
+      const chans = this.state.channels().sort((a, b) => a.index - b.index), regions = this.channelRegions();
+      chans.forEach((ch, i) => {
+        const v = regions[this.chanKey(ch.index)] ?? "", names = [...new Set([...this.regionLabelsText().split(" ").filter(Boolean), ...(v && v !== "-" ? [v] : [])])];
+        fields.push({ key: `region.ch.${ch.index}`, section: "Channels & regions", label: ch.named && ch.name ? ch.name : `Channel ${ch.index}`, type: "select", value: v,
+          options: [{ value: "", label: `Default (${this.region || "none"})` }, ...(this.noRegionOk() || v === "-" ? [{ value: "-", label: "No region" }] : []),
+            ...names.map((n) => ({ value: n, label: n }))],
+          ...(i === chans.length - 1 ? { help: "The region each channel's messages, photos and requests are tagged with. Default: the region above. " +
+            "Add names to the regions used around you to pick them here. Kept by this app." +
+            (this.noRegionOk() ? "" : " No region needs newer firmware when the radio keeps a region.") } : {}) });
+      });
+    }
     if (ex) fields.push({ key: "advanced.pathHash", section: "Advanced", label: "Path hash size", type: "select", value: Math.min(2, ex.pathHashMode) + 1, unit: "bytes",
       options: [1, 2, 3].map((v) => ({ value: v, label: String(v) })),
       help: "How many bytes name each repeater in a route. More tells repeaters apart better; use what your mesh uses" });
@@ -2019,6 +2083,16 @@ export class MeshCoreDriver implements RadioDriver {
       if (has("region.labels")) {
         this.regionLabels = regionNames(String(p["region.labels"]));
         this.state.database?.setMeta("regionLabels", this.regionLabels.join(" "));
+      }
+      const chanKeys = Object.keys(p).filter((k) => k.startsWith("region.ch."));
+      if (chanKeys.length) {
+        const regions = { ...this.channelRegions() };
+        for (const k of chanKeys) {
+          const v = String(p[k]), key = this.chanKey(Number(k.slice(10)));
+          if (v) regions[key] = v; else delete regions[key];
+        }
+        this.chanRegions = regions;
+        this.state.database?.setMeta("channelRegions", JSON.stringify(regions));
       }
     } finally {
       // What the radio took, even when one part was refused
