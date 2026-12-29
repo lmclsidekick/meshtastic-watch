@@ -26,6 +26,16 @@ const text = (el: any) => el.textContent.replace(/\s+/g, " ").trim();
 let page: Page | undefined;
 afterEach(() => { page?.close(); page = undefined; });
 
+describe("page colours", () => {
+  it("defines every colour variable it uses, and none in terms of itself", () => {
+    const css = readFileSync(new URL("../public/index.html", import.meta.url), "utf8").match(/<style>([\s\S]*?)<\/style>/)![1]!;
+    const defs = [...css.matchAll(/(--[\w-]+):([^;}]+)/g)];
+    for (const [, name, value] of defs) expect(value, name).not.toContain(`var(${name})`);
+    const defined = new Set([...defs.map((d) => d[1]), "--tc", "--mc", "--bh", "--ah"]);   // the last four: set on each element (team, marker, badge, avatar colour)
+    expect([...new Set([...css.matchAll(/var\((--[\w-]+)\)/g)].map((m) => m[1]))].filter((v) => !defined.has(v))).toEqual([]);
+  });
+});
+
 describe("map page", () => {
   it("boots and renders a snapshot with history", async () => {
     page = await bootPage();
