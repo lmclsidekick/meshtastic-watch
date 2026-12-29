@@ -958,6 +958,34 @@ describe("a MeshCore radio", () => {
     expect(db.mediaPieceCounts()).toEqual(new Map([["1a2b3c4d", 3]]));
   });
 
+  it("names who sent a photo's pieces (whoever announced it) and who asked for them, copies included", async () => {
+    const pub = new Uint8Array(16).fill(7), A = 0x0a0b0c0d, B = 0x0e0f1011;
+    const sidBytes = (sid: number) => [sid >>> 24, (sid >> 16) & 255, (sid >> 8) & 255, sid & 255];
+    const piece = (sid: number, index: number, path: number[][] = [[0x7f]]) => rawPacket({ type: 6, path,
+      payload: sealChannelData(pub, 0x5643, Uint8Array.from([0x57, ...sidBytes(sid), index, 1, 2, 3, index])) });
+    const ask = (key6: number[]) => rawPacket({ type: 6, path: [[0x7f]],
+      payload: sealChannelData(pub, 0x5643, Uint8Array.from([0x72, ...sidBytes(A), 0x0b, ...key6, 1, 0])) });
+    const packets = () => out.filter((m) => m.type === "packet" && m.port === "GRP_DATA");
+    radio.deliver({ kind: "channel", channel: 0, text: `Alice: VI1:${A.toString(36)}:14:3:64 IMAGE camp` });
+    radio.deliver({ kind: "channel", channel: 0, text: `Bob: VI1:${B.toString(36)}:14:3:64 IMAGE trail` });  // not a node: by name
+    await until(() => out.filter((m) => m.type === "text").length === 2);
+    radio.hear(piece(A, 0));
+    radio.hear(piece(A, 0, [[0x7f], [0x99]]));                                 // a copy another repeater passed on
+    radio.hear(piece(B, 1));
+    radio.hear(piece(0x55555555, 0));                                         // a photo no one announced: not known
+    radio.hear(ask([0x2c, 0x4e, 0x6a, 0x81, 0x22, 0x22]));                     // Alice's key: Alice asked
+    radio.hear(ask([0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff]));                     // no node with that key: its start
+    await until(() => packets().length === 6);
+    const p = packets();
+    expect(p[0]).toMatchObject({ from: ALICE, route: [RELAY], hops: 1 });     // the map draws Alice -> Ridge Relay -> here
+    expect(p[1]).toMatchObject({ from: ALICE, repeat: true });
+    expect(p[2]).toMatchObject({ from: 0, fromName: "Bob" });
+    expect(p[3].from).toBe(0);
+    expect(p[3].fromName).toBeUndefined();
+    expect(p[4]).toMatchObject({ from: ALICE });
+    expect(p[5]).toMatchObject({ from: 0, fromKey: "aa" });
+  });
+
   it("keeps a picture MeshCore Open sends as channel data as its im3: message, from the node with that name", async () => {
     const s = mgr.state, pub = new Uint8Array(16).fill(7);
     const fx = JSON.parse(readFileSync(new URL("./fixtures/mcoimg/v3-js-decoder-fixtures.json", import.meta.url), "utf8")).fixtures[0];

@@ -95,6 +95,8 @@ export class MeshState {
   private recentMsgs = new Map<number, MessageRow>();
   /** Photos and videos announced in messages, by session id (null: none was), so pieces heard can be matched. */
   private clips = new Map<string, MediaAnnouncement | null>();
+  /** Who announced each clip, by session id (null: no announcement known), so its pieces can be shown as theirs. */
+  private clipSenders = new Map<string, { from: number; fromName?: string } | null>();
   /** Repeater settings last read, by node: what changes are checked against and saved over. */
   private repeaterFields = new Map<number, SettingField[]>();
   /** Message ids when there is no history file (negative, so they never match a saved row). */
@@ -378,9 +380,21 @@ export class MeshState {
     this.emit({ type: "text", ...m, id });
     const clip = mediaAnnouncement(m.text);
     if (clip && clip.kind !== "voice") this.noteClip(clip.sid, clip);
+    if (clip) this.noteSender(clip.sid, m);
     // A reply or reaction to one of this radio's messages counts as a message to it
     this.alerts?.message(m, q != null && q.from === this.myNode && m.from !== this.myNode);
     return m;
+  }
+
+  /** Who announced the photo, video or voice clip with this session id: its pieces don't say who sends them. */
+  clipSender(sid: string): { from: number; fromName?: string } | undefined {
+    if (!this.clipSenders.has(sid)) this.noteSender(sid, this.db?.mediaAnnouncement(sid) ?? null);
+    return this.clipSenders.get(sid) ?? undefined;
+  }
+  private noteSender(sid: string, m: MessageRow | null) {
+    this.clipSenders.delete(sid);
+    this.clipSenders.set(sid, m ? { from: m.from, ...(m.fromName != null ? { fromName: m.fromName } : {}) } : null);
+    if (this.clipSenders.size > 500) this.clipSenders.delete(this.clipSenders.keys().next().value!);
   }
 
   private noteClip(sid: string, clip: MediaAnnouncement | null) {

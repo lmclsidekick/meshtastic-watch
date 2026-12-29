@@ -279,10 +279,14 @@ What you get for a MeshCore radio:
   **MediaMesh firmware**, which also listens on a second radio (radio2): packets heard there are tagged **MM**, and
   a menu at the top of Traffic shows all of them, only the main radio's, or only MediaMesh's. It appears once the
   second radio hears something. A packet heard on both is tagged and shown under both.
-  On the map, a packet the second radio heard moves as a hollow dot (a ring in its type's colour), and the legend
+  On the map, a packet the second radio heard moves as a hollow pink dot along a pink dotted line of rings, a link
+  only the second radio heard is pink and dotted, and the legend
   gets a **show radio** menu (both, main radio, MediaMesh) for the moving packets and the heard links; point at a
   link to see which radio heard it. Nodes the second radio heard directly get a **MediaMesh** filter in the node
   list, and their card says when ("Heard on MediaMesh 2m ago").
+  **Photo pieces** don't say who sent them, so Watch names whoever announced the photo (its `VI1` message), and
+  for a request for pieces, the node whose key it carries. With the sender known, the map draws a piece's whole
+  route: the sender, each repeater it passed, then your radio.
 - **Click a Traffic row** to see who sent it: its card opens and the map zooms to it. A sender known only by the name
   in its message (not in your node list yet) is looked up in the node search instead.
 
