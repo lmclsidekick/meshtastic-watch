@@ -74,6 +74,8 @@ export interface RadioDriver {
   repeaterCommand?(num: number, text: string): Promise<string>;
   /** Run a command on the radio's own command line; its reply. */
   radioCommand?(text: string): Promise<string>;
+  /** Do one of settings().actions; progress(done, total) for the long ones. Resolves with what happened, in words. */
+  radioAction?(action: string, progress: (done: number, total: number) => void): Promise<string>;
   /** The radio's own settings as form fields; null until the radio has sent them. */
   settings?(): RadioSettings | null;
   /** Change some of them: keys from settings(), checked with checkPatch. Resolves once the radio took them. */
@@ -91,7 +93,8 @@ export type SettingField = {
   section: string;
   type: "text" | "number" | "select" | "bool";
   value: string | number | boolean | null;
-  options?: { value: string | number; label: string }[];
+  /** sets: picking this choice also fills in these fields (a preset fills in the radio's frequency, bandwidth...) */
+  options?: { value: string | number; label: string; sets?: Record<string, string | number | boolean> }[];
   min?: number; max?: number; step?: number;
   /** longest text the radio takes, in UTF-8 bytes */
   maxBytes?: number;
@@ -101,7 +104,9 @@ export type SettingField = {
   /** changing it restarts the radio (or retunes it) */
   restart?: boolean;
 };
-export type RadioSettings = { fields: SettingField[] };
+/** A button in the settings (sync the clock, reboot...). confirm: asked first; danger: it can't be undone. */
+export type SettingAction = { key: string; label: string; help?: string; confirm?: string; danger?: boolean };
+export type RadioSettings = { fields: SettingField[]; actions?: SettingAction[] };
 
 /**
  * Check a change against the fields it names: each key must be one of them, with a value of the right kind and within

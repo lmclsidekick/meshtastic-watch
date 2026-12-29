@@ -533,6 +533,86 @@ describe("a MeshCore radio", () => {
     await expect(s.saveSettings({ "radio.bw": 99 })).rejects.toThrow("Bandwidth: not one of the choices");
   });
 
+  describe("newer settings: presets, privacy, GPS, client repeat, path hash size, and actions", () => {
+    const field = (k: string) => mgr.state.settings()!.fields.find((f) => f.key === k);
+    const value = (k: string) => field(k)?.value;
+    const newer = async () => {                         // the same radio on newer firmware, reconnected
+      radio.extras = { clientRepeat: 0, pathHashMode: 0, repeatFreqs: [[433000, 433000], [869495, 869495], [918000, 918000]] };
+      radio.customVars = { gps: "0", gps_interval: "900" };
+      Object.assign(radio.radio, { telemetry: (2 << 4) | (1 << 2) | 0, advertLoc: 1, multiAcks: 0 });
+      radio.drop();
+      await until(() => mgr.status.state === "reconnecting");
+      await until(() => mgr.status.state === "connected" && field("radio.repeat") !== undefined && field("gps.on") !== undefined);
+    };
+
+    it("offers the phone apps' presets, showing the one in use, and a preset fills in the radio settings", async () => {
+      expect(value("radio.preset")).toBe("EU/UK (Long Range)");                       // 869.525 MHz, 250 kHz, SF11, CR5
+      const opt = field("radio.preset")!.options!.find((o) => o.value === "USA/Canada")!;
+      expect(opt.sets).toEqual({ "radio.freq": 910.525, "radio.bw": 62.5, "radio.sf": 7, "radio.cr": 5 });
+      await mgr.state.saveSettings({ "radio.preset": "USA/Canada" });                  // on its own: the server fills in the rest
+      expect(radio.radio).toMatchObject({ freq: 910525, bw: 62500, sf: 7, cr: 5 });
+      expect(value("radio.preset")).toBe("USA/Canada");
+      await mgr.state.saveSettings({ "radio.sf": 8 });
+      expect(value("radio.preset")).toBe("");                                          // none matches: Custom
+    });
+
+    it("reads and saves who may ask for telemetry, the position in adverts and extra confirmations, in one command", async () => {
+      await newer();
+      expect([value("privacy.base"), value("privacy.location"), value("privacy.sensors"), value("privacy.advertPosition"), value("privacy.multiAck")])
+        .toEqual([0, 1, 2, true, false]);
+      expect(field("privacy.base")!.options!.map((o) => o.label)).toEqual(["Nobody", "Only contacts you allow", "Everyone"]);
+      radio.received.length = 0;
+      await mgr.state.saveSettings({ "privacy.base": 2, "privacy.multiAck": true });
+      expect(radio.received.filter((f) => f[0] === 38).map((f) => [...f])).toEqual([[38, 0, (2 << 4) | (1 << 2) | 2, 1, 1]]); // the others kept as they were
+      expect([value("privacy.base"), value("privacy.multiAck"), value("contacts.autoAdd")]).toEqual([2, true, true]);
+      await mgr.state.saveSettings({ "contacts.autoAdd": false });
+      expect(radio.radio).toMatchObject({ manualAdd: 1, telemetry: (2 << 4) | (1 << 2) | 2, advertLoc: 1, multiAcks: 1 }); // not reset by it
+    });
+
+    it("shows GPS settings only on radios that have them, and saves them as the radio's custom settings", async () => {
+      expect(field("gps.on")).toBeUndefined();                                         // older firmware: none
+      await newer();
+      expect([value("gps.on"), value("gps.interval")]).toEqual([false, 900]);
+      expect(field("gps.on")!.section).toBe("Location & GPS");
+      await mgr.state.saveSettings({ "gps.on": true, "gps.interval": 300 });
+      expect(radio.customVars).toEqual({ gps: "1", gps_interval: "300" });
+      expect([value("gps.on"), value("gps.interval")]).toEqual([true, 300]);
+    });
+
+    it("turns client repeat on with the radio settings, and sets the path hash size, on firmware that has them", async () => {
+      expect([field("radio.repeat"), field("advanced.pathHash")]).toEqual([undefined, undefined]);
+      await newer();
+      expect(field("radio.repeat")!.help).toContain("(433, 869.495, 918 MHz)");      // the frequencies it allows
+      await mgr.state.saveSettings({ "radio.preset": "Off-Grid 869", "radio.repeat": true });
+      expect(radio.radio).toMatchObject({ freq: 869495, bw: 250000, sf: 11, cr: 8 });
+      expect(radio.extras!.clientRepeat).toBe(1);
+      expect(value("radio.repeat")).toBe(true);                                        // read back from the radio
+      expect(value("advanced.pathHash")).toBe(1);
+      await mgr.state.saveSettings({ "advanced.pathHash": 2 });
+      expect(radio.extras!.pathHashMode).toBe(1);
+      expect(value("advanced.pathHash")).toBe(2);
+    });
+
+    it("syncs the clock, reboots, forgets routes and removes contacts, with progress", async () => {
+      const s = mgr.state, progress: [number, number][] = [];
+      expect(s.settings()!.actions!.map((a) => [a.key, !!a.confirm, !!a.danger])).toEqual(
+        [["syncClock", false, false], ["reboot", true, false], ["forgetRoutes", true, false], ["removeContacts", true, true]]);
+      radio.clockOffsetSecs = -125;
+      expect(await s.radioAction("syncClock", () => {})).toBe("Its clock was 2 min behind; set it to this PC's time");
+      expect(Math.abs(radio.clockOffsetSecs!)).toBeLessThanOrEqual(1);
+      const before = radio.pathResets, inRadio = radio.opts.contacts!.length;
+      expect(await s.radioAction("forgetRoutes", (d, t) => progress.push([d, t]))).toBe(`Forgot the routes to ${inRadio} contacts`);
+      expect(radio.pathResets - before).toBe(inRadio);
+      expect(progress.at(-1)).toEqual([inRadio, inRadio]);
+      expect(await s.radioAction("removeContacts", () => {})).toBe(`Removed ${inRadio} contacts`);
+      expect(radio.opts.contacts).toEqual([]);
+      expect(s.nodes.get(ALICE)!.contact).toBe(false);                               // still shown, not in the radio
+      expect(await s.radioAction("reboot", () => {})).toBe("Restarting: Watch reconnects to it by itself");
+      await until(() => radio.reboots === 1);
+      await expect(s.radioAction("explode", () => {})).rejects.toThrow("Unknown action: explode");
+    });
+  });
+
   describe("the radio's own command line", () => {
     const saved = MESHCORE.commandTimeoutMs;
     afterEach(() => { MESHCORE.commandTimeoutMs = saved; });
@@ -594,7 +674,7 @@ describe("a MeshCore radio", () => {
 
     it("tags messages with the region saved on the radio, and saves a new one there", async () => {
       expect(regionKey("sea")).toEqual(key("sea"));
-      expect(value()).toMatchObject({ value: "", section: "Region" });           // none saved yet
+      expect(value()).toMatchObject({ value: "", section: "Channels & regions" });           // none saved yet
       expect(session()).toBeNull();                                               // and any left by the phone app cleared
 
       await mgr.state.saveSettings({ "region.name": "#sea" });                   // the "#" is optional
@@ -632,7 +712,7 @@ describe("a MeshCore radio", () => {
       const packets = () => out.filter((m) => m.type === "packet");
       const tagged = (name: string, payload: number[]) => rawPacket({ type: 4, scope: regionCode(regionKey(name), 4, Uint8Array.from(payload)), payload });
       await mgr.state.saveSettings({ "region.name": "sea" });
-      expect(mgr.state.settings()!.fields.find((f) => f.key === "region.labels")).toMatchObject({ value: "", section: "Region", optional: true });
+      expect(mgr.state.settings()!.fields.find((f) => f.key === "region.labels")).toMatchObject({ value: "", section: "Channels & regions", optional: true });
       radio.hear(tagged("sea", [1, 1]));                                          // the radio's own region
       radio.hear(tagged("pnw", [2, 2]));                                          // not listed yet
       radio.hear(rawPacket({ type: 4, payload: [3, 3] }));                       // not tagged
@@ -647,6 +727,88 @@ describe("a MeshCore radio", () => {
       await until(() => packets().length === 5);
       expect(packets().slice(3).map((p) => p.region)).toEqual(["pnw", "wa"]);
       expect(mgr.state.database!.recentPackets().map((p) => p.region)).toEqual(["sea", "", undefined, "pnw", "wa"]);
+    });
+
+    describe("a region per channel", () => {
+      const field = (i: number) => mgr.state.settings()!.fields.find((f) => f.key === `region.ch.${i}`);
+      const named = (...names: string[]) => { for (const n of names) radio.scopeNames.set(key(n).toString("hex"), n); };
+      const texts = () => out.filter((m) => m.type === "text");
+      const sendOn = async (text: string, channel: number) => {
+        const n = out.filter((m) => m.type === "textStatus").length;
+        await mgr.state.sendText(text, undefined, channel);
+        await until(() => out.filter((m) => m.type === "textStatus").length > n);
+        return texts().find((m) => m.text === text);
+      };
+
+      it("offers a menu for each channel, and sends in its region, putting the radio's own back after", async () => {
+        named("sea", "pnw");
+        await mgr.state.saveSettings({ "region.name": "sea", "region.labels": "pnw wa" });
+        expect(field(0)).toMatchObject({ label: "Public", section: "Channels & regions", value: "" });
+        expect(field(1)!.label).toBe("Hikers");
+        expect(field(2)).toBeUndefined();                                         // an empty slot
+        // firmware 8 keeps a region and has no untagged command: no "No region"
+        expect(field(1)!.options!.map((o) => o.value)).toEqual(["", "pnw", "wa"]);
+        expect(field(1)!.options![0].label).toBe("Default (sea)");
+        await expect(mgr.state.saveSettings({ "region.ch.1": "-" })).rejects.toThrow();
+
+        await mgr.state.saveSettings({ "region.ch.1": "pnw" });
+        expect(field(1)!.value).toBe("pnw");
+        expect(JSON.parse(mgr.state.database!.getMeta("channelRegions")!)).toEqual({ Hikers: "pnw" }); // by name: slots can move
+
+        radio.scopeLog = [];
+        const hikers = await sendOn("trail is clear", 1);
+        const pub = await sendOn("hello all", 0);                                 // the default region: nothing to change
+        expect(radio.scopeLog).toEqual(["scope pnw", "send 1", "scope sea", "send 0"]);
+        expect(radio.scope.session).toEqual(new Uint8Array(key("sea")));          // left in the radio's own
+        expect(hikers.path).toEqual({ region: "pnw" });                           // each message keeps its region
+        expect(pub.path).toEqual({ region: "sea" });
+        expect(mgr.state.database!.message(hikers.mid)!.path).toEqual({ region: "pnw" });
+
+        // copies passed on keep it too
+        radio.hear(rawPacket({ type: 5, path: [[0x7f]], payload: sealChannelText(new Uint8Array(16).fill(7), "Demo Base: hello all") }));
+        await until(() => out.some((m) => m.type === "messagePath" && m.mid === pub.mid));
+        expect(mgr.state.database!.message(pub.mid)!.path).toMatchObject({ region: "sea", copies: [{ route: [{ id: "7f", num: RELAY }] }] });
+
+        await mgr.state.saveSettings({ "region.ch.1": "" });                     // back to the default
+        expect(JSON.parse(mgr.state.database!.getMeta("channelRegions")!)).toEqual({});
+      });
+
+      it("sends untagged on 'No region' where the firmware can (12 on, or one that doesn't keep a region)", async () => {
+        named("sea");
+        radio.opts.firmwareVer = 12;
+        await reconnect();
+        await mgr.state.saveSettings({ "region.name": "sea" });
+        expect(field(0)!.options!.map((o) => o.value)).toEqual(["", "-"]);
+        await mgr.state.saveSettings({ "region.ch.0": "-" });
+        radio.scopeLog = [];
+        const m = await sendOn("untagged one", 0);
+        expect(radio.scopeLog).toEqual(["scope none", "send 0", "scope sea"]);
+        expect(m.path).toEqual({ region: "-" });
+        radio.scopeLog = [];
+        await mgr.state.driver.sendMediaPiece!(0, Uint8Array.of(1, 2, 3));        // photo pieces too
+        expect(radio.scopeLog).toEqual(["scope none", "send 0", "scope sea"]);
+
+        radio.opts.firmwareVer = 8; radio.savesRegion = false;                    // older, and it can't keep a region: clearing it is none
+        await reconnect();
+        await mgr.state.saveSettings({ "region.name": "sea" });                   // kept by the app now
+        expect(field(0)!.options!.map((o) => o.value)).toEqual(["", "-"]);
+        radio.scopeLog = [];
+        await sendOn("untagged two", 0);
+        expect(radio.scopeLog).toEqual(["scope clear", "send 0", "scope sea"]);
+      });
+
+      it("names the region a channel message from someone else was tagged with", async () => {
+        await mgr.state.saveSettings({ "region.name": "sea", "region.labels": "pnw" });
+        const pub = new Uint8Array(16).fill(7), sealed = sealChannelText(pub, "Alice: tagged pnw"), plain = sealChannelText(pub, "Alice: not tagged");
+        radio.hear(rawPacket({ type: 5, scope: regionCode(regionKey("pnw"), 5, sealed), payload: sealed }));
+        radio.hear(rawPacket({ type: 5, payload: plain }));
+        await until(() => out.filter((m) => m.type === "packet").length >= 2);
+        radio.deliver({ kind: "channel", channel: 0, text: "Alice: tagged pnw" });
+        radio.deliver({ kind: "channel", channel: 0, text: "Alice: not tagged" });
+        await until(() => texts().length === 2);
+        expect(texts()[0].path.region).toBe("pnw");
+        expect(texts()[1].path.region).toBeUndefined();
+      });
     });
 
     it("marks packets a MediaMesh radio heard on its second radio", async () => {

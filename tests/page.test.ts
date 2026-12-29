@@ -26,12 +26,50 @@ const text = (el: any) => el.textContent.replace(/\s+/g, " ").trim();
 let page: Page | undefined;
 afterEach(() => { page?.close(); page = undefined; });
 
+describe("page colours", () => {
+  it("defines every colour variable it uses, and none in terms of itself", () => {
+    const css = readFileSync(new URL("../public/index.html", import.meta.url), "utf8").match(/<style>([\s\S]*?)<\/style>/)![1]!;
+    const defs = [...css.matchAll(/(--[\w-]+):([^;}]+)/g)];
+    for (const [, name, value] of defs) expect(value, name).not.toContain(`var(${name})`);
+    const defined = new Set([...defs.map((d) => d[1]), "--tc", "--mc", "--bh", "--ah"]);   // the last four: set on each element (team, marker, badge, avatar colour)
+    expect([...new Set([...css.matchAll(/var\((--[\w-]+)\)/g)].map((m) => m[1]))].filter((v) => !defined.has(v))).toEqual([]);
+  });
+});
+
 describe("map page", () => {
+  it("switches colour themes from the 🎨 menu, remembers the choice, and puts it on before the page draws", async () => {
+    page = await bootPage();
+    page.send(snapshot());
+    await page.wait(50);
+    const root = page.window.document.documentElement;
+    expect(root.dataset.theme).toBeUndefined();                                         // Navy by default
+    page.click(page.$("#themeBtn"));
+    expect(page.$("#themes").classList.contains("show")).toBe(true);
+    expect(page.$$("#themes [data-theme-id]").map((b: any) => [b.dataset.themeId, b.getAttribute("aria-checked")])).toEqual(
+      [["", "true"], ["crimson", "false"], ["black", "false"], ["forest", "false"], ["slate", "false"]]);
+    expect(text(page.$('#themes [data-theme-id="crimson"]'))).toBe("Dark red on blackBlack, with red accents");
+    page.click(page.$('#themes [data-theme-id="crimson"]'));
+    expect(root.dataset.theme).toBe("crimson");
+    expect(page.window.localStorage.getItem("theme")).toBe("crimson");
+    expect(page.$('#themes [data-theme-id="crimson"]').getAttribute("aria-checked")).toBe("true");
+    page.window.document.dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Escape" }));
+    expect(page.$("#themes").classList.contains("show")).toBe(false);
+    page.click(page.$("#themeBtn")); page.click(page.$('#themes [data-theme-id=""]'));  // back to Navy
+    expect(root.dataset.theme).toBeUndefined();
+    expect(page.window.localStorage.getItem("theme")).toBeNull();
+    page.click(page.$("#map"));                                                         // a click elsewhere closes it
+    expect(page.$("#themes").classList.contains("show")).toBe(false);
+    page.close();
+    page = await bootPage({ localStorage: { theme: "forest" } });
+    expect(page.window.document.documentElement.dataset.theme).toBe("forest");          // from the saved choice, at load
+    expect(page.errors).toEqual([]);
+  });
+
   it("boots and renders a snapshot with history", async () => {
     page = await bootPage();
     page.send(snapshot());
     await page.wait(400);
-    expect(text(page.$("#status"))).toBe("Radio connected ble testRadio ▾"); // status text + the Radio button
+    expect(text(page.$("#status"))).toBe("Radio connected ble testRadio ▾⚙🎨"); // status text + the Radio, settings and theme buttons
     expect(page.$$("#nodes .row").length).toBe(3);
     expect(page.$$("#feed .row.hist").length).toBe(1);
     expect(page.$("#msgs .row").innerHTML).toContain("hello &lt;b&gt;mesh&lt;/b&gt;"); // escaped, not rendered
@@ -541,7 +579,8 @@ describe("message channel tabs", () => {
     expect(page.window.eval("__draws")).toBeLessThan(5);
     expect(rows(page)).toHaveLength(51);
     const when = new Intl.DateTimeFormat([], { month: "short", day: "numeric" }).format(day) + " " + new Intl.DateTimeFormat([], { hour: "2-digit", minute: "2-digit" }).format(day);
-    expect(text(page.$("#msgs .row time"))).toBe(when);                         // not today: the date comes first
+    expect(text(page.$$("#msgs .row").find((r) => text(r).includes("older")).querySelector("time"))).toBe(when); // not today: the date comes first
+    expect(page.$$("#msgs .day").map(text)).toEqual(["Today", new Intl.DateTimeFormat([], { weekday: "short", month: "short", day: "numeric" }).format(day)]); // a separator for each day
     expect(page.errors).toEqual([]);
   });
 
@@ -559,6 +598,31 @@ describe("message channel tabs", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("draws a chat as the phone apps do: your bubbles on the right, others under their avatar, runs of one sender together", async () => {
+    page = await bootPage();
+    const at = Date.now() - 20 * 60e3;
+    page.send(snapshot({ channels: CH, messages: [
+      msg(A, BCAST, 0, "one", { time: at }), msg(A, BCAST, 0, "two", { time: at + 30e3 }), msg(B, BCAST, 0, "three", { time: at + 60e3 }),
+      msg(ME, BCAST, 0, "mine", { time: at + 90e3 }), msg(A, BCAST, 0, "much later", { time: at + 12 * 60e3 }),
+      msg(0, BCAST, 0, "from the room", { time: at + 13 * 60e3, fromName: "Trail Crew" }),
+    ] }));
+    await page.wait(100);
+    const rs = page.$$("#msgs .row.msg");
+    expect(rs.map((r: any) => r.querySelector(".bub").textContent)).toEqual(["one", "two", "three", "mine", "much later", "from the room"]); // newest last
+    expect(rs.map((r: any) => [r.classList.contains("mine"), r.classList.contains("cont")])).toEqual(
+      [[false, false], [false, true], [false, false], [true, false], [false, false], [false, false]]);   // "two" joins "one"; 11 minutes on, a new run
+    expect(rs.map((r: any) => r.querySelector(".av")?.textContent ?? null)).toEqual(["A", "A", "B", null, "A", "TC"]);  // no avatar on your own
+    expect(text(rs[0].querySelector(".who"))).toBe("Alpha");                                           // the full name over the bubble
+    expect(text(rs[0].querySelector(".meta"))).toMatch(/^\d/);                                         // its time under it
+    const hue = page.$('#nodes .row[data-n="' + A + '"] .badge').style.getPropertyValue("--bh");
+    expect(rs[0].style.getPropertyValue("--ah")).toBe(hue);                                           // the node's own colour, as on its badge
+    let h = 2166136261n; for (const c of "Trail Crew") h = ((h ^ BigInt(c.charCodeAt(0))) * 16777619n) % 2n ** 32n;
+    expect(rs[5].style.getPropertyValue("--ah")).toBe(String(h % 360n));                              // a room poster: the phone apps' name hue
+    expect(page.window.eval("[avatarText('Media Relay North'),avatarText('🚗 Car'),avatarText('  ')]")).toEqual(["MR", "🚗", "?"]);
+    expect(page.$$("#msgs .day").map(text)).toEqual(["Today"]);
+    expect(page.errors).toEqual([]);
+  });
+
   it("labels voice clips, photos and markers, and hides team beacons unless asked", async () => {
     page = await bootPage();
     page.send(snapshot({ channels: CH, messages: [
@@ -567,7 +631,7 @@ describe("message channel tabs", () => {
       msg(A, BCAST, 0, "m:47.6062,-122.3321|Rally point|"),
     ] }));
     await page.wait(100);
-    expect(rows(page)).toEqual([expect.stringContaining("📍 Map marker: Rally point"), expect.stringContaining("🎤 Voice message: on my way")]);
+    expect(rows(page)).toEqual([expect.stringContaining("🎤 Voice message: on my way"), expect.stringContaining("📍 Map marker: Rally point")]); // oldest first, as chats read
     expect(text(page.$("#msgs .beacons"))).toBe("1 team beacon hidden · Show");
     page.click(page.$("#msgs [data-latlon]"));                   // a marker shows where it is
     expect(text(page.$(".leaflet-popup-content"))).toBe("📍 Map marker: Rally point");
@@ -595,10 +659,10 @@ describe("message channel tabs", () => {
 
     page.send(msg(ME, BCAST, 1, "dinner at 6", { id: 901 })); // the radio echoes it back
     await page.wait(20);
-    expect(rows(page)[0]).toMatch(/You….*dinner at 6/); // "…" = sending
+    expect(rows(page).at(-1)).toMatch(/You.*dinner at 6.*…/); // "…" = sending, under the newest message
     page.send({ type: "textStatus", id: 901, ok: true });
     await page.wait(20);
-    expect(rows(page)[0]).toContain("✓ heard");                       // Meshtastic: only "sent" once another node passed it on
+    expect(rows(page).at(-1)).toContain("✓ heard");                   // Meshtastic: only "sent" once another node passed it on
     expect(page.$("#msgs .row.mine")).not.toBeNull();
     expect(page.errors).toEqual([]);
   });
@@ -667,7 +731,7 @@ describe("message channel tabs", () => {
     page.send(msg(ME, A, 0, "you there?", { id: 902 }));
     page.send({ type: "textStatus", id: 902, ok: false, error: "No response after retries" });
     await page.wait(20);
-    expect(rows(page)[0]).toMatch(/You → AL.*✕ No response after retries.*you there\?/);
+    expect(rows(page).at(-1)).toMatch(/You → AL.*you there\?.*✕ No response after retries/);
     expect(page.errors).toEqual([]);
   });
 
@@ -706,9 +770,9 @@ describe("message channel tabs", () => {
     clickTab(page, "ch1");
     expect(tabs(page)).toEqual(["LongFast", "Family", "Direct"]);                  // reactions aren't unread messages
     expect(rows(page)).toEqual([
+      expect.stringMatching(/Alpha.*Trail is muddy.*👍 2$/),                         // full name over the bubble; two reactions under it
+      expect.stringMatching(/Bravo↩ AL: Trail is muddyhow muddy\?/),
       expect.stringMatching(/^.*AL reacted 😂 to “a joke from last week”/),           // its message isn't shown: a row of its own
-      expect.stringMatching(/Bravo↩ AL: Trail is muddyhow muddy\?$/),
-      expect.stringMatching(/AL.*Trail is muddy👍 2$/),                              // two reactions, under the message
     ]);
     expect(page.$('#msgs .row[data-mid="10"] .rx').title).toBe("Bravo, You");
     page.click(page.$('#msgs .row[data-mid="11"] .quote'));
@@ -1332,7 +1396,8 @@ describe("radio picker", () => {
     { key: "lora.txEnabled", section: "LoRa", label: "Transmit", type: "bool", value: true },
   ] };
   const openSettings = async (p: Page) => { p.click(p.$("#radioBtn")); await p.wait(50); p.click(p.$("#pSettings")); await p.wait(20); };
-  const field = (p: Page, key: string) => p.$(`#radios [data-set="${key}"]`);
+  const field = (p: Page, key: string) => p.$(`#settingsPage [data-set="${key}"]`);
+  const sections = (p: Page) => [...p.$$("#settingsPage .sp-sec h2")].map(text);
   const change = (p: Page, el: any, v: string | boolean) => {
     if (typeof v === "boolean") el.checked = v; else el.value = v;
     el.dispatchEvent(new p.window.Event(el.tagName === "SELECT" || el.type === "checkbox" ? "change" : "input", { bubbles: true }));
@@ -1343,10 +1408,14 @@ describe("radio picker", () => {
     page.send(snapshot({ radio: DD24, caps: { settings: true }, settings: SETTINGS, canEditSettings: true }));
     await page.wait(100);
     await openSettings(page);
-    expect(text(page.$("#radios .rp-hd"))).toContain("Radio settings");
-    expect([...page.$$("#radios h4")].map(text)).toEqual(["Owner", "Device", "LoRa"]);
-    expect(text(page.$("#radios"))).toContain("Hop limitmay restart the radio");
-    expect(text(page.$("#radios"))).toContain("How many times others pass it on");
+    expect(page.$("#settingsPage").hidden).toBe(false);                       // the settings screen, over the map
+    expect(page.$("#radios").classList.contains("show")).toBe(false);
+    expect(text(page.$("#settingsPage .sp-hd"))).toContain("Settings");
+    expect(sections(page)).toEqual(["Owner", "Device", "LoRa", "Appearance"]);
+    expect([...page.$$("#settingsPage .sp-nav button")].map(text)).toEqual(["Owner", "Device", "LoRa", "Appearance"]);
+    expect(text(page.$("#settingsPage"))).toContain("Hop limitmay restart the radio");
+    expect(text(page.$("#settingsPage"))).toContain("How many times others pass it on");
+    expect(text(page.$("#settingsPage .sp-bar .n"))).toBe("No changes");
     expect(field(page, "device.role").value).toBe("0");
     expect(page.$("#sSave").disabled).toBe(true);                             // nothing changed yet
 
@@ -1355,6 +1424,7 @@ describe("radio picker", () => {
     change(page, field(page, "lora.txEnabled"), false);
     change(page, field(page, "owner.shortName"), "BASE");                     // back to what it was: not a change
     expect(page.$("#sSave").disabled).toBe(false);
+    expect(text(page.$("#settingsPage .sp-bar .n"))).toBe("3 changes not saved");
     page.click(page.$("#sSave"));
     expect(page.sent()).toContainEqual({ type: "saveSettings", settings: { "lora.hopLimit": 5, "device.role": 1, "lora.txEnabled": false } });
     expect(text(page.$("#sSave"))).toBe("Saving…");
@@ -1363,12 +1433,14 @@ describe("radio picker", () => {
     page.send({ type: "settings", settings: saved });
     page.send({ type: "settingsSaved" });
     await page.wait(20);
-    expect(text(page.$("#radios .saved"))).toBe("Saved. The radio may restart: it reconnects by itself.");
+    expect(text(page.$("#settingsPage .saved"))).toBe("Saved. The radio may restart: it reconnects by itself.");
     expect(field(page, "lora.hopLimit").value).toBe("5");
     expect(page.$("#sSave").disabled).toBe(true);
 
-    page.click(page.$("#sBack"));                                             // back to the radio
-    expect(page.$("#pDisc")).not.toBeNull();
+    page.click(page.$("#spClose"));                                           // back to the map
+    expect(page.$("#settingsPage").hidden).toBe(true);
+    page.click(page.$("#setBtn"));                                            // ⚙ opens it too
+    expect(page.$("#settingsPage").hidden).toBe(false);
     expect(page.errors).toEqual([]);
   });
 
@@ -1377,7 +1449,7 @@ describe("radio picker", () => {
     page.send(snapshot({ radio: DD24, caps: { settings: true, radioCommand: true }, settings: SETTINGS, canEditSettings: true }));
     await page.wait(100);
     await openSettings(page);
-    expect([...page.$$("#radios h4")].map(text)).toEqual(["Owner", "Device", "LoRa", "Command line"]);
+    expect(sections(page)).toEqual(["Owner", "Device", "LoRa", "Command line", "Appearance"]);
     expect(page.$("#sCmdLog").hidden).toBe(true);                             // nothing run yet
     page.$("#sCmd").value = " get tx.media ";
     page.$("#sCmd").dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
@@ -1413,7 +1485,7 @@ describe("radio picker", () => {
     page.send(snapshot({ radio: DD24, caps: { settings: true, radioCommand: true }, settings: SETTINGS, canEditSettings: false }));
     await page.wait(50);
     expect(page.$("#sCmd").disabled).toBe(true);                              // another PC
-    expect(text(page.$("#radios"))).toContain("The radio’s command line can only be used on the PC running Meshtastic Watch.");
+    expect(text(page.$("#settingsPage"))).toContain("The radio’s command line can only be used on the PC running Meshtastic Watch.");
     expect(page.errors).toEqual([]);
   });
 
@@ -1450,7 +1522,7 @@ describe("radio picker", () => {
       expect(field(p, "position.lat").value).toBe("47.60621");
       expect(field(p, "position.lon").value).toBe("-122.332071");
       expect(field(p, "position.fixed").checked).toBe(true);
-      expect(text(p.$("#radios .saved"))).toBe("Filled in this browser’s location (within about 18 m). Save to send it to the radio.");
+      expect(text(p.$("#settingsPage .saved"))).toBe("Filled in this browser’s location (within about 18 m). Save to send it to the radio.");
       p.click(p.$("#sSave"));
       expect(p.sent()).toContainEqual({ type: "saveSettings", settings: { "position.lat": 47.60621, "position.lon": -122.332071, "position.fixed": true } });
       expect(p.errors).toEqual([]);
@@ -1461,11 +1533,11 @@ describe("radio picker", () => {
       geo(p, { code: 1, message: "denied" });
       p.click(p.$("#sHere"));
       await p.wait(40);
-      expect(text(p.$("#radios .err"))).toMatch(/^Location access was blocked: allow it for this p/);
+      expect(text(p.$("#settingsPage .err"))).toMatch(/^Location access was blocked: allow it for this p/);
       expect(p.$("#sSave").disabled).toBe(true);                             // nothing filled in
       geo(p, { coords: { latitude: 1, longitude: 2 } }, false);              // not a secure p: not even asked
       p.click(p.$("#sHere"));
-      expect(text(p.$("#radios .err"))).toMatch(/only shares its location on a secure p/);
+      expect(text(p.$("#settingsPage .err"))).toMatch(/only shares its location on a secure p/);
       expect(p.errors).toEqual([]);
     });
 
@@ -1492,12 +1564,12 @@ describe("radio picker", () => {
     page.click(page.$("#sSave"));
     page.send({ type: "error", text: "Settings not saved: Short name: at most 4 bytes" });
     await page.wait(20);
-    expect(text(page.$("#radios .err"))).toBe("Settings not saved: Short name: at most 4 bytes");
+    expect(text(page.$("#settingsPage .err"))).toBe("Settings not saved: Short name: at most 4 bytes");
     expect(field(page, "owner.shortName").value).toBe("TOOLONG");                // the edit is kept, to fix it
     expect(page.$("#sSave").disabled).toBe(false);
 
-    page.$("#radios").dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    expect(page.$("#radios").classList.contains("show")).toBe(false);
+    field(page, "lora.hopLimit").dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(page.$("#settingsPage").hidden).toBe(true);
     expect(page.errors).toEqual([]);
   });
 
@@ -1511,7 +1583,7 @@ describe("radio picker", () => {
     await page.wait(50);
     await openSettings(page);
     expect(field(page, "lora.hopLimit").disabled).toBe(false);
-    expect(text(page.$("#radios"))).not.toContain("Settings can only be changed");
+    expect(text(page.$("#settingsPage"))).not.toContain("Settings can only be changed");
     expect(page.errors).toEqual([]);
   });
 
@@ -1522,19 +1594,90 @@ describe("radio picker", () => {
     await openSettings(page);
     expect(field(page, "lora.hopLimit").disabled).toBe(true);
     expect(page.$("#sSave").disabled).toBe(true);
-    expect(text(page.$("#radios"))).toContain("Settings can only be changed on the PC running Meshtastic Watch.");
+    expect(text(page.$("#settingsPage"))).toContain("Settings can only be changed on the PC running Meshtastic Watch.");
 
     page.send(snapshot({ radio: DD24, caps: { settings: true }, settings: null, canEditSettings: true }));
     await page.wait(50);
-    expect(text(page.$("#radios"))).toContain("Waiting for the radio’s settings…");
+    expect(text(page.$("#settingsPage"))).toContain("Waiting for the radio’s settings…");
     page.send({ type: "settings", settings: SETTINGS });
     await page.wait(20);
     expect(field(page, "lora.hopLimit").disabled).toBe(false);
 
-    page.click(page.$("#sBack"));
-    page.send(snapshot({ radio: DD24, caps: { settings: false } }));               // a radio without settings: no button
+    page.send(snapshot({ radio: DD24, caps: { settings: false } }));               // a radio without settings
     await page.wait(50);
-    expect(page.$("#pSettings")).toBeNull();
+    expect(sections(page)).toEqual(["Appearance"]);                             // only how the page looks
+    expect(text(page.$("#settingsPage"))).not.toContain("Waiting");
+    page.click(page.$("#spClose"));
+    page.click(page.$("#radioBtn")); await page.wait(50);
+    expect(page.$("#pSettings")).toBeNull();                                      // and no Settings in the radio panel
+    expect(page.errors).toEqual([]);
+  });
+
+  const MC = { fields: [
+    { key: "radio.preset", section: "Radio", label: "Preset", type: "select", value: "", options: [
+      { value: "", label: "Custom" },
+      { value: "USA/Canada (Recommended)", label: "USA/Canada (Recommended)", sets: { "radio.freq": 910.525, "radio.bw": 62.5, "radio.sf": 7, "radio.cr": 5 } }] },
+    { key: "radio.freq", section: "Radio", label: "Frequency", type: "number", value: 915, unit: "MHz", restart: true },
+    { key: "radio.bw", section: "Radio", label: "Bandwidth", type: "number", value: 250, unit: "kHz", restart: true },
+    { key: "radio.sf", section: "Radio", label: "Spreading factor", type: "number", value: 10, restart: true },
+    { key: "radio.cr", section: "Radio", label: "Coding rate", type: "number", value: 5, restart: true },
+    { key: "privacy.multiAck", section: "Privacy", label: "Extra delivery confirmations", type: "bool", value: false },
+  ], actions: [
+    { key: "syncClock", label: "Sync clock", help: "Sets the radio's clock from this PC" },
+    { key: "removeContacts", label: "Remove all contacts", confirm: "Remove every contact from the radio? This can't be undone.", danger: true },
+  ] };
+
+  it("fills in a preset's values, and runs the radio's actions, asking first where it can't be undone", async () => {
+    page = await bootPage({ api: radiosApi });
+    page.send(snapshot({ radio: DD24, caps: { settings: true }, settings: MC, canEditSettings: true }));
+    await page.wait(100);
+    page.click(page.$("#setBtn")); await page.wait(20);
+    expect(sections(page)).toEqual(["Radio", "Privacy", "Actions", "Appearance"]);
+    change(page, field(page, "radio.preset"), "USA/Canada (Recommended)");
+    expect(field(page, "radio.freq").value).toBe("910.525");
+    expect(field(page, "radio.bw").value).toBe("62.5");
+    expect(field(page, "radio.sf").value).toBe("7");
+    expect(text(page.$("#settingsPage .sp-bar .n"))).toBe("4 changes not saved"); // cr 5 was already 5
+    page.click(page.$("#sSave"));
+    expect(page.sent()).toContainEqual({ type: "saveSettings", settings: { "radio.freq": 910.525, "radio.bw": 62.5, "radio.sf": 7, "radio.preset": "USA/Canada (Recommended)" } });
+
+    page.click(page.$('[data-act="syncClock"]'));
+    expect(page.sent()).toContainEqual({ type: "radioAction", action: "syncClock" });
+    expect(text(page.$("#settingsPage .sp-act .res"))).toBe("Working…");
+    page.send({ type: "radioAction", action: "syncClock", state: "ok", text: "Its clock was 2 min behind; set it to this PC's time" }); await page.wait(20);
+    expect(text(page.$("#settingsPage .sp-act .res"))).toBe("Its clock was 2 min behind; set it to this PC's time");
+
+    let asked = "";
+    page.window.confirm = (q: string) => { asked = q; return false; };
+    const before = page.sent().length;
+    page.click(page.$('[data-act="removeContacts"]'));
+    expect(asked).toBe("Remove every contact from the radio? This can't be undone.");
+    expect(page.sent()).toHaveLength(before);                                 // cancelled: not sent
+    page.window.confirm = () => true;
+    page.click(page.$('[data-act="removeContacts"]'));
+    expect(page.sent().at(-1)).toEqual({ type: "radioAction", action: "removeContacts" });
+    page.send({ type: "radioAction", action: "removeContacts", state: "running", done: 3, total: 9 }); await page.wait(20);
+    expect(page.$$("#settingsPage .sp-act .res").map(text)).toContain("Working… 3 of 9");
+    expect(page.$('[data-act="removeContacts"]').disabled).toBe(true);
+    page.send({ type: "radioAction", action: "removeContacts", state: "fail", error: "Not done: the radio is busy" }); await page.wait(20);
+    expect(text(page.$("#settingsPage .sp-act .res.err"))).toBe("Not done: the radio is busy");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("jumps to a section from the list, and picks the colour theme in Appearance", async () => {
+    page = await bootPage({ api: radiosApi });
+    page.send(snapshot({ radio: DD24, caps: { settings: true }, settings: MC, canEditSettings: false }));
+    await page.wait(100);
+    page.click(page.$("#setBtn")); await page.wait(20);
+    expect(page.$('[data-act="syncClock"]').disabled).toBe(true);           // read-only on another PC
+    const p = page;
+    const nav = (t: string) => [...p.$$("#settingsPage .sp-nav button")].find((b: any) => text(b) === t);
+    page.click(nav("Appearance"));
+    expect(nav("Appearance").classList.contains("on")).toBe(true);
+    expect(nav("Radio").classList.contains("on")).toBe(false);
+    page.click(page.$('#settingsPage [data-theme-id="crimson"]'));
+    expect(page.window.document.documentElement.dataset.theme).toBe("crimson");
+    expect(page.$('#settingsPage [data-theme-id="crimson"]').getAttribute("aria-checked")).toBe("true");
     expect(page.errors).toEqual([]);
   });
 
@@ -2554,6 +2697,36 @@ describe("MeshCore radios", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("tags channel messages with their region, and says which region the composer sends in", async () => {
+    const regions = (ch0: string) => ({ fields: [
+      { key: "region.name", section: "Channels & regions", label: "Default region", type: "text", value: "sea" },
+      { key: "region.ch.0", section: "Channels & regions", label: "Public", type: "select", value: ch0,
+        options: [{ value: "", label: "Default (sea)" }, { value: "-", label: "No region" }, { value: "pnw", label: "pnw" }] },
+    ] });
+    page = await bootPage({ api: mcApi });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: { ...MC_CAPS, settings: true }, links: [], pings: [], neighbors: [], messages: [], packets: [], settings: regions("pnw"), canEditSettings: true }));
+    await page.wait(100);
+    const t = Date.now();
+    page.send({ type: "text", mid: 61, time: t, from: B, to: BCAST, channel: 0, text: "tagged sea", path: { hops: 1, region: "sea" } });
+    page.send({ type: "text", mid: 62, time: t, from: A, to: BCAST, channel: 0, text: "tagged unknown", path: { hops: 1, region: "" } });
+    page.send({ type: "text", mid: 63, time: t, from: A, to: BCAST, channel: 0, text: "not tagged", path: { hops: 1 } });
+    page.send({ type: "text", mid: 64, time: t, from: ME, to: BCAST, channel: 0, text: "mine untagged", path: { region: "-" } });
+    await page.wait(20);
+    const tag = (s: string) => page!.$$("#msgs .row").find((r: any) => text(r).includes(s))?.querySelector(".st.rgn");
+    expect(text(tag("tagged sea"))).toBe("sea");
+    expect(text(tag("tagged unknown"))).toBe("region ?");
+    expect(tag("not tagged")).toBeFalsy();
+    expect(text(tag("mine untagged"))).toBe("no region");
+    expect(page.$("#txt").placeholder).toMatch(/· region pnw$/);              // Public has its own region
+    page.send({ type: "settings", settings: regions("") });
+    await page.wait(20);
+    expect(page.$("#txt").placeholder).toMatch(/· region sea$/);              // back to the default
+    page.send({ type: "settings", settings: regions("-") });
+    await page.wait(20);
+    expect(page.$("#txt").placeholder).toMatch(/· no region$/);
+    expect(page.errors).toEqual([]);
+  });
+
   it("labels photo pieces and requests for pieces in the Traffic feed", async () => {
     page = await bootPage({ api: mcApi });
     page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, links: [], pings: [], neighbors: [], messages: [],
@@ -2737,7 +2910,7 @@ describe("GIFs and pictures in chat", () => {
       msg("map at https://example.com/x?a=1&b=2. ok", 3), msg("javascript:alert(1)", 4)] }));
     await page.wait(100);
     const imgs = page.$$("#msgs img[data-gif]").map((i) => i.getAttribute("src"));
-    expect(imgs).toEqual(["https://media.giphy.com/media/XyZ789/giphy.gif", "https://media.giphy.com/media/abc-123/giphy.gif"]);
+    expect(imgs).toEqual(["https://media.giphy.com/media/abc-123/giphy.gif", "https://media.giphy.com/media/XyZ789/giphy.gif"]);
     const a = page.$("#msgs a[href]");
     expect(a.getAttribute("href")).toBe("https://example.com/x?a=1&b=2");   // the full stop after it isn't part of it
     expect(a.getAttribute("rel")).toContain("noopener");
@@ -2806,9 +2979,9 @@ describe("GIFs and pictures in chat", () => {
     await page.wait(400);
     const imgs = page.$$("#msgs .mimg.mco img");
     expect(imgs.map((i) => [i.getAttribute("src"), i.getAttribute("width")])).toEqual([
-      [`data:image/png;base64,${big.width}x${big.height}`, String(big.width * Math.max(1, Math.min(8, Math.floor(160 / Math.max(big.width, big.height)))))],
-      ["data:image/png;base64,4x2", "32"]]);                                    // tiny: drawn 8× as big
-    expect(text(page.$$("#msgs .row")[0])).toContain("Can't show this picture");
+      ["data:image/png;base64,4x2", "32"],                                      // tiny: drawn 8× as big
+      [`data:image/png;base64,${big.width}x${big.height}`, String(big.width * Math.max(1, Math.min(8, Math.floor(160 / Math.max(big.width, big.height)))))]]);
+    expect(text(page.$$("#msgs .row").at(-1))).toContain("Can't show this picture");
     expect(page.$$('script[src*="mcoimg"]').map((e) => e.getAttribute("src"))).toEqual(["vendor/mcoimg/mcoimg-v3-codec.global.js", "mcoimg-view.js"]);
     page.send({ ...msg(fx[0].text, 5), type: "text" });                        // the same picture again: drawn already
     await page.wait(20);
@@ -2831,9 +3004,9 @@ describe("GIFs and pictures in chat", () => {
     page.send({ ...msg(of("truncated-1"), 4), type: "text" });                  // damaged
     await until(() => page!.$$("#msgs .mimg.mco img.drawing").length === 2);
     const rows = page.$$("#msgs .row");
-    expect(text(rows[0])).toContain("✏️ Drawing");
-    expect(text(rows[0])).toContain("Can't show this drawing");
-    const [bob, rects] = page.$$("#msgs .mimg.mco img.drawing");
+    expect(text(rows.at(-1))).toContain("✏️ Drawing");
+    expect(text(rows.at(-1))).toContain("Can't show this drawing");
+    const [rects, bob] = page.$$("#msgs .mimg.mco img.drawing");
     expect([rects.getAttribute("width"), rects.getAttribute("height"), rects.getAttribute("src")]).toEqual(["160", "120", "data:image/png;base64,320x240"]);
     expect(rects.title).toBe("64×48 drawing from MeshCore Open");
     expect(bob.title).toBe("64×48 drawing from MeshCore Open, for Bob");
