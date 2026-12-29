@@ -9,7 +9,7 @@ import type { MeshState, NodeState, TelemetryReading } from "../state.js";
 import { Stages, secs } from "../stages.js";
 import type { MessagePath, PathHop } from "../db.js";
 import { channelKind } from "../channels.js";
-import { MEDIA_DATA_TYPE, mediaPiece } from "../media.js";
+import { MEDIA_DATA_TYPE, mediaPiece, mediaRequest } from "../media.js";
 import { MCOIMG_DATA_TYPE, MCOIMG_CHANNEL_DATA_MAX, CHANNEL_DATA_MIN_FIRMWARE, mcoimgChannelData, mcoimgFromChannelData, mcoimgText } from "../mcoimg.js";
 import { TEAM_DATA_TYPE, parseTeamData, parseTeamTel, type TeamAlert, type TeamInfo, type TeamPosition } from "../team.js";
 import { isOneEmoji, checkPatch, tooLong, type Caps, type NodeStatus, type RadioDriver, type Reply, type RadioSettings, type SettingField } from "./types.js";
@@ -1120,6 +1120,22 @@ export class MeshCoreDriver implements RadioDriver {
     this.run("send picture", () => this.sendExpecting(frame, Constants.ResponseCodes.Ok, { 2: "no such channel on the radio", 3: "the radio is busy" })).then(
       () => { if (this.sending.delete(id)) s.emit({ type: "textStatus", id, ok: true }); },
       (e) => { if (this.sending.delete(id)) s.emit({ type: "textStatus", id, ok: false, error: e?.message ?? "The radio refused the picture" }); });
+  }
+
+  /**
+   * Ask for the pieces `missing` of an announced photo or video: a request flooded on `channel` as channel data, the
+   * way the phone apps ask there. Whoever holds the clip answers with the pieces on that channel. Resolves once the
+   * radio has taken it.
+   */
+  async sendMediaRequest(channel: number, sid: string, missing: number[], salt: number) {
+    if (this.stopped) throw new Error("Radio is not connected right now");
+    if (!this.channelData) throw new Error("This radio's firmware can't send channel data, which asking for photo pieces needs");
+    const key = this.self?.publicKey as Uint8Array | undefined;
+    if (!key || key.length < 6) throw new Error("The radio's key isn't known yet");
+    const data = mediaRequest(sid, key, missing, salt);
+    const frame = Uint8Array.from([SEND_CHANNEL_DATA, channel, FLOOD, MEDIA_DATA_TYPE & 0xff, MEDIA_DATA_TYPE >> 8, ...data]);
+    await this.run("ask for photo pieces", () => this.sendExpecting(frame, Constants.ResponseCodes.Ok,
+      { 2: "no such channel on the radio", 3: "the radio is busy" }));
   }
 
   /**

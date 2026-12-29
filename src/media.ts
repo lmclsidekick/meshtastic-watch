@@ -1,14 +1,15 @@
-// Photos and videos that phone apps send over MeshCore, as far as Watch can follow them by listening.
+// Photos and videos that phone apps send over MeshCore: the pieces Watch hears, and asking for the ones it lacks.
 //
 // The chat message only announces the clip: "VI1:{sid}:{mode}:{packets}:{aspect} IMAGE [caption]" for a photo,
 // "VV1:…:{seconds} VIDEO" for a video (fields base36; sid is a 32-bit session id). The clip itself is fetched on
 // request. When the sender can't be reached directly, the request and the answer are flooded on the channel the
 // announcement was posted in, as channel data (GRP_DATA) of type 0x5643 ('VC'). Every radio with that channel hears
-// those pieces, so Watch keeps them and puts the clip together, sending nothing itself.
+// those pieces, so Watch keeps them and puts the clip together. Asked to (src/media-fetch.ts), it also floods a
+// request of its own on that channel for the pieces it still lacks.
 //
 //   piece      [0x56][sid:4 BE][index:1][data]           (0x57: one salt byte after the data;
-//                                                          0x58: one countdown byte after the data)
-//   request    [0x72][sid:4][flags][key6][count][indices] (a listener asking: ignored)
+//                                                          0x58: a countdown byte after the data: resend << 6 | left)
+//   request    [0x72][sid:4][flags][key6][count][indices] (others' requests are ignored)
 //
 // Every piece but the last carries 156 bytes. Repair pieces (a mix of others) go out under another session id,
 // so they never match an announced clip.
@@ -34,7 +35,31 @@ export interface MediaAnnouncement {
   seconds?: number;
 }
 
-export interface MediaPiece { sid: string; index: number; data: Uint8Array }
+/**
+ * One piece of a clip. `left`: on a marked piece (0x58), how many more pieces of the answer it belongs to are
+ * still to come (63: that many or more).
+ */
+export interface MediaPiece { sid: string; index: number; data: Uint8Array; left?: number }
+
+/** Request flags Watch sets: only the pieces listed (0x01), salted pieces read (0x02), marked pieces read (0x08). */
+export const MEDIA_REQUEST_FLAGS = 0x01 | 0x02 | 0x08;
+/** The most pieces one request lists, leaving room for the salt's repeats in one channel data packet. */
+export const MEDIA_REQUEST_MAX = 124;
+
+/**
+ * A request for the pieces of a clip `missing` (indexes), as channel data: [0x72][sid][flags][key6][count][indices].
+ * Repeaters drop a packet they've already passed on, so each request repeats one of the indexes (salt & 15) + 1
+ * times, the salt counting up from one request to the next, as the phone apps do: no two are alike.
+ */
+export function mediaRequest(sid: string, key6: Uint8Array, missing: number[], salt: number): Uint8Array {
+  if (!/^[0-9a-f]{8}$/.test(sid)) throw new Error("sid must be 8 hex digits");
+  if (key6.length < 6) throw new Error("The radio's key isn't known");
+  const want = [...new Set(missing.filter((i) => Number.isInteger(i) && i >= 0 && i < MEDIA_MAX_PIECES))].sort((a, b) => a - b)
+    .slice(0, MEDIA_REQUEST_MAX);
+  const listed = [...want];
+  if (want.length) for (let i = 0; i <= (salt & 15); i++) listed.push(want[((salt & 0xff) >> 4) % want.length]!);
+  return Uint8Array.from([0x72, ...Buffer.from(sid, "hex"), MEDIA_REQUEST_FLAGS, ...key6.subarray(0, 6), listed.length, ...listed]);
+}
 
 const MODES: Record<string, { kind: MediaKind; modes?: number[] }> = {
   VI1: { kind: "photo", modes: [40] },
@@ -65,7 +90,9 @@ export function mediaPiece(data: Uint8Array): MediaPiece | null {
   const end = magic === 0x56 ? data.length : data.length - 1;
   if (end <= 6) return null;
   const sid = Buffer.from(data.subarray(1, 5)).toString("hex");
-  return { sid, index: data[5]!, data: Uint8Array.from(data.subarray(6, end)) };
+  const piece: MediaPiece = { sid, index: data[5]!, data: Uint8Array.from(data.subarray(6, end)) };
+  if (magic === 0x58) piece.left = data[data.length - 1]! & 63;
+  return piece;
 }
 
 /** How much of a clip is here: the pieces held, and its leading pieces joined (all of it once `complete`). */

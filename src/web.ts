@@ -252,6 +252,8 @@ export function createWeb(opts: {
             { ...(Number.isInteger(m.replyTo) ? { replyTo: m.replyTo } : {}), reaction: m.reaction === true });
         } else if (m.type === "sendPicture" && typeof m.data === "string" && m.data.length <= 400) {
           await state.sendPicture(Uint8Array.from(Buffer.from(m.data, "base64")), m.channel === undefined ? 0 : m.channel);
+        } else if (m.type === "fetchMedia" && typeof m.sid === "string") {
+          await state.fetchMedia(m.sid);
         } else if (m.type === "ping" && Number.isInteger(m.num)) {
           state.ping(m.num >>> 0);
         } else if (m.type === "favorite" && Number.isInteger(m.num)) {
@@ -328,6 +330,7 @@ export function createWeb(opts: {
         }
       } catch (e) {
         const what = m.type === "favorite" ? "Could not update favorite" : m.type === "send" ? "Message not sent" : m.type === "sendPicture" ? "Picture not sent"
+          : m.type === "fetchMedia" ? "Photo not asked for"
           : m.type === "saveSettings" ? "Settings not saved" : m.type === "giphyKey" ? "GIPHY key not saved"
           : m.type === "alertSettings" || m.type === "radioAlerts" ? "Could not save alert settings" : m.type === "connect" ? "Could not switch radio" : m.type === "forgetRadio" ? "Could not remove the radio"
           : m.type === "refreshNodes" || m.type === "refreshNode" ? "Could not refresh" : m.type === "scanNodes" ? "Could not scan"

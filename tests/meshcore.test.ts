@@ -930,6 +930,41 @@ describe("a MeshCore radio", () => {
     await until(() => out.some((m) => m.type === "textStatus" && m.ok === false));
   });
 
+  it("asks on the channel for the missing pieces of an announced photo, and stops once all are in", async () => {
+    const s = mgr.state, pub = new Uint8Array(16).fill(7), SID = 0x1a2b3c4d, sid = "1a2b3c4d";
+    const piece = (index: number, data: number[], magic = 0x56, tail: number[] = []) => rawPacket({ type: 6,
+      payload: sealChannelData(pub, 0x5643, Uint8Array.from([magic, 0x1a, 0x2b, 0x3c, 0x4d, index, ...data, ...tail])) });
+    radio.deliver({ kind: "channel", channel: 0, text: `Bob: VI1:${SID.toString(36)}:14:3:64 IMAGE camp` });
+    radio.deliver({ kind: "dm", from: fakeKey(ALICE, 0x22), text: "VI1:abc:14:2:64 IMAGE just for you" });
+    await until(() => out.filter((m) => m.type === "text" && m.text.startsWith("VI1:")).length === 2);
+    radio.hear(piece(0, [1, 2]));
+    await until(() => out.some((m) => m.type === "media"));
+    await expect(s.fetchMedia(sid)).rejects.toThrow(/can't send channel data/);   // the fake says firmware 8
+    expect(out.at(-1)).toMatchObject({ type: "mediaFetch", sid, state: "failed" });
+
+    radio.opts.firmwareVer = 11;
+    radio.drop();
+    await until(() => mgr.status.state === "reconnecting");
+    await until(() => mgr.status.state === "connected" && (s.snapshot() as { channelData?: boolean }).channelData === true);
+    await expect(s.fetchMedia(parseInt("abc", 36).toString(16).padStart(8, "0"))).rejects.toThrow(/on a channel/);
+    await expect(s.fetchMedia("nothex")).rejects.toThrow(/8 hex/);
+    const before = radio.received.length;
+    await s.fetchMedia(sid);
+    const frame = radio.received.slice(before).find((f) => f[0] === 62)!;
+    // flood on channel 0, type 0x5643, then [0x72][sid][flags 0x0b][our key's first 6][count][1, 2][a salt repeat or more]
+    expect(Array.from(frame.subarray(0, 18))).toEqual([62, 0, 0xff, 0x43, 0x56, 0x72, 0x1a, 0x2b, 0x3c, 0x4d, 0x0b, ...radio.opts.key.subarray(0, 6), frame[17]]);
+    expect(Array.from(frame.subarray(18, 20))).toEqual([1, 2]);
+    expect(frame.length).toBe(18 + frame[17]!);
+    expect((s.snapshot() as { mediaFetches: unknown[] }).mediaFetches).toEqual([expect.objectContaining({ sid, state: "asking", asked: 2 })]);
+
+    radio.hear(piece(1, [3], 0x58, [0x41]));                                // an answer: one more to come
+    radio.hear(piece(2, [4], 0x58, [0x00]));                                // and the last
+    await until(() => out.some((m) => m.type === "mediaFetch" && m.state === "done"));
+    expect(out.filter((m) => m.type === "mediaFetch").at(-1)).toMatchObject({ sid, state: "done", have: 3, pieces: 3, asks: 1 });
+    expect(radio.received.slice(before).filter((f) => f[0] === 62)).toHaveLength(1);
+    await expect(s.fetchMedia(sid)).rejects.toThrow(/already/);
+  });
+
   it("keeps the full-size pieces the radio queues as channel data, which its packet log can't carry", async () => {
     const sid = "1a2b3c4d", sidBytes = [0x1a, 0x2b, 0x3c, 0x4d], full = Array.from({ length: 156 }, (_, i) => i & 255);
     const queued = (dataType: number, bytes: number[]) => radio.deliver({ kind: "channelData", channel: 1, dataType, data: Uint8Array.from(bytes) });

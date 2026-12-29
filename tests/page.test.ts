@@ -855,6 +855,49 @@ describe("media", () => {
     expect(text(pg.$('#msgs .mimg[data-sid="00000001"]'))).toBe("");
     expect(pg.errors).toEqual([]);
   });
+  it("offers to ask for a channel photo's missing pieces on MeshCore, and shows how the asking goes", async () => {
+    const NONE = "00000001";
+    pg = page = await bootPage({ api: (url) => url.pathname === `/api/media/${SID}` ? { body: { sid: SID, kind: "photo", pieces: 3, have: 1, complete: false, data: b64([1]) } }
+      : url.pathname.startsWith("/api/media/") ? { status: 404, body: { error: "No message announced that clip" } } : undefined });
+    pg.send(snapshot({ channels: CH, kind: "meshcore", messages: [msg(A, 4, PHOTO, 12), msg(B, 4, "VI1:1:14:3:64 IMAGE", 13),
+      { type: "text", time: now - 50e3, from: A, to: ME, channel: 0, text: "VI1:2:14:3:64 IMAGE for you", mid: 14 }] }));
+    pg.click(pg.$('#msgtabs [data-mt="ch4"]'));
+    await pg.wait(100);
+    const slot = (sid = SID) => pg.$(`#msgs .mimg[data-sid="${sid}"]`);
+    expect(text(slot())).toBe("📥 1 of 3 pieces heard📥 Get photo");
+    expect(text(slot(NONE))).toBe("📥 Get photo");                           // none heard yet: still offered
+    pg.click(slot().querySelector("[data-fetch]"));
+    expect(page.sent()).toContainEqual({ type: "fetchMedia", sid: SID });
+    expect(text(slot())).toBe("📥 1 of 3 pieces heard📥 Asking…");
+    pg.send({ type: "mediaFetch", sid: SID, state: "asking", asks: 2, asked: 2, have: 1, pieces: 3 });
+    expect(text(slot())).toBe("📥 1 of 3 pieces heard📥 Asking for 2 missing pieces… (ask 2)");
+    pg.send({ type: "mediaFetch", sid: SID, state: "failed", asks: 2, asked: 2, have: 1, pieces: 3, error: "No one answered: 1 of 3 pieces here" });
+    expect(text(slot())).toBe("📥 1 of 3 pieces heard📥 Try againNo one answered: 1 of 3 pieces here");
+    pg.click(slot(NONE).querySelector("[data-fetch]"));                      // refused by the server
+    pg.send({ type: "error", text: "Photo not asked for: No message announced that photo" });
+    expect(text(slot(NONE))).toBe("📥 Try againNo message announced that photo");
+    pg.send({ type: "mediaFetch", sid: SID, state: "done", asks: 3, asked: 2, have: 3, pieces: 3 });
+    await pg.wait(50);
+    expect(pg.fetched.filter((u) => u === `/api/media/${SID}`).length).toBeGreaterThan(1);   // then the photo loads as usual
+
+    pg.click(pg.$('#msgtabs [data-mt="dm"]')); await pg.wait(50);
+    expect(pg.$('#msgs .mimg[data-sid="00000002"]')).not.toBeNull();
+    expect(pg.$('#msgs .mimg[data-sid="00000002"] [data-fetch]')).toBeNull();   // not for a DM
+    expect(pg.errors).toEqual([]);
+  });
+
+  it("doesn't offer it on Meshtastic, and picks up asking still going after a reload", async () => {
+    pg = page = await bootPage({ api: (url) => url.pathname === `/api/media/${SID}` ? { body: { sid: SID, kind: "photo", pieces: 3, have: 1, complete: false, data: b64([1]) } } : undefined });
+    pg.send(snapshot({ channels: CH, messages: [msg(A, 4, PHOTO, 12)] }));
+    pg.click(pg.$('#msgtabs [data-mt="ch4"]'));
+    await pg.wait(100);
+    expect(pg.$$("#msgs [data-fetch]")).toHaveLength(0);
+    pg.send(snapshot({ channels: CH, kind: "meshcore", messages: [msg(A, 4, PHOTO, 12)],
+      mediaFetches: [{ type: "mediaFetch", sid: SID, state: "asking", asks: 1, asked: 2, have: 1, pieces: 3 }] }));
+    await pg.wait(100);
+    expect(text(pg.$(`#msgs .mimg[data-sid="${SID}"]`))).toBe("📥 1 of 3 pieces heard📥 Asking for 2 missing pieces… (ask 1)");
+    expect(pg.errors).toEqual([]);
+  });
 });
 
 describe("message search", () => {

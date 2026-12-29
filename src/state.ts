@@ -10,6 +10,7 @@ import { NotSupportedError, MAX_CHANNEL, isOneEmoji, type RadioDriver, type Repl
 import { readRepeaterSettings, saveRepeaterSettings, settingCommands } from "./drivers/meshcore-admin.js";
 import { resolveChannel, privateName, channelLink, type ChannelKind, type ChannelRequest } from "./channels.js";
 import { mediaAnnouncement, type MediaAnnouncement, type MediaPiece } from "./media.js";
+import { MediaFetcher } from "./media-fetch.js";
 import "../public/mesh-paths.js"; // defines globalThis.MeshPaths (same path logic as the map)
 const BROADCAST = 0xffffffff;
 
@@ -89,9 +90,20 @@ export class MeshState {
   private repeaterFields = new Map<number, SettingField[]>();
   /** Message ids when there is no history file (negative, so they never match a saved row). */
   private memMid = 0;
+  /** Asking for the missing pieces of announced photos and videos ("Get photo"). */
+  readonly mediaFetcher: MediaFetcher;
 
   constructor(readonly emit: Emit, private getDevice: () => MeshDevice | undefined, readonly now = () => Date.now(), private db?: MeshDb) {
     this.driver = new MeshtasticDriver(this, getDevice);
+    this.mediaFetcher = new MediaFetcher({
+      clip: (sid) => this.fetchableClip(sid),
+      held: (sid) => new Set(this.db?.mediaPieces(sid).keys() ?? []),
+      send: (channel, sid, missing, salt) => {
+        if (!this.driver.sendMediaRequest) throw new NotSupportedError("Asking for photo pieces");
+        return this.driver.sendMediaRequest(channel, sid, missing, salt);
+      },
+      emit: (status) => this.emit(status),
+    });
     if (db) this.loadFrom(db);
   }
 
@@ -102,6 +114,7 @@ export class MeshState {
   useDriver(driver: RadioDriver) {
     if (driver === this.driver) return;
     this.driver.detach();
+    this.mediaFetcher.stopAll("Radio disconnected");
     this.driver = driver;
   }
 
@@ -181,7 +194,7 @@ export class MeshState {
   snapshot() {
     const base = { me: this.myNode, firmware: this.firmware, nodes: [...this.nodes.values()], channels: this.channels(),
       staleDays: this.staleDays, kind: this.driver.kind, caps: this.driver.caps, settings: this.settings(), ...this.driver.snapshot?.(),
-      ...this.alerts?.snapshot() };
+      ...this.alerts?.snapshot(), mediaFetches: this.mediaFetcher.list() };
     if (!this.db) return base;
     return {
       ...base,
@@ -228,7 +241,7 @@ export class MeshState {
   }
 
   /** The radio went away: anything waiting on it fails now instead of timing out later. */
-  detach() { this.driver.detach(); }
+  detach() { this.driver.detach(); this.mediaFetcher.stopAll("Radio disconnected"); }
 
   /** The radio told us its own node number. */
   setMyNode(num: number) {
@@ -363,9 +376,23 @@ export class MeshState {
     if (!clip || p.index >= clip.pieces) return;
     let added = false;
     this.save("media piece", (db) => { added = db.addMediaPiece(p.sid, p.index, p.data, this.now()); });
-    if (!added) return;
-    const have = this.db!.mediaPieces(p.sid).size;
-    this.emit({ type: "media", sid: p.sid, have, pieces: clip.pieces });
+    if (added) this.emit({ type: "media", sid: p.sid, have: this.db!.mediaPieces(p.sid).size, pieces: clip.pieces });
+    // a copy already kept can still be the last of an answer
+    if (added || p.left === 0) this.mediaFetcher.piece(p.sid, p.left);
+  }
+  /** A clip that can be asked for: announced in a channel message, with its channel; why not otherwise. */
+  private fetchableClip(sid: string): { pieces: number; channel: number } | string {
+    if (!this.db) return "Photos need the message history";
+    const m = this.db.mediaAnnouncement(sid), clip = m ? mediaAnnouncement(m.text) : null;
+    if (!m || !clip || clip.kind === "voice") return "No message announced that photo";
+    if (m.to >>> 0 !== BROADCAST) return "Only photos announced on a channel can be asked for";
+    return { pieces: clip.pieces, channel: m.channel };
+  }
+  /** Ask, on its channel, for the pieces of an announced photo or video that aren't here yet. */
+  async fetchMedia(sid: string) {
+    if (!this.driver.sendMediaRequest) throw new NotSupportedError("Asking for photo pieces");
+    if (!/^[0-9a-f]{8}$/.test(sid)) throw new Error("sid must be 8 hex digits");
+    await this.mediaFetcher.fetch(sid);
   }
 
   /** A message's route changed (copies of our own channel message heard): saved, and sent to the page. */

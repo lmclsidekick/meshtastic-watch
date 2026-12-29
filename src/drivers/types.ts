@@ -49,6 +49,8 @@ export interface RadioDriver {
   sendText(text: string, to: number | undefined, channel: number, reply?: Reply): Promise<void>;
   /** A MeshCore Open picture (MCOimg app payload: 0x13 | body) sent as channel data on `channel` (src/mcoimg.ts). */
   sendPicture?(app: Uint8Array, channel: number): Promise<void>;
+  /** Flood a request for some pieces of an announced photo or video on `channel` (src/media.ts mediaRequest). */
+  sendMediaRequest?(channel: number, sid: string, missing: number[], salt: number): Promise<void>;
   ping?(num: number): void;
   setFavorite?(num: number, fav: boolean): Promise<void>;
   refreshNodes?(clearStale: boolean): void;
