@@ -61,6 +61,11 @@ export interface MessagePath {
   copies?: { route: PathHop[]; snr?: number }[];
   /** MeshCore, someone else's channel message: more copies heard after the first, as repeaters passed it on. */
   repeats?: number;
+  /**
+   * MeshCore channel message: the region (flood scope) it was tagged with: its name, "" for one not known here, or
+   * "-" for one of ours sent without a region while the radio has one. Left out when it carried none.
+   */
+  region?: string;
 }
 export interface TelemetryRow {
   time: number; num: number; battery?: number | null; voltage?: number | null;

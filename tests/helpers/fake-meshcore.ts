@@ -173,6 +173,12 @@ export class FakeMeshCore {
   scope: { saved?: { name: string; key: Uint8Array }; session?: Uint8Array | null } = {};
   savesRegion = true;
   regions = true;
+  /**
+   * Region changes and channel sends, in order: "scope sea" (a key set: its name when known by `scopeNames`),
+   * "scope clear", "scope none" (firmware 12's untagged), "send 1" (a text or data on channel 1).
+   */
+  scopeLog: string[] = [];
+  scopeNames = new Map<string, string>();
 
   constructor(public opts: { key: Uint8Array; name: string; lat?: number; lon?: number; contacts?: FakeContact[]; channels?: FakeChannel[]; channelSlots?: number; firmwareVer?: number;
     model?: string } ) {
@@ -296,9 +302,13 @@ export class FakeMeshCore {
         if (f[0] === 38) { r.manualAdd = b[1]; if (f.length >= 5) Object.assign(r, { telemetry: b[2], advertLoc: b[3], multiAcks: b[4] }); }
         return reply(Uint8Array.of(0));
       }
-      case 54: // SetFloodScopeKey: 0, key(16) or nothing to clear
+      case 54: // SetFloodScopeKey: 0, key(16) or nothing to clear; 1: send untagged (firmware 12 on)
+        if (this.regions && f[1] === 1 && (o.firmwareVer ?? (this.extras ? 12 : 8)) >= 12) {
+          this.scope.session = null; this.scopeLog.push("scope none"); return reply(Uint8Array.of(0));
+        }
         if (!this.regions || f[1] !== 0) return reply(Uint8Array.of(1, 1));
         this.scope.session = f.length >= 18 ? f.slice(2, 18) : null;
+        this.scopeLog.push(f.length >= 18 ? `scope ${this.scopeNames.get(Buffer.from(f.slice(2, 18)).toString("hex")) ?? "?"}` : "scope clear");
         return reply(Uint8Array.of(0));
       case 63: { // SetDefaultFloodScope: name(31, NUL-padded), key(16); shorter: clear
         if (!this.regions || !this.savesRegion) return reply(Uint8Array.of(1, 1));
@@ -369,8 +379,10 @@ export class FakeMeshCore {
         return;
       }
       case 62: // SendChannelData: channel, path length, path, data type (2), data
+        this.scopeLog.push(`send ${f[1]}`);
         return reply(Uint8Array.of(this.refuse.has(62) ? 1 : 0));
       case 3: { // SendChannelTxtMsg: type, channel, ts(4), text
+        this.scopeLog.push(`send ${f[2]}`);
         this.sent.push({ channel: f[2], text: new TextDecoder().decode(f.slice(7)) });
         return reply(Uint8Array.of(0));
       }

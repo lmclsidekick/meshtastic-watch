@@ -217,16 +217,24 @@ It shows the connected radio's own settings, and changes them without the phone 
     the radio (Watch reconnects by itself). **Forget all routes** clears the saved route to every contact, so the
     next message finds a new one. **Remove all contacts** empties the radio's contact list; it can't be undone.
     Watch asks before each of the last three, and shows the progress of the long ones.
-- **MeshCore region (flood scope):** many meshes set their repeaters to pass on only messages tagged with their
-  region, so a message sent without one stops at the first such repeater (often the one right next to you), while
-  the same radio gets through from the MeshCore app, which tags its messages. Set the region the MeshCore app uses
-  (e.g. `sea`, without the `#`) and every message this app sends is tagged with it. Newer firmware keeps it on the
-  radio; with older firmware the app keeps it with the radio's history and sets it each time it connects.
-- **MeshCore regions to recognize:** list the region names used around you (e.g. `west pnw wa sea`, separated by
-  spaces or commas). Traffic rows for packets tagged with one of them show its name (**SEA**, **PNW**...). A packet
-  tagged with a region that isn't listed shows **?**. Your own region is always recognized. A packet only carries a
-  code worked out from the region name, so a region can't be named unless it is listed. The list is kept with the
-  radio's history, not on the radio.
+- **MeshCore channels & regions (flood scope):** many meshes set their repeaters to pass on only messages tagged
+  with their region, so a message sent without one stops at the first such repeater (often the one right next to
+  you), while the same radio gets through from the MeshCore app, which tags its messages.
+  - **Default region:** the region the MeshCore app uses (e.g. `sea`, without the `#`). Every channel uses it unless
+    you pick another for that channel. Newer firmware keeps it on the radio; with older firmware the app keeps it with
+    the radio's history and sets it each time it connects.
+  - **Regions used around you:** the region names used on your mesh (e.g. `west pnw wa sea`, separated by spaces or
+    commas). Traffic rows and messages tagged with one of them show its name (**SEA**, **PNW**...); one tagged with a
+    region that isn't listed shows **?**. Your own region is always recognized. A packet only carries a code worked out
+    from the region name, so a region can't be named unless it is listed. The list is kept with the radio's history.
+  - **A region per channel:** each channel has a menu: **Default**, **No region**, or one of the regions used around
+    you. Messages, photos and photo requests on that channel go out tagged with it: Watch sets the channel's region,
+    sends, and puts the default back, as one step, so nothing else goes out in it. **No region** sends untagged; it is
+    offered on firmware 12 or later, or when the radio's firmware can't keep a region (on firmware 11 the radio falls
+    back to its saved region instead). The choices are kept with the radio's history, by channel name.
+  - Under each channel message a small tag shows the region it was tagged with (**sea**, **region ?**, or
+    **no region** for one of yours sent untagged), and the message box says which region it sends in
+    (*Message Hikers… · region pnw*).
 - **MeshCore command line:** a section of its own, for firmware that has a command line (the phone apps' command
   screen uses the same one). Type a command (`ver`, `get radio`, `get tx.media`...) and its reply shows below. The firmware's documentation lists
   them: `help` works only in a USB text terminal, not here. It goes
