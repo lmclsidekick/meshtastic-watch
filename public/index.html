@@ -2002,7 +2002,8 @@ function renderMsgTabs(){
 }
 function msgStatus(m){
   if(m.from===me&&!m.status&&m.path?.copies?.length)return heardTag(m.path.copies.length,[]);  // from history: no live status
-  if(m.from!==me||!m.status)return '';
+  if(m.from!==me)return arrivedTag(m);
+  if(!m.status)return '';
   if(m.status==='sending')return '<span class="st" title="Sending">…</span>';
   if(m.status==='ok'&&m.to!==BROADCAST)return '<span class="st" title="The other node confirmed it">✓ delivered</span>';
   if(m.status==='ok'&&m.heard)return heardTag(m.heard.copies,m.heard.by); // MeshCore: copies heard from repeaters passing it on
@@ -2013,6 +2014,16 @@ function msgStatus(m){
     ? '<span class="st" title="Sent. No repeater has been heard passing it on yet">✓ sent</span>'
     : '<span class="st" title="Another node was heard passing it on">✓ heard</span>';  // Meshtastic only reports it sent once it was
   return `<span class="st fail" title="${esc(m.error||'')}">✕ ${esc(m.error||'failed')}</span>`;
+}
+/** How someone else's message got here, on its card: hops, and (MeshCore channels) how many more copies repeaters passed on. */
+function arrivedTag(m){
+  const p=m.path; if(!p||p.mqtt)return '';
+  const hops=p.hops==null?'':p.hops===0?'direct':`${p.hops} hop${p.hops>1?'s':''}`, n=p.repeats||0;
+  const rep=n?`${n} repeat${n>1?'s':''}`:'';
+  if(!hops&&!rep)return '';
+  const title=[p.hops==null?'':p.hops===0?'Heard straight from the sender, no repeaters':`Came through ${p.hops} repeater${p.hops>1?'s':''}`,
+    n?`then heard ${n} more time${n>1?'s':''} as other repeaters passed it on`:''].filter(Boolean).join(', ');
+  return `<span class="st hops" title="${esc(title)}">${[hops,rep].filter(Boolean).join(' · ')}</span>`;
 }
 function heardTag(n,byNums){
   const by=byNums.map(x=>nodes.get(x)?.name||label(x)).join(', ');
@@ -2053,7 +2064,8 @@ function pathView(m){
     if(p.route?.length)lines.push(chain([who,...p.route.map(hopHtml),'You']));
     else if(p.relay&&p.hops>0)lines.push(chain([who,...(p.hops>1?['…']:[]),p.relay.num!=null?esc(fullName(p.relay.num)):`<span class="unk" title="No known node, or more than one, has a number ending in ${esc(p.relay.id)}">?${esc(p.relay.id)}</span>`,'You'])+
       ' <small title="The radio names only the last byte of its number">(last relay: a best guess)</small>');
-    lines.push([hops,signal(p),p.mqtt?'via MQTT (the internet), not the air':''].filter(Boolean).join(' · '));
+    const rep=p.repeats?`heard ${p.repeats} more time${p.repeats>1?'s':''} from repeaters`:'';
+    lines.push([hops,signal(p),rep,p.mqtt?'via MQTT (the internet), not the air':''].filter(Boolean).join(' · '));
   }
   const onMap=MeshPaths.routeSegments(routeNodes(m),nodes).length;
   return `<span class="mpath">${lines.join('<br>')}${onMap?`<br><button type="button" class="act" data-pathmap="${m.mid}">Show on map</button>`:''}</span>`;

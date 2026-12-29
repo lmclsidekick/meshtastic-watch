@@ -2528,6 +2528,32 @@ describe("MeshCore radios", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("shows on others' message cards how many hops they came and how many repeats were heard", async () => {
+    page = await bootPage({ api: mcApi });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, links: [], pings: [], neighbors: [], messages: [], packets: [] }));
+    await page.wait(100);
+    const t = Date.now();
+    page.send({ type: "text", mid: 51, time: t, from: B, to: BCAST, channel: 0, text: "over the ridge", path: { hops: 2, route: [{ id: "99" }, { id: "7f" }], repeats: 1 } });
+    page.send({ type: "text", mid: 52, time: t, from: A, to: BCAST, channel: 0, text: "right here", path: { hops: 0, snr: 6 } });
+    page.send({ type: "text", mid: 53, time: t, from: A, to: BCAST, channel: 0, text: "hops not known", path: { hops: null } });
+    page.send({ type: "text", mid: 54, time: t, from: A, to: BCAST, channel: 0, text: "no route at all" });
+    await page.wait(20);
+    const tag = (s: string) => page!.$$("#msgs .row").find((r: any) => text(r).includes(s)).querySelector(".st.hops");
+    expect(text(tag("over the ridge"))).toBe("2 hops · 1 repeat");
+    expect(tag("over the ridge").title).toBe("Came through 2 repeaters, then heard 1 more time as other repeaters passed it on");
+    expect(text(tag("right here"))).toBe("direct");
+    expect(tag("hops not known")).toBeNull();
+    expect(tag("no route at all")).toBeNull();
+    // more copies heard later update the card, and the route says so too
+    page.send({ type: "messagePath", mid: 51, path: { hops: 2, route: [{ id: "99" }, { id: "7f" }], repeats: 3 } });
+    await page.wait(20);
+    expect(text(tag("over the ridge"))).toBe("2 hops · 3 repeats");
+    page.click(page.$('#msgs [data-path="51"]'));
+    await page.wait(20);
+    expect(text(page.$("#msgs .mpath"))).toContain("2 hops · heard 3 more times from repeaters");
+    expect(page.errors).toEqual([]);
+  });
+
   it("counts a channel message as sent once a repeater passes it on, even after the radio's answer timed out", async () => {
     page = await bootPage({ api: mcApi });
     page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, links: [], pings: [], neighbors: [], messages: [], packets: [] }));

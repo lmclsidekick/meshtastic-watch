@@ -878,6 +878,28 @@ describe("a MeshCore radio", () => {
     expect(mgr.state.database!.message(texts()[0].mid)!.path).toEqual({ hops: 2, route, snr: 5.5 });
   });
 
+  it("counts the copies of someone else's channel message repeaters pass on as its repeats, before and after it arrives", async () => {
+    const pub = new Uint8Array(16).fill(7), texts = () => out.filter((m) => m.type === "text");
+    const paths = () => out.filter((m) => m.type === "messagePath");
+    const sealed = sealChannelText(pub, "Alice: smoke to the north");
+    radio.hear(rawPacket({ type: 5, path: [[0x7f]], payload: sealed }), 4);
+    radio.hear(rawPacket({ type: 5, path: [[0x7f], [0x99]], payload: sealed }), 2);   // a second repeater passed it on
+    await until(() => out.filter((m) => m.type === "packet").length === 2);
+    radio.deliver({ kind: "channel", channel: 0, text: "Alice: smoke to the north" });
+    await until(() => texts().length === 1);
+    const route = [{ id: "7f", num: RELAY }];
+    expect(texts()[0]).toMatchObject({ text: "smoke to the north", path: { hops: 1, route, snr: 4, repeats: 1 } });
+    const mid = texts()[0].mid;
+    radio.hear(rawPacket({ type: 5, path: [[0x99], [0x7f], [0x42]], payload: sealed }), 1);
+    await until(() => paths().length === 1);
+    expect(paths()[0]).toEqual({ type: "messagePath", mid, path: { hops: 1, route, snr: 4, repeats: 2 } });
+    expect(mgr.state.database!.message(mid)!.path).toEqual({ hops: 1, route, snr: 4, repeats: 2 });
+    // a different message isn't counted
+    radio.hear(rawPacket({ type: 5, path: [[0x7f]], payload: sealChannelText(pub, "Bob: all clear") }));
+    await until(() => out.filter((m) => m.type === "packet").length === 4);
+    expect(paths()).toHaveLength(1);
+  });
+
   it("names the sender of a channel packet on one of its channels, and of an advert from a node not in the contacts", async () => {
     const CAR = 0x66778899;
     const s = mgr.state, packets = () => out.filter((m) => m.type === "packet");
