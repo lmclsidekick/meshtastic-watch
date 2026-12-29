@@ -5,7 +5,7 @@
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="mesh-paths.js"></script>
 <style>
- :root{--bg:#10151c;--panel:#18202b;--fg:#e6edf3;--mut:#8b98a8;--acc:#3ddc97;--gold:#ffc84a;--ping:#5eead4;--nb:#c792ea;--good:#4ade80;--fair:#facc15;--poor:#f87171;--unk:#8b98a8;--chart:#6ab7ff}
+ :root{--bg:#10151c;--panel:#18202b;--fg:#e6edf3;--mut:#8b98a8;--acc:#3ddc97;--gold:#ffc84a;--ping:#5eead4;--nb:#c792ea;--mm:#ff6ad5;--good:#4ade80;--fair:#facc15;--poor:#f87171;--unk:#8b98a8;--chart:#6ab7ff}
  *{box-sizing:border-box} body{margin:0;height:100vh;display:grid;grid-template-columns:var(--lw,280px) var(--lg,5px) minmax(0,1fr) var(--rg,5px) var(--rw,340px);background:var(--bg);color:var(--fg);font:13px/1.4 system-ui,sans-serif}
  #wrap{position:relative;min-height:0;min-width:0} #map{height:100%;background:#0b1016}
  aside{display:flex;flex-direction:column;background:var(--panel);min-height:0;min-width:0}
@@ -287,7 +287,8 @@
  #legend i{width:18px;height:3px;border-radius:2px;display:inline-block;flex:none}
  #legend .tn{display:block;min-width:0} #legend .k .d{display:block;max-width:230px;color:var(--mut);font-size:11px;line-height:1.25;margin-bottom:2px} #legend .k.desc{align-items:flex-start} #legend .k.desc i{margin-top:9px}
  #legend .ctl{display:flex;gap:10px;border-top:1px solid #2b3848;margin-top:5px;padding-top:5px;color:var(--mut)}
- #legend i.ring{background:none;border:2px solid #e6d4ff;border-radius:50%;width:8px;height:8px}
+ #legend i.ring{background:none;border:2px solid var(--mm);border-radius:50%;width:8px;height:8px}
+ #legend i.mmline{background:radial-gradient(circle,var(--bg) 1.5px,var(--mm) 2px,var(--mm) 3.5px,transparent 4px) 0 50%/10px 8px repeat-x;width:22px;height:8px;border-radius:0}
  #legend label{cursor:pointer} #legend select{background:var(--bg);color:var(--fg);border:1px solid #2b3848;border-radius:4px;font:12px system-ui,sans-serif;padding:1px 2px}
  /* the neighbor SVG sits above the links canvas: let the mouse through except on its own lines */
  .leaflet-neighbors-pane>svg{pointer-events:none}
@@ -469,7 +470,7 @@ function renderLegend(){
     (!caps.neighbors?'':`<div class="k${showNb?'':' off'}" data-nb title="Links from neighbor reports: who each node hears directly. Click to hide."><i style="background:var(--nb)"></i>Neighbor reports<b id="nbcount">${nbReporting()}</b></div>`)+
     (linkMode==='signal'?`<div class="sig">`+[['good',`good ≥ ${MeshPaths.SNR_GOOD} dB`],['fair',`fair ≥ ${MeshPaths.SNR_FAIR} dB`],['poor',`poor < ${MeshPaths.SNR_FAIR} dB`],['unknown','no reading']]
       .map(([q,t])=>`<div class="k"><i style="background:${sigColor(q)}"></i>${t}</div>`).join('')+`</div>`:'')+
-    (mmSeen?`<div class="k" style="cursor:default" title="Packets the MediaMesh second radio heard move as a hollow dot"><i class="ring"></i><small style="color:var(--mut)">heard on MediaMesh</small></div>`+
+    (mmSeen?`<div class="k" style="cursor:default" title="Packets the MediaMesh second radio heard move as a hollow pink dot along a pink dotted line, and links only it heard are pink and dotted"><i class="ring"></i><i class="mmline"></i><small style="color:var(--mut)">heard on MediaMesh</small></div>`+
       `<div class="ctl"><label for="mr">show radio</label><select id="mr" title="Show packets and links heard on the main radio, the MediaMesh second radio, or both"><option value="">both</option><option value="r1"${mapRadio==='r1'?' selected':''}>main radio</option><option value="r2"${mapRadio==='r2'?' selected':''}>MediaMesh</option></select></div>`:'')+
     `<div class="ctl"><label><input type="checkbox" id="cl" ${showLinks?'checked':''}> links</label><label><input type="checkbox" id="ca" ${animOn?'checked':''}> animate</label></div>`+
     `<div class="ctl mapopt"><label for="nc">color nodes by</label><select id="nc" title="The color of each node's badge on the map">`+
@@ -1828,7 +1829,8 @@ function noteLink(x,y,color,n=1,last=Date.now(),snr=null,h1=0,h2=0){
 }
 function styleLink(l){
   const age=Math.max(0,viewNow()-l.last), best=MeshPaths.bestSnr(l.snrs);
-  l.line.setStyle({color:linkMode==='signal'?sigColor(MeshPaths.snrQuality(best)):l.typeColor,
+  const mm=l.h2>0&&!l.h1; // heard only on MediaMesh: pink and dotted
+  l.line.setStyle({color:linkMode==='signal'?sigColor(MeshPaths.snrQuality(best)):mm?MM_COLOR:l.typeColor,dashArray:mm?'1 6':null,lineCap:'round',
     weight:Math.min(1+Math.log2(Math.max(1,l.count)),6),opacity:Math.max(.12,(linkMode==='signal'?.7:.45)*(1-age/LINK_TTL))});
 }
 /** Show or hide every link for the links switch and the radio choice. */
@@ -1846,18 +1848,21 @@ setInterval(()=>{const now=viewNow();links.forEach((l,k)=>{
 const anims=[], pulses=[]; let raf=0;
 const lerp=(a,b,f)=>[a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f];
 const ease=f=>f<.5?2*f*f:1-Math.pow(-2*f+2,2)/2;
-/** @param hollow heard on the MediaMesh second radio: the dot is a ring in the packet's colour */
+/** MediaMesh (the radio's second radio): pink, hollow and dotted on the map. */
+const MM_COLOR='#ff6ad5', MAP_BG='#10151c';
+/** @param hollow heard on the MediaMesh second radio: a pink ring along a pink dotted line of rings */
 function launch(segs,color,hollow=false){
   if(anims.length>=MAX_ANIMS)kill(anims.shift());
+  if(hollow)color=MM_COLOR;
   const dot=L.circleMarker(segs[0].a,hollow?{renderer:animR,interactive:false,radius:5,stroke:true,color,weight:2.5,fillOpacity:0}
     :{renderer:animR,interactive:false,radius:4,stroke:true,color:'#fff',weight:1,fillColor:color,fillOpacity:1}).addTo(map);
-  anims.push({segs,color,t0:performance.now(),dot,lines:[],hollow});kick();
+  anims.push({segs,color,t0:performance.now(),dot,lines:[],inner:[],hollow});kick();
 }
 function pulse(at,color){
   if(pulses.length>40)pulses.shift().c.remove();
   pulses.push({c:L.circleMarker(at,{renderer:animR,interactive:false,radius:6,color,weight:2,fill:false}).addTo(map),t0:performance.now()});kick();
 }
-function kill(a){a.dot.remove();a.lines.forEach(l=>l.remove())}
+function kill(a){a.dot.remove();a.lines.forEach(l=>l.remove());a.inner.forEach(l=>l.remove())}
 function kick(){if(!raf)raf=requestAnimationFrame(frame)}
 // A frame's time can be a little before an animation started (Chrome stamps a frame when it begins, which may be before
 // a packet that arrived just then was launched), so elapsed times are never below 0. One animation that fails is dropped
@@ -1871,14 +1876,19 @@ function frame(now){
       const s=Math.floor(el/SEG_MS), f=ease((el%SEG_MS)/SEG_MS);
       while(a.lines.length<=s){const g=a.segs[a.lines.length];
         if(a.lines.length)pulse(g.a,a.color); // packet rebroadcast at the relay
-        a.lines.push(L.polyline([g.a,g.a],{renderer:animR,interactive:false,color:a.color,weight:3,opacity:.9,dashArray:g.dashed?'6 6':null}).addTo(map))}
-      a.lines.forEach((l,j)=>{const g=a.segs[j];l.setLatLngs([g.a,j<s?g.b:lerp(g.a,g.b,f)])});
+        if(a.hollow){ // dots with a dark middle: a row of pink rings (sparser where the route is guessed)
+          const dash=g.dashed?'0 20':'0 12';
+          a.lines.push(L.polyline([g.a,g.a],{renderer:animR,interactive:false,color:a.color,weight:7,opacity:.9,lineCap:'round',dashArray:dash}).addTo(map));
+          a.inner.push(L.polyline([g.a,g.a],{renderer:animR,interactive:false,color:MAP_BG,weight:3,opacity:.9,lineCap:'round',dashArray:dash}).addTo(map));
+        }else a.lines.push(L.polyline([g.a,g.a],{renderer:animR,interactive:false,color:a.color,weight:3,opacity:.9,dashArray:g.dashed?'6 6':null}).addTo(map))}
+      const to=(j)=>[a.segs[j].a,j<s?a.segs[j].b:lerp(a.segs[j].a,a.segs[j].b,f)];
+      a.lines.forEach((l,j)=>l.setLatLngs(to(j)));a.inner.forEach((l,j)=>l.setLatLngs(to(j)));
       a.dot.setLatLng(lerp(a.segs[s].a,a.segs[s].b,f));
     }else{
       if(!a.arrived){a.arrived=true;a.dot.setLatLng(a.segs.at(-1).b);pulse(a.segs.at(-1).b,a.color)}
       const k=(el-total)/FADE_MS;
       if(k>=1){kill(a);anims.splice(i,1);continue}
-      a.lines.forEach(l=>l.setStyle({opacity:.9*(1-k)}));a.dot.setStyle({fillOpacity:a.hollow?0:1-k,opacity:1-k});
+      a.lines.forEach(l=>l.setStyle({opacity:.9*(1-k)}));a.inner.forEach(l=>l.setStyle({opacity:.9*(1-k)}));a.dot.setStyle({fillOpacity:a.hollow?0:1-k,opacity:1-k});
     }
     }catch(e){console.warn('traffic animation dropped',e);kill(a);anims.splice(i,1)}
   }
@@ -1908,7 +1918,7 @@ function traffic(p,mode='live'){
   segs.forEach(s=>{if(!s.dashed&&!s.relayed)noteLink(s.from,s.to,color,1,replay?p.time:Date.now(),s.to===me&&p.snr?p.snr:null,p.radio2?0:1,p.radio2?1:0)}); // links: hops our radio heard
   if(p.radio2)sawMM();
   if(!hist&&animOn&&shown[t]&&!document.hidden&&radioShown(p.radio2)){
-    const origin=pos(p.from); if(origin&&!p.mqtt&&!p.repeat)pulse(origin,color);
+    const origin=pos(p.from); if(origin&&!p.mqtt&&!p.repeat)pulse(origin,p.radio2?MM_COLOR:color);
     if(segs.length)launch(segs,color,!!p.radio2);
   }
   // Another copy of a packet already listed (a MeshCore repeater passing it on): count it on that row

@@ -408,6 +408,8 @@ export class MeshCoreDriver implements RadioDriver {
   private heardTexts = new Map<string, HeardText>();
   /** The same, by packet fingerprint: more copies of one count as its repeats (on its message, once the radio hands it over). */
   private heardByPid = new Map<string, HeardText>();
+  /** Photo pieces and requests heard lately, by packet fingerprint: who sent them, for the copies repeaters pass on. */
+  private dataSenders = new Map<string, { from: number; fromName?: string; fromKey?: string }>();
   /** Region names to recognize on packets heard (besides the radio's own region), and their keys by name. */
   private regionLabels?: string[];
   private regionKeys = new Map<string, Uint8Array>();
@@ -908,6 +910,23 @@ export class MeshCoreDriver implements RadioDriver {
         // a piece of a photo or video someone is fetching on the channel: kept when its clip was announced
         const piece = opened?.type === MEDIA_DATA_TYPE ? mediaPiece(opened.data) : null;
         if (piece) s.mediaPiece(piece);
+        // Who sent it: a piece doesn't say, but whoever announced its photo or video sends it; a request for pieces
+        // carries the start of the asker's key. Copies of it count as the same sender's.
+        const req = opened?.type === MEDIA_DATA_TYPE && !piece ? mediaRequestOf(opened.data) : null;
+        const asker = req ? this.byPrefix(Buffer.from(req.key6, "hex")) : 0;
+        const sender: { from: number; fromName?: string; fromKey?: string } | undefined = repeat ? this.dataSenders.get(pid)
+          : piece ? s.clipSender(piece.sid)
+          : req ? (asker ? { from: asker } : { from: 0, fromKey: req.key6.slice(0, 2) })
+          : undefined;
+        if (sender) {
+          if (sender.from) from = sender.from;
+          else if (sender.fromName) fromName = sender.fromName;
+          else if (sender.fromKey) fromKey = sender.fromKey;
+          if (!repeat) {
+            this.dataSenders.set(pid, sender);
+            if (this.dataSenders.size > 500) this.dataSenders.delete(this.dataSenders.keys().next().value!);
+          }
+        }
         // a small picture from MeshCore Open: kept as the "im3:"/"im4:" message the app sends when binary won't do
         const pic = opened?.type === MCOIMG_DATA_TYPE ? mcoimgFromChannelData(opened.data) : null;
         if (pic && opened) {
