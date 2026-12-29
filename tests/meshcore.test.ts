@@ -1006,6 +1006,9 @@ describe("a MeshCore radio", () => {
     expect(p[3].fromName).toBeUndefined();
     expect(p[4]).toMatchObject({ from: ALICE });
     expect(p[5]).toMatchObject({ from: 0, fromKey: "aa" });
+    // each is marked as a photo piece or a request for pieces, and saved that way
+    expect(p.map((x) => x.media)).toEqual(["piece", undefined, "piece", "piece", "ask", "ask"]); // [1]: a copy, counted on [0]
+    expect(mgr.state.database!.allPackets().filter((x) => x.port === "GRP_DATA").map((x) => x.media)).toEqual(["piece", "piece", "piece", "ask", "ask"]);
   });
 
   it("keeps a picture MeshCore Open sends as channel data as its im3: message, from the node with that name", async () => {
