@@ -11,6 +11,10 @@
 
 import { MEDIA_PHOTO_MAX_BYTES, pieceData, splitPieces, type MediaRequest } from "./media.js";
 
+/** What is being sent, for its messages and size limit: a photo (the default) or a voice clip. */
+export interface MediaSendKind { what: string; maxBytes: number }
+const PHOTO: MediaSendKind = { what: "photo", maxBytes: MEDIA_PHOTO_MAX_BYTES };
+
 /** A send's or answer's progress, as sent to the page. */
 export interface MediaSendStatus {
   type: "mediaSend";
@@ -23,7 +27,7 @@ export interface MediaSendStatus {
 }
 
 export interface MediaSendDeps {
-  /** Why photos can't go out now (the radio would send them on the main mesh...), or the airtime of one piece (ms). */
+  /** Why photos and voice clips can't go out now (the radio would send them on the main mesh...), or a piece's airtime (ms). */
   route(): Promise<{ airMs: number } | string>;
   /** The channel's name; undefined when the radio has no such channel. */
   channelName(channel: number): string | undefined;
@@ -31,7 +35,7 @@ export interface MediaSendDeps {
   announce(channel: number, text: string): Promise<void>;
   /** Keep the photo's pieces with this radio's history (and show it). */
   keep(sid: string, pieces: Uint8Array[]): void;
-  /** A photo this radio sent, as kept: its channel and every piece; null when it isn't one (or isn't all here). */
+  /** A photo or voice clip this radio sent, as kept: its channel and every piece; null when it isn't one (or isn't all here). */
   own(sid: string): { channel: number; pieces: Uint8Array[] } | null;
   /** Send one piece on the channel (channel data); resolves once the radio took it. */
   sendPiece(channel: number, data: Uint8Array): Promise<void>;
@@ -110,12 +114,13 @@ export class MediaSender {
    * its pieces. `announcement` makes the chat message for its session id and piece count. Resolves with the session
    * id once it is announced; throws when it can't go out.
    */
-  async send(channel: number, payload: Uint8Array, announcement: (sid: string, pieces: number) => string): Promise<string> {
-    if (!payload.length) throw new Error("That photo is empty");
-    if (payload.length > MEDIA_PHOTO_MAX_BYTES) throw new Error(`A photo is at most ${MEDIA_PHOTO_MAX_BYTES.toLocaleString("en-US")} bytes: this one is ${payload.length.toLocaleString("en-US")}`);
+  async send(channel: number, payload: Uint8Array, announcement: (sid: string, pieces: number) => string, kind: MediaSendKind = PHOTO): Promise<string> {
+    const w = kind.what, W = w[0]!.toUpperCase() + w.slice(1);
+    if (!payload.length) throw new Error(`That ${w} is empty`);
+    if (payload.length > kind.maxBytes) throw new Error(`A ${w} is at most ${kind.maxBytes.toLocaleString("en-US")} bytes: this one is ${payload.length.toLocaleString("en-US")}`);
     const name = this.deps.channelName(channel);
     if (name === undefined) throw new Error("The radio has no such channel");
-    if (/^#?public$/i.test(name.trim())) throw new Error("Photos aren't sent on the Public channel: everyone's radio would carry them. Use a channel for media, such as #mediamesh");
+    if (/^#?public$/i.test(name.trim())) throw new Error(`${W}s aren't sent on the Public channel: everyone's radio would carry them. Use a channel for media, such as #mediamesh`);
     const route = await this.deps.route();
     if (typeof route === "string") throw new Error(route);
     this.airMs = route.airMs;

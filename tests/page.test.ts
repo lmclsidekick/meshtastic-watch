@@ -3053,6 +3053,94 @@ describe("GIFs and pictures in chat", () => {
     expect(page.errors).toEqual([]);
   }, 60_000);
 
+  describe("voice clips", () => {
+    const WASM = readFileSync(new URL("../public/vendor/codec2/codec2.wasm", import.meta.url));
+    const CHS = [{ index: 0, name: "Public", role: "primary", named: true }, { index: 4, name: "#mediamesh", role: "secondary", named: true }];
+    const MCV = { channels: CHS, kind: "meshcore", channelData: true, canEditSettings: true, caps: { traffic: true, photos: true, text: { maxBytes: 160, prefix: true } } };
+    /** The page's player and blob URLs stood in for (jsdom plays nothing). */
+    const fakeAudio = (w: any) => {
+      const made: any[] = [];
+      w.URL.createObjectURL = () => `blob:clip${made.length}`; w.URL.revokeObjectURL = () => {};
+      w.Audio = class { paused = true; currentTime = 0; onplay: any; onpause: any; ontimeupdate: any; onended: any;
+        constructor(public src: string) { made.push(this); }
+        play() { this.paused = false; this.onplay?.(); return Promise.resolve(); } pause() { this.paused = true; this.onpause?.(); } };
+      return made;
+    };
+
+    it("plays one from its pieces with the codec, the missing ones as silence, and keeps playing through a redraw", async () => {
+      const sid = "0000beef", b64 = (n: number) => Buffer.from(Uint8Array.from({ length: n }, (_, i) => (i * 37) & 0xff)).toString("base64");
+      page = await bootPage({ api: (u) => u.pathname === "/vendor/codec2/codec2.wasm" ? { body: null, bytes: WASM }
+        : u.pathname === `/api/media/${sid}` ? { body: { sid, kind: "voice", pieces: 3, have: 2, complete: false, mode: 1, data: "", parts: [b64(156), null, b64(156)] } } : undefined });
+      const made = fakeAudio(page.window);
+      page.send(snapshot(MCV));
+      await page.wait(100);
+      page.click(page.$('#msgtabs [data-mt="ch4"]'));
+      page.send({ type: "text", mid: 21, from: A, to: BCAST, channel: 4, time: Date.now(), text: `VE3:${parseInt(sid, 16).toString(36)}:1:3:3 on my way` });
+      await until(() => !!page!.$('#msgs [data-play="0000beef"]'), 10_000);
+      expect(text(page.$("#msgs .coded"))).toBe("🎤 Voice message: on my way");
+      expect(text(page.$('#msgs [data-play="0000beef"]'))).toBe("▶ 0:03");            // 3 pieces of 1200 (26 frames each)
+      expect(text(page.$("#msgs .mimg .vnote"))).toBe("📥 2 of 3 pieces heard: the missing ones play as silence");
+      expect(text(page.$("#msgs [data-fetch]"))).toBe("📥 Get voice clip");
+      page.click(page.$('#msgs [data-play="0000beef"]'));
+      expect(made).toHaveLength(1);
+      expect(made[0].src).toMatch(/^blob:/);
+      expect(page.$('#msgs [data-play="0000beef"]').getAttribute("aria-pressed")).toBe("true");
+      page.send({ type: "text", mid: 22, from: B, to: BCAST, channel: 4, time: Date.now(), text: "heard you" });   // the list redraws
+      await page.wait(50);
+      expect(made[0].paused).toBe(false);
+      expect(text(page.$('#msgs [data-play="0000beef"]'))).toMatch(/^⏸/);
+      page.click(page.$('#msgs [data-play="0000beef"]'));                              // pause
+      expect(made[0].paused).toBe(true);
+      made[0].currentTime = 3; made[0].ontimeupdate(); made[0].onended();           // played to the end: shows its length again
+      expect(text(page.$('#msgs [data-play="0000beef"]'))).toBe("▶ 0:03");
+      expect(page.errors).toEqual([]);
+    }, 30_000);
+
+    it("records one from the microphone, encodes it as Codec2 1200, and sends it on a channel", async () => {
+      page = await bootPage({ api: (u) => u.pathname === "/vendor/codec2/codec2.wasm" ? { body: null, bytes: WASM } : undefined });
+      const w = page.window; fakeAudio(w);
+      let node: any; const stopped: string[] = [];
+      w.navigator.mediaDevices = { getUserMedia: async () => ({ getTracks: () => [{ stop: () => stopped.push("mic") }] }) };
+      w.AudioContext = class { sampleRate = 48000;
+        createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+        createScriptProcessor() { return node = { connect() {}, disconnect() {}, onaudioprocess: null }; }
+        close() { stopped.push("ctx"); return Promise.resolve(); } };
+      page.send(snapshot({ ...MCV, channelData: false }));
+      await page.wait(100);
+      expect(page.$("#micBtn").hidden).toBe(true);                               // the radio can't send channel data
+      page.send(snapshot(MCV));
+      await page.wait(100);
+      expect(page.$("#micBtn").hidden).toBe(false);
+      page.click(page.$("#micBtn"));                                             // on Public: not there
+      expect(text(page.$("#voicedlg .err"))).toMatch(/aren’t sent on the Public channel/);
+      expect(page.$("#vdRec").disabled).toBe(true);
+      page.click(page.$("#vdX"));
+      page.click(page.$('#msgtabs [data-mt="ch4"]'));
+      page.click(page.$("#micBtn"));
+      expect(page.$("#voicedlg").hidden).toBe(false);
+      page.click(page.$("#vdRec"));
+      await until(() => !!node?.onaudioprocess);
+      expect(text(page.$("#vdRec"))).toBe("■ Stop");
+      // 2.5 s of a voice-like sound at 48 kHz
+      for (let k = 0, t = 0; k < 30; k++) {
+        const d = new Float32Array(4096);
+        for (let i = 0; i < d.length; i++, t++) d[i] = 0.2 * Math.sin(2 * Math.PI * 140 * t / 48000) + 0.1 * Math.sin(2 * Math.PI * 280 * t / 48000);
+        node.onaudioprocess({ inputBuffer: { getChannelData: () => d } });
+      }
+      page.click(page.$("#vdRec"));
+      expect(stopped).toEqual(["mic", "ctx"]);
+      await until(() => !!page!.$("#vdSend") && !page!.$("#vdSend").disabled, 10_000);
+      expect(text(page.$("#voicedlg .pd-fit"))).toBe("3 s · 3 pieces · 384 bytes (Codec2 1200) · about 3 s on air");
+      const cap = page.$("#vdCap"); cap.value = " on my way "; cap.dispatchEvent(new w.Event("input", { bubbles: true }));
+      page.click(page.$("#vdSend"));
+      const sent = page.sent().filter((m: any) => m.type === "sendVoice").at(-1);
+      expect(sent).toMatchObject({ channel: 4, seconds: 3, caption: "on my way" });
+      expect(Buffer.from(sent.data, "base64").length).toBe(384);                 // 64 frames of 6 bytes
+      expect(page.$("#voicedlg").hidden).toBe(true);
+      expect(page.errors).toEqual([]);
+    }, 30_000);
+  });
+
   it("sends a MediaMesh photo on a channel at the phone apps' detail levels, Standard first", async () => {
     page = await bootPage();
     const w = page.window, W = 40, H = 30, data = new Uint8ClampedArray(W * H * 4).fill(128);

@@ -1,7 +1,9 @@
-// Photos and videos that phone apps send over MeshCore: the pieces Watch hears, and asking for the ones it lacks.
+// Photos, videos and voice clips that phone apps send over MeshCore: the pieces Watch hears, and asking for the ones
+// it lacks.
 //
 // The chat message only announces the clip: "VI1:{sid}:{mode}:{packets}:{aspect} IMAGE [caption]" for a photo,
-// "VV1:…:{seconds} VIDEO" for a video (fields base36; sid is a 32-bit session id). The clip itself is fetched on
+// "VV1:…:{seconds} VIDEO" for a video, "VE3:{sid}:{mode}:{packets}:{seconds} [caption]" for a Codec2 voice clip
+// (fields base36; sid is a 32-bit session id). The clip itself is fetched on
 // request. When the sender can't be reached directly, the request and the answer are flooded on the channel the
 // announcement was posted in, as channel data (GRP_DATA) of type 0x5643 ('VC'). Every radio with that channel hears
 // those pieces, so Watch keeps them and puts the clip together. Asked to (src/media-fetch.ts), it also floods a
@@ -16,7 +18,9 @@
 // so they never match an announced clip.
 //
 // The clip, put together: a photo is [1][AV1 OBUs], or [2][thumbnail length][thumbnail OBUs][photo OBUs]; a video
-// starts [3 or 4][thumbnail length][thumbnail OBUs]… The page decodes the AV1 (WebCodecs).
+// starts [3 or 4][thumbnail length][thumbnail OBUs]… The page decodes the AV1 (WebCodecs). A voice clip's pieces each
+// carry whole Codec2 frames (as many as fit in 156 bytes), decoded by the page (public/codec2-voice.js); VM1 clips
+// (the Mimi codec) can't be played here, so Watch leaves them alone.
 
 /** GRP_DATA data type of channel media transfers ('VC'). */
 export const MEDIA_DATA_TYPE = 0x5643;
@@ -34,7 +38,14 @@ export interface MediaAnnouncement {
   /** A photo's width / height; a video's or voice clip's length in seconds. */
   aspect?: number;
   seconds?: number;
+  /** The codec's mode id: 40 a photo, 41 a video, 0-6 a Codec2 voice clip, 32 a Mimi one. */
+  mode: number;
 }
+
+/** A clip Watch can do something with: not a Mimi voice clip (VM1), which it can't play. */
+export const usableClip = (c: MediaAnnouncement | null | undefined): c is MediaAnnouncement => !!c && !(c.kind === "voice" && c.mode === MEDIA_MIMI_MODE);
+/** The Mimi codec's mode id (VM1 clips). */
+export const MEDIA_MIMI_MODE = 32;
 
 /**
  * One piece of a clip. `left`: on a marked piece (0x58), how many more pieces of the answer it belongs to are
@@ -97,6 +108,22 @@ export function photoAnnouncement(sid: string, pieces: number, aspect: number, c
   return [env, "IMAGE", caption.trim()].filter(Boolean).join(" ");
 }
 
+/** The Codec2 mode Watch sends voice clips in: 1200 (VE3 mode 1), the phone apps' default. */
+export const MEDIA_VOICE_MODE = 1;
+/** The longest voice clip, as the phone apps allow; and the most bytes one carries (20 s of 1200). */
+export const MEDIA_VOICE_MAX_SECONDS = 20;
+export const MEDIA_VOICE_MAX_BYTES = 3_000;
+
+/**
+ * The chat message that announces a voice clip: "VE3:{sid}:{mode}:{pieces}:{seconds} caption" (fields base36), as
+ * the phone apps send it. Codec2 clips have no label word, only the caption.
+ */
+export function voiceAnnouncement(sid: string, pieces: number, seconds: number, caption = "", mode = MEDIA_VOICE_MODE): string {
+  const env = ["VE3", parseInt(sid, 16), mode, pieces, Math.min(MEDIA_VOICE_MAX_SECONDS, Math.max(1, Math.round(seconds)))]
+    .map((v, i) => (i ? (v as number).toString(36) : v)).join(":");
+  return [env, caption.trim()].filter(Boolean).join(" ");
+}
+
 /** A request someone sent for a clip's pieces. `indices` empty: all of them. */
 export interface MediaRequest { sid: string; flags: number; key6: string; indices: number[]; path?: Uint8Array }
 
@@ -131,7 +158,7 @@ export function mediaAnnouncement(text: string): MediaAnnouncement | null {
   if (![sid, mode, pieces, last].every(Number.isFinite) || sid > 0xffffffff) return null;
   if (spec.modes ? !spec.modes.includes(mode) : mode > 6) return null;
   if (pieces < 1 || pieces > MEDIA_MAX_PIECES || last > 600) return null;
-  const out: MediaAnnouncement = { kind: spec.kind, sid: sid.toString(16).padStart(8, "0"), pieces };
+  const out: MediaAnnouncement = { kind: spec.kind, sid: sid.toString(16).padStart(8, "0"), pieces, mode };
   if (spec.kind === "photo") { if (last > 0) out.aspect = last / 100; } else out.seconds = last;
   return out;
 }

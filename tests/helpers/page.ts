@@ -41,7 +41,7 @@ class LocalScripts extends ResourceLoader {
 }
 
 /** Answer a page fetch: return { status, body } or undefined for 404. */
-export type Api = (url: URL) => { status?: number; body: unknown } | undefined;
+export type Api = (url: URL) => { status?: number; body: unknown; bytes?: Uint8Array } | undefined;
 
 export async function bootPage(opts: {
   localStorage?: Record<string, string | undefined>; api?: Api; url?: string;
@@ -86,7 +86,7 @@ export async function bootPage(opts: {
         fetched.push(url.pathname + url.search);
         const r = opts.api?.(url) ?? { status: 404, body: { error: "not found" } };
         const status = r.status ?? 200;
-        return { ok: status < 300, status, json: async () => JSON.parse(JSON.stringify(r.body)) };
+        return { ok: status < 300, status, json: async () => JSON.parse(JSON.stringify(r.body)), arrayBuffer: async () => r.bytes ?? new ArrayBuffer(0) };
       };
       if (opts.notification !== "unsupported") {
         let permission = opts.notification ?? "default";

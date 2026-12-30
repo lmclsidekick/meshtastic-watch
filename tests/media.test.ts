@@ -1,15 +1,15 @@
 import { describe, it, expect } from "vitest";
-import { mediaAnnouncement, mediaPiece, joinPieces, mediaRequest, mediaRequestOf, photoAnnouncement, pieceData, splitPieces, MEDIA_DATA_TYPE, MEDIA_REQUEST_MAX, MEDIA_PIECE_BYTES } from "../src/media.js";
+import { mediaAnnouncement, mediaPiece, joinPieces, mediaRequest, mediaRequestOf, photoAnnouncement, pieceData, splitPieces, usableClip, voiceAnnouncement, MEDIA_DATA_TYPE, MEDIA_REQUEST_MAX, MEDIA_PIECE_BYTES } from "../src/media.js";
 
 describe("media announcements", () => {
   it("reads photos, videos and voice clips, with their session id and piece count", () => {
     expect(MEDIA_DATA_TYPE).toBe(0x5643);
     const sid = 0x1a2b3c4d, b36 = sid.toString(36);
-    expect(mediaAnnouncement(`VI1:${b36}:14:h:3p IMAGE the trailhead`)).toEqual({ kind: "photo", sid: "1a2b3c4d", pieces: 17, aspect: 1.33 });
-    expect(mediaAnnouncement(`VV1:${b36}:15:6v:a VIDEO`)).toEqual({ kind: "video", sid: "1a2b3c4d", pieces: 247, seconds: 10 });
-    expect(mediaAnnouncement("VE3:1ps9wxb:1:5:5")).toMatchObject({ kind: "voice", pieces: 5, seconds: 5 });
-    expect(mediaAnnouncement("VM1:1ps9wxb:w:5:5 VOICE")).toMatchObject({ kind: "voice" });
-    expect(mediaAnnouncement("VI1:a:14:1:0")).toEqual({ kind: "photo", sid: "0000000a", pieces: 1 });  // no aspect given
+    expect(mediaAnnouncement(`VI1:${b36}:14:h:3p IMAGE the trailhead`)).toEqual({ kind: "photo", sid: "1a2b3c4d", pieces: 17, aspect: 1.33, mode: 40 });
+    expect(mediaAnnouncement(`VV1:${b36}:15:6v:a VIDEO`)).toEqual({ kind: "video", sid: "1a2b3c4d", pieces: 247, seconds: 10, mode: 41 });
+    expect(mediaAnnouncement("VE3:1ps9wxb:1:5:5")).toMatchObject({ kind: "voice", pieces: 5, seconds: 5, mode: 1 });
+    expect(mediaAnnouncement("VM1:1ps9wxb:w:5:5 VOICE")).toMatchObject({ kind: "voice", mode: 32 });
+    expect(mediaAnnouncement("VI1:a:14:1:0")).toEqual({ kind: "photo", sid: "0000000a", pieces: 1, mode: 40 });  // no aspect given
   });
 
   it("refuses anything that isn't one", () => {
@@ -66,11 +66,25 @@ describe("media requests", () => {
   });
 });
 
+describe("voice clips", () => {
+  it("announces one as the phone apps do: VE3, base36 session id, Codec2 mode 1 (1200), pieces and seconds, then the caption", () => {
+    expect(voiceAnnouncement("1a2b3c4d", 8, 7.4, " on my way ")).toBe(`VE3:${0x1a2b3c4d.toString(36)}:1:8:7 on my way`);
+    expect(voiceAnnouncement("0000000a", 20, 25)).toBe("VE3:a:1:k:k");                   // no caption; at most 20 s
+    expect(mediaAnnouncement(voiceAnnouncement("1a2b3c4d", 8, 7))).toEqual({ kind: "voice", sid: "1a2b3c4d", pieces: 8, seconds: 7, mode: 1 });
+  });
+  it("leaves Mimi clips (VM1) alone: Watch can't play them", () => {
+    expect(usableClip(mediaAnnouncement("VE3:1ps9wxb:5:5:5"))).toBe(true);                 // Codec2 1600
+    expect(usableClip(mediaAnnouncement("VM1:1ps9wxb:w:5:5 VOICE"))).toBe(false);
+    expect(usableClip(mediaAnnouncement("VI1:a:14:1:0"))).toBe(true);
+    expect(usableClip(null)).toBe(false);
+  });
+});
+
 describe("sending a photo", () => {
   it("announces it as the phone apps do: base36 session id, mode 40, pieces and aspect, then IMAGE and the caption", () => {
     expect(photoAnnouncement("0000002a", 18, 1.5, "  Trail  ")).toBe("VI1:16:14:i:46 IMAGE Trail");
     expect(photoAnnouncement("1a2b3c4d", 247, 4 / 3)).toBe(`VI1:${(0x1a2b3c4d).toString(36)}:14:6v:3p IMAGE`);
-    expect(mediaAnnouncement(photoAnnouncement("1a2b3c4d", 247, 4 / 3, "x"))).toEqual({ kind: "photo", sid: "1a2b3c4d", pieces: 247, aspect: 1.33 });
+    expect(mediaAnnouncement(photoAnnouncement("1a2b3c4d", 247, 4 / 3, "x"))).toEqual({ kind: "photo", sid: "1a2b3c4d", pieces: 247, aspect: 1.33, mode: 40 });
     expect(photoAnnouncement("0000002a", 1, 50)).toMatch(/^VI1:16:14:1:go /);             // aspect at most 6:1 (600)
   });
 

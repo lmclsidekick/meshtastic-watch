@@ -408,10 +408,10 @@ export class MeshDb {
       WHERE m.reaction IS NULL AND (m.text GLOB 'V[EMIV][1-3]:*' OR m.text GLOB 'im[34]:*' OR m.text GLOB 'g:*' OR m.text GLOB 'm:*' OR m.text GLOB '#WAY:*')
       ORDER BY m.time DESC, m.id DESC LIMIT ?`).all(limit) as any[]).map(messageFromRow);
   }
-  /** The newest message announcing the photo or video with this session id (8 hex digits). */
+  /** The newest message announcing the photo, video or Codec2 voice clip with this session id (8 hex digits). */
   mediaAnnouncement(sid: string): MessageRow | undefined {
     const b36 = parseInt(sid, 16).toString(36);
-    const r = this.db.prepare(`${WITH_QUOTE} WHERE m.text GLOB 'VI1:' || ?1 || ':*' OR m.text GLOB 'VV1:' || ?1 || ':*' ORDER BY m.id DESC LIMIT 1`).get(b36);
+    const r = this.db.prepare(`${WITH_QUOTE} WHERE m.text GLOB 'VI1:' || ?1 || ':*' OR m.text GLOB 'VV1:' || ?1 || ':*' OR m.text GLOB 'VE3:' || ?1 || ':*' ORDER BY m.id DESC LIMIT 1`).get(b36);
     return r ? messageFromRow(r) : undefined;
   }
   /** Keeps one piece of a clip. @returns false when it was already here. */

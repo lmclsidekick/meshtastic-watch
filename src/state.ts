@@ -9,7 +9,7 @@ import { MeshtasticDriver } from "./drivers/meshtastic.js";
 import { NotSupportedError, MAX_CHANNEL, isOneEmoji, type RadioDriver, type Reply, type SettingField } from "./drivers/types.js";
 import { readRepeaterSettings, saveRepeaterSettings, settingCommands } from "./drivers/meshcore-admin.js";
 import { resolveChannel, privateName, channelLink, type ChannelKind, type ChannelRequest } from "./channels.js";
-import { mediaAnnouncement, photoAnnouncement, type MediaAnnouncement, type MediaPiece, type MediaRequest } from "./media.js";
+import { MEDIA_VOICE_MAX_BYTES, MEDIA_VOICE_MAX_SECONDS, mediaAnnouncement, photoAnnouncement, usableClip, voiceAnnouncement, type MediaAnnouncement, type MediaPiece, type MediaRequest } from "./media.js";
 import { MediaFetcher } from "./media-fetch.js";
 import { MediaSender, loraAirMs, pieceAirBytes } from "./media-send.js";
 import "../public/mesh-paths.js"; // defines globalThis.MeshPaths (same path logic as the map)
@@ -126,7 +126,7 @@ export class MeshState {
         this.clips.delete(sid);
         this.emit({ type: "media", sid, have: pieces.length, pieces: pieces.length });
       },
-      own: (sid) => this.ownPhoto(sid),
+      own: (sid) => this.ownClip(sid),
       sendPiece: (channel, data) => {
         if (!this.driver.sendMediaPiece) throw new NotSupportedError("Sending photos");
         return this.driver.sendMediaPiece(channel, data);
@@ -379,7 +379,7 @@ export class MeshState {
     if (this.recentMsgs.size > 500) this.recentMsgs.delete(this.recentMsgs.keys().next().value!);
     this.emit({ type: "text", ...m, id });
     const clip = mediaAnnouncement(m.text);
-    if (clip && clip.kind !== "voice") this.noteClip(clip.sid, clip);
+    if (usableClip(clip)) this.noteClip(clip.sid, clip);
     if (clip) this.noteSender(clip.sid, m);
     // A reply or reaction to one of this radio's messages counts as a message to it
     this.alerts?.message(m, q != null && q.from === this.myNode && m.from !== this.myNode);
@@ -405,7 +405,7 @@ export class MeshState {
   announcedClip(sid: string): MediaAnnouncement | undefined {
     if (!this.clips.has(sid)) {
       const m = this.db?.mediaAnnouncement(sid), clip = m ? mediaAnnouncement(m.text) : null;
-      this.noteClip(sid, clip && clip.kind !== "voice" ? clip : null);
+      this.noteClip(sid, usableClip(clip) ? clip : null);
     }
     return this.clips.get(sid) ?? undefined;
   }
@@ -424,10 +424,10 @@ export class MeshState {
   }
   /** A clip that can be asked for: announced in a channel message, with its channel; why not otherwise. */
   private fetchableClip(sid: string): { pieces: number; channel: number } | string {
-    if (!this.db) return "Photos need the message history";
+    if (!this.db) return "Photos and voice clips need the message history";
     const m = this.db.mediaAnnouncement(sid), clip = m ? mediaAnnouncement(m.text) : null;
-    if (!m || !clip || clip.kind === "voice") return "No message announced that photo";
-    if (m.to >>> 0 !== BROADCAST) return "Only photos announced on a channel can be asked for";
+    if (!m || !usableClip(clip)) return "No message announced that clip";
+    if (m.to >>> 0 !== BROADCAST) return `Only ${clip.kind === "voice" ? "voice clips" : "photos"} announced on a channel can be asked for`;
     return { pieces: clip.pieces, channel: m.channel };
   }
   /** Ask, on its channel, for the pieces of an announced photo or video that aren't here yet. */
@@ -452,29 +452,46 @@ export class MeshState {
       return photoAnnouncement(sid, pieces, aspect, fitBytes(caption.trim().replace(/\s+/g, " "), room - Buffer.byteLength(env, "utf8") - 1));
     });
   }
+  /**
+   * Send a voice clip (`data`: Codec2 1200 frames, as the page encodes them, `seconds` long) on a channel, the way the
+   * phone apps do: announced in a chat message ("VE3:…" and `caption`, cut to what fits), then its pieces pushed.
+   * Only on MediaMesh, like photos. Resolves with its session id once announced; progress follows as mediaSend.
+   */
+  async sendVoice(channel: number, data: Uint8Array, seconds: number, caption = "") {
+    if (!this.driver.sendMediaPiece) throw new NotSupportedError("Sending voice clips");
+    if (!Number.isInteger(channel) || channel < 0 || channel > MAX_CHANNEL) throw new Error(`Channel must be 0 to ${MAX_CHANNEL}`);
+    if (data.length % 6) throw new Error("A voice clip is whole Codec2 1200 frames (6 bytes each)");
+    if (!(seconds >= 1 && seconds <= MEDIA_VOICE_MAX_SECONDS)) throw new Error(`A voice clip is 1 to ${MEDIA_VOICE_MAX_SECONDS} seconds`);
+    const text = this.driver.caps.text, name = this.myNode != null ? this.nodes.get(this.myNode)?.name ?? "" : "";
+    const room = (text?.maxBytes ?? 133) - (text?.prefix ? Buffer.byteLength(name, "utf8") + 2 : 0);
+    return this.mediaSender.send(channel, data, (sid, pieces) => {
+      const env = voiceAnnouncement(sid, pieces, seconds);
+      return voiceAnnouncement(sid, pieces, seconds, fitBytes(caption.trim().replace(/\s+/g, " "), room - Buffer.byteLength(env, "utf8") - 1));
+    }, { what: "voice clip", maxBytes: MEDIA_VOICE_MAX_BYTES });
+  }
   /** Someone asked for a photo's pieces (`hops`: through how many repeaters): answered for a photo this radio sent. */
   mediaRequest(req: MediaRequest, hops: number) { this.mediaSender.request(req, hops); }
   /** A photo this radio announced on a channel, with every piece kept: what answers for it are made from. */
-  private ownPhoto(sid: string): { channel: number; pieces: Uint8Array[] } | null {
+  private ownClip(sid: string): { channel: number; pieces: Uint8Array[] } | null {
     const m = this.db?.mediaAnnouncement(sid), clip = m ? mediaAnnouncement(m.text) : null;
-    if (!m || !clip || clip.kind !== "photo" || m.from !== this.myNode || m.to >>> 0 !== BROADCAST) return null;
+    if (!m || !usableClip(clip) || clip.kind === "video" || m.from !== this.myNode || m.to >>> 0 !== BROADCAST) return null;
     const held = this.db!.mediaPieces(sid), pieces: Uint8Array[] = [];
     for (let i = 0; i < clip.pieces; i++) { const p = held.get(i); if (!p) return null; pieces.push(p); }
     return { channel: m.channel, pieces };
   }
   /**
-   * Whether photos would go out on MediaMesh: the radio's command line says where (tx.media), and only radio2 is
-   * used, so a photo never takes over the main mesh. Then a piece's airtime there (radio2's settings), for the gap.
+   * Whether photos and voice clips would go out on MediaMesh: the radio's command line says where (tx.media), and
+   * only radio2 is used, so they never take over the main mesh. Then a piece's airtime there (radio2's settings), for the gap.
    */
   private async mediaRoute(): Promise<{ airMs: number } | string> {
     const d = this.driver;
-    if (!d.radioCommand) return "This radio's firmware can't send photos on MediaMesh";
+    if (!d.radioCommand) return "This radio's firmware can't send photos or voice clips on MediaMesh";
     let tx: string;
     try { tx = await d.radioCommand("get tx.media"); } catch {
-      return "This radio's firmware can't say whether photos go out on MediaMesh (radio2), so Watch doesn't send them: they'd take over the main mesh";
+      return "This radio's firmware can't say whether photos and voice clips go out on MediaMesh (radio2), so Watch doesn't send them: they'd take over the main mesh";
     }
     if (/\bactive=radio2\b/.test(tx) === false) {
-      return `Photos would go out on the main mesh, not MediaMesh (the radio says “${tx.replace(/^>\s*/, "").trim()}”). ` +
+      return `Photos and voice clips would go out on the main mesh, not MediaMesh (the radio says “${tx.replace(/^>\s*/, "").trim()}”). ` +
         "Turn on its radio2 and set tx.media to auto or radio2 (Settings, Command line), then send again";
     }
     let airMs = loraAirMs(pieceAirBytes(163), 7, 250, 5, 16);
