@@ -3,6 +3,7 @@
 // and app actions (send, ping, favorite, refresh) go to that driver. Changes go to the browser via `emit`.
 import type { MeshDevice } from "@meshtastic/core";
 import type { MeshDb, MessagePath, MessageRow } from "./db.js";
+import type { ReactionHashes } from "./reactions.js";
 import type { AlertMonitor } from "./alerts.js";
 import type { TeamInfo } from "./team.js";
 import { MeshtasticDriver } from "./drivers/meshtastic.js";
@@ -378,8 +379,9 @@ export class MeshState {
   /**
    * A text message, received or sent. @param id the id the page matches a later delivery status with.
    * `pktId`: the radio's packet id; `replyTo`: the mid of the message it answers; `reaction`: an emoji reacting to it.
+   * `react`: the hashes a phone app's reaction would name it by (MeshCore).
    */
-  recordMessage(msg: { from: number; to: number; channel: number; text: string; fromName?: string; pktId?: number; replyTo?: number; reaction?: boolean; path?: MessagePath }, id?: number): MessageRow {
+  recordMessage(msg: { from: number; to: number; channel: number; text: string; fromName?: string; pktId?: number; replyTo?: number; reaction?: boolean; path?: MessagePath; react?: ReactionHashes }, id?: number): MessageRow {
     const m: MessageRow = { time: this.now(), ...msg };
     const q = m.replyTo == null ? undefined : this.message(m.replyTo);
     if (q) m.quote = { from: q.from, ...(q.fromName != null ? { fromName: q.fromName } : {}), text: q.text };
@@ -569,6 +571,24 @@ export class MeshState {
     }
     return this.db?.lastMessageBy(who, "peer" in where ? { peer: where.peer, me } : where, since);
   }
+  /** Sets a message's reaction hashes: our own, once the radio has taken it (they cover the time it went). */
+  setMessageReact(mid: number, react: ReactionHashes) {
+    const m = this.recentMsgs.get(mid);
+    if (m) m.react = react;
+    if (mid > 0) this.save("message reaction hashes", (db) => db.setMessageReact(mid, react));
+  }
+  /** The newest message (not a reaction) in a conversation since `since` that a phone app's reaction hash names. */
+  messageByReact(kind: keyof ReactionHashes, hash: string, where: { channel: number } | { peer: number }, since: number): MessageRow | undefined {
+    const me = this.myNode ?? 0;
+    const isIn = (m: MessageRow) => ("peer" in where
+      ? (m.from === where.peer && m.to === me) || (m.from === me && m.to === where.peer)
+      : m.to === BROADCAST && m.channel === where.channel);
+    for (const m of [...this.recentMsgs.values()].reverse()) {
+      if (m.time < since) break;
+      if (!m.reaction && m.react?.[kind] === hash && isIn(m)) return m;
+    }
+    return this.db?.messageByReact(kind, hash, "peer" in where ? { peer: where.peer, me } : where, since);
+  }
 
   /** Device telemetry from a node: history, its node entry, and battery and channel-use alerts. */
   recordTelemetry(num: number, m: TelemetryReading) {
@@ -657,7 +677,7 @@ export class MeshState {
       if (o.to >>> 0 === BROADCAST) { to = undefined; channel = o.channel; }
       else { to = o.from === me ? o.to : o.from; channel = 0; }
       const name = o.fromName ?? this.nodes.get(o.from)?.name ?? `!${(o.from >>> 0).toString(16).padStart(8, "0")}`;
-      reply = { mid: o.mid!, ...(o.pktId != null ? { pktId: o.pktId } : {}), name, reaction: !!opts.reaction };
+      reply = { mid: o.mid!, ...(o.pktId != null ? { pktId: o.pktId } : {}), name, reaction: !!opts.reaction, ...(o.react ? { react: o.react } : {}) };
     } else if (opts.reaction) throw new Error("A reaction needs the message it reacts to");
     if (!Number.isInteger(channel) || channel < 0 || channel > MAX_CHANNEL) throw new Error(`Channel must be 0 to ${MAX_CHANNEL}`);
     await this.driver.sendText(text, to, channel, reply);

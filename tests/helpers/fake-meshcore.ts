@@ -12,7 +12,8 @@ export interface FakeContact { key: Uint8Array; name: string; type?: number; lat
   outPathLen?: number; flags?: number }
 export interface FakeChannel { name: string; secret?: Uint8Array }
 /** author: a room server's post (the text is "signed": the author's key prefix comes first) */
-type Queued = { kind: "dm"; from: Uint8Array; text: string; snr?: number; txtType?: number; author?: Uint8Array } | { kind: "channel"; channel: number; text: string; snr?: number }
+// ts: the sender's timestamp (seconds; default 1)
+type Queued = { kind: "dm"; from: Uint8Array; text: string; snr?: number; txtType?: number; author?: Uint8Array; ts?: number } | { kind: "channel"; channel: number; text: string; snr?: number; ts?: number }
   | { kind: "channelData"; channel: number; dataType: number; data: Uint8Array; snr?: number; pathLen?: number };
 
 /** A 32-byte key whose first 4 bytes are `num` (so its node number is `num`). */
@@ -91,6 +92,8 @@ export class FakeMeshCore {
   silentChannels = false;
   /** Texts the app asked to send: { to (6-byte key prefix hex) | channel, text }. */
   sent: { to?: string; channel?: number; text: string }[] = [];
+  /** The timestamp each text in `sent` went with. */
+  sentTs: number[] = [];
   queue: Queued[] = [];
   /** When false, direct messages are never confirmed. */
   confirm = true;
@@ -354,11 +357,11 @@ export class FakeMeshCore {
         const m = this.queue.shift();
         if (!m) return reply(Uint8Array.of(10));
         const snr = Math.round((m.snr ?? 0) * 4);
-        if (m.kind === "dm") return reply(new W().u8(16).i8(snr).u8(0).u8(0).bytes(m.from.slice(0, 6)).u8(0).u8(m.txtType ?? (m.author ? 2 : 0)).u32(1)
+        if (m.kind === "dm") return reply(new W().u8(16).i8(snr).u8(0).u8(0).bytes(m.from.slice(0, 6)).u8(0).u8(m.txtType ?? (m.author ? 2 : 0)).u32(m.ts ?? 1)
           .bytes(m.author ? m.author.slice(0, 4) : []).str(m.text).done());
         if (m.kind === "channelData") // ChannelDataRecv: snr, 2 reserved, channel, path length, type, length, data
           return reply(new W().u8(27).i8(snr).u8(0).u8(0).i8(m.channel).u8(m.pathLen ?? 2).u16(m.dataType).u8(m.data.length).bytes(m.data).done());
-        return reply(new W().u8(17).i8(snr).u8(0).u8(0).i8(m.channel).u8(0).u8(0).u32(1).str(m.text).done());
+        return reply(new W().u8(17).i8(snr).u8(0).u8(0).i8(m.channel).u8(0).u8(0).u32(m.ts ?? 1).str(m.text).done());
       }
       case 2: { // SendTxtMsg: type, attempt, ts(4), prefix(6), text
         const to = Buffer.from(f.slice(7, 13)).toString("hex"), text = new TextDecoder().decode(f.slice(13));
@@ -372,7 +375,7 @@ export class FakeMeshCore {
           if (answer != null) setTimeout(() => this.deliver({ kind: "dm", from: c.key, text: (this.cliTags ? tag : "") + answer, txtType: 1 }), 20);
           return;
         }
-        this.sent.push({ to, text });
+        this.sent.push({ to, text }); this.sentTs.push(Buffer.from(f.slice(3, 7)).readUInt32LE(0));
         const ack = this.ack++;
         reply(new W().u8(6).i8(0).u32(ack).u32(1000).done());
         if (this.confirm) setTimeout(() => this.push(new W().u8(0x82).u32(ack).u32(800).done()), 20);
@@ -385,7 +388,7 @@ export class FakeMeshCore {
         return reply(Uint8Array.of(this.refuse.has(62) ? 1 : 0));
       case 3: { // SendChannelTxtMsg: type, channel, ts(4), text
         this.scopeLog.push(`send ${f[2]}`);
-        this.sent.push({ channel: f[2], text: new TextDecoder().decode(f.slice(7)) });
+        this.sent.push({ channel: f[2], text: new TextDecoder().decode(f.slice(7)) }); this.sentTs.push(Buffer.from(f.slice(3, 7)).readUInt32LE(0));
         return reply(Uint8Array.of(0));
       }
       case 36: { // SendTracePath: tag(4), auth(4), flags, path

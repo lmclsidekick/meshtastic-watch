@@ -603,7 +603,9 @@ describe("message channel tabs", () => {
 
   it("draws a chat as the phone apps do: your bubbles on the right, others under their avatar, runs of one sender together", async () => {
     page = await bootPage();
-    const at = Date.now() - 20 * 60e3;
+    // 20 minutes ago, but never before midnight (the messages all stay today, under one separator)
+    const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
+    const at = Math.max(Date.now() - 20 * 60e3, midnight.getTime() + 1000);
     page.send(snapshot({ channels: CH, messages: [
       msg(A, BCAST, 0, "one", { time: at }), msg(A, BCAST, 0, "two", { time: at + 30e3 }), msg(B, BCAST, 0, "three", { time: at + 60e3 }),
       msg(ME, BCAST, 0, "mine", { time: at + 90e3 }), msg(A, BCAST, 0, "much later", { time: at + 12 * 60e3 }),

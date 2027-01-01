@@ -1,7 +1,7 @@
 // Build check: run before every push (git hook) and in GitHub Actions.
 // 1) type-check server + tests  2) syntax-check the page scripts  3) bundle the server  4) run the unit tests
 import { execSync } from "node:child_process";
-import { readFileSync, writeFileSync, mkdtempSync, readdirSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdtempSync, readdirSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -38,12 +38,30 @@ run("Server bundles (as in the Docker image)", () => {
   }
 });
 
+// The failed tests and why, from vitest's JSON results: listed first, so they show even when the full output is long
+const testFailures = (file) => {
+  if (!existsSync(file)) return "";
+  const plain = (s) => String(s ?? "").replace(/\x1b\[[0-9;]*m/g, "");
+  const lines = [];
+  for (const f of JSON.parse(readFileSync(file, "utf8")).testResults ?? []) {
+    const name = plain(f.name).replace(/^.*[\\/](tests[\\/])/, "$1");
+    const failed = (f.assertionResults ?? []).filter((a) => a.status === "failed");
+    if (f.status === "failed" && !failed.length) lines.push(`✕ ${name}: ${plain(f.message).slice(0, 2000)}`);
+    for (const a of failed) lines.push(`✕ ${name} > ${a.fullName}\n    ${plain((a.failureMessages ?? []).join("\n")).slice(0, 2000).replace(/\n/g, "\n    ")}`);
+  }
+  return lines.length ? `Failed tests:\n${lines.join("\n")}\n` : "";
+};
+
 run("Unit tests (vitest)", () => {
-  const out = sh("npx vitest run --reporter=dot");
+  const results = join(mkdtempSync(join(tmpdir(), "mw-test-")), "results.json");
+  let out;
+  try { out = sh(`npx vitest run --reporter=dot --reporter=json --outputFile.json="${results}"`); }
+  catch (e) { e.stdout = testFailures(results) + (e.stdout ?? ""); throw e; }
   const summary = out.split("\n").filter((l) => /Tests\s+\d/.test(l)).map((l) => l.trim()).join(" ");
   if (summary) process.stdout.write(`(${summary.replace(/\s+/g, " ")}) `);
 });
 
 const failed = steps.filter(([, ok]) => !ok);
 console.log(failed.length ? `\n✕ ${failed.length} check(s) failed` : "\n✓ All checks passed");
-process.exit(failed.length ? 1 : 0);
+// exitCode, not exit(): on Linux a pipe (as in GitHub Actions) takes output in the background, and exit() would cut it off
+process.exitCode = failed.length ? 1 : 0;

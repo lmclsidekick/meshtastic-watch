@@ -10,6 +10,7 @@ import { Stages, secs } from "../stages.js";
 import type { MessagePath, PathHop } from "../db.js";
 import { channelKind } from "../channels.js";
 import { MEDIA_DATA_TYPE, mediaPiece, mediaRequest, mediaRequestOf, type MediaRoute } from "../media.js";
+import { parseReaction, reactionHashes, reactionText, type ReactionHashes } from "../reactions.js";
 import { MCOIMG_DATA_TYPE, MCOIMG_CHANNEL_DATA_MAX, CHANNEL_DATA_MIN_FIRMWARE, mcoimgChannelData, mcoimgFromChannelData, mcoimgText } from "../mcoimg.js";
 import { TEAM_DATA_TYPE, parseTeamData, parseTeamTel, type TeamAlert, type TeamInfo, type TeamPosition } from "../team.js";
 import { isOneEmoji, checkPatch, tooLong, type Caps, type NodeStatus, type RadioDriver, type Reply, type RadioSettings, type SettingField } from "./types.js";
@@ -99,8 +100,13 @@ export function splitMention(text: string): { name?: string; text: string } {
   const m = text.match(/^@\[([^\]\n]{1,40})\] ?([\s\S]*)$/);
   return m && m[2] ? { name: m[1], text: m[2] } : { text };
 }
-/** How long back an "@[Name]" reply looks for the message it answers. */
+/** How long back an "@[Name]" reply, or a phone app's reaction, looks for the message it answers. */
 const MENTION_WINDOW_MS = 24 * 3600_000;
+/** A message's reaction hashes, from the sender's timestamp (seconds; missing or 0: not known) and the text as sent. */
+function hashesOf(ts: unknown, name: string | undefined, text: string): { react?: ReactionHashes } {
+  const t = Number(ts) >>> 0;
+  return t ? { react: reactionHashes(t, name, text) } : {};
+}
 /** A channel message's logged packet still gives its route if the radio hands the message over within this. */
 const HEARD_TEXT_MS = 10 * 60_000;
 /** Someone else's channel message heard as a packet: its route and repeats so far, and its message once the radio hands it over. */
@@ -1173,8 +1179,21 @@ export class MeshCoreDriver implements RadioDriver {
       s.recordMessage({ from, to: s.myNode ?? 0, channel: 0, fromName, ...this.mention(post.text, { peer: from }), path: arrived(m) });
       return;
     }
-    if (s.mediaTextRequest(from, String(m.text))) return; // a phone asking for a photo's pieces: never shown
-    s.recordMessage({ from, to: s.myNode ?? 0, channel: 0, ...this.mention(String(m.text), { peer: from }), path: arrived(m) });
+    const text = String(m.text);
+    if (s.mediaTextRequest(from, text)) return; // a phone asking for a photo's pieces: never shown
+    const said = this.phoneReaction(text, { peer: from }) ?? { ...this.mention(text, { peer: from }), ...hashesOf(m.senderTimestamp, undefined, text) };
+    s.recordMessage({ from, to: s.myNode ?? 0, channel: 0, ...said, path: arrived(m) });
+  }
+
+  /**
+   * A phone app's reaction (reactions.ts): its emoji, reacting to the message its hash names in the conversation.
+   * When that message isn't saved, just the emoji. Null when the text isn't a reaction.
+   */
+  private phoneReaction(text: string, where: { channel: number } | { peer: number }): { text: string; replyTo?: number; reaction?: boolean } | null {
+    const r = parseReaction(text);
+    if (!r) return null;
+    const s = this.state, o = s.messageByReact(r.kind, r.hash, where, s.now() - MENTION_WINDOW_MS);
+    return o?.mid != null ? { text: r.emoji, replyTo: o.mid, reaction: true } : { text: r.emoji };
   }
 
   /**
@@ -1209,7 +1228,8 @@ export class MeshCoreDriver implements RadioDriver {
     this.heardTexts.delete(key);
     const fresh = heard && s.now() - heard.at < HEARD_TEXT_MS ? heard : undefined;
     const path = heardPath ?? fresh?.path ?? arrived(m);
-    const row = s.recordMessage({ from, to: BROADCAST, channel, ...(from ? {} : name ? { fromName: name } : {}), ...this.mention(text, { channel }), path });
+    const said = this.phoneReaction(text, { channel }) ?? { ...this.mention(text, { channel }), ...(name ? hashesOf(m.senderTimestamp, name, text) : {}) };
+    const row = s.recordMessage({ from, to: BROADCAST, channel, ...(from ? {} : name ? { fromName: name } : {}), ...said, path });
     if (fresh && !heardPath) fresh.mid = row.mid; // copies heard from now on update this message's repeats
   }
 
@@ -1298,10 +1318,16 @@ export class MeshCoreDriver implements RadioDriver {
   async sendText(shown: string, to: number | undefined, channel: number, reply?: Reply) {
     const s = this.state, me = s.myNode ?? 0, id = this.nextId++;
     const fail = (error: string) => s.emit({ type: "textStatus", id, ok: false, error });
-    // MeshCore has no reply field on air: like its phone app, a reply starts with "@[Name] " (shown here without it)
-    const text = reply ? `@[${reply.name}] ${shown}` : shown;
-    const link = reply ? { replyTo: reply.mid, ...(reply.reaction ? { reaction: true } : {}) } : {};
+    // MeshCore has no reply field on air: like its phone app, a reply starts with "@[Name] " (shown here without it).
+    // A reaction to a message whose hash is known goes as the phone apps send one (reactions.ts)
     const onChannel = to === undefined || to === BROADCAST, radioName = this.self?.name ?? s.nodes.get(me)?.name ?? "";
+    const text = reply?.reaction && reply.react ? reactionText(shown, reply.react.long, onChannel ? reply.name : undefined)
+      : reply ? `@[${reply.name}] ${shown}` : shown;
+    const link = reply ? { replyTo: reply.mid, ...(reply.reaction ? { reaction: true } : {}) } : {};
+    // Its reaction hashes cover the time it goes (what the radio library stamps it with), for phone apps' reactions to it
+    const stamp = (mid: number, name: string | undefined) => {
+      if (!reply?.reaction) s.setMessageReact(mid, reactionHashes(Math.floor(Date.now() / 1000), name, text));
+    };
     const long = tooLong("MeshCore", Buffer.byteLength(onChannel ? `${radioName}: ${text}` : text, "utf8"), MESHCORE_TEXT_MAX,
       onChannel ? `, counting "${radioName}: " in front` : "");
     if (long) throw new Error(long);
@@ -1310,16 +1336,19 @@ export class MeshCoreDriver implements RadioDriver {
       const myName = s.nodes.get(me)?.name; // the radio puts "Name: " before the text
       if (myName) this.sentOnChannel = [...this.sentOnChannel.slice(-49), { id, mid, channel, line: `${myName}: ${text}`, at: s.now() }];
       this.sending.set(id, "Radio disconnected before it sent the message");
-      this.run("send", () => this.scoped(channel, () => this.conn.sendChannelTextMessage(channel, text))).then(
+      this.run("send", () => this.scoped(channel, () => {
+        if (radioName) stamp(mid!, radioName);
+        return this.conn.sendChannelTextMessage(channel, text);
+      })).then(
         () => { if (this.sending.delete(id)) s.emit({ type: "textStatus", id, ok: true }); },
         (e) => { if (this.sending.delete(id)) fail(e?.message ?? "The radio refused the message"); });
       return;
     }
     const key = this.keys.get(to);
     if (!key) throw new Error("This node's key isn't known yet: wait until it advertises, then try again");
-    s.recordMessage({ from: me, to, channel: 0, text: shown, ...link }, id);
+    const { mid } = s.recordMessage({ from: me, to, channel: 0, text: shown, ...link }, id);
     this.sending.set(id, "Radio disconnected before delivery was confirmed");
-    this.run("send", () => this.conn.sendTextMessage(key, text)).then((sent: any) => {
+    this.run("send", () => { stamp(mid!, undefined); return this.conn.sendTextMessage(key, text); }).then((sent: any) => {
       if (!this.sending.delete(id)) return;                       // the radio was disconnected meanwhile: already failed
       const ack = Number(sent?.expectedAckCrc) >>> 0;
       if (this.earlyAcks.delete(ack)) return void s.emit({ type: "textStatus", id, ok: true });

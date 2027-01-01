@@ -665,9 +665,14 @@ channel doesn't show another's messages. Channels can only be changed, and keys 
   reactions from the phone apps show the same way. A favorite's reply or reaction to one of your messages raises a
   message alert.
   - **Meshtastic** sends them as real replies and reactions, so the Meshtastic apps show them as such.
-  - **MeshCore** has no replies on air: like its phone app, a reply starts with `@[Name]`, and a reaction is
-    `@[Name] 👍`. An incoming message starting with `@[Name]` is linked to that person's latest message in the same
-    conversation (within a day); with none it shows as it came.
+  - **MeshCore** has no replies on air: like its phone app, a reply starts with `@[Name]`. An incoming message
+    starting with `@[Name]` is linked to that person's latest message in the same conversation (within a day); with
+    none it shows as it came.
+  - **MeshCore reactions** name the message by a short hash of its sender's time and text, as the phone apps do.
+    Watch reads both forms they send (`r:1d01:00`, or the emoji and an 8-character code on the next line) and shows
+    the reaction on that message, when it arrived in the last day. One whose message isn't saved shows as just the
+    emoji. Watch sends its reactions in the 8-character form, which both phone apps read. A reaction to a message
+    saved before this version goes as `@[Name] 👍`, because Watch didn't keep its hash then.
 - Your own messages show with their delivery status: **…** sending, **✓ heard** (another node was heard passing
   a channel message on) or **✓ delivered** (a DM was acknowledged), or **✕** with the reason. On MeshCore a channel
   message shows **✓ sent** once the radio sent it, then **✓ heard 3 repeats** as copies come back from repeaters

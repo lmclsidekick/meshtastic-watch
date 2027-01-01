@@ -1,5 +1,6 @@
 // What every kind of radio (Meshtastic, later MeshCore) offers the app. MeshState keeps the protocol-neutral
 // state (nodes, history, alerts, channels) and hands radio actions to the active driver.
+import type { ReactionHashes } from "../reactions.js";
 
 import type { MediaRoute } from "../media.js";
 
@@ -171,8 +172,11 @@ export class NotSupportedError extends Error { constructor(what: string) { super
 /** Highest channel index (Meshtastic has 8 channels). */
 export const MAX_CHANNEL = 7;
 
-/** A reply to a saved message: its mid, the radio's packet id for it (Meshtastic), who sent it, and whether this is a reaction. */
-export type Reply = { mid: number; pktId?: number; name: string; reaction: boolean };
+/**
+ * A reply to a saved message: its mid, the radio's packet id for it (Meshtastic), who sent it, whether this is a
+ * reaction, and the hashes the phone apps' reactions name that message by (MeshCore), when known.
+ */
+export type Reply = { mid: number; pktId?: number; name: string; reaction: boolean; react?: ReactionHashes };
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 /** One emoji (with its skin tone or joined parts), nothing else: what a reaction is. */
