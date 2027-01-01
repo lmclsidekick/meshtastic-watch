@@ -2,6 +2,8 @@
 // state (nodes, history, alerts, channels) and hands radio actions to the active driver.
 import type { ReactionHashes } from "../reactions.js";
 
+import type { MediaRoute } from "../media.js";
+
 /** What this kind of radio can do; the page hides what it can't. */
 export type Caps = {
   /** every packet the radio hears (the Traffic feed and map links) */
@@ -58,6 +60,12 @@ export interface RadioDriver {
   sendMediaRequest?(channel: number, sid: string, missing: number[], salt: number): Promise<void>;
   /** Flood one piece of a photo (channel data of the media type) on a channel; resolves once the radio took it. */
   sendMediaPiece?(channel: number, data: Uint8Array): Promise<void>;
+  /** Send one piece of a photo along a route (raw data), as answers to a direct-message photo go; resolves once the radio took it. */
+  sendMediaDirect?(route: MediaRoute, data: Uint8Array): Promise<void>;
+  /** The radio's route to a contact, waiting up to `waitMs` for it to learn one; null when it has none. */
+  mediaRouteTo?(num: number, waitMs: number): Promise<MediaRoute | null>;
+  /** A contact's public key (hex), when the radio has told it. */
+  contactKey?(num: number): string | undefined;
   ping?(num: number): void;
   setFavorite?(num: number, fav: boolean): Promise<void>;
   refreshNodes?(clearStale: boolean): void;

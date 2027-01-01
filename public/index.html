@@ -188,6 +188,12 @@
  #msgs .quote{display:block;margin:2px 0 1px;padding:1px 7px;border-left:2px solid #3a4a5c;color:var(--mut);font-size:12px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
  #mediaBtn.on{background:var(--acc);color:#0b1220}
  #msgs .mimg{display:block;margin-top:4px;font-size:11px;color:var(--mut);font-style:normal} #msgs .mimg:empty{display:none}
+ #msgs .mimg .vplay{display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border-radius:999px;font-variant-numeric:tabular-nums} #msgs .mimg .vplay[aria-pressed="true"]{box-shadow:inset 0 0 0 1px var(--acc)}
+ #msgs .mimg .vnote{display:block;margin-top:3px}
+ #voicedlg .vd-rec{display:flex;align-items:center;gap:12px;flex-wrap:wrap} #voicedlg #vdRec{padding:8px 16px;border-radius:999px;border:0;font:600 13px var(--sans);cursor:pointer;background:var(--acc);color:#0b1220}
+ #voicedlg #vdRec.on{background:#e5484d;color:#fff} #voicedlg #vdRec:disabled{opacity:.5;cursor:default} #voicedlg .vd-time{font-variant-numeric:tabular-nums;color:var(--mut)}
+ #voicedlg .vd-meter{width:120px;height:6px;border-radius:3px;background:var(--bg3);overflow:hidden} #voicedlg .vd-meter i{display:block;height:100%;background:var(--ok);width:0}
+ #voicedlg audio{width:100%;max-width:320px;height:34px} #voicedlg #vdCap{flex:1;min-width:0;background:var(--bg2);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px 6px;font:inherit}
  #msgs .mimg .fetch{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:3px} #msgs .mimg .fetch .err{color:var(--fair)}
  #msgs .mimg img{display:block;max-width:min(240px,100%);max-height:240px;border-radius:6px;cursor:zoom-in;background:var(--bg)} #msgs .mimg img.thumb{filter:blur(1px);width:160px;image-rendering:auto}
  #msgs .row.media .where{margin-right:4px} #msgs .sr-head [data-media-close]{float:right;margin-left:6px;background:var(--bg3);color:var(--fg);border:0;border-radius:8px;padding:1px 7px;font:11px var(--sans);cursor:pointer}
@@ -227,25 +233,25 @@
  #gifdlg .gp-foot{display:flex;gap:8px;align-items:center;color:var(--mut);font-size:11px} #gifdlg .gp-foot span{flex:1}
  #gifdlg .gp-foot button,#gifdlg form button,#gifdlg .more{background:var(--bg3);color:var(--fg);border:0;border-radius:4px;padding:2px 9px;font:12px var(--sans);cursor:pointer}
  #gifdlg form{display:flex;gap:6px}
- #chat :is(#picBtn,#drawBtn){background:var(--bg3);color:var(--fg);padding:0 8px;font-size:14px} #chat :is(#picBtn,#drawBtn)[aria-expanded="true"]{background:var(--bg4);box-shadow:inset 0 0 0 1px var(--acc)} #chat :is(#picBtn,#drawBtn)[hidden]{display:none}
+ #chat :is(#picBtn,#drawBtn,#micBtn){background:var(--bg3);color:var(--fg);padding:0 8px;font-size:14px} #chat :is(#picBtn,#drawBtn,#micBtn)[aria-expanded="true"]{background:var(--bg4);box-shadow:inset 0 0 0 1px var(--acc)} #chat :is(#picBtn,#drawBtn,#micBtn)[hidden]{display:none}
  #drawdlg .dr-tools{display:flex;flex-wrap:wrap;gap:3px;align-items:center} #drawdlg .dr-tools button{background:var(--bg3);color:var(--fg);border:0;border-radius:8px;min-width:28px;height:26px;cursor:pointer;font:14px var(--sans)} #drawdlg .dr-tools button[aria-pressed="true"]{box-shadow:inset 0 0 0 2px var(--acc)}
  #drawdlg .dr-tools .dr-col{min-width:18px;width:18px;height:18px;padding:0;border-radius:4px;box-shadow:inset 0 0 0 1px #0006} #drawdlg .dr-tools .dr-col[aria-pressed="true"]{box-shadow:0 0 0 2px var(--acc)} #drawdlg .dr-sep{width:6px}
  #drawdlg .dr-opts{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;font-size:12px;color:var(--mut)} #drawdlg .dr-opts input#drText{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:2px 6px;font:12px var(--sans);width:180px}
  #drawdlg canvas{display:block;border-radius:4px;touch-action:none;cursor:crosshair;max-width:100%;background:#fff}
- :is(#picdlg,#drawdlg){border-top:1px solid var(--line);padding:8px 10px 8px;display:flex;flex-direction:column;gap:6px} :is(#picdlg,#drawdlg)[hidden]{display:none}
- :is(#picdlg,#drawdlg) .pd-hd{display:flex;align-items:center;gap:6px} :is(#picdlg,#drawdlg) .pd-hd b{flex:1} :is(#picdlg,#drawdlg) .x{background:none;border:0;color:var(--mut);font-size:18px;cursor:pointer;padding:0 4px}
- :is(#picdlg,#drawdlg) .pd-body{display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap}
- :is(#picdlg,#drawdlg) .pd-prev{min-width:96px;min-height:72px;display:flex;align-items:center;justify-content:center;border-radius:6px;background:repeating-conic-gradient(#2a3340 0 25%,var(--bg2) 0 50%) 0 0/12px 12px;color:var(--mut);font-size:12px;padding:4px}
- :is(#picdlg,#drawdlg) .pd-prev img{image-rendering:pixelated;display:block;max-width:100%}
- :is(#picdlg,#drawdlg) .pd-ctl{display:grid;grid-template-columns:auto auto;gap:4px 8px;align-items:center;font-size:12px;color:var(--mut)}
- :is(#picdlg,#drawdlg) select{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:2px 4px;font:12px var(--sans)}
- :is(#picdlg,#drawdlg) .pd-fit{font-size:12px;color:var(--mut)} :is(#picdlg,#drawdlg) .pd-fit.ok{color:#7fd88f} :is(#picdlg,#drawdlg) .pd-fit.over{color:#ff8080} :is(#picdlg,#drawdlg) .err{color:#ff8080;font-size:12px}
+ :is(#picdlg,#drawdlg,#voicedlg){border-top:1px solid var(--line);padding:8px 10px 8px;display:flex;flex-direction:column;gap:6px} :is(#picdlg,#drawdlg,#voicedlg)[hidden]{display:none}
+ :is(#picdlg,#drawdlg,#voicedlg) .pd-hd{display:flex;align-items:center;gap:6px} :is(#picdlg,#drawdlg,#voicedlg) .pd-hd b{flex:1} :is(#picdlg,#drawdlg,#voicedlg) .x{background:none;border:0;color:var(--mut);font-size:18px;cursor:pointer;padding:0 4px}
+ :is(#picdlg,#drawdlg,#voicedlg) .pd-body{display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap}
+ :is(#picdlg,#drawdlg,#voicedlg) .pd-prev{min-width:96px;min-height:72px;display:flex;align-items:center;justify-content:center;border-radius:6px;background:repeating-conic-gradient(#2a3340 0 25%,var(--bg2) 0 50%) 0 0/12px 12px;color:var(--mut);font-size:12px;padding:4px}
+ :is(#picdlg,#drawdlg,#voicedlg) .pd-prev img{image-rendering:pixelated;display:block;max-width:100%}
+ :is(#picdlg,#drawdlg,#voicedlg) .pd-ctl{display:grid;grid-template-columns:auto auto;gap:4px 8px;align-items:center;font-size:12px;color:var(--mut)}
+ :is(#picdlg,#drawdlg,#voicedlg) select{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:2px 4px;font:12px var(--sans)}
+ :is(#picdlg,#drawdlg,#voicedlg) .pd-fit{font-size:12px;color:var(--mut)} :is(#picdlg,#drawdlg,#voicedlg) .pd-fit.ok{color:#7fd88f} :is(#picdlg,#drawdlg,#voicedlg) .pd-fit.over{color:#ff8080} :is(#picdlg,#drawdlg,#voicedlg) .err{color:#ff8080;font-size:12px}
  #picdlg .pd-mode{display:flex;gap:4px} #picdlg .pd-mode button{background:var(--bg2);color:var(--mut);border:1px solid var(--line);border-radius:8px;padding:3px 9px;font:12px var(--sans);cursor:pointer}
  #picdlg .pd-mode button.on{background:var(--bg3);color:var(--fg);border-color:var(--acc)} #picdlg .pd-mode button:disabled{opacity:.45;cursor:default}
  #picdlg #pdCap{min-width:0;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:3px 6px;font:inherit}
- :is(#picdlg,#drawdlg) .pd-acts{display:flex;gap:6px;align-items:center} :is(#picdlg,#drawdlg) .pd-acts span{flex:1;font-size:11px;color:var(--mut)}
- :is(#picdlg,#drawdlg) .pd-acts button{background:var(--bg3);color:var(--fg);border:0;border-radius:8px;padding:4px 12px;font:600 12px var(--sans);cursor:pointer}
- :is(#picdlg,#drawdlg) .pd-acts button.go{background:var(--acc);color:#0b1220} :is(#picdlg,#drawdlg) .pd-acts button:disabled{opacity:.45;cursor:default}
+ :is(#picdlg,#drawdlg,#voicedlg) .pd-acts{display:flex;gap:6px;align-items:center} :is(#picdlg,#drawdlg,#voicedlg) .pd-acts span{flex:1;font-size:11px;color:var(--mut)}
+ :is(#picdlg,#drawdlg,#voicedlg) .pd-acts button{background:var(--bg3);color:var(--fg);border:0;border-radius:8px;padding:4px 12px;font:600 12px var(--sans);cursor:pointer}
+ :is(#picdlg,#drawdlg,#voicedlg) .pd-acts button.go{background:var(--acc);color:#0b1220} :is(#picdlg,#drawdlg,#voicedlg) .pd-acts button:disabled{opacity:.45;cursor:default}
  #radioBtn{margin-left:8px;background:var(--bg3);color:var(--fg);border:0;border-radius:8px;padding:1px 8px;font:12px var(--sans);cursor:pointer;vertical-align:1px}
  #radioBtn:hover{background:var(--bg4)}
  #radios{left:50px;top:46px;width:360px;max-width:calc(100% - 66px);max-height:calc(100% - 140px);overflow:auto;z-index:1001;display:none;background:var(--panel);padding:12px;border:1px solid var(--line);box-shadow:0 10px 30px rgba(0,0,0,.45);border-radius:14px}
@@ -437,7 +443,7 @@
   <div class="pane" id="alerts"><div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you.</div></div></section>
  <section id="trafficBox" class="sec" data-sec="traffic" role="tabpanel"><h3 id="feedHd"><select id="feedRadio" hidden aria-label="Show packets heard on" title="Show packets heard on the main radio, the MediaMesh second radio, or both"><option value="">All radios</option><option value="r1">Main radio</option><option value="r2">MediaMesh</option></select></h3><div class="pane" id="feed"><div class="empty">Waiting for packets…</div></div></section>
  <section id="msgBox" class="sec" data-sec="messages" role="tabpanel"><h3><input id="msgq" type="search" placeholder="Search messages…" aria-label="Search saved messages" autocomplete="off" maxlength="100"><button type="button" id="mediaBtn" class="hb" aria-pressed="false" title="Media: every photo, voice clip, video, GIF and map marker in the saved messages">🖼 Media</button></h3><div id="msgtabs" role="tablist" aria-label="Channels"></div><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
- <div id="gifdlg" role="dialog" aria-label="GIFs" hidden></div><div id="picdlg" role="dialog" aria-label="Send a picture" hidden></div><div id="drawdlg" role="dialog" aria-label="Send a drawing" hidden></div><div id="replyBar" hidden></div><form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><span id="room" aria-live="polite"></span><button type="button" id="picBtn" title="Send a small picture (as MeshCore Open sends them)" aria-label="Send a picture" aria-expanded="false" aria-controls="picdlg" hidden>📷</button><button type="button" id="drawBtn" title="Draw something small and send it (as MeshCore Open sends drawings)" aria-label="Send a drawing" aria-expanded="false" aria-controls="drawdlg" hidden>✏️</button><input type="file" id="picFile" accept="image/*" hidden><button type="button" id="gifBtn" title="Send a GIF" aria-label="Send a GIF" aria-expanded="false" aria-controls="gifdlg">GIF</button><button id="send">Send</button></form><div id="pace" hidden></div><div id="longNote" hidden></div></section>
+ <div id="gifdlg" role="dialog" aria-label="GIFs" hidden></div><div id="picdlg" role="dialog" aria-label="Send a picture" hidden></div><div id="drawdlg" role="dialog" aria-label="Send a drawing" hidden></div><div id="voicedlg" role="dialog" aria-label="Send a voice clip" hidden></div><div id="replyBar" hidden></div><form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><span id="room" aria-live="polite"></span><button type="button" id="picBtn" title="Send a small picture (as MeshCore Open sends them)" aria-label="Send a picture" aria-expanded="false" aria-controls="picdlg" hidden>📷</button><button type="button" id="drawBtn" title="Draw something small and send it (as MeshCore Open sends drawings)" aria-label="Send a drawing" aria-expanded="false" aria-controls="drawdlg" hidden>✏️</button><button type="button" id="micBtn" title="Record a voice clip and send it on this channel (as the phone apps send voice clips, on MediaMesh)" aria-label="Send a voice clip" aria-expanded="false" aria-controls="voicedlg" hidden>🎤</button><input type="file" id="picFile" accept="image/*" hidden><button type="button" id="gifBtn" title="Send a GIF" aria-label="Send a GIF" aria-expanded="false" aria-controls="gifdlg">GIF</button><button id="send">Send</button></form><div id="pace" hidden></div><div id="longNote" hidden></div></section>
 </aside>
 <script>
 const BROADCAST=0xffffffff, SEG_MS=900, FADE_MS=1600, MAX_ANIMS=80, LINK_TTL=30*60e3;
@@ -2401,7 +2407,7 @@ function msgBody(m){
   if(c.lat!=null)return `<span class="coded" data-latlon="${c.lat},${c.lon}" title="Show it on the map${esc(raw)}">${esc(c.label)}</span>`;
   if(/^im3:/.test(m.text.trim()))return `<span class="coded" title="A picture sent from MeshCore Open (sent as “${esc(clip(m.text,60))}”)">${esc(c.label)}</span>${mcoSlot(m.text)}`;
   const cl=clipOf(m.text);
-  if(cl)return `<span class="coded" title="A ${cl.kind} sent from a phone app. The apps fetch it on request; Watch shows it once it hears its pieces, when someone fetches it on this channel or Watch asks for them${esc(raw)}">${esc(c.label)}</span>${clipSlot(cl,m.to>>>0===BROADCAST)}`;
+  if(cl)return `<span class="coded" title="A ${clipWord(cl.kind)} sent from a phone app. The apps fetch it on request; Watch ${cl.kind==='voice'?'plays':'shows'} it once it hears its pieces, when someone fetches it on this channel or Watch asks for them${esc(raw)}">${esc(c.label)}</span>${clipSlot(cl,m.to>>>0===BROADCAST)}`;
   if(/^im4:/.test(m.text.trim()))return `<span class="coded" title="A drawing sent from MeshCore Open${esc(raw)}">${esc(c.label)}</span>${mcoSlot(m.text)}`;
   return `<span class="coded" title="${c.kind==='gif'?'A GIF':'A clip'} sent from a phone app. Watch can't ${c.kind==='photo'||c.kind==='gif'?'show':'play'} it: open it in the app${esc(raw)}">${esc(c.label)}</span>`;
 }
@@ -2554,10 +2560,14 @@ const PHOTO_LEVELS=[{id:'standard',label:'Standard',bytes:2750},{id:'more',label
 const PHOTO_PIECE=156, PHOTO_PIECE_SECS=0.9; // a piece's data; about how far apart pieces go out on MediaMesh
 /** The channel a photo would go to: the open channel tab, not a reply or a direct message. */
 function photoTab(){if(replyingTo||dmTarget()!=null||msgTab==='dm')return null;return msgTabs().find(x=>x.key===msgTab&&x.key!=='dm')||null}
+/** Where a MediaMesh photo would go: the open channel tab, or the node a direct message is going to (not a reply). */
+function photoTarget(){if(replyingTo)return null;const dm=dmTarget();if(dm!=null)return {to:dm,name:nodes.get(dm)?.name||label(dm)};const t=photoTab();return t?{channel:t.index,name:t.name}:null}
 /** Why a MediaMesh photo can't go from here ('' when it can). */
 function photoWhyNot(){
-  if(radioKind!=='meshcore'||!caps.photos||!channelData)return 'MediaMesh photos need a MeshCore radio whose firmware sends channel data';
-  const t=photoTab(); if(!t)return 'MediaMesh photos go on a channel: direct messages and replies take the small picture';
+  if(radioKind!=='meshcore'||!caps.photos)return 'MediaMesh photos need a MeshCore radio that can send them';
+  const t=photoTarget(); if(!t)return msgTab==='dm'?'Pick who to send it to first':'MediaMesh photos go on a channel or in a direct message: replies take the small picture';
+  if(t.to!=null)return typeof VideoEncoder!=='function'||typeof Worker!=='function'?'This browser can’t encode AV1 photos: use Chrome or Edge':'';
+  if(!channelData)return 'MediaMesh photos on a channel need a MeshCore radio whose firmware sends channel data';
   if(/^#?public$/i.test(String(t.name||'').trim()))return 'Photos aren’t sent on the Public channel: use a channel for media, such as #mediamesh';
   if(typeof VideoEncoder!=='function'||typeof Worker!=='function')return 'This browser can’t encode AV1 photos: use Chrome or Edge';
   return '';
@@ -2595,15 +2605,16 @@ function renderPhoto(el){
     ${r?`<div class="pd-fit">${r.width}×${r.height} · ${n} pieces · ${r.payload.length.toLocaleString('en-US')} bytes · about ${fmtSecs(n*PHOTO_PIECE_SECS)} on air</div>`:''}
     ${pic.pbusy?`<div class="pd-fit" id="pdStatus">Encoding… ${esc(pic.pbusy)}</div>`:''}
     ${why?`<div class="err">${esc(why)}</div>`:''}${pic.perr?`<div class="err" role="alert">${esc(pic.perr)}</div>`:''}
-    <div class="pd-acts"><span>Announced on this channel, then its pieces go out on MediaMesh, as the phone apps send photos. Listeners who miss some ask for them, and Watch answers.</span><button type="button" class="go" id="pdSend" ${!r||why||pic.pbusy?'disabled':''}>Send</button></div>`;
+    <div class="pd-acts"><span>${photoTarget()?.to!=null?`Announced to ${esc(photoTarget().name)} in a direct message, as the phone apps send photos. Their app asks for it, and Watch sends the pieces along the route to their radio, on MediaMesh.`:'Announced on this channel, then its pieces go out on MediaMesh, as the phone apps send photos. Listeners who miss some ask for them, and Watch answers.'}</span><button type="button" class="go" id="pdSend" ${!r||why||pic.pbusy?'disabled':''}>Send</button></div>`;
   if(typing){const c=document.getElementById('pdCap');c.focus();c.setSelectionRange(c.value.length,c.value.length)}
 }
 /** Send the photo encoded: announced on the channel, then its pieces (the server does both). */
 function sendPhoto(){
-  const r=pic.photo, t=photoTab(); if(!r||!t||photoWhyNot())return;
+  const r=pic.photo, t=photoTarget(); if(!r||!t||photoWhyNot())return;
   if(document.getElementById('send').disabled){status(linkStatus?.state==='connected'?'Choose a channel first':'Connect the radio to send a photo');return}
   let bin=''; for(const b of r.payload)bin+=String.fromCharCode(b);
-  send({type:'sendPhoto',channel:t.index,data:btoa(bin),aspect:r.aspect,caption:pic.caption.trim()});
+  send({type:'sendPhoto',...(t.to!=null?{to:t.to}:{channel:t.channel}),data:btoa(bin),aspect:r.aspect,caption:pic.caption.trim()});
+  if(t.to!=null&&msgTab!=='dm'){msgTab='dm';try{localStorage.setItem('msgTab','dm')}catch{}renderMsgs()} // as a direct text does
   pic.caption=''; closePic(); document.getElementById('txt').focus(); status('Sending the photo…');
 }
 /** Send the fitted picture where the message box would: as channel data on a channel (when the radio can), else as text. */
@@ -2768,7 +2779,8 @@ document.getElementById('drawBtn').onclick=()=>draw.open?closeDraw():openDraw();
     else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='y'){e.preventDefault();drawRedo()}});
 }
 function showPicBtn(){const mc=radioKind==='meshcore';document.getElementById('picBtn').hidden=!mc;document.getElementById('drawBtn').hidden=!mc;
-  if(!mc&&pic.open)closePic();if(!mc&&draw.open)closeDraw()}
+  document.getElementById('micBtn').hidden=!(mc&&caps.photos&&channelData);
+  if(!mc&&pic.open)closePic();if(!mc&&draw.open)closeDraw();if(!(mc&&caps.photos&&channelData)&&voice.open)closeVoice()}
 // ---- GIFs: GIPHY search (the server asks GIPHY, src/gifs.ts); sent as "g:<id>" on MeshCore, as MeshCore Open does, or as its link ----
 const GIF_PATTERNS=[/^g:([A-Za-z0-9_-]{1,64})$/,
   /^https?:\/\/(?:media\d?|i)\.giphy\.com\/media\/(?:v1\.[A-Za-z0-9_.-]+\/)?([A-Za-z0-9_-]{1,64})\/[A-Za-z0-9_.-]+\.(?:gif|webp)(?:\?\S*)?$/,
@@ -2840,13 +2852,15 @@ document.getElementById('msgs').addEventListener('error',e=>{const i=e.target;if
   if(i.dataset.gif!=null)i.outerHTML='<span class="nogif">Couldn\'t load it: is this computer online?</span>';
   else if(i.dataset.pic!=null)i.outerHTML='<span class="nogif">Couldn\'t load the picture.</span>'},true);
 // ---- media: photos and videos caught by listening (src/media.ts), and the list of every media message ----
-/** The photo or video a message announces (VI1:/VV1:): its session id and how many pieces it has. */
+/** The photo, video or Codec2 voice clip a message announces (VI1:/VV1:/VE3:): its session id and how many pieces it has. */
 function clipOf(text){
-  const m=/^(VI1|VV1):([0-9a-z]+):([0-9a-z]+):([0-9a-z]+):([0-9a-z]+)(?:\s|$)/.exec(String(text||'').trim()); if(!m)return null;
-  const sid=parseInt(m[2],36), n=parseInt(m[4],36);
+  const m=/^(VI1|VV1|VE3):([0-9a-z]+):([0-9a-z]+):([0-9a-z]+):([0-9a-z]+)(?:\s|$)/.exec(String(text||'').trim()); if(!m)return null;
+  const sid=parseInt(m[2],36), n=parseInt(m[4],36), mode=parseInt(m[3],36);
   if(!(sid<=0xffffffff)||!(n>=1&&n<=255)||m[2].length>7)return null;
-  return {kind:m[1]==='VI1'?'photo':'video', sid:sid.toString(16).padStart(8,'0'), pieces:n};
+  if(m[1]==='VE3'&&!(mode>=0&&mode<=6))return null;
+  return {kind:m[1]==='VI1'?'photo':m[1]==='VV1'?'video':'voice', sid:sid.toString(16).padStart(8,'0'), pieces:n};
 }
+const clipWord=k=>k==='voice'?'voice clip':k;
 const clips=new Map(); // sid -> {state:'loading'|'done'|'none', have, pieces, complete, thumb, photo (image URLs), why, stale}
 const mediaFetches=new Map(); // sid -> the latest {state:'asking'|'failed', asks, asked, have, pieces, error} of asking for its pieces
 const mediaSends=new Map(); // sid -> the latest {state, sent, pieces, error} of sending a photo from here, or answering for it
@@ -2855,6 +2869,7 @@ function sendHtml(sid){
   const s=mediaSends.get(sid); if(!s)return '';
   const t=s.state==='announcing'?'📤 Announcing…':s.state==='pushing'?`📤 Sending ${s.sent} of ${s.pieces} pieces…`
     :s.state==='answering'?`📤 Answering a request: ${s.sent} of ${s.pieces} pieces`:s.state==='sent'?'📤 Sent'
+    :s.state==='offered'?'📤 Sent: the pieces go when their app asks for them'
     :`Stopped after ${s.sent} of ${s.pieces} pieces${s.error?': '+s.error:''}`;
   return `<span class="fetch${s.state==='failed'?' err':''}">${esc(t)}</span>`;
 }
@@ -2862,6 +2877,7 @@ function onMediaSend(s){mediaSends.set(s.sid,s);paintClip(s.sid)}
 const clipSlot=(c,chan)=>`<span class="mimg" data-sid="${c.sid}" data-kind="${c.kind}" data-pieces="${c.pieces}"${chan?' data-chan="1"':''}>${clipHtml(c.sid,c.kind,c.pieces,chan)}</span>`;
 function clipHtml(sid,kind,pieces,chan){
   const c=clips.get(sid), ask=(chan?fetchHtml(sid,kind,c):'')+sendHtml(sid);
+  if(kind==='voice')return voiceHtml(sid,c,pieces)+ask;
   if(!c||c.state==='none'||(c.state==='loading'&&!c.thumb&&!c.photo))return ask;
   const img=c.photo||c.thumb, of=`${c.have} of ${c.pieces||pieces} pieces heard`;
   const pic=img?`<img src="${img}" data-view="${sid}" class="${c.photo?'':'thumb'}" alt="${kind==='video'?'Video preview':'Photo'}" title="${c.photo?'Show it larger':kind==='video'?'The video\'s preview: Watch can\'t play videos':'A preview, while the rest is on its way'}">`:'';
@@ -2877,7 +2893,7 @@ function fetchHtml(sid,kind,c){
     return `<span class="fetch">📥 ${what}</span>`;
   }
   const why=f?.state==='failed'&&f.error?`<span class="err">${esc(f.error)}</span>`:'';
-  return `<span class="fetch"><button class="act" data-fetch="${sid}" title="Ask on this channel for the pieces Watch hasn't heard. Whoever has the ${kind} sends them, which uses some of the channel's airtime">📥 ${why?'Try again':'Get '+kind}</button>${why}</span>`;
+  return `<span class="fetch"><button class="act" data-fetch="${sid}" title="Ask on this channel for the pieces Watch hasn't heard. Whoever has the ${clipWord(kind)} sends them, which uses some of the channel's airtime">📥 ${why?'Try again':'Get '+clipWord(kind)}</button>${why}</span>`;
 }
 function askClip(sid){mediaFetches.set(sid,{state:'asking',asks:0,asked:0});lastFetch=sid;paintClip(sid);send({type:'fetchMedia',sid})}
 let lastFetch=null;
@@ -2919,6 +2935,7 @@ async function loadClip(sid){
   try{
     const r=await fetch('/api/media/'+sid); const j=await r.json();
     if(!r.ok){c.state='none';return}
+    if(j.kind==='voice'){await loadVoice(c,j);c.state='done';return}
     Object.assign(c,{have:j.have,pieces:j.pieces,complete:j.complete});
     const parts=clipParts(b64bytes(j.data),j.complete);
     try{
@@ -2932,6 +2949,129 @@ async function loadClip(sid){
   finally{paintClip(sid); if(c.stale)loadClip(sid)}
 }
 function paintClip(sid){for(const el of document.querySelectorAll(`#msgs .mimg[data-sid="${sid}"]`))el.innerHTML=clipHtml(sid,el.dataset.kind,+el.dataset.pieces,!!el.dataset.chan)}
+// ---- voice clips: Codec2 (codec2-voice.js and vendor/codec2, loaded the first time one is shown), played by one shared player ----
+let codec2Load=null;
+function loadCodec2(){return codec2Load||=(window.Codec2Voice?Promise.resolve():addScript('codec2-voice.js')).then(()=>window.Codec2Voice.load()).then(()=>window.Codec2Voice).catch(e=>{codec2Load=null;throw new Error('Watch couldn’t load its voice codec')})}
+const fmtClock=s=>{s=Math.max(0,Math.round(s||0));return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`};
+/** A voice clip's pieces (what /api/media/:sid gives) decoded to something to play: gaps are silence. */
+async function loadVoice(c,j){
+  Object.assign(c,{have:j.have,pieces:j.pieces,complete:j.complete});
+  if(!j.have)return;
+  try{
+    const C=await loadCodec2(), w=C.clipWav(j.parts.map(p=>p==null?null:b64bytes(p)),j.mode);
+    if(c.audio&&voice.player.src!==c.audio)URL.revokeObjectURL(c.audio);
+    c.audio=URL.createObjectURL(new Blob([w],{type:'audio/wav'})); c.secs=(w.length-44)/2/C.PLAY_RATE; c.why='';
+  }catch(e){c.why=`${j.complete?'All':j.have+' of '+j.pieces} pieces heard, but ${e.message[0].toLowerCase()+e.message.slice(1)}`}
+}
+function voiceHtml(sid,c,pieces){
+  if(!c||c.state==='none'||(!c.audio&&!c.why))return c?.state==='loading'&&c.have?`<span class="vnote">📥 ${c.have} of ${c.pieces||pieces} pieces heard</span>`:'';
+  const p=voice.player, on=p.sid===sid&&!p.paused;
+  const btn=c.audio?`<button type="button" class="act vplay" data-play="${sid}" aria-pressed="${on}" aria-label="${on?'Pause':'Play'} the voice clip" title="${on?'Pause':'Play'}">${on?'⏸':'▶'} <span class="vt">${fmtClock(p.sid===sid&&(on||p.time>0)?p.time:c.secs)}</span></button>`:'';
+  const note=c.why?esc(c.why):c.complete?'':`📥 ${c.have} of ${c.pieces||pieces} pieces heard: the missing ones play as silence`;
+  return btn+(note?`<span class="vnote" title="Pieces are heard when someone fetches the voice clip on this channel">${note}</span>`:'');
+}
+/** Play or pause a clip: one at a time, in an Audio element outside the list, so a redraw doesn't stop it. */
+function playVoice(sid){
+  const c=clips.get(sid), p=voice.player; if(!c?.audio)return;
+  if(p.sid===sid&&p.el){if(p.el.paused)Promise.resolve(p.el.play()).catch(()=>{});else p.el.pause();return}
+  const was=p.sid; if(p.el){p.el.pause();p.el.onpause=p.el.onplay=p.el.ontimeupdate=p.el.onended=null}
+  const el=p.el=new Audio(c.audio); p.sid=sid; p.src=c.audio; p.time=0; p.paused=true;
+  el.onplay=()=>{p.paused=false;paintClip(sid)}; el.onpause=()=>{p.paused=true;paintClip(sid)};
+  el.onended=()=>{p.paused=true;p.time=0;paintClip(sid)};
+  el.ontimeupdate=()=>{p.time=el.currentTime;for(const t of document.querySelectorAll(`#msgs [data-play="${sid}"] .vt`))t.textContent=fmtClock(p.time)};
+  if(was&&was!==sid)paintClip(was);
+  Promise.resolve(el.play()).catch(e=>status('Couldn’t play it: '+(e?.message||e)));
+}
+// ---- recording one and sending it (MeshCore, on a channel, on MediaMesh): the mic, levelled and encoded as Codec2 1200 ----
+const voice={open:false,state:'idle',secs:0,clip:null,url:'',err:'',caption:'',rec:null,level:0,
+  player:{el:null,sid:null,src:'',time:0,paused:true}};
+const VOICE_MAX=20;
+/** Why a voice clip can't go from here ('' when it can). */
+function voiceWhyNot(){
+  if(radioKind!=='meshcore'||!caps.photos||!channelData)return 'Voice clips need a MeshCore radio whose firmware sends channel data';
+  const t=photoTab(); if(!t)return 'Voice clips go on a channel, not in direct messages or replies';
+  if(/^#?public$/i.test(String(t.name||'').trim()))return 'Voice clips aren’t sent on the Public channel: use a channel for media, such as #mediamesh';
+  if(!canEditSettings)return 'Voice clips can only be sent from the PC running Meshtastic Watch';
+  if(!navigator.mediaDevices?.getUserMedia)return 'This browser can’t record here: it needs a secure page (http://localhost counts)';
+  return '';
+}
+function openVoice(){
+  closeGifs(); if(pic.open)closePic(); if(draw.open)closeDraw();
+  Object.assign(voice,{open:true,state:'idle',secs:0,clip:null,err:''}); if(voice.url){URL.revokeObjectURL(voice.url);voice.url=''}
+  document.getElementById('voicedlg').hidden=false; document.getElementById('micBtn').setAttribute('aria-expanded','true'); renderVoice();
+  document.getElementById('vdRec')?.focus();
+}
+function closeVoice(){
+  stopRecording(true); voice.open=false;
+  document.getElementById('voicedlg').hidden=true; document.getElementById('micBtn').setAttribute('aria-expanded','false');
+}
+async function startRecording(){
+  if(voiceWhyNot())return renderVoice();
+  voice.err=''; voice.clip=null; if(voice.url){URL.revokeObjectURL(voice.url);voice.url=''}
+  let stream;
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}})}
+  catch(e){voice.err=e?.name==='NotAllowedError'?'The microphone is blocked: allow it for this page in the browser, then try again':'Couldn’t open the microphone'+(e?.message?': '+e.message:'');return renderVoice()}
+  if(!voice.open){stream.getTracks().forEach(t=>t.stop());return}
+  const ctx=new AudioContext(), src=ctx.createMediaStreamSource(stream), node=ctx.createScriptProcessor(4096,1,1), chunks=[];
+  const rec=voice.rec={stream,ctx,src,node,chunks,rate:ctx.sampleRate,started:performance.now(),timer:0};
+  node.onaudioprocess=e=>{if(voice.rec!==rec)return; const d=e.inputBuffer.getChannelData(0); chunks.push(new Float32Array(d));
+    let pk=0; for(let i=0;i<d.length;i+=8)pk=Math.max(pk,Math.abs(d[i])); voice.level=pk};
+  src.connect(node); node.connect(ctx.destination); // the processor only runs when connected; it outputs silence
+  voice.state='rec'; voice.secs=0; renderVoice();
+  rec.timer=setInterval(()=>{
+    voice.secs=(performance.now()-rec.started)/1000;
+    const t=document.getElementById('vdTime'), m=document.querySelector('#voicedlg .vd-meter i');
+    if(t)t.textContent=`${fmtClock(voice.secs)} / ${fmtClock(VOICE_MAX)}`; if(m)m.style.width=Math.min(100,Math.round(voice.level*140))+'%';
+    if(voice.secs>=VOICE_MAX)stopRecording();
+  },200);
+}
+/** Stop the mic; then encode what was recorded (unless `discard`). */
+function stopRecording(discard){
+  const rec=voice.rec; if(!rec)return; voice.rec=null; clearInterval(rec.timer);
+  try{rec.src.disconnect();rec.node.disconnect()}catch{} rec.stream.getTracks().forEach(t=>t.stop()); rec.ctx.close().catch(()=>{});
+  if(discard){voice.state='idle';return}
+  const n=rec.chunks.reduce((a,c)=>a+c.length,0), x=new Float32Array(n); let o=0; for(const c of rec.chunks){x.set(c,o);o+=c.length}
+  if(n<rec.rate*0.5){voice.state='idle';voice.err='That was too short: hold on to the button a little longer';return renderVoice()}
+  voice.state='encoding'; renderVoice();
+  loadCodec2().then(C=>{
+    const r=C.encodeRecording(x,rec.rate), w=C.clipWav(C.splitPieces(r.data,r.mode),r.mode);
+    if(!voice.open)return;
+    voice.clip=r; voice.url=URL.createObjectURL(new Blob([w],{type:'audio/wav'})); voice.state='ready'; renderVoice();
+  },e=>{voice.state='idle';voice.err=e.message;renderVoice()});
+}
+function renderVoice(){
+  const el=document.getElementById('voicedlg'); if(!voice.open)return;
+  const why=voiceWhyNot(), t=photoTab(), r=voice.clip, n=r?Math.ceil(r.data.length/PHOTO_PIECE):0, typing=document.activeElement?.id==='vdCap';
+  const rec=voice.state==='rec', busy=voice.state==='encoding';
+  const body=voice.state==='ready'&&r?`<audio controls src="${voice.url}" aria-label="The clip as listeners will hear it"></audio>
+      <div class="pd-ctl"><label for="vdCap">Caption</label><input id="vdCap" maxlength="80" autocomplete="off" placeholder="optional" value="${esc(voice.caption)}"></div>`
+    :`<div class="vd-rec"><button type="button" id="vdRec" class="${rec?'on':''}"${why||busy?' disabled':''} aria-pressed="${rec}">${rec?'■ Stop':'● Record'}</button>
+      <span class="vd-time" id="vdTime">${rec?`${fmtClock(voice.secs)} / ${fmtClock(VOICE_MAX)}`:busy?'Encoding…':`Up to ${VOICE_MAX} s`}</span>${rec?'<span class="vd-meter" aria-hidden="true"><i></i></span>':''}</div>`;
+  el.innerHTML=`<div class="pd-hd"><b>Send a voice clip</b><small>${t?esc(t.name):''}</small><button type="button" class="x" id="vdX" title="Close (Esc)" aria-label="Close">×</button></div>
+    <div class="pd-body" style="flex-direction:column;align-items:stretch;gap:8px">${body}</div>
+    ${r&&voice.state==='ready'?`<div class="pd-fit">${r.seconds} s · ${n} piece${n===1?'':'s'} · ${r.data.length.toLocaleString('en-US')} bytes (Codec2 1200) · about ${fmtSecs(n*PHOTO_PIECE_SECS)} on air</div>`:''}
+    ${why?`<div class="err">${esc(why)}</div>`:''}${voice.err?`<div class="err" role="alert">${esc(voice.err)}</div>`:''}
+    <div class="pd-acts"><span>Announced on this channel, then its pieces go out on MediaMesh, as the phone apps send voice clips. Listeners who miss some ask for them, and Watch answers.</span>${voice.state==='ready'?'<button type="button" id="vdAgain">Record again</button>':''}<button type="button" class="go" id="vdSend" ${voice.state!=='ready'||why?'disabled':''}>Send</button></div>`;
+  if(typing){const c=document.getElementById('vdCap');c.focus();c.setSelectionRange(c.value.length,c.value.length)}
+}
+/** Send the clip recorded: announced on the channel, then its pieces (the server does both). */
+function sendVoice(){
+  const r=voice.clip, t=photoTab(); if(!r||!t||voiceWhyNot())return;
+  if(document.getElementById('send').disabled){status(linkStatus?.state==='connected'?'Choose a channel first':'Connect the radio to send a voice clip');return}
+  let bin=''; for(const b of r.data)bin+=String.fromCharCode(b);
+  send({type:'sendVoice',channel:t.index,data:btoa(bin),seconds:r.seconds,caption:voice.caption.trim()});
+  voice.caption=''; closeVoice(); document.getElementById('txt').focus(); status('Sending the voice clip…');
+}
+document.getElementById('micBtn').onclick=()=>voice.open?closeVoice():openVoice();
+{const el=document.getElementById('voicedlg');
+  el.addEventListener('click',e=>{const id=e.target.closest('button')?.id;
+    if(id==='vdX'){closeVoice();document.getElementById('micBtn').focus()}
+    else if(id==='vdRec'){voice.state==='rec'?stopRecording():startRecording()}
+    else if(id==='vdAgain'){voice.state='idle';voice.clip=null;renderVoice();startRecording()}
+    else if(id==='vdSend')sendVoice()});
+  el.addEventListener('input',e=>{if(e.target.id==='vdCap')voice.caption=e.target.value});
+  el.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();closeVoice();document.getElementById('micBtn').focus()}});
+}
 /** After the messages are drawn: fetch what Watch has of each photo or video shown. */
 function fillClips(){for(const el of document.querySelectorAll('#msgs .mimg[data-sid]')){const sid=el.dataset.sid;if(!clips.has(sid))loadClip(sid)}}
 /** More pieces of a clip were heard. */
@@ -3055,6 +3195,7 @@ function notePace(){
 document.getElementById('msgs').onclick=e=>{
   const pic=e.target.closest('img[data-view]'); if(pic){viewClip(pic.dataset.view);return}
   const fb=e.target.closest('[data-fetch]'); if(fb){askClip(fb.dataset.fetch);return}
+  const vp=e.target.closest('[data-play]'); if(vp){playVoice(vp.dataset.play);return}
   if(e.target.closest('a[href]'))return; // a link opens in a new tab, and doesn't pick the person to answer
   const sp=e.target.closest('[data-showpic]'); if(sp){shownPics.add(sp.dataset.showpic);renderMsgs();return}
   if(e.target.closest('[data-media-close]')){closeMedia();return}
@@ -3171,7 +3312,7 @@ function connect(){
     else if(m.type==='radioAction')onRadioAction(m);
     else if(m.type==='status')onNodeStatus(m);
     else if(m.type==='contactsMax'){contactsMax=m.max;renderNodes()}
-    else if(m.type==='channelData'){channelData=!!m.on;renderPic();renderDraw()}
+    else if(m.type==='channelData'){channelData=!!m.on;renderPic();renderDraw();showPicBtn()}
     else if(m.type==='nodeRefresh')onNodeRefresh(m);
     else if(m.type==='nodesRemoved')removeNodes(m.nums);
     else if(m.type==='alert')onAlert(m.alert);

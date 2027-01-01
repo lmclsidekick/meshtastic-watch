@@ -9,7 +9,7 @@ import type { MeshState, NodeState, TelemetryReading } from "../state.js";
 import { Stages, secs } from "../stages.js";
 import type { MessagePath, PathHop } from "../db.js";
 import { channelKind } from "../channels.js";
-import { MEDIA_DATA_TYPE, mediaPiece, mediaRequest, mediaRequestOf } from "../media.js";
+import { MEDIA_DATA_TYPE, mediaPiece, mediaRequest, mediaRequestOf, type MediaRoute } from "../media.js";
 import { parseReaction, reactionHashes, reactionText, type ReactionHashes } from "../reactions.js";
 import { MCOIMG_DATA_TYPE, MCOIMG_CHANNEL_DATA_MAX, CHANNEL_DATA_MIN_FIRMWARE, mcoimgChannelData, mcoimgFromChannelData, mcoimgText } from "../mcoimg.js";
 import { TEAM_DATA_TYPE, parseTeamData, parseTeamTel, type TeamAlert, type TeamInfo, type TeamPosition } from "../team.js";
@@ -195,7 +195,7 @@ export function parseRepeatFreqs(data: Uint8Array): { lo: number; hi: number }[]
 }
 const fmtMhz = (khz: number) => `${+(khz / 1000).toFixed(3)}`;
 /** Send channel data (pictures): [62][channel][path length, 0xFF: flood][data type u16 LE][data]. */
-const SEND_CHANNEL_DATA = 62, FLOOD = 0xff;
+const SEND_CHANNEL_DATA = 62, FLOOD = 0xff, SEND_RAW_DATA = 25;
 /**
  * The longest message text, in bytes (firmware MAX_TEXT_LEN). On a channel it includes the "<radio name>: " the radio
  * puts in front, and the radio silently cuts off the rest; a longer direct message is refused.
@@ -582,7 +582,8 @@ export class MeshCoreDriver implements RadioDriver {
     // A node the radio heard but didn't add (it is set to add contacts by hand): shown, not in its contacts
     c.on(P.NewAdvert, (contact: any) => { if (!this.stopped) this.fromRadio(contact, true, false); });
     c.on(P.Advert, (a: any) => { if (!this.stopped) this.heard(a.publicKey); });
-    c.on(P.PathUpdated, (a: any) => { if (!this.stopped) this.heard(a.publicKey); });
+    // a new route to a contact: read again, so answers sent along it (direct-message photos) use the new one
+    c.on(P.PathUpdated, (a: any) => { if (!this.stopped) { this.heard(a.publicKey); this.readContactsSoon(); } });
     c.on(P.LogRxData, (d: any) => { if (!this.stopped) this.rxPacket(d); });
     // a piece of a photo or video sent straight to this radio along a route (raw data), as phone apps answer a
     // request from a radio they have a route to, or send a whole clip to one contact
@@ -590,7 +591,7 @@ export class MeshCoreDriver implements RadioDriver {
       if (this.stopped) return;
       const data = new Uint8Array(d.payload), piece = mediaPiece(data), req = piece ? null : mediaRequestOf(data);
       if (piece) this.state.mediaPiece(piece);
-      else if (req) this.state.mediaRequest(req, 0); // asked straight: answered on the photo's channel, where it listens too
+      else if (req) this.state.mediaRequest(req, 0, "raw"); // asked straight: a channel photo is answered on its channel, a direct one along the route
     });
     c.on(P.TraceData, (d: any) => { if (!this.stopped) this.traceAnswer(d); });
     c.on(0x8d, (d: { data: Uint8Array }) => { if (!this.stopped) this.discoveryAnswer(d.data); });
@@ -1179,6 +1180,7 @@ export class MeshCoreDriver implements RadioDriver {
       return;
     }
     const text = String(m.text);
+    if (s.mediaTextRequest(from, text)) return; // a phone asking for a photo's pieces: never shown
     const said = this.phoneReaction(text, { peer: from }) ?? { ...this.mention(text, { peer: from }), ...hashesOf(m.senderTimestamp, undefined, text) };
     s.recordMessage({ from, to: s.myNode ?? 0, channel: 0, ...said, path: arrived(m) });
   }
@@ -1262,6 +1264,39 @@ export class MeshCoreDriver implements RadioDriver {
     const frame = Uint8Array.from([SEND_CHANNEL_DATA, channel, FLOOD, MEDIA_DATA_TYPE & 0xff, MEDIA_DATA_TYPE >> 8, ...data]);
     await this.run("send a photo piece", () => this.scoped(channel, () => this.sendExpecting(frame, Constants.ResponseCodes.Ok,
       { 2: "no such channel on the radio", 3: "the radio is busy" })));
+  }
+
+  /** One piece of a photo along a route (raw data: [25][path length][path][data]), as answers to direct-message photos go. */
+  async sendMediaDirect(route: MediaRoute, data: Uint8Array) {
+    if (this.stopped) throw new Error("Radio is not connected right now");
+    const frame = Uint8Array.from([SEND_RAW_DATA, route.len, ...route.bytes, ...data]);
+    await this.run("send a photo piece directly", () => this.sendExpecting(frame, Constants.ResponseCodes.Ok,
+      { 1: "the radio can't send that", 3: "the radio is busy" }));
+  }
+
+  /**
+   * The radio's route to a contact (raw data only goes along one), reading its contacts again while it has none, for
+   * up to `waitMs`: after a phone floods a message to this radio, the radio learns the way back within seconds.
+   */
+  async mediaRouteTo(num: number, waitMs: number): Promise<MediaRoute | null> {
+    const end = this.state.now() + waitMs;
+    for (;;) {
+      const hops = this.routes.get(num);
+      if (hops) {
+        const size = hops[0]?.length ?? 1, bytes = new Uint8Array(hops.length * size);
+        hops.forEach((h, i) => bytes.set(h, i * size));
+        return { len: ((size - 1) << 6) | hops.length, bytes };
+      }
+      if (this.stopped || this.state.now() >= end) return null;
+      if (!this.contactsReading) await this.loadContacts().catch(() => {});
+      if (this.routes.has(num)) continue;
+      await new Promise((r) => setTimeout(r, Math.min(2_000, Math.max(0, end - this.state.now()))));
+    }
+  }
+
+  contactKey(num: number): string | undefined {
+    const k = this.keys.get(num);
+    return k ? keyHex(k) : undefined;
   }
 
   async sendMediaRequest(channel: number, sid: string, missing: number[], salt: number) {

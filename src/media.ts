@@ -1,7 +1,9 @@
-// Photos and videos that phone apps send over MeshCore: the pieces Watch hears, and asking for the ones it lacks.
+// Photos, videos and voice clips that phone apps send over MeshCore: the pieces Watch hears, and asking for the ones
+// it lacks.
 //
 // The chat message only announces the clip: "VI1:{sid}:{mode}:{packets}:{aspect} IMAGE [caption]" for a photo,
-// "VV1:…:{seconds} VIDEO" for a video (fields base36; sid is a 32-bit session id). The clip itself is fetched on
+// "VV1:…:{seconds} VIDEO" for a video, "VE3:{sid}:{mode}:{packets}:{seconds} [caption]" for a Codec2 voice clip
+// (fields base36; sid is a 32-bit session id). The clip itself is fetched on
 // request. When the sender can't be reached directly, the request and the answer are flooded on the channel the
 // announcement was posted in, as channel data (GRP_DATA) of type 0x5643 ('VC'). Every radio with that channel hears
 // those pieces, so Watch keeps them and puts the clip together. Asked to (src/media-fetch.ts), it also floods a
@@ -9,14 +11,22 @@
 //
 //   piece      [0x56][sid:4 BE][index:1][data]           (0x57: one salt byte after the data;
 //                                                          0x58: a countdown byte after the data: resend << 6 | left)
-//   request    [0x72][sid:4][flags][key6][count][indices] ([path length][path] after them with flag 0x04;
+//   request    [0x72][sid:4][flags][key6][count][indices] ([path length][path] after them with flag 0x04: the route
+//                                                          the asker took to reach the sender, as MeshCore writes it;
 //                                                          Watch answers those for the photos it sent, src/media-send.ts)
+//   text ask   "VR3:{sid}:{a | m<ranges>}:{key6 hex}"     (a direct message, when the asker has no route to the sender:
+//                                                          a, all of it; m1-3.7, pieces 1, 2, 3 and 7; never shown)
+//
+// A photo sent in a direct message is only announced there: the other side asks for it, as raw data along its route
+// to the sender, or with a VR3 text, and the sender answers along its route back.
 //
 // Every piece but the last carries 156 bytes. Repair pieces (a mix of others) go out under another session id,
 // so they never match an announced clip.
 //
 // The clip, put together: a photo is [1][AV1 OBUs], or [2][thumbnail length][thumbnail OBUs][photo OBUs]; a video
-// starts [3 or 4][thumbnail length][thumbnail OBUs]… The page decodes the AV1 (WebCodecs).
+// starts [3 or 4][thumbnail length][thumbnail OBUs]… The page decodes the AV1 (WebCodecs). A voice clip's pieces each
+// carry whole Codec2 frames (as many as fit in 156 bytes), decoded by the page (public/codec2-voice.js); VM1 clips
+// (the Mimi codec) can't be played here, so Watch leaves them alone.
 
 /** GRP_DATA data type of channel media transfers ('VC'). */
 export const MEDIA_DATA_TYPE = 0x5643;
@@ -34,7 +44,14 @@ export interface MediaAnnouncement {
   /** A photo's width / height; a video's or voice clip's length in seconds. */
   aspect?: number;
   seconds?: number;
+  /** The codec's mode id: 40 a photo, 41 a video, 0-6 a Codec2 voice clip, 32 a Mimi one. */
+  mode: number;
 }
+
+/** A clip Watch can do something with: not a Mimi voice clip (VM1), which it can't play. */
+export const usableClip = (c: MediaAnnouncement | null | undefined): c is MediaAnnouncement => !!c && !(c.kind === "voice" && c.mode === MEDIA_MIMI_MODE);
+/** The Mimi codec's mode id (VM1 clips). */
+export const MEDIA_MIMI_MODE = 32;
 
 /**
  * One piece of a clip. `left`: on a marked piece (0x58), how many more pieces of the answer it belongs to are
@@ -97,8 +114,36 @@ export function photoAnnouncement(sid: string, pieces: number, aspect: number, c
   return [env, "IMAGE", caption.trim()].filter(Boolean).join(" ");
 }
 
-/** A request someone sent for a clip's pieces. `indices` empty: all of them. */
-export interface MediaRequest { sid: string; flags: number; key6: string; indices: number[]; path?: Uint8Array }
+/** The Codec2 mode Watch sends voice clips in: 1200 (VE3 mode 1), the phone apps' default. */
+export const MEDIA_VOICE_MODE = 1;
+/** The longest voice clip, as the phone apps allow; and the most bytes one carries (20 s of 1200). */
+export const MEDIA_VOICE_MAX_SECONDS = 20;
+export const MEDIA_VOICE_MAX_BYTES = 3_000;
+
+/**
+ * The chat message that announces a voice clip: "VE3:{sid}:{mode}:{pieces}:{seconds} caption" (fields base36), as
+ * the phone apps send it. Codec2 clips have no label word, only the caption.
+ */
+export function voiceAnnouncement(sid: string, pieces: number, seconds: number, caption = "", mode = MEDIA_VOICE_MODE): string {
+  const env = ["VE3", parseInt(sid, 16), mode, pieces, Math.min(MEDIA_VOICE_MAX_SECONDS, Math.max(1, Math.round(seconds)))]
+    .map((v, i) => (i ? (v as number).toString(36) : v)).join(":");
+  return [env, caption.trim()].filter(Boolean).join(" ");
+}
+
+/**
+ * A request someone sent for a clip's pieces. `indices` empty: all of them. `path`: the route it took to reach the
+ * sender, with MeshCore's length byte (`pathLen`: hops, and the hash size - 1 in the top two bits).
+ */
+export interface MediaRequest { sid: string; flags: number; key6: string; indices: number[]; path?: Uint8Array; pathLen?: number }
+
+/** A route as MeshCore writes it: the length byte (hops, hash size - 1 << 6) and each hop's hash, first hop first. */
+export interface MediaRoute { len: number; bytes: Uint8Array }
+/** The same route the other way: its hops in reverse order, each hash kept whole. */
+export function reverseRoute(r: MediaRoute): MediaRoute {
+  const size = (r.len >> 6) + 1, hops = r.len & 63, out = new Uint8Array(r.bytes.length);
+  for (let h = 0; h < hops; h++) out.set(r.bytes.subarray(h * size, (h + 1) * size), (hops - 1 - h) * size);
+  return { len: r.len, bytes: out };
+}
 
 /** A request (channel data, or raw data sent straight to this radio): [0x72][sid][flags][key6][count][indices]; null otherwise. */
 export function mediaRequestOf(data: Uint8Array): MediaRequest | null {
@@ -108,10 +153,29 @@ export function mediaRequestOf(data: Uint8Array): MediaRequest | null {
   const req: MediaRequest = { sid: Buffer.from(data.subarray(1, 5)).toString("hex"), flags: data[5]!,
     key6: Buffer.from(data.subarray(6, 12)).toString("hex"), indices: [...new Set(data.subarray(13, 13 + count))].sort((a, b) => a - b) };
   if (req.flags & 0x04 && data.length > 13 + count) {
-    const n = data[13 + count]!, path = data.subarray(14 + count, 14 + count + n);
-    if (path.length === n) req.path = Uint8Array.from(path);
+    const len = data[13 + count]!, size = (len >> 6) + 1, n = (len & 63) * size, path = data.subarray(14 + count, 14 + count + n);
+    if (size <= 3 && path.length === n) { req.path = Uint8Array.from(path); req.pathLen = len; }
   }
   return req;
+}
+
+/** A VR3 text request (a direct message: "VR3:{sid}:{a|m<ranges>}:{key6}"); null when it isn't a valid one. */
+export function textRequestOf(text: string): MediaRequest | null {
+  const m = /^VR3:([0-9a-z]{1,7}):(a|m[0-9a-z.\-]+):([0-9a-f]{12})$/i.exec(text.trim());
+  if (!m) return null;
+  const sid = parseInt(m[1]!.toLowerCase(), 36);
+  if (!(sid <= 0xffffffff)) return null;
+  const indices = new Set<number>();
+  if (m[2] !== "a") {
+    for (const tok of m[2]!.slice(1).toLowerCase().split(".")) {
+      if (!tok) continue;
+      const ends = tok.split("-").map(b36);
+      if (ends.length > 2 || ends.some((n) => !Number.isFinite(n))) return null;
+      for (let i = ends[0]!; i <= (ends[1] ?? ends[0]!) && i < MEDIA_MAX_PIECES; i++) indices.add(i);
+    }
+    if (!indices.size) return null;
+  }
+  return { sid: sid.toString(16).padStart(8, "0"), flags: indices.size ? 0x01 : 0, key6: m[3]!.toLowerCase(), indices: [...indices].sort((a, b) => a - b) };
 }
 
 const MODES: Record<string, { kind: MediaKind; modes?: number[] }> = {
@@ -131,7 +195,7 @@ export function mediaAnnouncement(text: string): MediaAnnouncement | null {
   if (![sid, mode, pieces, last].every(Number.isFinite) || sid > 0xffffffff) return null;
   if (spec.modes ? !spec.modes.includes(mode) : mode > 6) return null;
   if (pieces < 1 || pieces > MEDIA_MAX_PIECES || last > 600) return null;
-  const out: MediaAnnouncement = { kind: spec.kind, sid: sid.toString(16).padStart(8, "0"), pieces };
+  const out: MediaAnnouncement = { kind: spec.kind, sid: sid.toString(16).padStart(8, "0"), pieces, mode };
   if (spec.kind === "photo") { if (last > 0) out.aspect = last / 100; } else out.seconds = last;
   return out;
 }

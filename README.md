@@ -396,7 +396,8 @@ Watch only listens: it never sends team traffic. Markers, reports and drawings a
 
 Some phone apps send voice clips, photos, GIFs and map markers as coded text in an ordinary message. The Messages
 list shows what each one is instead of the code: **🎤 Voice message**, **🎤 Push-to-talk**, **📷 Photo**,
-**✏️ Drawing**, **🎬 Video** or **GIF**, with any caption. Watch can't play voice clips or videos: open them in the app. GIFs play
+**✏️ Drawing**, **🎬 Video** or **GIF**, with any caption. Watch plays voice clips on MeshCore channels (below) but
+not videos: open those in the app. GIFs play
 in the list (see [GIFs and pictures](#gifs-and-pictures)). Hover
 one to see the code it was sent as. A **📍 Map marker** or **📍 Waypoint** shows on the map when you click it.
 Alerts and keyword alerts use the same labels.
@@ -422,12 +423,12 @@ message announced) and shows the photo under its message once all of them are in
   for MediaMesh (a second frequency for photos and voice, set in a phone app), the request and the answer go there.
 - Pieces a phone sends straight to your radio (along a route, not on the channel) are kept too: phone apps answer
   that way when they have a route to the radio that asked. Pieces sent straight to another radio can't be heard,
-  and photos in direct messages can't be asked for.
+  and Watch can't yet ask for photos someone sent you in a direct message.
 - The photos are AV1 pictures, decoded by the browser (WebCodecs): current Chrome and Edge can, some other browsers
   can't. The pieces are kept in the history with the messages.
 
-**Sending one.** **📷** (next to **GIF**) on a channel tab opens **📷 MediaMesh photo**: Watch encodes the picture as
-the phone apps do, at their four detail levels, and sends it the same way:
+**Sending one.** **📷** (next to **GIF**) on a channel tab, or in a direct message, opens **📷 MediaMesh photo**:
+Watch encodes the picture as the phone apps do, at their four detail levels, and sends it the same way:
 
 | Detail | Bytes | Pieces | On air, about |
 |---|---|---|---|
@@ -444,13 +445,46 @@ the phone apps do, at their four detail levels, and sends it the same way:
   spaced for the repeaters around (under the photo: **📤 Sending 12 of 18 pieces…**). Listeners who miss some
   pieces ask for them, and Watch answers with those, on the same channel (**📤 Answering a request**). It answers a
   few requests per photo every 10 minutes at most, for as long as the photo is in the history.
+- **In a direct message** (click a node, then **📷**), Watch sends only the announcement, as the phone apps do:
+  **📤 Sent: the pieces go when their app asks for them**. Their app asks, straight to your radio along its route, or
+  with a hidden message (`VR3:`, never shown in the chat) when it has no route; Watch then sends the pieces along
+  the route back to their radio (raw data, which can't be flooded). After a hidden message, the radio learns that
+  route within seconds; Watch waits up to 25 s for it, and says so under the photo when none came. Only that contact
+  is answered, and a photo sent in a direct message never goes out on a channel.
 - Photos only go out on MediaMesh, the radio's second radio (radio2) set up for photos and voice: Watch asks the
   radio first (`get tx.media` on its command line) and refuses when the photo would go out on the main mesh, where
   it would hold up everyone's messages. Firmware without a command line can't say, so Watch doesn't send photos with
   it. Photos aren't sent on the Public channel either, as phone apps don't.
-- Encoding needs a browser that encodes AV1 (WebCodecs): current Chrome and Edge do. Elsewhere, and in direct
-  messages or replies, **Small picture (one packet)** is still there (below).
+- Encoding needs a browser that encodes AV1 (WebCodecs): current Chrome and Edge do. Elsewhere, and in replies,
+  **Small picture (one packet)** is still there (below).
 - Only from the PC running Watch, like changing the radio's settings: a photo takes the channel's air for a while.
+
+#### Voice clips on a channel (MeshCore)
+
+A voice message (`VE3:`) works like a photo: the message announces the clip, and the pieces follow on the channel
+(or on MediaMesh) when someone asks. Watch keeps the pieces of clips announced on a channel and plays them under the
+message:
+
+- **▶ 0:12** plays the clip, decoded in the page with Codec2 and cleaned up for listening the way the phone apps do
+  (levelled, filtered, softly limited). It keeps playing while new messages come in; click again to pause.
+- A clip that isn't all here plays anyway: each missing piece is a moment of silence, as in the phone apps
+  (**📥 5 of 8 pieces heard: the missing ones play as silence**). **📥 Get voice clip** asks for the rest, the same
+  way as **📥 Get photo**.
+- Clips recorded in the phone apps' newer Mimi mode (`VM1:`) are labelled but can't be played in Watch.
+- Clips in direct messages aren't played yet.
+
+**Recording one.** **🎤** (next to **📷**) on a channel tab opens **Send a voice clip**. **● Record** asks the
+browser for the microphone; **■ Stop** ends it, and it stops by itself at 20 seconds. Watch prepares the sound as
+the phone apps do (removes rumble, evens the level, gates background noise) and encodes it as Codec2 1200, the
+phone apps' default: about 150 bytes a second, one piece per 1.04 s. Listen to it, add a caption if you like, then
+**Send**. It goes out like a photo: the announcement, then the pieces, answered again when listeners ask.
+The same rules as photos apply: only on MediaMesh, never on the Public channel, and only from the PC running Watch.
+Browsers only let a secure page use the microphone, which `http://localhost` counts as.
+
+Codec2 is the open speech codec by David Rowe, built from its official source (release 1.2.0) to WebAssembly with
+Zig by `scripts/build-codec2.py`. The build is reproducible: `public/vendor/codec2/NOTICE.md` has the steps and the
+file's checksum, which a test checks. Codec2 is under the LGPL 2.1 (`public/vendor/codec2/COPYING`): you can build
+your own copy from the same or a changed source and put it in place of `codec2.wasm`.
 
 #### MeshCore Open's small pictures
 

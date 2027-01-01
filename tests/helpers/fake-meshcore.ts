@@ -381,6 +381,8 @@ export class FakeMeshCore {
         if (this.confirm) setTimeout(() => this.push(new W().u8(0x82).u32(ack).u32(800).done()), 20);
         return;
       }
+      case 25: // SendRawData: path length, path, data (kept in received)
+        return reply(Uint8Array.of(this.refuse.has(25) ? 1 : 0));
       case 62: // SendChannelData: channel, path length, path, data type (2), data
         this.scopeLog.push(`send ${f[1]}`);
         return reply(Uint8Array.of(this.refuse.has(62) ? 1 : 0));
