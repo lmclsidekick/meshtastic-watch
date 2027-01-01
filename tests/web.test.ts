@@ -390,8 +390,9 @@ describe("switching radios", () => {
     away.ws.send(JSON.stringify({ type: "sendPhoto", channel: 1, data: Buffer.alloc(10).toString("base64"), aspect: 1.5 }));
     here.ws.send(JSON.stringify({ type: "sendPhoto", channel: 1, data: Buffer.alloc(38_501).toString("base64"), aspect: 1.5 }));
     here.ws.send(JSON.stringify({ type: "sendPhoto", channel: 1, data: Buffer.alloc(2750).toString("base64"), aspect: 1.5, caption: "camp", id: 4 }));
+    here.ws.send(JSON.stringify({ type: "sendPhoto", to: 0x5a110003, data: Buffer.alloc(2750).toString("base64"), aspect: 1 }));   // a direct message
     await new Promise((r) => setTimeout(r, 50));
-    expect(photos).toEqual([{ channel: 1, bytes: 2750, aspect: 1.5, caption: "camp" }]);
+    expect(photos).toEqual([{ channel: 1, bytes: 2750, aspect: 1.5, caption: "camp" }, { channel: { to: 0x5a110003 }, bytes: 2750, aspect: 1, caption: "" }]);
     expect(away.got.find((m) => m.type === "error" && /^Photo not sent/.test(m.text))?.text).toBe("Photo not sent: Photos can only be sent from the PC running Meshtastic Watch");
     expect(here.got.find((m) => m.type === "error" && /^Photo not sent/.test(m.text))?.text).toBe("Photo not sent: A photo is at most 38,500 bytes");
     expect(here.got).toContainEqual({ type: "photoSent", id: 4, sid: "0000abcd" });

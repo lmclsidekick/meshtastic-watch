@@ -9,9 +9,9 @@ import { MeshtasticDriver } from "./drivers/meshtastic.js";
 import { NotSupportedError, MAX_CHANNEL, isOneEmoji, type RadioDriver, type Reply, type SettingField } from "./drivers/types.js";
 import { readRepeaterSettings, saveRepeaterSettings, settingCommands } from "./drivers/meshcore-admin.js";
 import { resolveChannel, privateName, channelLink, type ChannelKind, type ChannelRequest } from "./channels.js";
-import { MEDIA_VOICE_MAX_BYTES, MEDIA_VOICE_MAX_SECONDS, mediaAnnouncement, photoAnnouncement, usableClip, voiceAnnouncement, type MediaAnnouncement, type MediaPiece, type MediaRequest } from "./media.js";
+import { MEDIA_VOICE_MAX_BYTES, MEDIA_VOICE_MAX_SECONDS, mediaAnnouncement, photoAnnouncement, textRequestOf, usableClip, voiceAnnouncement, type MediaAnnouncement, type MediaPiece, type MediaRequest } from "./media.js";
 import { MediaFetcher } from "./media-fetch.js";
-import { MediaSender, loraAirMs, pieceAirBytes } from "./media-send.js";
+import { MediaSender, loraAirMs, pieceAirBytes, type MediaRequestVia, type MediaTarget } from "./media-send.js";
 import "../public/mesh-paths.js"; // defines globalThis.MeshPaths (same path logic as the map)
 const BROADCAST = 0xffffffff;
 
@@ -120,7 +120,12 @@ export class MeshState {
     this.mediaSender = new MediaSender({
       route: () => this.mediaRoute(),
       channelName: (channel) => this.channels().find((c) => c.index === channel)?.name,
-      announce: (channel, text) => this.sendText(text, undefined, channel),
+      contact: (to) => {
+        if (to === this.myNode) return "That is this radio";
+        if (!this.driver.contactKey?.(to)) return "This node's key isn't known yet: wait until it advertises, then try again";
+        return { name: this.nodes.get(to)?.name ?? `!${to.toString(16).padStart(8, "0")}` };
+      },
+      announce: (target, text) => "to" in target ? this.sendText(text, target.to, 0) : this.sendText(text, undefined, target.channel),
       keep: (sid, pieces) => {
         this.save("photo", (db) => pieces.forEach((p, i) => db.addMediaPiece(sid, i, p, this.now())));
         this.clips.delete(sid);
@@ -130,6 +135,12 @@ export class MeshState {
       sendPiece: (channel, data) => {
         if (!this.driver.sendMediaPiece) throw new NotSupportedError("Sending photos");
         return this.driver.sendMediaPiece(channel, data);
+      },
+      isContact: (to, key6) => this.driver.contactKey?.(to)?.startsWith(key6.toLowerCase()) ?? false,
+      routeTo: async (to, waitMs) => (await this.driver.mediaRouteTo?.(to, waitMs)) ?? null,
+      sendDirect: (route, data) => {
+        if (!this.driver.sendMediaDirect) throw new NotSupportedError("Sending photos in direct messages");
+        return this.driver.sendMediaDirect(route, data);
       },
       emit: (status) => this.emit(status),
     });
@@ -442,12 +453,19 @@ export class MeshState {
    * phone apps do: announced in a chat message with `caption` (cut to what fits), then its pieces pushed. Only on
    * MediaMesh (the radio's radio2). Resolves with its session id once announced; progress follows as mediaSend.
    */
-  async sendPhoto(channel: number, payload: Uint8Array, aspect: number, caption = "") {
-    if (!this.driver.sendMediaPiece) throw new NotSupportedError("Sending photos");
-    if (!Number.isInteger(channel) || channel < 0 || channel > MAX_CHANNEL) throw new Error(`Channel must be 0 to ${MAX_CHANNEL}`);
+  async sendPhoto(channel: number | MediaTarget, payload: Uint8Array, aspect: number, caption = "") {
+    const target: MediaTarget = typeof channel === "number" ? { channel } : channel;
+    if ("to" in target) {
+      if (!this.driver.sendMediaDirect) throw new NotSupportedError("Sending photos in direct messages");
+      if (!Number.isInteger(target.to) || target.to < 0 || target.to > 0xffffffff || target.to === BROADCAST) throw new Error("Not a node to send a photo to");
+    } else {
+      if (!this.driver.sendMediaPiece) throw new NotSupportedError("Sending photos");
+      if (!Number.isInteger(target.channel) || target.channel < 0 || target.channel > MAX_CHANNEL) throw new Error(`Channel must be 0 to ${MAX_CHANNEL}`);
+    }
+    // A channel message carries "Name: " in front; a direct message doesn't
     const text = this.driver.caps.text, name = this.myNode != null ? this.nodes.get(this.myNode)?.name ?? "" : "";
-    const room = (text?.maxBytes ?? 133) - (text?.prefix ? Buffer.byteLength(name, "utf8") + 2 : 0);
-    return this.mediaSender.send(channel, payload, (sid, pieces) => {
+    const room = (text?.maxBytes ?? 133) - (text?.prefix && !("to" in target) ? Buffer.byteLength(name, "utf8") + 2 : 0);
+    return this.mediaSender.send(target, payload, (sid, pieces) => {
       const env = photoAnnouncement(sid, pieces, aspect);
       return photoAnnouncement(sid, pieces, aspect, fitBytes(caption.trim().replace(/\s+/g, " "), room - Buffer.byteLength(env, "utf8") - 1));
     });
@@ -469,15 +487,34 @@ export class MeshState {
       return voiceAnnouncement(sid, pieces, seconds, fitBytes(caption.trim().replace(/\s+/g, " "), room - Buffer.byteLength(env, "utf8") - 1));
     }, { what: "voice clip", maxBytes: MEDIA_VOICE_MAX_BYTES });
   }
-  /** Someone asked for a photo's pieces (`hops`: through how many repeaters): answered for a photo this radio sent. */
-  mediaRequest(req: MediaRequest, hops: number) { this.mediaSender.request(req, hops); }
-  /** A photo this radio announced on a channel, with every piece kept: what answers for it are made from. */
-  private ownClip(sid: string): { channel: number; pieces: Uint8Array[] } | null {
+  /**
+   * Someone asked for a photo's pieces (`hops`: through how many repeaters; `via`: on a channel, as raw data straight
+   * to this radio, or as a VR3 text): answered for a photo this radio sent.
+   */
+  mediaRequest(req: MediaRequest, hops: number, via: MediaRequestVia = "channel") { this.mediaSender.request(req, hops, via); }
+  /**
+   * A direct message that asks for a photo's pieces (VR3, as the phone apps ask when they have no route to the sender):
+   * answered when it's ours and theirs. True when the text is one (never shown in the chat, as in the phone apps).
+   */
+  mediaTextRequest(from: number, text: string): boolean {
+    if (!text.startsWith("VR3:")) return false;
+    const req = textRequestOf(text);
+    if (req && this.driver.contactKey?.(from)?.startsWith(req.key6)) this.mediaSender.request(req, 0, "text");
+    else console.log(`[media] ignored a VR3 request from !${from.toString(16).padStart(8, "0")}: ${req ? "not its own key" : "not one Watch reads"}`);
+    return true;
+  }
+  /**
+   * A photo this radio announced, on a channel or in a direct message, with every piece kept: what answers for it are
+   * made from.
+   */
+  private ownClip(sid: string): (MediaTarget & { pieces: Uint8Array[] }) | null {
     const m = this.db?.mediaAnnouncement(sid), clip = m ? mediaAnnouncement(m.text) : null;
-    if (!m || !usableClip(clip) || clip.kind === "video" || m.from !== this.myNode || m.to >>> 0 !== BROADCAST) return null;
+    if (!m || !usableClip(clip) || clip.kind === "video" || m.from !== this.myNode) return null;
+    const dm = m.to >>> 0 !== BROADCAST;
+    if (dm && clip.kind !== "photo") return null; // only photos go in direct messages so far
     const held = this.db!.mediaPieces(sid), pieces: Uint8Array[] = [];
     for (let i = 0; i < clip.pieces; i++) { const p = held.get(i); if (!p) return null; pieces.push(p); }
-    return { channel: m.channel, pieces };
+    return dm ? { to: m.to >>> 0, pieces } : { channel: m.channel, pieces };
   }
   /**
    * Whether photos and voice clips would go out on MediaMesh: the radio's command line says where (tx.media), and

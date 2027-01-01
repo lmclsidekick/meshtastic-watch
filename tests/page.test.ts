@@ -3053,6 +3053,46 @@ describe("GIFs and pictures in chat", () => {
     expect(page.errors).toEqual([]);
   }, 60_000);
 
+  it("sends a MediaMesh photo in a direct message, and says the pieces go when their app asks", async () => {
+    page = await bootPage();
+    const w = page.window, W = 40, H = 30, data = new Uint8ClampedArray(W * H * 4).fill(128);
+    w.createImageBitmap = async () => ({ width: W, height: H });
+    const draw = w.HTMLCanvasElement.prototype.getContext;
+    w.HTMLCanvasElement.prototype.getContext = function (this: any, ...a: any[]) {
+      const ctx = draw.apply(this, a);
+      return new Proxy(ctx, { get: (t: any, k) => (k === "getImageData" ? () => ({ width: W, height: H, data }) : t[k]) });
+    };
+    const posted: any[] = [], workers: any[] = [];
+    w.Worker = class { onmessage: any = null; constructor(readonly url: string) { workers.push(this); } postMessage(m: unknown) { posted.push(m); } };
+    w.VideoEncoder = function () {};
+    // channel data isn't needed for a direct message: the pieces go as raw data along the route
+    page.send(snapshot({ channels: [{ index: 0, name: "Public", role: "primary", named: true }], kind: "meshcore", channelData: false, caps: { traffic: true, photos: true, text: { maxBytes: 160, prefix: true } } }));
+    await page.wait(100);
+    page.click(page.$(`#nodes .row[data-n="${B}"]`));
+    expect(page.$("#txt").placeholder).toMatch(/^Direct message to Bravo/);
+    page.evalInPage("openPic(new File(['x'], 'lake.png', { type: 'image/png' }))");
+    await until(() => posted.length === 1);
+    expect(page.$('#picdlg [data-pmode="photo"]').disabled).toBe(false);
+    expect(text(page.$("#picdlg .pd-acts span"))).toMatch(/^Announced to Bravo in a direct message, as the phone apps send photos\. Their app asks for it/);
+    const payload = Uint8Array.from({ length: 2700 }, (_, i) => (i === 0 ? 2 : i === 1 ? 10 : i & 0xff));
+    workers[0].onmessage({ data: { id: posted[0].id, result: { payload, width: 576, height: 384, aspect: 1.5, thumbBytes: 10, photoBytes: 2688 } } });
+    await until(() => !page!.$("#pdSend").disabled);
+    page.click(page.$("#pdSend"));
+    const sent = page.sent().filter((m: any) => m.type === "sendPhoto").at(-1);
+    expect(sent).toMatchObject({ to: B, aspect: 1.5 });
+    expect(sent.channel).toBeUndefined();
+    // Under it in the conversation
+    const sid = "0000abce";
+    page.send({ type: "text", mid: 31, from: ME, to: B, channel: 0, time: Date.now(), text: `VI1:${parseInt(sid, 16).toString(36)}:14:i:46 IMAGE` });
+    page.send({ type: "mediaSend", sid, state: "offered", sent: 0, pieces: 18 });
+    await page.wait(50);
+    expect(text(page.$(`#msgs .mimg[data-sid="${sid}"]`))).toBe("📤 Sent: the pieces go when their app asks for them");
+    page.send({ type: "mediaSend", sid, state: "answering", sent: 4, pieces: 18 });
+    expect(text(page.$(`#msgs .mimg[data-sid="${sid}"]`))).toBe("📤 Answering a request: 4 of 18 pieces");
+    w.HTMLCanvasElement.prototype.getContext = draw;
+    expect(page.errors).toEqual([]);
+  });
+
   describe("voice clips", () => {
     const WASM = readFileSync(new URL("../public/vendor/codec2/codec2.wasm", import.meta.url));
     const CHS = [{ index: 0, name: "Public", role: "primary", named: true }, { index: 4, name: "#mediamesh", role: "secondary", named: true }];

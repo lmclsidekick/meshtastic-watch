@@ -423,12 +423,12 @@ message announced) and shows the photo under its message once all of them are in
   for MediaMesh (a second frequency for photos and voice, set in a phone app), the request and the answer go there.
 - Pieces a phone sends straight to your radio (along a route, not on the channel) are kept too: phone apps answer
   that way when they have a route to the radio that asked. Pieces sent straight to another radio can't be heard,
-  and photos in direct messages can't be asked for.
+  and Watch can't yet ask for photos someone sent you in a direct message.
 - The photos are AV1 pictures, decoded by the browser (WebCodecs): current Chrome and Edge can, some other browsers
   can't. The pieces are kept in the history with the messages.
 
-**Sending one.** **📷** (next to **GIF**) on a channel tab opens **📷 MediaMesh photo**: Watch encodes the picture as
-the phone apps do, at their four detail levels, and sends it the same way:
+**Sending one.** **📷** (next to **GIF**) on a channel tab, or in a direct message, opens **📷 MediaMesh photo**:
+Watch encodes the picture as the phone apps do, at their four detail levels, and sends it the same way:
 
 | Detail | Bytes | Pieces | On air, about |
 |---|---|---|---|
@@ -445,12 +445,18 @@ the phone apps do, at their four detail levels, and sends it the same way:
   spaced for the repeaters around (under the photo: **📤 Sending 12 of 18 pieces…**). Listeners who miss some
   pieces ask for them, and Watch answers with those, on the same channel (**📤 Answering a request**). It answers a
   few requests per photo every 10 minutes at most, for as long as the photo is in the history.
+- **In a direct message** (click a node, then **📷**), Watch sends only the announcement, as the phone apps do:
+  **📤 Sent: the pieces go when their app asks for them**. Their app asks, straight to your radio along its route, or
+  with a hidden message (`VR3:`, never shown in the chat) when it has no route; Watch then sends the pieces along
+  the route back to their radio (raw data, which can't be flooded). After a hidden message, the radio learns that
+  route within seconds; Watch waits up to 25 s for it, and says so under the photo when none came. Only that contact
+  is answered, and a photo sent in a direct message never goes out on a channel.
 - Photos only go out on MediaMesh, the radio's second radio (radio2) set up for photos and voice: Watch asks the
   radio first (`get tx.media` on its command line) and refuses when the photo would go out on the main mesh, where
   it would hold up everyone's messages. Firmware without a command line can't say, so Watch doesn't send photos with
   it. Photos aren't sent on the Public channel either, as phone apps don't.
-- Encoding needs a browser that encodes AV1 (WebCodecs): current Chrome and Edge do. Elsewhere, and in direct
-  messages or replies, **Small picture (one packet)** is still there (below).
+- Encoding needs a browser that encodes AV1 (WebCodecs): current Chrome and Edge do. Elsewhere, and in replies,
+  **Small picture (one packet)** is still there (below).
 - Only from the PC running Watch, like changing the radio's settings: a photo takes the channel's air for a while.
 
 #### Voice clips on a channel (MeshCore)
