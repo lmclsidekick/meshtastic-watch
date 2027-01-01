@@ -12,6 +12,7 @@ import { FakeMeshCore, advertPayload, fakeKey, rawPacket, sealChannelData, sealC
 import { teamAlert, teamPosition, teamTel } from "./helpers/team-wire.js";
 import { BleConnection } from "../src/meshcore-link.js";
 import { mediaPiece, mediaRequest } from "../src/media.js";
+import { longHash, shortHash } from "../src/reactions.js";
 
 const ME = 0x1a2b3c01, ALICE = 0x2c4e6a81, RELAY = 0x7f00ae55;
 const until = async (ok: () => boolean, ms = 5000) => {
@@ -201,7 +202,7 @@ describe("a MeshCore radio", () => {
     radio.deliver({ kind: "channel", channel: 1, text: "Alice: trail is clear" });
     radio.deliver({ kind: "channel", channel: 0, text: "Stranger: anyone on?" });
     await until(() => out.filter((m) => m.type === "text").length === 3);
-    const texts = out.filter((m) => m.type === "text").map(({ id, time, mid, ...m }) => m);
+    const texts = out.filter((m) => m.type === "text").map(({ id, time, mid, react, ...m }) => m); // react: its own test
     expect(texts).toEqual([
       { type: "text", from: ALICE, to: ME, channel: 0, text: "hi there", path: { hops: 0, snr: 6.5 } },
       { type: "text", from: ALICE, to: 0xffffffff, channel: 1, text: "trail is clear", path: { hops: 0, snr: 0 } },
@@ -260,7 +261,7 @@ describe("a MeshCore radio", () => {
     expect(status).toEqual([{ type: "textStatus", id: mine[0].id, ok: true }, { type: "textStatus", id: mine[1].id, ok: true }]);
   });
 
-  it("replies and reacts with @[Name], and links replies that come in that way", async () => {
+  it("replies with @[Name], reacts as the phone apps do, and links replies that come in that way", async () => {
     const texts = () => out.filter((m) => m.type === "text");
     radio.deliver({ kind: "channel", channel: 1, text: "Alice: trail is clear" });
     radio.deliver({ kind: "channel", channel: 1, text: "Stranger: anyone on?" });
@@ -269,7 +270,8 @@ describe("a MeshCore radio", () => {
     await mgr.state.sendText("thanks!", undefined, 0, { replyTo: alice.mid });
     await mgr.state.sendText("👍", undefined, 0, { replyTo: stranger.mid, reaction: true });
     await until(() => radio.sent.length === 2);
-    expect(radio.sent).toEqual([{ channel: 1, text: "@[Alice] thanks!" }, { channel: 1, text: "@[Stranger] 👍" }]); // on the channel replied to
+    // On the channel replied to; the reaction names Stranger's message by its hash (sent at the fake's timestamp, 1)
+    expect(radio.sent).toEqual([{ channel: 1, text: "@[Alice] thanks!" }, { channel: 1, text: `@[Stranger]👍\n${longHash(1, "anyone on?")}` }]);
     expect(texts().slice(2).map(({ text, replyTo, reaction }) => ({ text, replyTo, reaction })))
       .toEqual([{ text: "thanks!", replyTo: alice.mid, reaction: undefined }, { text: "👍", replyTo: stranger.mid, reaction: true }]);
     const mine = texts()[2];
@@ -291,6 +293,41 @@ describe("a MeshCore radio", () => {
     await mgr.state.sendText("yes", undefined, 0, { replyTo: texts()[8].mid });
     await until(() => radio.sent.length === 3);
     expect(radio.sent[2]).toEqual({ to: Buffer.from(fakeKey(ALICE, 0x22).slice(0, 6)).toString("hex"), text: "@[Alice] yes" });
+  });
+
+  it("shows the phone apps' reactions on the message they name, in either form, and reacts to direct messages their way", async () => {
+    const texts = () => out.filter((m) => m.type === "text");
+    const shown = (from: number) => texts().slice(from).map(({ text, replyTo, reaction }) => ({ text, replyTo, reaction }));
+    radio.deliver({ kind: "channel", channel: 1, text: "Rosa: @[Sam] nice photo", ts: 1_800_000_000 });
+    radio.deliver({ kind: "dm", from: fakeKey(ALICE, 0x22), text: "see you", ts: 1_800_000_050 });
+    await until(() => texts().length === 2);
+    const [rosa, alice] = texts();
+    await mgr.state.sendText("asher on the trail", undefined, 1);
+    await until(() => radio.sent.length === 1);
+    const mine = texts()[2], sentAt = radio.sentTs[0];
+    // The short form hashes the text as it went (a reply's "@[Name] " included) with the sender's name and time;
+    // the long form hashes the text and time. One that names nothing saved shows as its emoji.
+    radio.deliver({ kind: "channel", channel: 1, text: `Sam: r:${shortHash(1_800_000_000, "Rosa", "@[Sam] nice photo")}:00` });
+    radio.deliver({ kind: "channel", channel: 1, text: `Sam: @[Rosa]🔥\n${longHash(1_800_000_000, "@[Sam] nice photo")}` });
+    radio.deliver({ kind: "channel", channel: 1, text: `Rosa: r:${shortHash(sentAt, "Demo Base", "asher on the trail")}:01` });
+    radio.deliver({ kind: "dm", from: fakeKey(ALICE, 0x22), text: `r:${shortHash(1_800_000_050, undefined, "see you")}:02` });
+    radio.deliver({ kind: "channel", channel: 2, text: `Sam: r:${shortHash(1_800_000_000, "Rosa", "@[Sam] nice photo")}:00` }); // another channel
+    await until(() => texts().length === 8);
+    expect(shown(3)).toEqual([
+      { text: "👍", replyTo: rosa.mid, reaction: true },
+      { text: "🔥", replyTo: rosa.mid, reaction: true },
+      { text: "❤️", replyTo: mine.mid, reaction: true },
+      { text: "😂", replyTo: alice.mid, reaction: true },
+      { text: "👍", replyTo: undefined, reaction: undefined },
+    ]);
+    // Reacting to a direct message: the emoji and the hash, no name
+    await mgr.state.sendText("👍", undefined, 0, { replyTo: alice.mid, reaction: true });
+    await until(() => radio.sent.length === 2);
+    expect(radio.sent[1]).toEqual({ to: Buffer.from(fakeKey(ALICE, 0x22).slice(0, 6)).toString("hex"), text: `👍\n${longHash(1_800_000_050, "see you")}` });
+    // The hashes are kept with the messages, so reactions still find them after a restart
+    const db = mgr.state.database!;
+    expect(db.message(rosa.mid)?.react).toEqual({ short: shortHash(1_800_000_000, "Rosa", "@[Sam] nice photo"), long: longHash(1_800_000_000, "@[Sam] nice photo") });
+    expect(db.message(mine.mid)?.react?.short).toBe(shortHash(sentAt, "Demo Base", "asher on the trail"));
   });
 
   it("refuses a direct message to a node whose key it doesn't have, and what the radio can't do", async () => {
@@ -1529,7 +1566,7 @@ describe("a MeshCore radio", () => {
       radio.deliver({ kind: "dm", from: ROOM_KEY, author: fakeKey(ME), text: "me, earlier" });
       radio.deliver({ kind: "dm", from: fakeKey(ALICE, 0x22), text: "plain direct message" });
       await until(() => out.filter((m) => m.type === "text").length === 4);
-      expect(out.filter((m) => m.type === "text").map(({ id, time, type, mid, path, ...m }) => m)).toEqual([
+      expect(out.filter((m) => m.type === "text").map(({ id, time, type, mid, path, react, ...m }) => m)).toEqual([
         { from: ROOM, to: ME, channel: 0, text: "Trail is muddy", fromName: "Alice" },
         { from: ROOM, to: ME, channel: 0, text: "Who's up?", fromName: "!0fedcba9" },
         { from: ROOM, to: ME, channel: 0, text: "me, earlier", fromName: "You" },
