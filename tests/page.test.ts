@@ -580,7 +580,10 @@ describe("message channel tabs", () => {
     expect(rows(page)).toHaveLength(51);
     const when = new Intl.DateTimeFormat([], { month: "short", day: "numeric" }).format(day) + " " + new Intl.DateTimeFormat([], { hour: "2-digit", minute: "2-digit" }).format(day);
     expect(text(page.$$("#msgs .row").find((r) => text(r).includes("older")).querySelector("time"))).toBe(when); // not today: the date comes first
-    expect(page.$$("#msgs .day").map(text)).toEqual(["Today", new Intl.DateTimeFormat([], { weekday: "short", month: "short", day: "numeric" }).format(day)]); // a separator for each day
+    // A separator for each day; one in another year (early January: 3 days back is last year) also names the year
+    const sameYear = day.getFullYear() === new Date().getFullYear();
+    const dayName = new Intl.DateTimeFormat([], { weekday: "short", month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) }).format(day);
+    expect(page.$$("#msgs .day").map(text)).toEqual(["Today", dayName]);
     expect(page.errors).toEqual([]);
   });
 
