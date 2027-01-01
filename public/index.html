@@ -2560,10 +2560,14 @@ const PHOTO_LEVELS=[{id:'standard',label:'Standard',bytes:2750},{id:'more',label
 const PHOTO_PIECE=156, PHOTO_PIECE_SECS=0.9; // a piece's data; about how far apart pieces go out on MediaMesh
 /** The channel a photo would go to: the open channel tab, not a reply or a direct message. */
 function photoTab(){if(replyingTo||dmTarget()!=null||msgTab==='dm')return null;return msgTabs().find(x=>x.key===msgTab&&x.key!=='dm')||null}
+/** Where a MediaMesh photo would go: the open channel tab, or the node a direct message is going to (not a reply). */
+function photoTarget(){if(replyingTo)return null;const dm=dmTarget();if(dm!=null)return {to:dm,name:nodes.get(dm)?.name||label(dm)};const t=photoTab();return t?{channel:t.index,name:t.name}:null}
 /** Why a MediaMesh photo can't go from here ('' when it can). */
 function photoWhyNot(){
-  if(radioKind!=='meshcore'||!caps.photos||!channelData)return 'MediaMesh photos need a MeshCore radio whose firmware sends channel data';
-  const t=photoTab(); if(!t)return 'MediaMesh photos go on a channel: direct messages and replies take the small picture';
+  if(radioKind!=='meshcore'||!caps.photos)return 'MediaMesh photos need a MeshCore radio that can send them';
+  const t=photoTarget(); if(!t)return msgTab==='dm'?'Pick who to send it to first':'MediaMesh photos go on a channel or in a direct message: replies take the small picture';
+  if(t.to!=null)return typeof VideoEncoder!=='function'||typeof Worker!=='function'?'This browser can’t encode AV1 photos: use Chrome or Edge':'';
+  if(!channelData)return 'MediaMesh photos on a channel need a MeshCore radio whose firmware sends channel data';
   if(/^#?public$/i.test(String(t.name||'').trim()))return 'Photos aren’t sent on the Public channel: use a channel for media, such as #mediamesh';
   if(typeof VideoEncoder!=='function'||typeof Worker!=='function')return 'This browser can’t encode AV1 photos: use Chrome or Edge';
   return '';
@@ -2601,15 +2605,16 @@ function renderPhoto(el){
     ${r?`<div class="pd-fit">${r.width}×${r.height} · ${n} pieces · ${r.payload.length.toLocaleString('en-US')} bytes · about ${fmtSecs(n*PHOTO_PIECE_SECS)} on air</div>`:''}
     ${pic.pbusy?`<div class="pd-fit" id="pdStatus">Encoding… ${esc(pic.pbusy)}</div>`:''}
     ${why?`<div class="err">${esc(why)}</div>`:''}${pic.perr?`<div class="err" role="alert">${esc(pic.perr)}</div>`:''}
-    <div class="pd-acts"><span>Announced on this channel, then its pieces go out on MediaMesh, as the phone apps send photos. Listeners who miss some ask for them, and Watch answers.</span><button type="button" class="go" id="pdSend" ${!r||why||pic.pbusy?'disabled':''}>Send</button></div>`;
+    <div class="pd-acts"><span>${photoTarget()?.to!=null?`Announced to ${esc(photoTarget().name)} in a direct message, as the phone apps send photos. Their app asks for it, and Watch sends the pieces along the route to their radio, on MediaMesh.`:'Announced on this channel, then its pieces go out on MediaMesh, as the phone apps send photos. Listeners who miss some ask for them, and Watch answers.'}</span><button type="button" class="go" id="pdSend" ${!r||why||pic.pbusy?'disabled':''}>Send</button></div>`;
   if(typing){const c=document.getElementById('pdCap');c.focus();c.setSelectionRange(c.value.length,c.value.length)}
 }
 /** Send the photo encoded: announced on the channel, then its pieces (the server does both). */
 function sendPhoto(){
-  const r=pic.photo, t=photoTab(); if(!r||!t||photoWhyNot())return;
+  const r=pic.photo, t=photoTarget(); if(!r||!t||photoWhyNot())return;
   if(document.getElementById('send').disabled){status(linkStatus?.state==='connected'?'Choose a channel first':'Connect the radio to send a photo');return}
   let bin=''; for(const b of r.payload)bin+=String.fromCharCode(b);
-  send({type:'sendPhoto',channel:t.index,data:btoa(bin),aspect:r.aspect,caption:pic.caption.trim()});
+  send({type:'sendPhoto',...(t.to!=null?{to:t.to}:{channel:t.channel}),data:btoa(bin),aspect:r.aspect,caption:pic.caption.trim()});
+  if(t.to!=null&&msgTab!=='dm'){msgTab='dm';try{localStorage.setItem('msgTab','dm')}catch{}renderMsgs()} // as a direct text does
   pic.caption=''; closePic(); document.getElementById('txt').focus(); status('Sending the photo…');
 }
 /** Send the fitted picture where the message box would: as channel data on a channel (when the radio can), else as text. */
@@ -2864,6 +2869,7 @@ function sendHtml(sid){
   const s=mediaSends.get(sid); if(!s)return '';
   const t=s.state==='announcing'?'📤 Announcing…':s.state==='pushing'?`📤 Sending ${s.sent} of ${s.pieces} pieces…`
     :s.state==='answering'?`📤 Answering a request: ${s.sent} of ${s.pieces} pieces`:s.state==='sent'?'📤 Sent'
+    :s.state==='offered'?'📤 Sent: the pieces go when their app asks for them'
     :`Stopped after ${s.sent} of ${s.pieces} pieces${s.error?': '+s.error:''}`;
   return `<span class="fetch${s.state==='failed'?' err':''}">${esc(t)}</span>`;
 }

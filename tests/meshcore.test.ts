@@ -7,7 +7,7 @@ import { RadioManager } from "../src/radios.js";
 import { AppConfig } from "../src/app-config.js";
 import { MeshDb } from "../src/db.js";
 import { connKey, connLabel, validConnection } from "../src/connections.js";
-import { MESHCORE, MESHCORE_TEXT_MAX, advertName, batteryPercent, channelKey, deviceModel, firmwareLabel, numOfKey, openChannelText, parseRxPacket, regionCode, regionKey, regionNames, routeHops, shortName, splitSender } from "../src/drivers/meshcore.js";
+import { MESHCORE, MESHCORE_TEXT_MAX, advertName, keyHex, batteryPercent, channelKey, deviceModel, firmwareLabel, numOfKey, openChannelText, parseRxPacket, regionCode, regionKey, regionNames, routeHops, shortName, splitSender } from "../src/drivers/meshcore.js";
 import { FakeMeshCore, advertPayload, fakeKey, rawPacket, sealChannelData, sealChannelText } from "./helpers/fake-meshcore.js";
 import { teamAlert, teamPosition, teamTel } from "./helpers/team-wire.js";
 import { BleConnection } from "../src/meshcore-link.js";
@@ -1287,6 +1287,41 @@ describe("a MeshCore radio", () => {
     expect(s.database!.mediaPieces("11112222").size).toBe(1);
     expect(s.database!.mediaPieces("33334444").size).toBe(0);
     await expect(s.fetchMedia("33334444")).rejects.toThrow("No message announced that clip");
+  });
+
+  it("sends a photo in a direct message as the phone apps do: announced, then sent along the route to its contact when asked", async () => {
+    const s = mgr.state, payload = Uint8Array.from({ length: 156 * 2 + 40 }, (_, i) => i & 0xff);   // three pieces
+    radio.opts.firmwareVer = 11;
+    radio.drop();
+    await until(() => mgr.status.state === "reconnecting");
+    await until(() => mgr.status.state === "connected" && mgr.state.nodes.get(ALICE)?.contact === true);
+    radio.radioCli = (cmd) => cmd === "get tx.media" ? "> tx.media radio2; active=radio2" : cmd === "get radio2" ? "> 911.150,250.000,7,5,rxtx,72 (auto)" : "Unknown command";
+    const sid = await s.sendPhoto({ to: ALICE }, payload, 1.5, "  for   you ");
+    await until(() => radio.sent.length === 1);
+    expect(radio.sent.at(-1)).toEqual({ to: keyHex(fakeKey(ALICE, 0x22).subarray(0, 6)), text: `VI1:${parseInt(sid, 16).toString(36)}:14:3:46 IMAGE for you` });
+    expect(out.filter((m) => m.type === "mediaSend").map((m) => m.state)).toEqual(["announcing", "offered"]);
+    const raw = () => radio.received.filter((f) => f[0] === 25).map((f) => ({ len: f[1], path: [...f.subarray(2, 2 + (f[1]! & 63))], piece: mediaPiece(f.subarray(2 + (f[1]! & 63)))!, magic: f[2 + (f[1]! & 63)] }));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(raw()).toEqual([]);                                                       // nothing pushed
+    const alice6 = fakeKey(ALICE, 0x22).subarray(0, 6), sidBytes = Buffer.from(sid, "hex");
+    // Someone else asks: not theirs, not answered
+    radio.push(Uint8Array.of(0x84, 40, 0xb0, 0xff, ...mediaRequest(sid, fakeKey(RELAY, 0x33), [], 0)));
+    // Alice asks along her route to us, through 7f: answered back the same way, salted
+    radio.push(Uint8Array.of(0x84, 40, 0xb0, 0xff, 0x72, ...sidBytes, 0x02 | 0x04, ...alice6, 0, 1, 0x7f));
+    await until(() => raw().length === 3, 8000);
+    expect(raw().map((r) => [r.len, r.path, r.magic, r.piece.sid, r.piece.index, r.piece.data.length])).toEqual(
+      [[1, [0x7f], 0x57, sid, 0, 156], [1, [0x7f], 0x57, sid, 1, 156], [1, [0x7f], 0x57, sid, 2, 40]]);
+    // A VR3 text asking for piece 1: never shown; answered once the radio has a route to her (here, through 3c)
+    const shown = out.filter((m) => m.type === "text").length;
+    radio.deliver({ kind: "dm", from: fakeKey(ALICE, 0x22), text: `VR3:${parseInt(sid, 16).toString(36)}:m1:${keyHex(alice6)}` });
+    await new Promise((r) => setTimeout(r, 400));
+    const alice = radio.opts.contacts!.find((c) => numOfKey(c.key) === ALICE)!;
+    alice.outPath = [0x3c]; alice.lastMod = Math.floor(Date.now() / 1000) + 5;
+    radio.push(Uint8Array.of(0x81, ...fakeKey(ALICE, 0x22)));
+    await until(() => raw().length === 4, 8000);
+    expect(raw()[3]).toMatchObject({ len: 1, path: [0x3c], magic: 0x56, piece: { sid, index: 1 } });
+    expect(out.filter((m) => m.type === "text").length).toBe(shown);
+    expect(s.database!.allMessages().some((m) => m.text.startsWith("VR3:"))).toBe(false);
   });
 
   it("asks on the channel for the missing pieces of an announced photo, and stops once all are in", async () => {

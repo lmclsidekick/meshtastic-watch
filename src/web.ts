@@ -260,12 +260,13 @@ export function createWeb(opts: {
           await state.sendPicture(Uint8Array.from(Buffer.from(m.data, "base64")), m.channel === undefined ? 0 : m.channel);
         } else if (m.type === "fetchMedia" && typeof m.sid === "string") {
           await state.fetchMedia(m.sid);
-        } else if (m.type === "sendPhoto" && typeof m.data === "string" && Number.isInteger(m.channel)) {
+        } else if (m.type === "sendPhoto" && typeof m.data === "string" && (Number.isInteger(m.channel) || Number.isInteger(m.to))) {
           // A photo takes its channel's air for a while: from the PC running Watch only
           if (!canEditSettings) throw new Error("Photos can only be sent from the PC running Meshtastic Watch");
           const bytes = m.data.length <= Math.ceil(MEDIA_PHOTO_MAX_BYTES / 3) * 4 + 4 ? Uint8Array.from(Buffer.from(m.data, "base64")) : null;
           if (!bytes || bytes.length > MEDIA_PHOTO_MAX_BYTES) throw new Error(`A photo is at most ${MEDIA_PHOTO_MAX_BYTES.toLocaleString("en-US")} bytes`);
-          const sid = await state.sendPhoto(m.channel, bytes, Number(m.aspect) || 1,
+          // on a channel, or in a direct message to one contact
+          const sid = await state.sendPhoto(Number.isInteger(m.to) ? { to: m.to >>> 0 } : m.channel, bytes, Number(m.aspect) || 1,
             typeof m.caption === "string" ? m.caption.slice(0, 200) : "");
           reply({ type: "photoSent", id: Number.isInteger(m.id) ? m.id : 0, sid });
         } else if (m.type === "sendVoice" && typeof m.data === "string" && Number.isInteger(m.channel)) {
