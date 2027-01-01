@@ -1316,7 +1316,7 @@ describe("a MeshCore radio", () => {
     const heard = (sidHex: string, index: number) => rawPacket({ type: 6, payload: sealChannelData(pub, 0x5643, Uint8Array.from([0x56, ...Buffer.from(sidHex, "hex"), index, 1, 2, 3, 4, 5, 6])) });
     radio.deliver({ kind: "channel", channel: 0, text: `Bob: VE3:${0x11112222.toString(36)}:1:3:3 on my way` });
     radio.deliver({ kind: "channel", channel: 0, text: `Bob: VM1:${0x33334444.toString(36)}:w:3:3 VOICE` });
-    await until(() => out.filter((m) => m.type === "text" && /^V[EM]\d:/.test(m.text)).length === 2);
+    await until(() => out.filter((m) => m.type === "text" && m.channel === 0 && /^V[EM]\d:/.test(m.text)).length === 2); // Bob's two (ours went on 1)
     radio.hear(heard("11112222", 1));
     radio.hear(heard("33334444", 1));
     await until(() => out.some((m) => m.type === "media" && m.sid === "11112222"));
