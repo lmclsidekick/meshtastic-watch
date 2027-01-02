@@ -356,6 +356,7 @@ export class MeshState {
     const d = this.channelDriver();
     if (!d.channelSlots().used.some((u) => u.index === index)) throw new Error(`There is no channel in slot ${index}`);
     await d.writeChannel(index, "", null);
+    this.alerts?.channelRemoved(index);
   }
   /** A channel's key and the link that adds it, to pass on. */
   shareChannel(index: number) {

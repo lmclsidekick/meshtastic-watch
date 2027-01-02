@@ -248,7 +248,8 @@ The browser asks first. Its position comes from Wi-Fi or the computer's location
 before you **Save**. Browsers only share a location with a secure page, which `http://localhost` counts as, and that
 is where the settings can be changed anyway.
 
-**Appearance**, last in the list, picks the page's colour theme (the same as **🎨**). It is kept in the browser, not
+**Appearance**, last in the list, picks the page's colour theme (the same as **🎨**) and whether
+distances show in miles or kilometres (miles at first for a US browser). It is kept in the browser, not
 on the radio, so it is there for every radio and also on a PC that can't change the radio's settings.
 
 A changed field is highlighted until you **Save** or **Reset**. Fields marked *may restart the radio* do that.
@@ -733,6 +734,11 @@ channel doesn't show another's messages. Channels can only be changed, and keys 
 - **Drafts:** what you've half typed stays with the channel or person it was for; **✎** marks a tab with an unsent
   draft. Drafts last until the page is closed or reloaded.
 - **Copy:** point at a message and click **⧉** to copy its text.
+- **Alerts per channel:** **🔔** in the Messages header sets the open channel to **Every message** (an alert for each
+  one), **Normal** (only your keywords) or **Muted** (no alerts; its unread count is grey and not in the total).
+- **Mentions:** type **@** on a channel for a list of names, those who wrote there first. Arrow keys and **Enter** or
+  **Tab** pick one, **Esc** closes the list. It goes as `@[Name]` on MeshCore, as the phone apps write it, and as `@Name` on
+  Meshtastic. A MeshCore message that starts with one shows up as a reply to that person's latest message.
 - Channel names are remembered, so the tabs keep their names while the radio is offline.
 - **Search** (box in the Messages header) looks through every saved message on every channel and in direct messages,
   not just the ones on the page. It matches the text (any case, `%` and `_` are ordinary characters) or the name of
@@ -770,7 +776,8 @@ goes out as soon as it arrives (or with just the node id if it doesn't). Click t
 |---|---|---|
 | Radio disconnected | on, 2 min | The link to your radio has been down that long (unplugged, out of Bluetooth range, rebooting), with the reason, and again when it is back. Disconnecting or switching radios yourself doesn't count. |
 | Channel use | on, 25 % | Your own radio reports channel use above that: the mesh is busy and messages may be delayed or lost. Once per busy spell, re-armed when it drops 5 points below. |
-| Keywords | none | A message from anyone contains one of your words or phrases (whole words, any case, up to 20). Untick a channel to ignore broadcasts there; direct messages always count. A favorite's direct message raises one alert, not two. |
+| Keywords | none | A message from anyone contains one of your words or phrases (whole words, any case, up to 20). Muted channels are skipped; direct messages always count. A favorite's direct message raises one alert, not two. |
+| Channels | Normal | Per channel: **Every message** alerts on each message there (reactions and team beacons don't count), **Normal** only on keywords, **Muted** never. The same as **🔔** in the Messages header. These are *message* alerts, so they also go to your phone if you set that up. |
 
 ## Phone alerts
 
