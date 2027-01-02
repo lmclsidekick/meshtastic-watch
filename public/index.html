@@ -105,7 +105,7 @@
  #alertCfg label{display:flex;align-items:center;gap:5px;flex-wrap:wrap} #alertCfg b{color:var(--fg);font-weight:600}
  #alertCfg input[type=number]{width:46px} #alertCfg input[type=text]{flex:1;min-width:120px}
  #alertCfg input[type=number],#alertCfg input[type=text]{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:4px;padding:2px 5px;font:12px var(--sans)}
- #alertCfg .chs{display:flex;gap:4px 10px;flex-wrap:wrap} #alertCfg .hint{font-size:11px}
+ #alertCfg .chs{display:flex;gap:4px 10px;flex-wrap:wrap} #alertCfg select{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:4px;padding:2px 4px;font:12px var(--sans)} #alertCfg .hint{font-size:11px}
  #alerts{overflow:auto;min-height:0} #alerts .row{display:flex;gap:6px;align-items:baseline} #alerts .row span{flex:1;min-width:0}
  #alerts time{color:var(--mut);font-size:12px;flex:none} #alerts .kind{font-size:10px;font-weight:600;padding:0 5px;border-radius:4px;background:var(--bg3);flex:none;text-transform:uppercase;letter-spacing:.04em}
  #alerts .empty{font-size:12px}
@@ -162,7 +162,12 @@
  #msgs .newline{display:flex;align-items:center;gap:10px;margin:14px 4px 4px;color:var(--acc);font-size:11px;font-weight:600} #msgs .newline::before,#msgs .newline::after{content:"";flex:1;height:1px;background:var(--acc);opacity:.6}
  #msgs .older{height:30px;display:flex;align-items:center;justify-content:center;gap:8px;color:var(--mut);font-size:12px} #msgs .older button{background:none;border:0;padding:0;color:var(--acc);font:inherit;text-decoration:underline;cursor:pointer}
  #toNewAt{position:relative;height:0;z-index:3} #toNew{position:absolute;right:14px;bottom:10px;padding:5px 12px;border:1px solid var(--line2);border-radius:999px;background:var(--bg3);color:var(--fg);font:600 12px var(--sans);cursor:pointer;box-shadow:0 2px 10px rgba(0,0,0,.4)} #toNew[hidden]{display:none} #toNew:hover{background:var(--bg4)}
- #msgtabs .dmark{margin-left:4px;opacity:.8}
+ #msgtabs .dmark{margin-left:4px;opacity:.8} #msgtabs .badge.quiet{background:var(--bg3);color:var(--mut)}
+ #bellBtn.on{background:var(--acc);color:#0b1220} #bellBtn[hidden]{display:none}
+ #bellMenu{display:grid;gap:4px;padding:8px 10px;border-bottom:1px solid var(--line);font-size:12px} #bellMenu[hidden]{display:none} #bellMenu b{padding:0 4px;color:var(--mut);font-weight:600}
+ #bellMenu button{display:flex;gap:8px;align-items:baseline;padding:6px 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg2);color:var(--fg);font:13px var(--sans);text-align:left;cursor:pointer} #bellMenu button:hover{background:var(--bg3)}
+ #bellMenu button[aria-checked=true]{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 12%,transparent)} #bellMenu small{color:var(--mut)}
+ #msgs .at{font-weight:600;color:var(--acc)} #msgs .mine .at{color:var(--me-link)} #msgs .at.me{padding:0 4px;border-radius:5px;background:color-mix(in srgb,var(--acc) 22%,transparent)}
  #msgs .row.react{margin:6px auto 0;padding:2px 12px;border:0;text-align:center;font-size:12px} #msgs .row.react time{float:none;margin-right:6px;font-size:11px}
  #msgs .row.hit,#msgs .row.media{margin:6px 0;border:1px solid var(--line);border-radius:12px;background:var(--bg2)} #msgs .row.hit:hover,#msgs .row.media:hover{border-color:var(--line2);background:var(--bg3)}
  #msgs .empty{text-align:center;padding:28px 14px}
@@ -239,8 +244,8 @@
  #gifdlg .gp-foot{display:flex;gap:8px;align-items:center;color:var(--mut);font-size:11px} #gifdlg .gp-foot span{flex:1}
  #gifdlg .gp-foot button,#gifdlg form button,#gifdlg .more{background:var(--bg3);color:var(--fg);border:0;border-radius:4px;padding:2px 9px;font:12px var(--sans);cursor:pointer}
  #gifdlg form{display:flex;gap:6px}
- #hopList{position:fixed;z-index:2600;box-sizing:border-box;max-height:264px;overflow-y:auto;background:var(--bg2);color:var(--fg);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.45);font-size:12px} #hopList[hidden]{display:none}
- #hopList .hopt{display:flex;align-items:baseline;gap:8px;padding:6px 10px;cursor:pointer} #hopList .hopt.on,#hopList .hopt:hover{background:var(--bg4)} #hopList .hopt code{color:var(--acc);font-weight:600} #hopList .hopt span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #hopList small{color:var(--mut);white-space:nowrap} #hopList .none{padding:8px 10px;color:var(--mut)}
+ #hopList,#atList{position:fixed;z-index:2600;box-sizing:border-box;max-height:264px;overflow-y:auto;background:var(--bg2);color:var(--fg);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.45);font-size:12px} #hopList[hidden],#atList[hidden]{display:none}
+ #hopList .hopt,#atList .hopt{display:flex;align-items:baseline;gap:8px;padding:6px 10px;cursor:pointer} #hopList .hopt.on,#hopList .hopt:hover,#atList .hopt.on,#atList .hopt:hover{background:var(--bg4)} #hopList .hopt code{color:var(--acc);font-weight:600} #hopList .hopt span,#atList .hopt span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #hopList small,#atList small{color:var(--mut);white-space:nowrap} #hopList .none{padding:8px 10px;color:var(--mut)}
  #chat #pathBtn{background:var(--bg3);color:var(--fg);padding:0 8px;font-size:14px} #chat #pathBtn.on{box-shadow:inset 0 0 0 1px var(--acc)} #chat #pathBtn[hidden]{display:none}
  #chat :is(#picBtn,#drawBtn,#micBtn){background:var(--bg3);color:var(--fg);padding:0 8px;font-size:14px} #chat :is(#picBtn,#drawBtn,#micBtn)[aria-expanded="true"]{background:var(--bg4);box-shadow:inset 0 0 0 1px var(--acc)} #chat :is(#picBtn,#drawBtn,#micBtn)[hidden]{display:none}
  #drawdlg .dr-tools{display:flex;flex-wrap:wrap;gap:3px;align-items:center} #drawdlg .dr-tools button{background:var(--bg3);color:var(--fg);border:0;border-radius:8px;min-width:28px;height:26px;cursor:pointer;font:14px var(--sans)} #drawdlg .dr-tools button[aria-pressed="true"]{box-shadow:inset 0 0 0 2px var(--acc)}
@@ -408,6 +413,7 @@
  #settingsPage .sp-act{display:flex;align-items:center;gap:12px;padding:12px 0 0} #settingsPage .sp-act>div{flex:1;min-width:0} #settingsPage .sp-act small{display:block;color:var(--mut);font-size:12px}
  #settingsPage .sp-act .act{padding:6px 14px;font-size:13px} #settingsPage .sp-act .act.danger{color:#ff8080} #settingsPage .sp-act .act.danger:hover:not(:disabled){background:#5c2630;color:#fff}
  #settingsPage .sp-act .res{display:block;margin-top:3px;font-size:12px;color:var(--ok)} #settingsPage .sp-act .res.err{color:#ff8080} #settingsPage .sp-act .res.run{color:var(--mut)}
+ #settingsPage .sp-units{display:flex;align-items:center;gap:10px;padding-top:14px;font-size:13px} #settingsPage .sp-units select{background:var(--bg2);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:5px 8px;font:13px var(--sans)}
  #settingsPage .sp-themes{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;padding-top:12px}
  #settingsPage .sp-themes button{display:flex;align-items:center;gap:10px;padding:8px;border:1px solid var(--line);border-radius:12px;background:var(--bg2);color:var(--fg);font:13px var(--sans);cursor:pointer;text-align:left}
  #settingsPage .sp-themes button[aria-checked=true]{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 12%,transparent)} #settingsPage .sp-themes small{display:block;color:var(--mut);font-size:11px}
@@ -451,7 +457,7 @@
   <div id="alertCfg" hidden></div>
   <div class="pane" id="alerts"><div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you.</div></div></section>
  <section id="trafficBox" class="sec" data-sec="traffic" role="tabpanel"><h3 id="feedHd"><select id="feedRadio" hidden aria-label="Show packets heard on" title="Show packets heard on the main radio, the MediaMesh second radio, or both"><option value="">All radios</option><option value="r1">Main radio</option><option value="r2">MediaMesh</option></select></h3><div class="pane" id="feed"><div class="empty">Waiting for packets…</div></div></section>
- <section id="msgBox" class="sec" data-sec="messages" role="tabpanel"><h3><input id="msgq" type="search" placeholder="Search messages…" aria-label="Search saved messages" autocomplete="off" maxlength="100"><button type="button" id="mediaBtn" class="hb" aria-pressed="false" title="Media: every photo, voice clip, video, GIF and map marker in the saved messages">🖼 Media</button></h3><div id="msgtabRow"><button type="button" class="tabgo" id="tabsL" title="More channels" aria-label="Scroll to earlier channels" tabindex="-1" hidden>‹</button><div id="msgtabs" role="tablist" aria-label="Channels"></div><button type="button" class="tabgo" id="tabsR" title="More channels" aria-label="Scroll to more channels" tabindex="-1" hidden>›</button></div><div class="pane" id="msgs"><div class="empty">No messages yet</div></div><div id="toNewAt"><button type="button" id="toNew" title="Go to the newest message" hidden>↓ Newest</button></div>
+ <section id="msgBox" class="sec" data-sec="messages" role="tabpanel"><h3><input id="msgq" type="search" placeholder="Search messages…" aria-label="Search saved messages" autocomplete="off" maxlength="100"><button type="button" id="bellBtn" class="hb" aria-expanded="false" aria-controls="bellMenu">🔔</button><button type="button" id="mediaBtn" class="hb" aria-pressed="false" title="Media: every photo, voice clip, video, GIF and map marker in the saved messages">🖼 Media</button></h3><div id="bellMenu" role="radiogroup" aria-label="Alerts for this channel" hidden></div><div id="msgtabRow"><button type="button" class="tabgo" id="tabsL" title="More channels" aria-label="Scroll to earlier channels" tabindex="-1" hidden>‹</button><div id="msgtabs" role="tablist" aria-label="Channels"></div><button type="button" class="tabgo" id="tabsR" title="More channels" aria-label="Scroll to more channels" tabindex="-1" hidden>›</button></div><div class="pane" id="msgs"><div class="empty">No messages yet</div></div><div id="toNewAt"><button type="button" id="toNew" title="Go to the newest message" hidden>↓ Newest</button></div>
  <div id="gifdlg" role="dialog" aria-label="GIFs" hidden></div><div id="picdlg" role="dialog" aria-label="Send a picture" hidden></div><div id="drawdlg" role="dialog" aria-label="Send a drawing" hidden></div><div id="voicedlg" role="dialog" aria-label="Send a voice clip" hidden></div><div id="replyBar" hidden></div><form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><span id="room" aria-live="polite"></span><button type="button" id="picBtn" title="Send a small picture (as MeshCore Open sends them)" aria-label="Send a picture" aria-expanded="false" aria-controls="picdlg" hidden>📷</button><button type="button" id="drawBtn" title="Draw something small and send it (as MeshCore Open sends drawings)" aria-label="Send a drawing" aria-expanded="false" aria-controls="drawdlg" hidden>✏️</button><button type="button" id="micBtn" title="Record a voice clip and send it on this channel (as the phone apps send voice clips, on MediaMesh)" aria-label="Send a voice clip" aria-expanded="false" aria-controls="voicedlg" hidden>🎤</button><input type="file" id="picFile" accept="image/*" hidden><button type="button" id="pathBtn" title="Choose the route: by the radio, flood, or a set path" aria-label="Choose the route" hidden>🧭</button><button type="button" id="gifBtn" title="Send a GIF" aria-label="Send a GIF" aria-expanded="false" aria-controls="gifdlg">GIF</button><button id="send">Send</button></form><div id="pace" hidden></div><div id="longNote" hidden></div></section>
 </aside>
 <script>
@@ -745,7 +751,21 @@ const fmtHops=n=>n.num===me?'This radio':n.hopsAway==null?null:n.hopsAway===0?'D
 function distKm(n){const m=nodes.get(me); if(!m||n.num===me||m.lat==null||n.lat==null)return null;
   const r=Math.PI/180, a=Math.sin((n.lat-m.lat)*r/2)**2+Math.cos(m.lat*r)*Math.cos(n.lat*r)*Math.sin((n.lon-m.lon)*r/2)**2;
   return 12742*Math.asin(Math.sqrt(a))}
-const fmtKm=d=>d==null?null:d<10?d.toFixed(1)+' km':Math.round(d)+' km';
+/** Distances in miles or kilometres: picked in Settings › Appearance, else miles for a US browser. */
+let MILES=/^en-US/i.test(navigator.language||''); try{const u=localStorage.getItem('units');if(u)MILES=u==='mi'}catch{}
+/** A distance given in km, in the units picked. */
+function fmtDist(km){
+  if(km==null)return null;
+  const d=MILES?km*0.621371:km, u=MILES?' mi':' km';
+  if(MILES&&d<0.1)return Math.round(km*328.084)*10+' ft';
+  return (d<10?d.toFixed(1):Math.round(d))+u;
+}
+const fmtMetres=m=>MILES?Math.round(m*3.28084)+' ft':Math.round(m)+' m';
+const fmtSpeed=ms=>MILES?Math.round(ms*2.23694)+' mph':Math.round(ms*3.6)+' km/h';
+function setUnits(u){
+  MILES=u==='mi'; try{localStorage.setItem('units',u)}catch{}
+  renderNodes(); renderCard(); scheduleTable(); if(hl.open)drawHealth(); renderSettingsPage();
+}
 const RECENT_MS=2*3600e3;
 const FILTERS=[['all','All',()=>true],['fav','Favorites',n=>n.fav],['recent','Heard < 2 h',n=>n.num!==me&&Date.now()-n.lastHeard<RECENT_MS],
   ['direct','Direct',n=>n.num!==me&&n.hopsAway===0],['pos','Has position',n=>n.lat!=null],
@@ -777,7 +797,7 @@ function drawNodes(){scheduleTable(); // the readings table follows the node lis
   if(!list.length){el.innerHTML=`<div class="empty">${!all.length?'Waiting for nodes…':nodeFilter==='fav'&&!q&&!all.some(n=>n.fav)?'No favorites yet. Click ☆ on a node to add it.':'No matching nodes'}</div>`;return}
   el.innerHTML=list.map(n=>{const age=Date.now()-n.lastHeard, isMe=n.num===me;
     const meta=[hex(n.num),n.role,n.hw].filter(Boolean).map(esc).join(' · ');
-    const stats=[fmtHops(n),n.snr!=null&&!isMe?`${n.snr} dB`:null,fmtBattery(n.battery),fmtKm(distKm(n)),n.lat==null&&!isMe?'no GPS':null].filter(Boolean);
+    const stats=[fmtHops(n),n.snr!=null&&!isMe?`${n.snr} dB`:null,fmtBattery(n.battery),fmtDist(distKm(n)),n.lat==null&&!isMe?'no GPS':null].filter(Boolean);
     return `<div class="row${isMe?' me':''}${n.num===selected?' sel':''}${n.contact===false?' out':''}" data-n="${n.num}"${n.contact===false?` title="Not in your radio's contacts"`:''}>${badge(n.num,n.short,{fav:n.fav})}
       <div class="nb"><div class="nm">${n.team?`<i class="tdot" style="background:${esc(n.team.color)}" title="${esc(`Team: ${teamLine(n.team)}`)}"></i>`:''}<span>${esc(n.name||hex(n.num))}</span>${isMe?'<b class="me-tag">YOU</b>':`<button class="star${n.fav?' on':''}" data-fav="${n.num}" title="${n.fav?'Remove from':'Add to'} favorites">${n.fav?'★':'☆'}</button>`}
         <span class="ago">${isMe?'':`<i class="fresh${age<15*60e3?' on':age<RECENT_MS?' warm':''}"></i>${ago(n.lastHeard)}${ago(n.lastHeard)==='now'||!n.lastHeard?'':' ago'}`}</span></div>
@@ -1144,7 +1164,7 @@ function renderCard(){
   const isMe=n.num===me, device=[n.role,n.hw].filter(Boolean).join(' · ');
   const heard=isMe?'This radio':`heard ${ago(n.lastHeard)}${n.lastHeard&&ago(n.lastHeard)!=='now'?' ago':''}`;
   el.innerHTML=`<div class="hd">${badge(n.num,n.short,{fav:n.fav})}${isMe?'':`<button class="star${n.fav?' on':''}" data-fav="${n.num}">${n.fav?'★':'☆'}</button>`}<b>${esc(n.name||hex(n.num))}</b><button class="x" onclick="clearDm()" title="Close">×</button></div>
-    <small style="color:var(--mut)">${heard} · ${hex(n.num)}${!isMe&&fmtHops(n)?` · ${fmtHops(n)}`:''}${fmtKm(distKm(n))?` · ${fmtKm(distKm(n))}`:''}</small>
+    <small style="color:var(--mut)">${heard} · ${hex(n.num)}${!isMe&&fmtHops(n)?` · ${fmtHops(n)}`:''}${fmtDist(distKm(n))?` · ${fmtDist(distKm(n))}`:''}</small>
     ${device?`<div class="hop">${esc(device)}</div>`:''}${teamBlock(n)}${!isMe&&n.mm!=null?`<div class="hop" title="Your radio's second radio (MediaMesh) heard it directly">Heard on MediaMesh ${ago(n.mm)}${ago(n.mm)==='now'?'':' ago'}</div>`:''}${!isMe&&radioKind==='meshcore'&&n.contact===false?`<div class="hop">Not in your radio's contacts</div>`:''}
     <div class="tabs" role="tablist"><button data-tab="info" role="tab" class="${cardTab==='info'?'on':''}">Info</button><button data-tab="history" role="tab" class="${cardTab==='history'?'on':''}">History (24 h)</button></div>
     ${cardTab==='history'?historyBody(n.num):`
@@ -1160,7 +1180,7 @@ const teamLine=t=>[t.callsign,t.format==='text'?null:t.role,t.status].filter(Boo
 function teamBlock(n){
   const t=n.team; if(!t)return '';
   const ch=msgTabs().find(x=>x.index===t.channel)?.name;
-  const move=t.speed!=null&&t.speed>0?`${Math.round(t.speed*3.6)} km/h toward ${Math.round(t.heading||0)}°`:null;
+  const move=t.speed!=null&&t.speed>0?`${fmtSpeed(t.speed)} toward ${Math.round(t.heading||0)}°`:null;
   const facts=[t.battery!=null?`🔋 ${t.battery}%`:null,move].filter(Boolean).map(esc).join(' · ');
   const from=[`Team beacon ${ago(t.at)}${ago(t.at)==='now'?'':' ago'}${ch?` on ${esc(ch)}`:''}`,t.fromRadio?'position from its radio':null,
     t.format==='text'?'text beacon':null].filter(Boolean).join(' · ');
@@ -1172,7 +1192,7 @@ function telemetryTiles(n){
   const env=(nodeHistory(n.num).data?.environment||[]).at(-1);
   const tiles=[['Battery',fmtBattery(n.battery)],['Voltage',n.voltage!=null?n.voltage.toFixed(2)+' V':null],
     ['Channel util.',n.channelUtil!=null?n.channelUtil+'%':null],['Air time TX',n.airUtilTx!=null?n.airUtilTx+'%':null],
-    ['Noise',n.noise!=null?n.noise+' dBm':null],['Signal',n.num!==me&&n.snr!=null?n.snr+' dB':null],['Altitude',n.alt!=null?n.alt+' m':null],
+    ['Noise',n.noise!=null?n.noise+' dBm':null],['Signal',n.num!==me&&n.snr!=null?n.snr+' dB':null],['Altitude',n.alt!=null?fmtMetres(n.alt):null],
     ['Temperature',env?.temperature!=null?fmtTemp(env.temperature):null],['Humidity',env?.humidity!=null?Math.round(env.humidity)+'%':null],
     ['Pressure',env?.pressure!=null?Math.round(env.pressure)+' hPa':null]].filter(([,v])=>v!=null);
   return tiles.length?`<div class="tiles">${tiles.map(([k,v])=>`<div><small>${k}</small> <b>${esc(v)}</b></div>`).join(' ')}</div>`:'';
@@ -1190,7 +1210,7 @@ const RT_COLS=[
   ['heard','Heard',n=>n.lastHeard||null,n=>n.num===me?'This radio':n.lastHeard?ago(n.lastHeard)+(ago(n.lastHeard)==='now'?'':' ago'):null,false,'When it was last heard'],
   ['hops','Hops',n=>n.num===me?-1:n.hopsAway??null,n=>n.num===me?null:n.hopsAway==null?null:n.hopsAway===0?'Direct':String(n.hopsAway),false,'Repeaters between it and this radio'],
   ['snr','Signal',n=>n.num===me?null:n.snr??null,n=>n.num===me||n.snr==null?null:n.snr+' dB',false,'Signal-to-noise of the last packet heard from it directly or via the last repeater'],
-  ['dist','Distance',n=>distKm(n),n=>fmtKm(distKm(n)),false,'Straight-line distance from this radio'],
+  ['dist','Distance',n=>distKm(n),n=>fmtDist(distKm(n)),false,'Straight-line distance from this radio'],
   ['battery','Battery',n=>n.battery>0?n.battery:null,n=>fmtBattery(n.battery),false,'Battery charge (over 100: plugged in)'],
   ['voltage','Voltage',n=>n.voltage??null,n=>n.voltage!=null?n.voltage.toFixed(2)+' V':null,false,'Battery voltage'],
   ['util','Ch. use',n=>n.channelUtil??null,n=>pct(n.channelUtil),false,'How busy the channel is, as the node hears it'],
@@ -1320,7 +1340,7 @@ const hl={open:false,report:null,timer:0,error:''};
 const HL_KINDS={
   battery:['Low batteries','Nodes reporting 20% or less.'],
   quiet:['Repeaters gone quiet','Repeaters and routers heard this week but not in the last day, while other nodes were.'],
-  pathid:['Repeaters sharing a path ID','MeshCore names repeaters in routes by the first byte of their key. These pairs are within 20 km of each other, so routes through them can get mixed up. Giving one a new key fixes it.'],
+  pathid:['Repeaters sharing a path ID','MeshCore names repeaters in routes by the first byte of their key. These pairs are within 20 km (12 miles) of each other, so routes through them can get mixed up. Giving one a new key fixes it.'],
   oneway:['One-way links','One node reports hearing the other, but the other\'s neighbor report doesn\'t list it back.'],
   weak:['Weak links','Hops heard in the last day with a signal under −10 dB: messages over them may not get through.'],
   busy:['Busy nodes','Channel use over 25% or transmitting over 10% of the time: the mesh is crowded around them.'],
@@ -1333,7 +1353,7 @@ function hlLine(i){
   switch(i.kind){
     case 'battery': return `${hlName(a)} <span class="bad">${Math.round(i.battery)}%</span>`;
     case 'quiet': return `${hlName(a)} <span class="mut">not heard for ${hlDur(i.quietMs)}, last ${esc(hhmm(i.lastHeard))}</span>`;
-    case 'pathid': return `${hlName(a)} and ${hlName(b)} <span class="mut">ID ${esc(i.id)}, ${i.km} km apart</span>`;
+    case 'pathid': return `${hlName(a)} and ${hlName(b)} <span class="mut">ID ${esc(i.id)}, ${fmtDist(i.km)} apart</span>`;
     case 'oneway': return `${hlName(a)} hears ${hlName(b)}, but not the other way round`;
     case 'weak': return `${hlName(a)} ↔ ${hlName(b)} <span class="bad">${i.snr} dB</span> <span class="mut">${ago(i.last)==='now'?'just now':ago(i.last)+' ago'}</span>`;
     case 'busy': return `${hlName(a)} <span class="mut">${[i.channelUtil!=null?`channel use ${i.channelUtil}%`:'',i.airUtilTx!=null?`transmitting ${i.airUtilTx}%`:''].filter(Boolean).join(', ')}</span>`;
@@ -1485,8 +1505,9 @@ function spSectionHtml(title){
     return `<div class="sp-act"><div><b>${esc(a.label)}</b>${a.help?`<small>${esc(a.help)}</small>`:''}${res}</div><button class="act${a.danger?' danger':''}" data-act="${esc(a.key)}"${off||busy?' disabled':''}>${esc(a.label)}</button></div>`}).join('')
     +(canEditSettings?'':'<div class="note">Only on the PC running Meshtastic Watch.</div>');
   else if(title==='Command line')body=radioCmdHtml();
-  else if(title==='Appearance')body=`<div class="sh">Colours for this page, saved in this browser. Node colours, map lines and status colours stay the same.</div><div class="sp-themes" role="radiogroup" aria-label="Theme">`
-    +THEMES.map(t=>`<button type="button" role="radio" aria-checked="${t.id===curTheme()}" data-theme-id="${t.id}"><span class="sw">${t.sw.map(c=>`<i style="background:${c}"></i>`).join('')}</span><span>${esc(t.name)}<small>${esc(t.note)}</small></span></button>`).join('')+'</div>';
+  else if(title==='Appearance')body=`<div class="sh">How this page looks, saved in this browser. Node colours, map lines and status colours stay the same.</div><div class="sp-themes" role="radiogroup" aria-label="Theme">`
+    +THEMES.map(t=>`<button type="button" role="radio" aria-checked="${t.id===curTheme()}" data-theme-id="${t.id}"><span class="sw">${t.sw.map(c=>`<i style="background:${c}"></i>`).join('')}</span><span>${esc(t.name)}<small>${esc(t.note)}</small></span></button>`).join('')+'</div>'
+    +`<label class="sp-units">Distances in <select id="unitSel"><option value="mi"${MILES?' selected':''}>Miles and feet</option><option value="km"${MILES?'':' selected'}>Kilometres and metres</option></select></label>`;
   else for(const f of radioSettings.fields.filter(x=>x.section===title)){
     body+=fieldRow(f,E,`data-set="${esc(f.key)}"`+off,'may restart the radio');
     if(f.key==='position.lon'&&setField('position.lat'))
@@ -1541,7 +1562,7 @@ function onRadioAction(m){setActs[m.action]={...setActs[m.action],...m};renderSe
     const th=t.closest('[data-theme-id]'); if(th)return setTheme(th.dataset.themeId);
   });
   el.addEventListener('input',e=>{if(e.target.dataset?.set)settingInput(e.target)});
-  el.addEventListener('change',e=>{if(e.target.dataset?.set)settingInput(e.target)});
+  el.addEventListener('change',e=>{if(e.target.id==='unitSel'){setUnits(e.target.value);document.getElementById('unitSel')?.focus();return}if(e.target.dataset?.set)settingInput(e.target)});
   el.addEventListener('keydown',e=>{
     if(e.key==='Escape'){e.preventDefault();closeSettings();return}
     if(e.key==='Enter'&&e.target.id==='sCmd'){e.preventDefault();radioCommand(e.target.value)}
@@ -1625,7 +1646,7 @@ const NO_SECURE_LOCATION='This browser only shares its location on a secure page
 function locate(ok,fail){
   navigator.geolocation.getCurrentPosition(p=>{
     const round=v=>Math.round(v*1e6)/1e6, acc=p.coords.accuracy;
-    ok(round(p.coords.latitude),round(p.coords.longitude),Number.isFinite(acc)?` (within about ${acc<1000?Math.round(acc)+' m':(acc/1000).toFixed(1)+' km'})`:'');
+    ok(round(p.coords.latitude),round(p.coords.longitude),Number.isFinite(acc)?` (within about ${acc<1000?fmtMetres(acc):fmtDist(acc/1000)})`:'');
   },e=>fail(e?.code===1?'Location access was blocked: allow it for this page in the browser (the icon by the address), then try again.'
       :e?.code===3?'The browser took too long to find its location. Try again.'
       :'The browser couldn’t find its location (no Wi-Fi or GPS position available).'),
@@ -1821,7 +1842,33 @@ let alertDefaults={quiet:true,quietMin:60,back:true,battery:true,batteryPct:20,m
 const alertSettings=new Map(); let alertList=[];
 const KIND={quiet:'Quiet',back:'Back',battery:'Battery',message:'Message',new:'New',radio:'Radio',channel:'Busy',keyword:'Keyword',team:'Team'};
 // ---- alerts about the radio and the whole mesh (⚙ in the Alerts header) ----
-let radioAlerts={radio:true,radioMin:2,channel:true,channelPct:25,keywords:[],mutedChannels:[],team:true};
+let radioAlerts={radio:true,radioMin:2,channel:true,channelPct:25,keywords:[],mutedChannels:[],notifyChannels:[],team:true};
+/** What a channel's messages do: "all" alerts on each one, "mute" neither alerts nor counts as unread, else "normal". */
+const chMode=i=>radioAlerts.mutedChannels.includes(i)?'mute':radioAlerts.notifyChannels?.includes(i)?'all':'normal';
+const BELL_MODES=[['all','🔔 Every message','an alert for each one'],['normal','Normal','alerts only for your keywords'],['mute','🔕 Muted','no alerts, and not in the unread count']];
+function setChMode(index,mode){
+  const not=c=>c!==index, a=radioAlerts.mutedChannels.filter(not), b=(radioAlerts.notifyChannels||[]).filter(not);
+  if(mode==='mute')a.push(index); else if(mode==='all')b.push(index);
+  send({type:'radioAlerts',settings:{mutedChannels:a,notifyChannels:b}});
+  if(mode==='all'&&typeof Notification!=='undefined'&&Notification.permission==='default')Promise.resolve(Notification.requestPermission()).then(renderAlerts);
+}
+// ---- 🔔 in the Messages header: the open channel's alerts ----
+let bellOpen=false;
+function renderBell(){
+  const b=document.getElementById('bellBtn'), el=document.getElementById('bellMenu'), tab=msgTabs().find(t=>t.key===msgTab&&t.key!=='dm');
+  b.hidden=!tab; if(!tab)bellOpen=false;
+  const mode=tab?chMode(tab.index):'normal', say=tab?`Alerts on ${tab.name}: ${BELL_MODES.find(m=>m[0]===mode)[1].replace(/^\W+/,'').toLowerCase()}`:'';
+  b.textContent=mode==='mute'?'🔕':'🔔'; b.classList.toggle('on',mode==='all'); b.title=say; b.setAttribute('aria-label',say); b.setAttribute('aria-expanded',String(bellOpen));
+  el.hidden=!bellOpen; if(!bellOpen)return;
+  const had=el.contains(document.activeElement);
+  el.innerHTML=`<b>${esc(tab.name)}</b>`+BELL_MODES.map(([k,name,note])=>`<button type="button" role="radio" data-bell="${k}" aria-checked="${k===mode}"><span>${name}</span><small>${note}</small></button>`).join('');
+  if(had)el.querySelector('[aria-checked=true]').focus();
+}
+document.getElementById('bellBtn').onclick=()=>{bellOpen=!bellOpen;renderBell()};
+document.getElementById('bellMenu').onclick=e=>{const o=e.target.closest('[data-bell]'); if(!o)return;
+  const tab=msgTabs().find(t=>t.key===msgTab); bellOpen=false; renderBell(); document.getElementById('bellBtn').focus(); if(tab)setChMode(tab.index,o.dataset.bell)};
+document.addEventListener('click',e=>{if(bellOpen&&!e.target.closest('#bellMenu,#bellBtn')){bellOpen=false;renderBell()}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&bellOpen){bellOpen=false;renderBell();document.getElementById('bellBtn').focus()}});
 function renderAlertCfg(){
   const el=document.getElementById('alertCfg'); if(el.hidden||el.contains(document.activeElement))return; // don't redraw under the cursor
   const r=radioAlerts, chs=msgTabs().filter(t=>t.key!=='dm');
@@ -1830,14 +1877,15 @@ function renderAlertCfg(){
     <label><input type="checkbox" data-ra="channel"${r.channel?' checked':''}> My radio's channel use above <input type="number" data-ra="channelPct" min="5" max="90" value="${r.channelPct}"> %</label>
     <label><input type="checkbox" data-ra="team"${r.team!==false?' checked':''}> Team alerts (SOS, In contact…) from teammates' beacons</label>
     <label><b>Keywords</b> <input type="text" data-ra="keywords" maxlength="900" placeholder="e.g. storm, help, emergency" value="${esc(r.keywords.join(', '))}"></label>
-    <div class="hint">Alert when anyone's message contains one of these words (whole words, any case). Watch these channels:</div>
-    <div class="chs">${chs.map(t=>`<label><input type="checkbox" data-rch="${t.index}"${r.mutedChannels.includes(t.index)?'':' checked'}> ${esc(t.name)}</label>`).join('')}<label><input type="checkbox" checked disabled> Direct</label></div>`;
+    <div class="hint">Alert when anyone's message contains one of these words (whole words, any case), in direct messages and on channels that aren't muted.</div>
+    <label><b>Channels</b></label>
+    <div class="chs">${chs.map(t=>`<label>${esc(t.name)} <select data-rch="${t.index}">${BELL_MODES.map(([k,name])=>`<option value="${k}"${k===chMode(t.index)?' selected':''}>${name}</option>`).join('')}</select></label>`).join('')}</div>`;
 }
 function saveAlertCfg(){
-  const el=document.getElementById('alertCfg'), v=k=>el.querySelector(`[data-ra="${k}"]`);
+  const el=document.getElementById('alertCfg'), v=k=>el.querySelector(`[data-ra="${k}"]`), chs=mode=>[...el.querySelectorAll('[data-rch]')].filter(c=>c.value===mode).map(c=>+c.dataset.rch);
   send({type:'radioAlerts',settings:{radio:v('radio').checked,radioMin:+v('radioMin').value,channel:v('channel').checked,channelPct:+v('channelPct').value,team:v('team').checked,
     keywords:v('keywords').value.split(',').map(s=>s.trim()).filter(Boolean),
-    mutedChannels:[...el.querySelectorAll('[data-rch]')].filter(c=>!c.checked).map(c=>+c.dataset.rch)}});
+    mutedChannels:chs('mute'),notifyChannels:chs('all')}});
 }
 document.getElementById('alertCfg').addEventListener('change',e=>{
   if(e.target.matches('[data-stale]')){const d=+e.target.value;if(Number.isInteger(d)&&d>=1&&d<=365)send({type:'staleDays',days:d});else status('Days must be 1 to 365');return}
@@ -1870,6 +1918,7 @@ document.getElementById('card').addEventListener('change',e=>{
   const settings={}; box.querySelectorAll('[data-al]').forEach(i=>settings[i.dataset.al]=i.type==='checkbox'?i.checked:+i.value);
   send({type:'alertSettings',num:+box.dataset.alnum,settings});
 });
+let alertRows=[]; // as listed, newest first
 function renderAlerts(){
   const el=document.getElementById('alerts'), n=alertList.length;
   document.getElementById('acount').textContent=n||'';
@@ -1879,18 +1928,24 @@ function renderAlerts(){
   nb.disabled=perm==='denied'; nb.title=perm==='denied'?'Allow notifications for this site in your browser settings':'Show a desktop notification for each alert';
   document.title=(n?`(${n}) `:'')+'Meshtastic Watch';
   if(!n){el.innerHTML='<div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you. You also get one when a new node shows up.</div>';return}
-  el.innerHTML=[...alertList].reverse().map(a=>`<div class="row" data-n="${a.num}"><span class="kind ${esc(a.kind)}">${KIND[a.kind]||esc(a.kind)}</span><span>${esc(a.text)}</span><time>${hhmm(a.time)}</time></div>`).join('');
+  alertRows=[...alertList].reverse();
+  el.innerHTML=alertRows.map((a,i)=>`<div class="row" data-n="${a.num}" data-i="${i}"><span class="kind ${esc(a.kind)}">${KIND[a.kind]||esc(a.kind)}</span><span>${esc(a.text)}</span><time>${hhmm(a.time)}</time></div>`).join('');
 }
 document.getElementById('newNodesBox').onchange=e=>send({type:'newNodeAlerts',on:e.target.checked});
-document.getElementById('alerts').onclick=e=>{const r=e.target.closest('.row[data-n]');if(r)selectNode(+r.dataset.n,true)};
+document.getElementById('alerts').onclick=e=>{const r=e.target.closest('.row[data-n]');if(r)openAlert(alertList.find(a=>a===alertRows[+r.dataset.i]))};
+/** What an alert is about: the channel its message came on, else the node. */
+function openAlert(a){if(!a)return; if(a.channel!=null){replyingTo=null;mediaList=null;msgSearch=null;document.getElementById('msgq').value='';openTab('ch'+a.channel);showSide('messages');renderMsgs();renderComposer()}else if(a.num)selectNode(a.num,true)}
 document.getElementById('seenBtn').onclick=()=>{const ids=alertList.map(a=>a.id).filter(Number.isFinite);if(ids.length)send({type:'alertsSeen',upTo:Math.max(...ids)});alertList=[];renderAlerts()};
 document.getElementById('notifyBtn').onclick=()=>{if(typeof Notification!=='undefined')Promise.resolve(Notification.requestPermission()).then(renderAlerts)};
 function onAlert(a){
   alertList.push(a); if(alertList.length>100)alertList.shift(); renderAlerts();
   // on another tab: flash the Alerts tab so it is noticed
   if(sideTab()!=='alerts'){const b=document.querySelector('#sideTabs [data-side="alerts"]');b.classList.remove('ping');void b.offsetWidth;b.classList.add('ping')}
+  if(a.channel!=null&&msgTab==='ch'+a.channel&&!document.hidden&&document.hasFocus()&&msgsVisible())return; // you're looking at it
   if(typeof Notification!=='undefined'&&Notification.permission==='granted'){
-    try{const n=new Notification('Meshtastic Watch',{body:a.text,tag:`${a.kind}-${a.num}`});n.onclick=()=>{window.focus();selectNode(a.num,true)}}catch{}
+    // One per channel at a time (each new message shows again in its place), so a busy one doesn't fill the screen
+    const o=a.channel!=null&&a.kind==='message'?{body:a.text,tag:`ch${a.channel}`,renotify:true}:{body:a.text,tag:`${a.kind}-${a.num}`};
+    try{const n=new Notification('Meshtastic Watch',o);n.onclick=()=>{window.focus();openAlert(a)}}catch{}
   }
 }
 function loadAlerts(m){
@@ -2360,16 +2415,17 @@ function copyText(text,done){
 function renderMsgTabs(){
   const tabs=msgTabs(); if(gotSnapshot&&!tabs.some(t=>t.key===msgTab))msgTab=tabs[0].key; // before that, the channels aren't known yet
   syncDraft();
-  const total=msgsVisible()?0:tabs.reduce((a,t)=>a+unread(t.key),0), mc=document.getElementById('mcount');
+  const isMuted=t=>t.key!=='dm'&&chMode(t.index)==='mute';
+  const total=msgsVisible()?0:tabs.reduce((a,t)=>a+(isMuted(t)?0:unread(t.key)),0), mc=document.getElementById('mcount');
   mc.textContent=total?(total>99?'99+':total):''; mc.setAttribute('aria-label',total?`${total} unread`:'');
   const bar=document.getElementById('msgtabs'), at=bar.scrollLeft, focused=bar.contains(document.activeElement)&&document.activeElement.dataset.mt;
   bar.innerHTML=tabs.map(t=>{const n=t.key===msgTab?0:unread(t.key);
-    return `<button role="tab" data-mt="${t.key}" class="${t.key===msgTab?'on':''}" aria-selected="${t.key===msgTab}">${esc(t.name)}${n?`<span class="badge" aria-label="${n} unread">${n>99?'99+':n}</span>`:''}${draftMark(t.key)}</button>`}).join('')
+    return `<button role="tab" data-mt="${t.key}" class="${t.key===msgTab?'on':''}" aria-selected="${t.key===msgTab}">${esc(t.name)}${n?`<span class="badge${isMuted(t)?' quiet':''}" aria-label="${n} unread${isMuted(t)?', muted':''}">${n>99?'99+':n}</span>`:''}${draftMark(t.key)}</button>`}).join('')
     +(caps.channels?`<button type="button" class="addch" id="chAdd" title="Add a channel, or rename, remove or share one" aria-label="Channels" aria-expanded="${chd.open}" aria-controls="chdlg">+</button>`:'');
   bar.scrollLeft=at;
   if(focused)bar.querySelector(`[data-mt="${focused}"]`)?.focus({preventScroll:true});
   if(tabShown!==msgTab&&bar.clientWidth){tabShown=msgTab;showTab()}   // another channel opened: bring its tab into view, but leave it where it's scrolled otherwise
-  tabArrows();
+  tabArrows(); renderBell();
 }
 // ---- more channels than fit: arrows at the ends, the mouse wheel, and the left and right keys ----
 let tabShown=null;
@@ -2684,13 +2740,15 @@ function msgBody(m){
 const URL_RE=/\bhttps?:\/\/[^\s<>"'`]+[^\s<>"'`.,;:!?)\]]/g;
 const isPicUrl=u=>/^https?:\/\/[^/]+\/\S*\.(?:png|jpe?g|gif|webp|avif)(?:[?#]\S*)?$/i.test(u);
 const shownPics=new Set(); // picture links shown since the page opened
+/** Text with "@[Name]", as MeshCore apps write a mention, shown as @Name (yours lit). */
+const atHtml=t=>esc(t).replace(/@\[([^\[\]\n]{1,60})\]/g,(_,n)=>`<span class="at${n===esc(nodes.get(me)?.name||'')?' me':''}">@${n}</span>`);
 function linkify(text){
   let out='',at=0; const pics=[];
   for(const mt of String(text).matchAll(URL_RE)){
-    const u=mt[0]; out+=esc(text.slice(at,mt.index))+`<a href="${esc(u)}" target="_blank" rel="noopener noreferrer nofollow">${esc(u)}</a>`; at=mt.index+u.length;
+    const u=mt[0]; out+=atHtml(text.slice(at,mt.index))+`<a href="${esc(u)}" target="_blank" rel="noopener noreferrer nofollow">${esc(u)}</a>`; at=mt.index+u.length;
     if(isPicUrl(u)&&!pics.includes(u))pics.push(u);
   }
-  out+=esc(text.slice(at));
+  out+=atHtml(text.slice(at));
   return out+pics.slice(0,3).map(u=>{const host=new URL(u).host;
     return shownPics.has(u)?`<span class="mimg"><img src="${esc(u)}" alt="Picture from ${esc(host)}" loading="lazy" referrerpolicy="no-referrer" data-pic></span>`
       :`<button type="button" class="showpic" data-showpic="${esc(u)}" title="Loads it from ${esc(host)}, which then sees this computer's address">🖼 Show picture</button>`}).join(' ');
@@ -3476,6 +3534,62 @@ const LONG_BYTES=80;
 document.getElementById('txt').addEventListener('input',e=>{
   if(msgTab==='dm'&&!e.target.dataset.to&&!replyingTo)dmPin=e.target.value&&/^dm\d/.test(boxKey)?+boxKey.slice(2):null;
   renderRoom()});
+// ---- typing @ on a channel: names to pick from, those who wrote here first ----
+const atPick={el:null,items:[],i:0,from:0};
+/** The @ and what follows it, just before the cursor: {q, from}. */
+function atTyped(t){
+  const end=t.selectionStart; if(end==null||end!==t.selectionEnd)return null;
+  const m=/(?:^|[\s(])@([^@\[\]\n]{0,30})$/.exec(t.value.slice(0,end));
+  return m?{q:m[1],from:end-m[1].length-1}:null;
+}
+function atNames(q){
+  if(/^\s/.test(q))return []; // "meet @ 6"
+  const found=new Map(), add=(name,note)=>{if(name&&!/[\[\]\n]/.test(name)&&!found.has(name))found.set(name,note)};
+  for(let i=msgs.length-1;i>=0;i--){const m=msgs[i];if(tabOf(m)===boxKey&&m.from!==me)add(m.fromName||nodes.get(m.from)?.name,'wrote here')}
+  for(const n of [...nodes.values()].filter(n=>n.num!==me&&n.name&&!['REPEATER','ROOM','SENSOR'].includes(n.role)).sort((a,b)=>(b.lastHeard||0)-(a.lastHeard||0)))
+    {const a=n.lastHeard?ago(n.lastHeard):'';add(n.name,!a?'':a==='now'?'heard now':`heard ${a} ago`)}
+  const t=q.toLowerCase();
+  if(/\s$/.test(q)&&[...found.keys()].some(n=>n.toLowerCase()===t.trimEnd()))return []; // the whole name is there
+  return [...found].filter(([n])=>(' '+n.toLowerCase()).includes(' '+t)).slice(0,8);
+}
+function closeAt(){const t=document.getElementById('txt');atPick.items=[];if(atPick.el)atPick.el.hidden=true;t.removeAttribute('aria-activedescendant');t.setAttribute('aria-expanded','false')}
+function showAt(){
+  const t=document.getElementById('txt'), typed=!boxKey||boxKey.startsWith('dm')?null:atTyped(t), items=typed?atNames(typed.q):[];
+  if(!items.length)return closeAt();
+  let el=atPick.el;
+  if(!el){
+    el=atPick.el=document.createElement('div');el.id='atList';el.setAttribute('role','listbox');el.setAttribute('aria-label','People to mention');document.body.append(el);
+    t.setAttribute('role','combobox');t.setAttribute('aria-autocomplete','list');t.setAttribute('aria-controls','atList');
+    el.addEventListener('mousedown',e=>e.preventDefault());  // the box keeps the focus
+    el.addEventListener('click',e=>{e.stopPropagation();const o=e.target.closest('[data-at]');if(o)pickAt(+o.dataset.at)});
+  }
+  atPick.items=items;atPick.i=0;atPick.from=typed.from;
+  el.innerHTML=items.map(([n,note],i)=>`<div class="hopt" role="option" id="at${i}" data-at="${i}"><span>${esc(n)}</span><small>${esc(note)}</small></div>`).join('');
+  el.hidden=false;t.setAttribute('aria-expanded','true');lightAt(0);placeAt();
+}
+function lightAt(i){atPick.i=i;atPick.el.querySelectorAll('.hopt').forEach((o,x)=>{o.classList.toggle('on',x===i);o.setAttribute('aria-selected',x===i);if(x===i)o.scrollIntoView?.({block:'nearest'})});document.getElementById('txt').setAttribute('aria-activedescendant','at'+i)}
+function placeAt(){
+  if(!atPick.items.length)return; const el=atPick.el, r=document.getElementById('txt').getBoundingClientRect(), w=Math.min(Math.max(r.width,240),innerWidth-16);
+  el.style.width=w+'px';el.style.left=Math.max(8,Math.min(r.left,innerWidth-w-8))+'px';el.style.top=Math.max(8,r.top-6-el.offsetHeight)+'px';
+}
+/** Puts the name in as the phone apps write a mention: "@[Name]" on MeshCore, "@Name" on Meshtastic. */
+function pickAt(i){
+  const t=document.getElementById('txt'), it=atPick.items[i]; if(!it)return;
+  const put=(radioKind==='meshcore'?`@[${it[0]}]`:'@'+it[0])+' ', after=t.value.slice(t.selectionStart).replace(/^ /,''), at=atPick.from+put.length;
+  t.value=t.value.slice(0,atPick.from)+put+after; t.setSelectionRange(at,at); closeAt(); t.dispatchEvent(new Event('input',{bubbles:true}));
+}
+document.getElementById('txt').addEventListener('input',showAt);
+document.getElementById('txt').addEventListener('blur',closeAt);
+addEventListener('resize',placeAt);
+// Before the box's own keys: Enter picks instead of sending, Escape closes only the list
+document.addEventListener('keydown',e=>{
+  const n=atPick.items.length; if(!n||e.target.id!=='txt'||e.isComposing)return;
+  if(e.key==='ArrowDown'||e.key==='ArrowUp')lightAt((atPick.i+(e.key==='ArrowDown'?1:n-1))%n);
+  else if((e.key==='Enter'||e.key==='Tab')&&!e.shiftKey)pickAt(atPick.i);
+  else if(e.key==='Escape')closeAt();
+  else{if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key))closeAt();return}
+  e.preventDefault();e.stopPropagation();
+},true);
 /** Several messages in a short time: a busy mesh may miss some (the radio sends them one by one, as airtime allows). */
 const sentAt=[]; let paceTimer;
 function notePace(){
@@ -3625,7 +3739,7 @@ function connect(){
     else if(m.type==='nodesRemoved')removeNodes(m.nums);
     else if(m.type==='alert')onAlert(m.alert);
     else if(m.type==='newNodeAlerts')document.getElementById('newNodesBox').checked=m.on;
-    else if(m.type==='radioAlerts'){radioAlerts=m.settings;renderAlertCfg()}
+    else if(m.type==='radioAlerts'){radioAlerts=m.settings;renderAlertCfg();renderMsgTabs()}
     else if(m.type==='alertSettings'){alertSettings.set(m.num,m.settings);if(selected===m.num)renderCard()}
     else if(m.type==='alertsSeen'){alertList=alertList.filter(a=>!(a.id<=m.upTo));renderAlerts()}
     else if(m.type==='neighbors'){setNeighborReport(m);if(selected===m.reporter||m.neighbors.some(v=>v.num===selected))renderCard()}

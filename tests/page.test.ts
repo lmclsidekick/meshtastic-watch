@@ -501,15 +501,15 @@ describe("favorite alerts", () => {
     const v = (k: string) => panel.querySelector(`[data-ra="${k}"]`);
     expect([v("radio").checked, v("radioMin").value, v("channel").checked, v("channelPct").value, v("keywords").value])
       .toEqual([true, "5", false, "30", "storm, help me"]);
-    const chs = [...panel.querySelectorAll("[data-rch]")].map((c: any) => [text(c.parentElement), c.checked]);
-    expect(chs).toEqual([["LongFast", true], ["Family", false]]);   // Family is muted for keywords
+    const chs = [...panel.querySelectorAll("[data-rch]")].map((c: any) => [c.parentElement.firstChild.textContent.trim(), c.value]);
+    expect(chs).toEqual([["LongFast", "normal"], ["Family", "mute"]]);
 
     v("keywords").value = "storm,  evacuate , ";
-    panel.querySelector('[data-rch="1"]').checked = true;
+    panel.querySelector('[data-rch="1"]').value = "all";
     v("channel").checked = true;
     v("keywords").dispatchEvent(new page.window.Event("change", { bubbles: true }));
     expect(page.sent().filter((m: any) => m.type === "radioAlerts").at(-1)).toEqual({ type: "radioAlerts", settings: {
-      radio: true, radioMin: 5, channel: true, channelPct: 30, team: true, keywords: ["storm", "evacuate"], mutedChannels: [] } });
+      radio: true, radioMin: 5, channel: true, channelPct: 30, team: true, keywords: ["storm", "evacuate"], mutedChannels: [], notifyChannels: [1] } });
 
     page.send({ type: "radioAlerts", settings: { radio: false, radioMin: 5, channel: true, channelPct: 30, keywords: ["storm"], mutedChannels: [] } });
     await page.wait(20);
@@ -721,6 +721,118 @@ describe("message channel tabs", () => {
     await page.wait(50);
     expect(page.$$("#msgs .bub").map(text)).toEqual(["older", "newer"]);
     expect(el.scrollTop).toBe(70);                                          // what was being read stays put
+    expect(page.errors).toEqual([]);
+  });
+
+  it("sets a channel's alerts with the bell, and keeps a muted one out of the unread count", async () => {
+    page = await bootPage({ notification: "granted" });
+    const ra = (extra: object) => ({ radio: true, radioMin: 2, channel: true, channelPct: 25, keywords: [], mutedChannels: [], notifyChannels: [], team: true, ...extra });
+    page.send(snapshot({ channels: CH, radioAlerts: ra({}) }));
+    await page.wait(50);
+    const bell = page.$("#bellBtn"), menu = page.$("#bellMenu");
+    expect(bell.title).toBe("Alerts on LongFast: normal");
+    clickTab(page, "ch1");
+    page.click(bell);
+    expect(page.$$("#bellMenu [aria-checked=true]").map((b) => b.dataset.bell)).toEqual(["normal"]);
+    page.click(page.$('[data-bell="mute"]'));
+    expect(menu.hidden).toBe(true);
+    expect(page.sent().at(-1)).toEqual({ type: "radioAlerts", settings: { mutedChannels: [1], notifyChannels: [] } });
+    page.send({ type: "radioAlerts", settings: ra({ mutedChannels: [1] }) });
+    expect([bell.textContent, bell.title]).toEqual(["🔕", "Alerts on Family: muted"]);
+    page.click(bell); page.click(page.$('[data-bell="all"]'));
+    expect(page.sent().at(-1)).toEqual({ type: "radioAlerts", settings: { mutedChannels: [], notifyChannels: [1] } });
+
+    clickTab(page, "ch0");
+    page.send(msg(B, BCAST, 1, "on the muted one"));
+    expect(page.$('#msgtabs [data-mt="ch1"] .badge').classList.contains("quiet")).toBe(true);
+    page.evalInPage("showSide('alerts')");
+    expect(page.$("#mcount").textContent).toBe("");                         // not in the total
+    page.send({ type: "radioAlerts", settings: ra({ notifyChannels: [1] }) });
+    expect(page.$("#mcount").textContent).toBe("1");
+
+    // Its alert: one desktop notification per channel, which opens the channel
+    page.send({ type: "alert", alert: { id: 5, time: now, num: B, kind: "message", text: "Bravo on Family: hi", seen: false, channel: 1 } });
+    expect(page.notifications.at(-1)).toMatchObject({ body: "Bravo on Family: hi", tag: "ch1" });
+    page.notifications.at(-1)!.click();
+    expect([page.$("#msgtabs .on").dataset.mt, page.$("#msgBox").classList.contains("off")]).toEqual(["ch1", false]);
+    clickTab(page, "ch0");
+    page.click(page.$("#alerts .row"));
+    expect(page.$("#msgtabs .on").dataset.mt).toBe("ch1");
+    clickTab(page, "dm");
+    expect(bell.hidden).toBe(true);
+    expect(page.errors).toEqual([]);
+  });
+
+  it("doesn't pop up an alert for the channel being looked at", async () => {
+    page = await bootPage({ notification: "granted" });
+    page.send(snapshot({ channels: CH }));
+    await page.wait(50);
+    page.window.document.hasFocus = () => true;
+    const alert = (channel: number) => page!.send({ type: "alert", alert: { id: channel + 1, time: now, num: B, kind: "message", text: "hi", seen: false, channel } });
+    alert(0);
+    expect([page.notifications.length, page.$$("#alerts .row").length]).toEqual([0, 1]);   // still listed
+    alert(1);
+    expect(page.notifications).toHaveLength(1);
+  });
+
+  it("suggests names after an @, and puts one in as the phone apps write it", async () => {
+    page = await bootPage();
+    const snap = (kind: string) => snapshot({ kind, channels: CH, messages: [msg(0, BCAST, 0, "hi", { mid: 1, fromName: "Zed [x]" }), msg(0, BCAST, 0, "hi", { mid: 2, fromName: "Big Greg" })] });
+    page.send(snap("meshcore"));
+    await page.wait(50);
+    const box = page.$("#txt"), key = (k: string) => { const e = new page!.window.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }); box.dispatchEvent(e); return e.defaultPrevented; };
+    const names = () => (page!.$("#atList")?.hidden ?? true) ? null : page!.$$("#atList .hopt span").map(text);
+    typeIn(page, "mail me@");
+    expect(names()).toBeNull();                                             // an address, not a mention
+    typeIn(page, "hey @");
+    expect(names()).toEqual(["Big Greg", "Alpha", "Bravo"]);                // who wrote here first, then the latest heard; not you
+    typeIn(page, "hey @gr");
+    expect(names()).toEqual(["Big Greg"]);                                  // any word of the name
+    expect(key("Enter")).toBe(true);
+    expect([box.value, names()]).toEqual(["hey @[Big Greg] ", null]);
+    expect(page.sent().filter((m) => m.type === "send")).toEqual([]);
+    typeIn(page, "@"); key("ArrowDown"); key("Tab");
+    expect(box.value).toBe("@[Alpha] ");
+    typeIn(page, "@b"); key("Escape");
+    expect([box.value, names()]).toEqual(["@b", null]);
+    expect(key("Enter")).toBe(false);                                       // the list is closed: Enter sends again
+    typeIn(page, "at @ 6"); expect(names()).toBeNull();
+    box.value = "ask @al about it"; box.setSelectionRange(7, 7); box.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+    page.click(page.$("#atList .hopt"));
+    expect([box.value, box.selectionStart]).toEqual(["ask @[Alpha] about it", 13]);
+    page.send(snap("meshtastic"));
+    await page.wait(20);
+    typeIn(page, "@brav"); key("Enter");
+    expect([box.value, names()]).toEqual(["@Bravo ", null]);
+    page.click(page.$('#nodes .row[data-n="' + B + '"]'));                  // to one person: no list
+    typeIn(page, "@"); expect(names()).toBeNull();
+    expect(page.errors).toEqual([]);
+  });
+
+  it("shows a MeshCore mention as @Name, yours lit", async () => {
+    page = await bootPage();
+    page.send(snapshot({ channels: CH, messages: [msg(A, BCAST, 0, "ask @[<Greg>] or @[Me] at https://x.org/@[a", { mid: 1 })] }));
+    await page.wait(50);
+    expect(text(page.$("#msgs .bub"))).toBe("ask @<Greg> or @Me at https://x.org/@[a");
+    expect(page.$$("#msgs .at").map((a) => [text(a), a.classList.contains("me")])).toEqual([["@<Greg>", false], ["@Me", true]]);
+  });
+
+  it("shows distances in miles or kilometres, as picked", async () => {
+    page = await bootPage({ localStorage: { units: undefined } });          // a US browser: miles
+    page.send(snapshot());
+    await page.wait(50);
+    const f = (code: string) => page!.evalInPage(code);
+    expect(f("[fmtDist(0),fmtDist(0.1),fmtDist(5),fmtDist(100),fmtDist(null),fmtMetres(100),fmtSpeed(10)]")).toEqual(["0 ft", "330 ft", "3.1 mi", "62 mi", null, "328 ft", "22 mph"]);
+    const dist = () => text(page!.$('#nodes .row[data-n="' + A + '"] .stats'));
+    expect(dist()).toContain("8.4 mi");
+    page.click(page.$("#setBtn"));
+    const sel = page.$("#unitSel");
+    expect(sel.value).toBe("mi");
+    sel.value = "km"; sel.dispatchEvent(new page.window.Event("change", { bubbles: true }));
+    await page.wait(50);
+    expect(dist()).toContain("13 km");
+    expect(page.window.localStorage.getItem("units")).toBe("km");
+    expect(f("[fmtDist(5),fmtMetres(100),fmtSpeed(10)]")).toEqual(["5.0 km", "100 m", "36 km/h"]);
     expect(page.errors).toEqual([]);
   });
 

@@ -68,8 +68,8 @@ export async function bootPage(opts: {
       // jsdom draws nothing: a canvas "picture" says only its size
       w.ImageData ??= class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} };
       w.HTMLCanvasElement.prototype.toDataURL = function () { return `data:image/png;base64,${this.width}x${this.height}`; };
-      // the legend starts folded; tests have it open unless they unset legendHidden
-      for (const [k, v] of Object.entries({ legendHidden: "0", ...opts.localStorage })) if (v !== undefined) w.localStorage.setItem(k, v);
+      // the legend starts folded; tests have it open unless they unset legendHidden; and distances in km (jsdom is a US browser)
+      for (const [k, v] of Object.entries({ legendHidden: "0", units: "km", ...opts.localStorage })) if (v !== undefined) w.localStorage.setItem(k, v);
       w.SVGSVGElement.prototype.createSVGRect = () => ({}); // Leaflet's SVG support check
       w.Path2D ??= class { moveTo() {} lineTo() {} closePath() {} ellipse() {} quadraticCurveTo() {} arc() {} };
       w.HTMLCanvasElement.prototype.getContext = function () {
