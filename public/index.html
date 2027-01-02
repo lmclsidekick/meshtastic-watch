@@ -105,7 +105,7 @@
  #alertCfg label{display:flex;align-items:center;gap:5px;flex-wrap:wrap} #alertCfg b{color:var(--fg);font-weight:600}
  #alertCfg input[type=number]{width:46px} #alertCfg input[type=text]{flex:1;min-width:120px}
  #alertCfg input[type=number],#alertCfg input[type=text]{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:4px;padding:2px 5px;font:12px var(--sans)}
- #alertCfg .chs{display:flex;gap:4px 10px;flex-wrap:wrap} #alertCfg .hint{font-size:11px}
+ #alertCfg .chs{display:flex;gap:4px 10px;flex-wrap:wrap} #alertCfg select{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:4px;padding:2px 4px;font:12px var(--sans)} #alertCfg .hint{font-size:11px}
  #alerts{overflow:auto;min-height:0} #alerts .row{display:flex;gap:6px;align-items:baseline} #alerts .row span{flex:1;min-width:0}
  #alerts time{color:var(--mut);font-size:12px;flex:none} #alerts .kind{font-size:10px;font-weight:600;padding:0 5px;border-radius:4px;background:var(--bg3);flex:none;text-transform:uppercase;letter-spacing:.04em}
  #alerts .empty{font-size:12px}
@@ -114,11 +114,12 @@
  .alert-cfg label{display:block;cursor:pointer} .alert-cfg input[type=number]{width:54px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:4px;padding:0 4px;font:12px var(--sans)}
  .alert-cfg .hint{color:var(--mut)}
  #msgs .row{cursor:default} #msgs time,#feed time{float:right;color:var(--mut);font-size:12px}
- #msgtabs{display:flex;gap:2px;padding:0 10px;overflow-x:auto;scrollbar-width:none;flex:none}
+ #msgtabRow{display:flex;align-items:center;flex:none} #msgtabRow .tabgo{flex:none;align-self:stretch;width:26px;border:0;background:none;color:var(--mut);font-size:18px;line-height:1;cursor:pointer} #msgtabRow .tabgo:hover{color:var(--fg);background:var(--bg2)} #msgtabRow .tabgo[hidden]{display:none}
+ #msgtabs{display:flex;gap:2px;padding:0 10px;overflow-x:auto;scrollbar-width:none;flex:1;min-width:0}
  #msgtabs button{background:none;border:0;border-bottom:2px solid transparent;color:var(--mut);padding:4px 8px 5px;font:12px var(--sans);cursor:pointer;white-space:nowrap}
  #msgtabs button:hover{color:var(--fg)} #msgtabs button.on{color:var(--fg);border-bottom-color:var(--acc)}
  #msgtabs .badge{display:inline-block;min-width:16px;margin-left:5px;padding:0 4px;border-radius:8px;background:var(--acc);color:#0b1220;font-size:10px;font-weight:700;line-height:16px;text-align:center}
- #msgtabs .addch{position:sticky;right:0;margin-left:auto;background:var(--panel);color:var(--mut);font-size:15px;line-height:1;padding:2px 8px 4px;box-shadow:-8px 0 8px var(--panel)} #msgtabs .addch:hover{color:var(--acc)}
+ #msgtabs .addch{position:sticky;right:-10px;margin-left:auto;background:var(--panel);color:var(--mut);font-size:15px;line-height:1;padding:2px 8px 4px;box-shadow:-8px 0 8px var(--panel)} #msgtabs .addch:hover{color:var(--acc)}
  /* channels dialog: the radio's channels, and adding one */
  #chdlg{right:12px;top:46px;width:400px;max-width:calc(100% - 24px);max-height:calc(100% - 140px);overflow:auto;z-index:1003;display:none;background:var(--panel);padding:12px;border:1px solid var(--line);box-shadow:0 10px 30px rgba(0,0,0,.45);border-radius:14px}
  #chdlg.show{display:block} #chdlg .cd-hd{display:flex;align-items:center;gap:8px;margin-bottom:8px} #chdlg .cd-hd b{flex:1;font-size:15px}
@@ -158,11 +159,20 @@
  #msgs .mine .mimg,#msgs .mine .coded{color:var(--me-soft)} #msgs .mine a{color:var(--me-link)}
  #msgs .day{display:flex;align-items:center;gap:10px;margin:16px 4px 4px;color:var(--mut);font-size:11px;font-weight:600;letter-spacing:.03em}
  #msgs .day::before,#msgs .day::after{content:"";flex:1;height:1px;background:var(--line)} #msgs .day span{padding:2px 10px;border-radius:999px;background:var(--bg2);border:1px solid var(--line)}
+ #msgs .newline{display:flex;align-items:center;gap:10px;margin:14px 4px 4px;color:var(--acc);font-size:11px;font-weight:600} #msgs .newline::before,#msgs .newline::after{content:"";flex:1;height:1px;background:var(--acc);opacity:.6}
+ #msgs .older{height:30px;display:flex;align-items:center;justify-content:center;gap:8px;color:var(--mut);font-size:12px} #msgs .older button{background:none;border:0;padding:0;color:var(--acc);font:inherit;text-decoration:underline;cursor:pointer}
+ #toNewAt{position:relative;height:0;z-index:3} #toNew{position:absolute;right:14px;bottom:10px;padding:5px 12px;border:1px solid var(--line2);border-radius:999px;background:var(--bg3);color:var(--fg);font:600 12px var(--sans);cursor:pointer;box-shadow:0 2px 10px rgba(0,0,0,.4)} #toNew[hidden]{display:none} #toNew:hover{background:var(--bg4)}
+ #msgtabs .dmark{margin-left:4px;opacity:.8} #msgtabs .badge.quiet{background:var(--bg3);color:var(--mut)}
+ #bellBtn.on{background:var(--acc);color:#0b1220} #bellBtn[hidden]{display:none}
+ #bellMenu{display:grid;gap:4px;padding:8px 10px;border-bottom:1px solid var(--line);font-size:12px} #bellMenu[hidden]{display:none} #bellMenu b{padding:0 4px;color:var(--mut);font-weight:600}
+ #bellMenu button{display:flex;gap:8px;align-items:baseline;padding:6px 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg2);color:var(--fg);font:13px var(--sans);text-align:left;cursor:pointer} #bellMenu button:hover{background:var(--bg3)}
+ #bellMenu button[aria-checked=true]{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 12%,transparent)} #bellMenu small{color:var(--mut)}
+ #msgs .at{font-weight:600;color:var(--acc)} #msgs .mine .at{color:var(--me-link)} #msgs .at.me{padding:0 4px;border-radius:5px;background:color-mix(in srgb,var(--acc) 22%,transparent)}
  #msgs .row.react{margin:6px auto 0;padding:2px 12px;border:0;text-align:center;font-size:12px} #msgs .row.react time{float:none;margin-right:6px;font-size:11px}
  #msgs .row.hit,#msgs .row.media{margin:6px 0;border:1px solid var(--line);border-radius:12px;background:var(--bg2)} #msgs .row.hit:hover,#msgs .row.media:hover{border-color:var(--line2);background:var(--bg3)}
  #msgs .empty{text-align:center;padding:28px 14px}
  /* channel tabs as pills, the composer as a rounded bar */
- #msgtabs{padding:2px 10px 6px;gap:4px;border-bottom:1px solid var(--line)} #msgtabs button{border:1px solid transparent;border-radius:999px;padding:3px 11px;margin:0}
+ #msgtabRow{border-bottom:1px solid var(--line)} #msgtabs{padding:2px 10px 6px;gap:4px} #msgtabs button{border:1px solid transparent;border-radius:999px;padding:3px 11px;margin:0}
  #msgtabs button.on{background:color-mix(in srgb,var(--acc) 16%,transparent);border-color:color-mix(in srgb,var(--acc) 55%,transparent);color:var(--fg)} #msgtabs button:hover:not(.on){background:var(--bg2)}
  #chat{align-items:center;padding:8px 10px 10px;border-top:1px solid var(--line)} #chat input{padding:9px 14px;border-radius:999px;background:var(--bg2);border-color:var(--line)}
  #chat input:focus{outline:0;border-color:var(--acc);box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 20%,transparent)}
@@ -174,6 +184,7 @@
  #feed .row.hist{opacity:.6} #feed .row{display:flex;align-items:baseline;gap:6px;padding:4px 12px;font-size:13px;line-height:1.55;white-space:nowrap}
  #feed .row time{order:9;margin-left:auto;padding-left:6px;float:none;font-size:11px} #feed .wh{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
  #feed .ty{flex:none;min-width:98px;font:600 11px ui-monospace,Consolas,monospace;text-transform:uppercase;letter-spacing:.02em}
+ #feed .adv{flex:none;color:var(--mut);font-size:11px}
  #feed .hp{flex:none;min-width:22px;color:var(--mut);font:11px ui-monospace,Consolas,monospace}
  #feed .heard{flex:none;color:#c4a8ff;font-size:12px} #feed .heard:empty{display:none}
  #feed .rg{flex:none;padding:0 5px;text-transform:uppercase;border-radius:4px;background:#2a3f66;color:#dbe7ff;font:700 10px ui-monospace,Consolas,monospace;letter-spacing:.04em;vertical-align:1px}
@@ -188,6 +199,12 @@
  #msgs .quote{display:block;margin:2px 0 1px;padding:1px 7px;border-left:2px solid #3a4a5c;color:var(--mut);font-size:12px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
  #mediaBtn.on{background:var(--acc);color:#0b1220}
  #msgs .mimg{display:block;margin-top:4px;font-size:11px;color:var(--mut);font-style:normal} #msgs .mimg:empty{display:none}
+ #msgs .mimg .vplay{display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border-radius:999px;font-variant-numeric:tabular-nums} #msgs .mimg .vplay[aria-pressed="true"]{box-shadow:inset 0 0 0 1px var(--acc)}
+ #msgs .mimg .vnote{display:block;margin-top:3px}
+ #voicedlg .vd-rec{display:flex;align-items:center;gap:12px;flex-wrap:wrap} #voicedlg #vdRec{padding:8px 16px;border-radius:999px;border:0;font:600 13px var(--sans);cursor:pointer;background:var(--acc);color:#0b1220}
+ #voicedlg #vdRec.on{background:#e5484d;color:#fff} #voicedlg #vdRec:disabled{opacity:.5;cursor:default} #voicedlg .vd-time{font-variant-numeric:tabular-nums;color:var(--mut)}
+ #voicedlg .vd-meter{width:120px;height:6px;border-radius:3px;background:var(--bg3);overflow:hidden} #voicedlg .vd-meter i{display:block;height:100%;background:var(--ok);width:0}
+ #voicedlg audio{width:100%;max-width:320px;height:34px} #voicedlg #vdCap{flex:1;min-width:0;background:var(--bg2);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px 6px;font:inherit}
  #msgs .mimg .fetch{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:3px} #msgs .mimg .fetch .err{color:var(--fair)}
  #msgs .mimg img{display:block;max-width:min(240px,100%);max-height:240px;border-radius:6px;cursor:zoom-in;background:var(--bg)} #msgs .mimg img.thumb{filter:blur(1px);width:160px;image-rendering:auto}
  #msgs .row.media .where{margin-right:4px} #msgs .sr-head [data-media-close]{float:right;margin-left:6px;background:var(--bg3);color:var(--fg);border:0;border-radius:8px;padding:1px 7px;font:11px var(--sans);cursor:pointer}
@@ -227,25 +244,28 @@
  #gifdlg .gp-foot{display:flex;gap:8px;align-items:center;color:var(--mut);font-size:11px} #gifdlg .gp-foot span{flex:1}
  #gifdlg .gp-foot button,#gifdlg form button,#gifdlg .more{background:var(--bg3);color:var(--fg);border:0;border-radius:4px;padding:2px 9px;font:12px var(--sans);cursor:pointer}
  #gifdlg form{display:flex;gap:6px}
- #chat :is(#picBtn,#drawBtn){background:var(--bg3);color:var(--fg);padding:0 8px;font-size:14px} #chat :is(#picBtn,#drawBtn)[aria-expanded="true"]{background:var(--bg4);box-shadow:inset 0 0 0 1px var(--acc)} #chat :is(#picBtn,#drawBtn)[hidden]{display:none}
+ #hopList,#atList{position:fixed;z-index:2600;box-sizing:border-box;max-height:264px;overflow-y:auto;background:var(--bg2);color:var(--fg);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.45);font-size:12px} #hopList[hidden],#atList[hidden]{display:none}
+ #hopList .hopt,#atList .hopt{display:flex;align-items:baseline;gap:8px;padding:6px 10px;cursor:pointer} #hopList .hopt.on,#hopList .hopt:hover,#atList .hopt.on,#atList .hopt:hover{background:var(--bg4)} #hopList .hopt code{color:var(--acc);font-weight:600} #hopList .hopt span,#atList .hopt span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #hopList small,#atList small{color:var(--mut);white-space:nowrap} #hopList .none{padding:8px 10px;color:var(--mut)}
+ #chat #pathBtn{background:var(--bg3);color:var(--fg);padding:0 8px;font-size:14px} #chat #pathBtn.on{box-shadow:inset 0 0 0 1px var(--acc)} #chat #pathBtn[hidden]{display:none}
+ #chat :is(#picBtn,#drawBtn,#micBtn){background:var(--bg3);color:var(--fg);padding:0 8px;font-size:14px} #chat :is(#picBtn,#drawBtn,#micBtn)[aria-expanded="true"]{background:var(--bg4);box-shadow:inset 0 0 0 1px var(--acc)} #chat :is(#picBtn,#drawBtn,#micBtn)[hidden]{display:none}
  #drawdlg .dr-tools{display:flex;flex-wrap:wrap;gap:3px;align-items:center} #drawdlg .dr-tools button{background:var(--bg3);color:var(--fg);border:0;border-radius:8px;min-width:28px;height:26px;cursor:pointer;font:14px var(--sans)} #drawdlg .dr-tools button[aria-pressed="true"]{box-shadow:inset 0 0 0 2px var(--acc)}
  #drawdlg .dr-tools .dr-col{min-width:18px;width:18px;height:18px;padding:0;border-radius:4px;box-shadow:inset 0 0 0 1px #0006} #drawdlg .dr-tools .dr-col[aria-pressed="true"]{box-shadow:0 0 0 2px var(--acc)} #drawdlg .dr-sep{width:6px}
  #drawdlg .dr-opts{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;font-size:12px;color:var(--mut)} #drawdlg .dr-opts input#drText{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:2px 6px;font:12px var(--sans);width:180px}
  #drawdlg canvas{display:block;border-radius:4px;touch-action:none;cursor:crosshair;max-width:100%;background:#fff}
- :is(#picdlg,#drawdlg){border-top:1px solid var(--line);padding:8px 10px 8px;display:flex;flex-direction:column;gap:6px} :is(#picdlg,#drawdlg)[hidden]{display:none}
- :is(#picdlg,#drawdlg) .pd-hd{display:flex;align-items:center;gap:6px} :is(#picdlg,#drawdlg) .pd-hd b{flex:1} :is(#picdlg,#drawdlg) .x{background:none;border:0;color:var(--mut);font-size:18px;cursor:pointer;padding:0 4px}
- :is(#picdlg,#drawdlg) .pd-body{display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap}
- :is(#picdlg,#drawdlg) .pd-prev{min-width:96px;min-height:72px;display:flex;align-items:center;justify-content:center;border-radius:6px;background:repeating-conic-gradient(#2a3340 0 25%,var(--bg2) 0 50%) 0 0/12px 12px;color:var(--mut);font-size:12px;padding:4px}
- :is(#picdlg,#drawdlg) .pd-prev img{image-rendering:pixelated;display:block;max-width:100%}
- :is(#picdlg,#drawdlg) .pd-ctl{display:grid;grid-template-columns:auto auto;gap:4px 8px;align-items:center;font-size:12px;color:var(--mut)}
- :is(#picdlg,#drawdlg) select{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:2px 4px;font:12px var(--sans)}
- :is(#picdlg,#drawdlg) .pd-fit{font-size:12px;color:var(--mut)} :is(#picdlg,#drawdlg) .pd-fit.ok{color:#7fd88f} :is(#picdlg,#drawdlg) .pd-fit.over{color:#ff8080} :is(#picdlg,#drawdlg) .err{color:#ff8080;font-size:12px}
+ :is(#picdlg,#drawdlg,#voicedlg){border-top:1px solid var(--line);padding:8px 10px 8px;display:flex;flex-direction:column;gap:6px} :is(#picdlg,#drawdlg,#voicedlg)[hidden]{display:none}
+ :is(#picdlg,#drawdlg,#voicedlg) .pd-hd{display:flex;align-items:center;gap:6px} :is(#picdlg,#drawdlg,#voicedlg) .pd-hd b{flex:1} :is(#picdlg,#drawdlg,#voicedlg) .x{background:none;border:0;color:var(--mut);font-size:18px;cursor:pointer;padding:0 4px}
+ :is(#picdlg,#drawdlg,#voicedlg) .pd-body{display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap}
+ :is(#picdlg,#drawdlg,#voicedlg) .pd-prev{min-width:96px;min-height:72px;display:flex;align-items:center;justify-content:center;border-radius:6px;background:repeating-conic-gradient(#2a3340 0 25%,var(--bg2) 0 50%) 0 0/12px 12px;color:var(--mut);font-size:12px;padding:4px}
+ :is(#picdlg,#drawdlg,#voicedlg) .pd-prev img{image-rendering:pixelated;display:block;max-width:100%}
+ :is(#picdlg,#drawdlg,#voicedlg) .pd-ctl{display:grid;grid-template-columns:auto auto;gap:4px 8px;align-items:center;font-size:12px;color:var(--mut)}
+ :is(#picdlg,#drawdlg,#voicedlg) select{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:2px 4px;font:12px var(--sans)}
+ :is(#picdlg,#drawdlg,#voicedlg) .pd-fit{font-size:12px;color:var(--mut)} :is(#picdlg,#drawdlg,#voicedlg) .pd-fit.ok{color:#7fd88f} :is(#picdlg,#drawdlg,#voicedlg) .pd-fit.over{color:#ff8080} :is(#picdlg,#drawdlg,#voicedlg) .err{color:#ff8080;font-size:12px}
  #picdlg .pd-mode{display:flex;gap:4px} #picdlg .pd-mode button{background:var(--bg2);color:var(--mut);border:1px solid var(--line);border-radius:8px;padding:3px 9px;font:12px var(--sans);cursor:pointer}
  #picdlg .pd-mode button.on{background:var(--bg3);color:var(--fg);border-color:var(--acc)} #picdlg .pd-mode button:disabled{opacity:.45;cursor:default}
  #picdlg #pdCap{min-width:0;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:3px 6px;font:inherit}
- :is(#picdlg,#drawdlg) .pd-acts{display:flex;gap:6px;align-items:center} :is(#picdlg,#drawdlg) .pd-acts span{flex:1;font-size:11px;color:var(--mut)}
- :is(#picdlg,#drawdlg) .pd-acts button{background:var(--bg3);color:var(--fg);border:0;border-radius:8px;padding:4px 12px;font:600 12px var(--sans);cursor:pointer}
- :is(#picdlg,#drawdlg) .pd-acts button.go{background:var(--acc);color:#0b1220} :is(#picdlg,#drawdlg) .pd-acts button:disabled{opacity:.45;cursor:default}
+ :is(#picdlg,#drawdlg,#voicedlg) .pd-acts{display:flex;gap:6px;align-items:center} :is(#picdlg,#drawdlg,#voicedlg) .pd-acts span{flex:1;font-size:11px;color:var(--mut)}
+ :is(#picdlg,#drawdlg,#voicedlg) .pd-acts button{background:var(--bg3);color:var(--fg);border:0;border-radius:8px;padding:4px 12px;font:600 12px var(--sans);cursor:pointer}
+ :is(#picdlg,#drawdlg,#voicedlg) .pd-acts button.go{background:var(--acc);color:#0b1220} :is(#picdlg,#drawdlg,#voicedlg) .pd-acts button:disabled{opacity:.45;cursor:default}
  #radioBtn{margin-left:8px;background:var(--bg3);color:var(--fg);border:0;border-radius:8px;padding:1px 8px;font:12px var(--sans);cursor:pointer;vertical-align:1px}
  #radioBtn:hover{background:var(--bg4)}
  #radios{left:50px;top:46px;width:360px;max-width:calc(100% - 66px);max-height:calc(100% - 140px);overflow:auto;z-index:1001;display:none;background:var(--panel);padding:12px;border:1px solid var(--line);box-shadow:0 10px 30px rgba(0,0,0,.45);border-radius:14px}
@@ -393,6 +413,7 @@
  #settingsPage .sp-act{display:flex;align-items:center;gap:12px;padding:12px 0 0} #settingsPage .sp-act>div{flex:1;min-width:0} #settingsPage .sp-act small{display:block;color:var(--mut);font-size:12px}
  #settingsPage .sp-act .act{padding:6px 14px;font-size:13px} #settingsPage .sp-act .act.danger{color:#ff8080} #settingsPage .sp-act .act.danger:hover:not(:disabled){background:#5c2630;color:#fff}
  #settingsPage .sp-act .res{display:block;margin-top:3px;font-size:12px;color:var(--ok)} #settingsPage .sp-act .res.err{color:#ff8080} #settingsPage .sp-act .res.run{color:var(--mut)}
+ #settingsPage .sp-units{display:flex;align-items:center;gap:10px;padding-top:14px;font-size:13px} #settingsPage .sp-units select{background:var(--bg2);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:5px 8px;font:13px var(--sans)}
  #settingsPage .sp-themes{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;padding-top:12px}
  #settingsPage .sp-themes button{display:flex;align-items:center;gap:10px;padding:8px;border:1px solid var(--line);border-radius:12px;background:var(--bg2);color:var(--fg);font:13px var(--sans);cursor:pointer;text-align:left}
  #settingsPage .sp-themes button[aria-checked=true]{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 12%,transparent)} #settingsPage .sp-themes small{display:block;color:var(--mut);font-size:11px}
@@ -436,8 +457,8 @@
   <div id="alertCfg" hidden></div>
   <div class="pane" id="alerts"><div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you.</div></div></section>
  <section id="trafficBox" class="sec" data-sec="traffic" role="tabpanel"><h3 id="feedHd"><select id="feedRadio" hidden aria-label="Show packets heard on" title="Show packets heard on the main radio, the MediaMesh second radio, or both"><option value="">All radios</option><option value="r1">Main radio</option><option value="r2">MediaMesh</option></select></h3><div class="pane" id="feed"><div class="empty">Waiting for packets…</div></div></section>
- <section id="msgBox" class="sec" data-sec="messages" role="tabpanel"><h3><input id="msgq" type="search" placeholder="Search messages…" aria-label="Search saved messages" autocomplete="off" maxlength="100"><button type="button" id="mediaBtn" class="hb" aria-pressed="false" title="Media: every photo, voice clip, video, GIF and map marker in the saved messages">🖼 Media</button></h3><div id="msgtabs" role="tablist" aria-label="Channels"></div><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
- <div id="gifdlg" role="dialog" aria-label="GIFs" hidden></div><div id="picdlg" role="dialog" aria-label="Send a picture" hidden></div><div id="drawdlg" role="dialog" aria-label="Send a drawing" hidden></div><div id="replyBar" hidden></div><form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><span id="room" aria-live="polite"></span><button type="button" id="picBtn" title="Send a small picture (as MeshCore Open sends them)" aria-label="Send a picture" aria-expanded="false" aria-controls="picdlg" hidden>📷</button><button type="button" id="drawBtn" title="Draw something small and send it (as MeshCore Open sends drawings)" aria-label="Send a drawing" aria-expanded="false" aria-controls="drawdlg" hidden>✏️</button><input type="file" id="picFile" accept="image/*" hidden><button type="button" id="gifBtn" title="Send a GIF" aria-label="Send a GIF" aria-expanded="false" aria-controls="gifdlg">GIF</button><button id="send">Send</button></form><div id="pace" hidden></div><div id="longNote" hidden></div></section>
+ <section id="msgBox" class="sec" data-sec="messages" role="tabpanel"><h3><input id="msgq" type="search" placeholder="Search messages…" aria-label="Search saved messages" autocomplete="off" maxlength="100"><button type="button" id="bellBtn" class="hb" aria-expanded="false" aria-controls="bellMenu">🔔</button><button type="button" id="mediaBtn" class="hb" aria-pressed="false" title="Media: every photo, voice clip, video, GIF and map marker in the saved messages">🖼 Media</button></h3><div id="bellMenu" role="radiogroup" aria-label="Alerts for this channel" hidden></div><div id="msgtabRow"><button type="button" class="tabgo" id="tabsL" title="More channels" aria-label="Scroll to earlier channels" tabindex="-1" hidden>‹</button><div id="msgtabs" role="tablist" aria-label="Channels"></div><button type="button" class="tabgo" id="tabsR" title="More channels" aria-label="Scroll to more channels" tabindex="-1" hidden>›</button></div><div class="pane" id="msgs"><div class="empty">No messages yet</div></div><div id="toNewAt"><button type="button" id="toNew" title="Go to the newest message" hidden>↓ Newest</button></div>
+ <div id="gifdlg" role="dialog" aria-label="GIFs" hidden></div><div id="picdlg" role="dialog" aria-label="Send a picture" hidden></div><div id="drawdlg" role="dialog" aria-label="Send a drawing" hidden></div><div id="voicedlg" role="dialog" aria-label="Send a voice clip" hidden></div><div id="replyBar" hidden></div><form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><span id="room" aria-live="polite"></span><button type="button" id="picBtn" title="Send a small picture (as MeshCore Open sends them)" aria-label="Send a picture" aria-expanded="false" aria-controls="picdlg" hidden>📷</button><button type="button" id="drawBtn" title="Draw something small and send it (as MeshCore Open sends drawings)" aria-label="Send a drawing" aria-expanded="false" aria-controls="drawdlg" hidden>✏️</button><button type="button" id="micBtn" title="Record a voice clip and send it on this channel (as the phone apps send voice clips, on MediaMesh)" aria-label="Send a voice clip" aria-expanded="false" aria-controls="voicedlg" hidden>🎤</button><input type="file" id="picFile" accept="image/*" hidden><button type="button" id="pathBtn" title="Choose the route: by the radio, flood, or a set path" aria-label="Choose the route" hidden>🧭</button><button type="button" id="gifBtn" title="Send a GIF" aria-label="Send a GIF" aria-expanded="false" aria-controls="gifdlg">GIF</button><button id="send">Send</button></form><div id="pace" hidden></div><div id="longNote" hidden></div></section>
 </aside>
 <script>
 const BROADCAST=0xffffffff, SEG_MS=900, FADE_MS=1600, MAX_ANIMS=80, LINK_TTL=30*60e3;
@@ -608,14 +629,14 @@ function setCol(side,w){
   const max=Math.max(c.min,Math.min(c.max,innerWidth-other-320)); // keep at least 320px of map
   layout[c.key]=Math.round(Math.min(max,Math.max(c.min,w))); applyLayout();
 }
-function toggleCol(side){layout[side]=!layout[side];saveLayout();applyLayout();if(side==='right'&&layout.right){markRead();renderMsgTabs()}}
+function toggleCol(side){layout[side]=!layout[side];saveLayout();applyLayout();if(side==='right'&&layout.right){markRead();renderMsgs()}}
 /** Show one of the right column's tabs (and the column, if hidden). */
 function showSide(s){
   if(!SECS.includes(s))return;
   layout.tab=s; if(!layout.right)layout.right=true; saveLayout(); applyLayout();
   if(location.hash!=='#'+s)try{history.replaceState(null,'','#'+s)}catch{}
   document.querySelector(`#sideTabs [data-side="${s}"]`).classList.remove('ping');
-  if(s==='messages'){markRead();renderMsgTabs()}
+  if(s==='messages'){markRead();renderMsgs()}
 }
 function dragWith(e,kind,onMove){
   e.preventDefault(); const g=e.target; g.classList.add('drag'); document.body.classList.add('dragging',kind);
@@ -730,7 +751,21 @@ const fmtHops=n=>n.num===me?'This radio':n.hopsAway==null?null:n.hopsAway===0?'D
 function distKm(n){const m=nodes.get(me); if(!m||n.num===me||m.lat==null||n.lat==null)return null;
   const r=Math.PI/180, a=Math.sin((n.lat-m.lat)*r/2)**2+Math.cos(m.lat*r)*Math.cos(n.lat*r)*Math.sin((n.lon-m.lon)*r/2)**2;
   return 12742*Math.asin(Math.sqrt(a))}
-const fmtKm=d=>d==null?null:d<10?d.toFixed(1)+' km':Math.round(d)+' km';
+/** Distances in miles or kilometres: picked in Settings › Appearance, else miles for a US browser. */
+let MILES=/^en-US/i.test(navigator.language||''); try{const u=localStorage.getItem('units');if(u)MILES=u==='mi'}catch{}
+/** A distance given in km, in the units picked. */
+function fmtDist(km){
+  if(km==null)return null;
+  const d=MILES?km*0.621371:km, u=MILES?' mi':' km';
+  if(MILES&&d<0.1)return Math.round(km*328.084)*10+' ft';
+  return (d<10?d.toFixed(1):Math.round(d))+u;
+}
+const fmtMetres=m=>MILES?Math.round(m*3.28084)+' ft':Math.round(m)+' m';
+const fmtSpeed=ms=>MILES?Math.round(ms*2.23694)+' mph':Math.round(ms*3.6)+' km/h';
+function setUnits(u){
+  MILES=u==='mi'; try{localStorage.setItem('units',u)}catch{}
+  renderNodes(); renderCard(); scheduleTable(); if(hl.open)drawHealth(); renderSettingsPage();
+}
 const RECENT_MS=2*3600e3;
 const FILTERS=[['all','All',()=>true],['fav','Favorites',n=>n.fav],['recent','Heard < 2 h',n=>n.num!==me&&Date.now()-n.lastHeard<RECENT_MS],
   ['direct','Direct',n=>n.num!==me&&n.hopsAway===0],['pos','Has position',n=>n.lat!=null],
@@ -762,7 +797,7 @@ function drawNodes(){scheduleTable(); // the readings table follows the node lis
   if(!list.length){el.innerHTML=`<div class="empty">${!all.length?'Waiting for nodes…':nodeFilter==='fav'&&!q&&!all.some(n=>n.fav)?'No favorites yet. Click ☆ on a node to add it.':'No matching nodes'}</div>`;return}
   el.innerHTML=list.map(n=>{const age=Date.now()-n.lastHeard, isMe=n.num===me;
     const meta=[hex(n.num),n.role,n.hw].filter(Boolean).map(esc).join(' · ');
-    const stats=[fmtHops(n),n.snr!=null&&!isMe?`${n.snr} dB`:null,fmtBattery(n.battery),fmtKm(distKm(n)),n.lat==null&&!isMe?'no GPS':null].filter(Boolean);
+    const stats=[fmtHops(n),n.snr!=null&&!isMe?`${n.snr} dB`:null,fmtBattery(n.battery),fmtDist(distKm(n)),n.lat==null&&!isMe?'no GPS':null].filter(Boolean);
     return `<div class="row${isMe?' me':''}${n.num===selected?' sel':''}${n.contact===false?' out':''}" data-n="${n.num}"${n.contact===false?` title="Not in your radio's contacts"`:''}>${badge(n.num,n.short,{fav:n.fav})}
       <div class="nb"><div class="nm">${n.team?`<i class="tdot" style="background:${esc(n.team.color)}" title="${esc(`Team: ${teamLine(n.team)}`)}"></i>`:''}<span>${esc(n.name||hex(n.num))}</span>${isMe?'<b class="me-tag">YOU</b>':`<button class="star${n.fav?' on':''}" data-fav="${n.num}" title="${n.fav?'Remove from':'Add to'} favorites">${n.fav?'★':'☆'}</button>`}
         <span class="ago">${isMe?'':`<i class="fresh${age<15*60e3?' on':age<RECENT_MS?' warm':''}"></i>${ago(n.lastHeard)}${ago(n.lastHeard)==='now'||!n.lastHeard?'':' ago'}`}</span></div>
@@ -783,6 +818,7 @@ document.addEventListener('click',e=>{
   else if(c){e.stopPropagation();setInRadio(+c.dataset.contact,c.dataset.on==='1')}
   else if(e.target.closest('[data-login]')){e.stopPropagation();doLogin(+e.target.closest('[data-login]').dataset.login)}
   else if(e.target.closest('[data-rpathuse]')){e.stopPropagation();useRoutePath(+e.target.closest('[data-rpathuse]').dataset.rpathuse)}
+  else if(e.target.closest('[data-mpathuse]')){e.stopPropagation();useMediaPath(+e.target.closest('[data-mpathuse]').dataset.mpathuse)}
   else if(e.target.closest('[data-manage]')){e.stopPropagation();openRepeater(+e.target.closest('[data-manage]').dataset.manage)}
   else if(e.target.closest('[data-status]')){e.stopPropagation();send({type:'nodeStatus',num:+e.target.closest('[data-status]').dataset.status})}
 },true);
@@ -916,7 +952,9 @@ function onContact(m){
 // ---- MeshCore repeaters and room servers: log in (the password is sent once, never kept), then ask for status ----
 const logins=new Map();     // num -> {state:'sending'|'ok'|'fail', admin, error}; the server forgets them on reconnect
 const nodeStatus=new Map(); // num -> {state, status, error, at}
-const repRoutes=new Map();  // num -> {mode:'flood'|'path', path}: how logins and commands go to a repeater (none: its saved path)
+const repRoutes=new Map();  // num -> {mode:'flood'|'path', path}: how messages, logins and commands go to a node (none: its saved path)
+const mediaRoutes=new Map(); // num -> path set for photo pieces to a contact ("a1,b2" or "direct"; none: the way each request came)
+const mediaDraft=new Set();  // contacts whose photo path is being typed, before Use
 const routeDraft=new Map(); // num -> 'path' while a path is being typed, before Use
 /** The repeaters a typed hop could be: those whose key starts with it. */
 function hopNames(h){
@@ -924,7 +962,7 @@ function hopNames(h){
   const pre=hex.slice(0,Math.min(8,hex.length)), m=[...nodes.values()].filter(x=>['REPEATER','ROOM'].includes(x.role)&&(x.num>>>0).toString(16).padStart(8,'0').startsWith(pre));
   return m.length?m.slice(0,3).map(x=>esc(x.name||label(x.num))).join(' or ')+(m.length>3?` (+${m.length-3})`:''):'not known here';
 }
-/** Choosing how logins, status requests and commands go to a repeater: its saved path, flood, or a path typed in. */
+/** Choosing how messages (and a repeater's logins, status requests and commands) go to a node: its saved path, flood, or a path typed in. */
 function routeRow(n){
   if(!caps.login)return '';
   const r=repRoutes.get(n.num), mode=routeDraft.get(n.num)||r?.mode||'direct', saved=n.hopsAway!=null?`${n.hopsAway} hop${n.hopsAway===1?'':'s'}`:'none saved: it floods';
@@ -935,7 +973,29 @@ function routeRow(n){
     more=`<div><input type="text" data-rpath="${n.num}" value="${esc(path)}" placeholder="a1,b2 (first repeater first)" spellcheck="false" autocomplete="off"> <button class="act" data-rpathuse="${n.num}">Use</button></div>`+
       `<div class="note">${r?.mode==='path'?(hops.length?`Using ${hops.map(h=>`<b>${esc(h)}</b> ${hopNames(h)}`).join(' › ')}`:'Using no repeaters: it is in direct range'):'Each repeater by the start of its key, the first one from your radio first. Blank: none, it is in direct range.'}</div>`;
   }else if(mode==='flood')more='<div class="note">Floods every time: slower and busier for the mesh, but finds it wherever it is.</div>';
-  return `<div class="rroute">Route <select data-rroute="${n.num}">${opt('direct',`Direct (radio's saved path: ${saved})`)}${opt('flood','Flood')}${opt('path','Set path')}</select>${more}</div>`;
+  return `<div class="rroute">${['REPEATER','ROOM'].includes(n.role)?'Route':'Message route'} <select data-rroute="${n.num}">${opt('direct',`Direct (radio's saved path: ${saved})`)}${opt('flood','Flood')}${opt('path','Set path')}</select>${more}</div>`;
+}
+/** A contact's routes: for direct messages, and (from the PC running Watch) for the photo pieces sent to it. */
+function contactRoutes(n){
+  if(!caps.login||n.num===me||['REPEATER','ROOM'].includes(n.role))return '';
+  if(n.contact===false)return `<div class="rroute"><div class="note">To choose its message route, first use <b>Add to radio</b>: a route is kept with the radio's contact.</div></div>`;
+  return routeRow(n)+(caps.photos&&canEditSettings?mediaRow(n):'');
+}
+function mediaRow(n){
+  const path=mediaRoutes.get(n.num), on=path!=null||mediaDraft.has(n.num), hops=path&&path!=='direct'?path.split(','):[];
+  const more=on?`<div><input type="text" data-mpath="${n.num}" value="${esc(hops.join(','))}" placeholder="a1,b2 (first repeater first)" spellcheck="false" autocomplete="off"> <button class="act" data-mpathuse="${n.num}">Use</button></div>`+
+    `<div class="note">${path!=null?(hops.length?`Using ${hops.map(h=>`<b>${esc(h)}</b> ${hopNames(h)}`).join(' › ')}`:'Using no repeaters: it is in direct range'):'MediaMesh repeaters, the first one from your radio first (8 at most). They may not be the ones your messages use. Blank: none, it is in direct range.'}</div>`:'';
+  return `<div class="rroute">MediaMesh route <select data-mroute="${n.num}"><option value="auto"${on?'':' selected'}>Automatic (the way they asked)</option><option value="path"${on?' selected':''}>Set path</option></select>${more}</div>`;
+}
+function useMediaPath(num){
+  const i=document.querySelector(`#card [data-mpath="${num}"]`);
+  send({type:'mediaRoute',num,path:i?.value??''});
+}
+function onMediaRoute(m){
+  if(m.path==null)mediaRoutes.delete(m.num); else mediaRoutes.set(m.num,m.path);
+  mediaDraft.delete(m.num);
+  if(m.num===selected)renderCard();
+  renderPathBtn();
 }
 function useRoutePath(num){
   const i=document.querySelector(`#card [data-rpath="${num}"]`);
@@ -945,14 +1005,85 @@ function onRepeaterRoute(m){
   if(m.mode==='direct')repRoutes.delete(m.num); else repRoutes.set(m.num,{mode:m.mode,path:m.path});
   routeDraft.delete(m.num);
   if(m.num===selected)renderCard();
+  renderComposer();
 }
+// ---- typing a path: the repeaters heard, to pick each hop from ----
+const HOP_INPUTS='[data-rpath],[data-mpath],[data-set^="mediaPath.ch."]';
+const hopPick={input:null,items:[],at:-1,el:null};
+const keyHex8=n=>(n.num>>>0).toString(16).padStart(8,'0');
+/** What's typed, split into the hops already given and the one being typed (a name can have spaces: "a1,oak hill"). */
+function hopTyped(v){
+  const cut=Math.max(...[',','>','›','→'].map(c=>v.lastIndexOf(c)))+1, tail=v.slice(cut), isHex=h=>/^([0-9a-f]{2}){1,3}$/i.test(h);
+  const words=tail.trim().split(/\s+/).filter(Boolean), open=/\S$/.test(tail);
+  // hops typed with spaces between: all but the last are done (the last too, after a space)
+  const done=words.length&&words.every((w,i)=>isHex(w)||(open&&i===words.length-1))?(open?words.slice(0,-1):words):[];
+  return {hops:[...v.slice(0,cut).split(/[\s,>›→]+/).filter(Boolean),...done],q:words.slice(done.length).join(' ')};
+}
+/** Hex digits per hop: as the ones already typed, else the radio's path hash size. */
+const hopDigits=hops=>hops[0]?.length||2*(Number(setField('advanced.pathHash')?.value)||1);
+/** Repeaters heard that match, the likely next hop first: for the first hop those heard directly, then the latest heard. */
+function hopMatches(hops,q,media){
+  const t=q.toLowerCase(), size=hopDigits(hops), used=new Set(hops.map(h=>h.toLowerCase())), first=!hops.length;
+  const near=n=>media?(n.mm!=null?1:0):first&&n.hopsAway===0?1:0, when=n=>media&&n.mm!=null?n.mm:n.lastHeard||0;
+  return [...nodes.values()].filter(n=>['REPEATER','ROOM'].includes(n.role)&&n.lastHeard&&!used.has(keyHex8(n).slice(0,size))
+    &&(!t||keyHex8(n).startsWith(t)||(n.name||'').toLowerCase().includes(t))).sort((a,b)=>near(b)-near(a)||when(b)-when(a)).slice(0,40);
+}
+function closeHops(){hopPick.input=null;hopPick.at=-1;if(hopPick.el)hopPick.el.hidden=true}
+function showHops(input){
+  let el=hopPick.el;
+  if(!el){
+    el=hopPick.el=document.createElement('div');el.id='hopList';el.setAttribute('role','listbox');el.setAttribute('aria-label','Repeaters heard');document.body.append(el);
+    el.addEventListener('mousedown',e=>e.preventDefault());                       // the box keeps the focus
+    el.addEventListener('click',e=>{e.stopPropagation();const o=e.target.closest('[data-hop]');if(o)pickHop(+o.dataset.hop)});
+  }
+  const media=!input.matches('[data-rpath]'), {hops,q}=hopTyped(input.value), size=hopDigits(hops);
+  const most=Math.floor((input.matches('[data-mpath]')?8:media?4:63)/(media?size/2:1)), full=hops.length>=most;
+  hopPick.input=input;hopPick.at=-1;
+  hopPick.items=full||/^direct$/i.test(input.value.trim())?[]:hopMatches(hops,q,media);
+  el.innerHTML=hopPick.items.map((n,i)=>{
+    const t=media&&n.mm!=null?n.mm:n.lastHeard, a=ago(t), tag=media&&n.mm!=null?'MediaMesh':fmtHops(n);
+    return `<div class="hopt" role="option" data-hop="${i}"><code>${keyHex8(n).slice(0,size)}</code><span>${esc(n.name||label(n.num))}</span><small>${tag?esc(tag)+' · ':''}${a==='now'?'now':a+' ago'}</small></div>`}).join('')
+    ||`<div class="none">${full?`That's the most this path can take (${most})`:/^direct$/i.test(input.value.trim())?'No repeaters: only radios in range of yours':'No repeater heard matches'}</div>`;
+  el.hidden=false;el.scrollTop=0;placeHops();
+}
+/** Under the box (above it when there's no room), also as the card or Settings scrolls. */
+function placeHops(){
+  const {input,el}=hopPick; if(!input)return;
+  const r=input.getBoundingClientRect(), w=Math.min(Math.max(r.width,300),innerWidth-16), h=el.offsetHeight;
+  el.style.width=w+'px';el.style.left=Math.max(8,Math.min(r.left,innerWidth-w-8))+'px';
+  el.style.top=(r.bottom+4+h>innerHeight&&r.top-4-h>0?r.top-4-h:r.bottom+4)+'px';
+}
+/** Puts the repeater picked in place of what was being typed, ready for the next hop. */
+function pickHop(i){
+  const input=hopPick.input, n=hopPick.items[i]; if(!input||!n)return;
+  const {hops}=hopTyped(input.value);
+  input.value=[...hops,keyHex8(n).slice(0,hopDigits(hops))].join(',')+',';
+  input.dispatchEvent(new Event('input',{bubbles:true}));                          // Settings notes the edit, and the list moves on
+}
+document.addEventListener('focusin',e=>{if(e.target.matches?.(HOP_INPUTS))showHops(e.target);else if(hopPick.input)closeHops()});
+document.addEventListener('focusout',e=>{if(e.target===hopPick.input)closeHops()});
+document.addEventListener('input',e=>{if(e.target.matches?.(HOP_INPUTS))showHops(e.target)});
+document.addEventListener('scroll',e=>{if(e.target!==hopPick.el)placeHops()},true);
+addEventListener('resize',placeHops);
+// Before the card's and Settings' own keys: Enter picks the one lit, Escape closes only the list
+document.addEventListener('keydown',e=>{
+  if(!hopPick.input||e.target!==hopPick.input){if(e.key==='ArrowDown'&&e.target.matches?.(HOP_INPUTS)){e.preventDefault();showHops(e.target)}return}
+  const n=hopPick.items.length;
+  if((e.key==='ArrowDown'||e.key==='ArrowUp')&&n){
+    e.preventDefault();hopPick.at=hopPick.at<0?(e.key==='ArrowDown'?0:n-1):(hopPick.at+(e.key==='ArrowDown'?1:n-1))%n;
+    hopPick.el.querySelectorAll('.hopt').forEach((o,i)=>{o.classList.toggle('on',i===hopPick.at);if(i===hopPick.at)o.scrollIntoView?.({block:'nearest'})});
+  }else if(e.key==='Enter'&&hopPick.at>=0){e.preventDefault();e.stopPropagation();pickHop(hopPick.at)}
+  else if(e.key==='Enter')closeHops();
+  else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeHops()}
+},true);
 function doLogin(num){
   const input=document.querySelector(`#card [data-pw="${num}"]`), password=input?.value??'';
   if(input)input.value='';
   send({type:'login',num,password});
 }
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches?.('#card [data-pw]'))doLogin(+e.target.dataset.pw);
-  else if(e.key==='Enter'&&e.target.matches?.('#card [data-rpath]'))useRoutePath(+e.target.dataset.rpath)});
+  else if(e.key==='Enter'&&e.target.matches?.('#card [data-rpath]'))useRoutePath(+e.target.dataset.rpath);
+  else if(e.key==='Enter'&&e.target.matches?.('#card [data-mpath]'))useMediaPath(+e.target.dataset.mpath)});
 function onLogin(m){
   const name=nodes.get(m.num)?.name||label(m.num);
   logins.set(m.num,{state:m.state,admin:m.admin,via:m.via,error:m.error});
@@ -1025,7 +1156,7 @@ function renderCard(){
   const el=document.getElementById('card'), n=nodes.get(selected);
   drawTried();
   if(!n){el.classList.remove('show');return}
-  if(el.contains(document.activeElement)&&document.activeElement.matches('input[type=number],input[type=password],[data-rpath]'))return; // don't interrupt typing
+  if(el.contains(document.activeElement)&&document.activeElement.matches('input[type=number],input[type=password],[data-rpath],[data-mpath]'))return; // don't interrupt typing
   const p=pings.get(n.num);
   let route='';
   if(p?.state==='ok')route=`<div class="hop">There: ${routeText([me,...p.route,n.num],p.snrTowards)}<br>Back: ${routeText([n.num,...p.routeBack,me],p.snrBack)}</div>`;
@@ -1033,14 +1164,14 @@ function renderCard(){
   const isMe=n.num===me, device=[n.role,n.hw].filter(Boolean).join(' · ');
   const heard=isMe?'This radio':`heard ${ago(n.lastHeard)}${n.lastHeard&&ago(n.lastHeard)!=='now'?' ago':''}`;
   el.innerHTML=`<div class="hd">${badge(n.num,n.short,{fav:n.fav})}${isMe?'':`<button class="star${n.fav?' on':''}" data-fav="${n.num}">${n.fav?'★':'☆'}</button>`}<b>${esc(n.name||hex(n.num))}</b><button class="x" onclick="clearDm()" title="Close">×</button></div>
-    <small style="color:var(--mut)">${heard} · ${hex(n.num)}${!isMe&&fmtHops(n)?` · ${fmtHops(n)}`:''}${fmtKm(distKm(n))?` · ${fmtKm(distKm(n))}`:''}</small>
+    <small style="color:var(--mut)">${heard} · ${hex(n.num)}${!isMe&&fmtHops(n)?` · ${fmtHops(n)}`:''}${fmtDist(distKm(n))?` · ${fmtDist(distKm(n))}`:''}</small>
     ${device?`<div class="hop">${esc(device)}</div>`:''}${teamBlock(n)}${!isMe&&n.mm!=null?`<div class="hop" title="Your radio's second radio (MediaMesh) heard it directly">Heard on MediaMesh ${ago(n.mm)}${ago(n.mm)==='now'?'':' ago'}</div>`:''}${!isMe&&radioKind==='meshcore'&&n.contact===false?`<div class="hop">Not in your radio's contacts</div>`:''}
     <div class="tabs" role="tablist"><button data-tab="info" role="tab" class="${cardTab==='info'?'on':''}">Info</button><button data-tab="history" role="tab" class="${cardTab==='history'?'on':''}">History (24 h)</button></div>
     ${cardTab==='history'?historyBody(n.num):`
     ${telemetryTiles(n)}
     ${neighborLine(n.num)}
     ${isMe?'':`<div class="btns">${pingBtn(n.num)}${refreshBtn(n.num)}${contactBtn(n)}<button class="act" data-fav="${n.num}">${n.fav?'Unfavorite':'Favorite'}</button></div>
-    ${loginBlock(n)}${pingLine(n.num)}${refreshLine(n.num)}${route}${alertCfg(n)}`}`}`;
+    ${loginBlock(n)}${contactRoutes(n)}${pingLine(n.num)}${refreshLine(n.num)}${route}${alertCfg(n)}`}`}`;
   el.classList.add('show');
 }
 // ---- teams: position beacons and alerts on one of the radio's channels (read only) ----
@@ -1049,7 +1180,7 @@ const teamLine=t=>[t.callsign,t.format==='text'?null:t.role,t.status].filter(Boo
 function teamBlock(n){
   const t=n.team; if(!t)return '';
   const ch=msgTabs().find(x=>x.index===t.channel)?.name;
-  const move=t.speed!=null&&t.speed>0?`${Math.round(t.speed*3.6)} km/h toward ${Math.round(t.heading||0)}°`:null;
+  const move=t.speed!=null&&t.speed>0?`${fmtSpeed(t.speed)} toward ${Math.round(t.heading||0)}°`:null;
   const facts=[t.battery!=null?`🔋 ${t.battery}%`:null,move].filter(Boolean).map(esc).join(' · ');
   const from=[`Team beacon ${ago(t.at)}${ago(t.at)==='now'?'':' ago'}${ch?` on ${esc(ch)}`:''}`,t.fromRadio?'position from its radio':null,
     t.format==='text'?'text beacon':null].filter(Boolean).join(' · ');
@@ -1061,7 +1192,7 @@ function telemetryTiles(n){
   const env=(nodeHistory(n.num).data?.environment||[]).at(-1);
   const tiles=[['Battery',fmtBattery(n.battery)],['Voltage',n.voltage!=null?n.voltage.toFixed(2)+' V':null],
     ['Channel util.',n.channelUtil!=null?n.channelUtil+'%':null],['Air time TX',n.airUtilTx!=null?n.airUtilTx+'%':null],
-    ['Noise',n.noise!=null?n.noise+' dBm':null],['Signal',n.num!==me&&n.snr!=null?n.snr+' dB':null],['Altitude',n.alt!=null?n.alt+' m':null],
+    ['Noise',n.noise!=null?n.noise+' dBm':null],['Signal',n.num!==me&&n.snr!=null?n.snr+' dB':null],['Altitude',n.alt!=null?fmtMetres(n.alt):null],
     ['Temperature',env?.temperature!=null?fmtTemp(env.temperature):null],['Humidity',env?.humidity!=null?Math.round(env.humidity)+'%':null],
     ['Pressure',env?.pressure!=null?Math.round(env.pressure)+' hPa':null]].filter(([,v])=>v!=null);
   return tiles.length?`<div class="tiles">${tiles.map(([k,v])=>`<div><small>${k}</small> <b>${esc(v)}</b></div>`).join(' ')}</div>`:'';
@@ -1079,7 +1210,7 @@ const RT_COLS=[
   ['heard','Heard',n=>n.lastHeard||null,n=>n.num===me?'This radio':n.lastHeard?ago(n.lastHeard)+(ago(n.lastHeard)==='now'?'':' ago'):null,false,'When it was last heard'],
   ['hops','Hops',n=>n.num===me?-1:n.hopsAway??null,n=>n.num===me?null:n.hopsAway==null?null:n.hopsAway===0?'Direct':String(n.hopsAway),false,'Repeaters between it and this radio'],
   ['snr','Signal',n=>n.num===me?null:n.snr??null,n=>n.num===me||n.snr==null?null:n.snr+' dB',false,'Signal-to-noise of the last packet heard from it directly or via the last repeater'],
-  ['dist','Distance',n=>distKm(n),n=>fmtKm(distKm(n)),false,'Straight-line distance from this radio'],
+  ['dist','Distance',n=>distKm(n),n=>fmtDist(distKm(n)),false,'Straight-line distance from this radio'],
   ['battery','Battery',n=>n.battery>0?n.battery:null,n=>fmtBattery(n.battery),false,'Battery charge (over 100: plugged in)'],
   ['voltage','Voltage',n=>n.voltage??null,n=>n.voltage!=null?n.voltage.toFixed(2)+' V':null,false,'Battery voltage'],
   ['util','Ch. use',n=>n.channelUtil??null,n=>pct(n.channelUtil),false,'How busy the channel is, as the node hears it'],
@@ -1188,7 +1319,7 @@ function renderChannels(){
       case 'rnyes': return chSend({type:'renameChannel',index:i,name:document.getElementById('cdRename')?.value||''},'rename');
       case 'share': chd.confirm=null;chd.rename=null;return chSend({type:'shareChannel',index:i},'share');
       case 'shareno': chd.share=null;break;
-      case 'copy': navigator.clipboard?.writeText(chd.share?.link||'').then(()=>status('Link copied'),()=>{});return;
+      case 'copy': copyText(chd.share?.link||'','Link copied');return;
     }
     chd.err='';renderChannels();
   });
@@ -1209,7 +1340,7 @@ const hl={open:false,report:null,timer:0,error:''};
 const HL_KINDS={
   battery:['Low batteries','Nodes reporting 20% or less.'],
   quiet:['Repeaters gone quiet','Repeaters and routers heard this week but not in the last day, while other nodes were.'],
-  pathid:['Repeaters sharing a path ID','MeshCore names repeaters in routes by the first byte of their key. These pairs are within 20 km of each other, so routes through them can get mixed up. Giving one a new key fixes it.'],
+  pathid:['Repeaters sharing a path ID','MeshCore names repeaters in routes by the first byte of their key. These pairs are within 20 km (12 miles) of each other, so routes through them can get mixed up. Giving one a new key fixes it.'],
   oneway:['One-way links','One node reports hearing the other, but the other\'s neighbor report doesn\'t list it back.'],
   weak:['Weak links','Hops heard in the last day with a signal under −10 dB: messages over them may not get through.'],
   busy:['Busy nodes','Channel use over 25% or transmitting over 10% of the time: the mesh is crowded around them.'],
@@ -1222,7 +1353,7 @@ function hlLine(i){
   switch(i.kind){
     case 'battery': return `${hlName(a)} <span class="bad">${Math.round(i.battery)}%</span>`;
     case 'quiet': return `${hlName(a)} <span class="mut">not heard for ${hlDur(i.quietMs)}, last ${esc(hhmm(i.lastHeard))}</span>`;
-    case 'pathid': return `${hlName(a)} and ${hlName(b)} <span class="mut">ID ${esc(i.id)}, ${i.km} km apart</span>`;
+    case 'pathid': return `${hlName(a)} and ${hlName(b)} <span class="mut">ID ${esc(i.id)}, ${fmtDist(i.km)} apart</span>`;
     case 'oneway': return `${hlName(a)} hears ${hlName(b)}, but not the other way round`;
     case 'weak': return `${hlName(a)} ↔ ${hlName(b)} <span class="bad">${i.snr} dB</span> <span class="mut">${ago(i.last)==='now'?'just now':ago(i.last)+' ago'}</span>`;
     case 'busy': return `${hlName(a)} <span class="mut">${[i.channelUtil!=null?`channel use ${i.channelUtil}%`:'',i.airUtilTx!=null?`transmitting ${i.airUtilTx}%`:''].filter(Boolean).join(', ')}</span>`;
@@ -1374,8 +1505,9 @@ function spSectionHtml(title){
     return `<div class="sp-act"><div><b>${esc(a.label)}</b>${a.help?`<small>${esc(a.help)}</small>`:''}${res}</div><button class="act${a.danger?' danger':''}" data-act="${esc(a.key)}"${off||busy?' disabled':''}>${esc(a.label)}</button></div>`}).join('')
     +(canEditSettings?'':'<div class="note">Only on the PC running Meshtastic Watch.</div>');
   else if(title==='Command line')body=radioCmdHtml();
-  else if(title==='Appearance')body=`<div class="sh">Colours for this page, saved in this browser. Node colours, map lines and status colours stay the same.</div><div class="sp-themes" role="radiogroup" aria-label="Theme">`
-    +THEMES.map(t=>`<button type="button" role="radio" aria-checked="${t.id===curTheme()}" data-theme-id="${t.id}"><span class="sw">${t.sw.map(c=>`<i style="background:${c}"></i>`).join('')}</span><span>${esc(t.name)}<small>${esc(t.note)}</small></span></button>`).join('')+'</div>';
+  else if(title==='Appearance')body=`<div class="sh">How this page looks, saved in this browser. Node colours, map lines and status colours stay the same.</div><div class="sp-themes" role="radiogroup" aria-label="Theme">`
+    +THEMES.map(t=>`<button type="button" role="radio" aria-checked="${t.id===curTheme()}" data-theme-id="${t.id}"><span class="sw">${t.sw.map(c=>`<i style="background:${c}"></i>`).join('')}</span><span>${esc(t.name)}<small>${esc(t.note)}</small></span></button>`).join('')+'</div>'
+    +`<label class="sp-units">Distances in <select id="unitSel"><option value="mi"${MILES?' selected':''}>Miles and feet</option><option value="km"${MILES?'':' selected'}>Kilometres and metres</option></select></label>`;
   else for(const f of radioSettings.fields.filter(x=>x.section===title)){
     body+=fieldRow(f,E,`data-set="${esc(f.key)}"`+off,'may restart the radio');
     if(f.key==='position.lon'&&setField('position.lat'))
@@ -1430,7 +1562,7 @@ function onRadioAction(m){setActs[m.action]={...setActs[m.action],...m};renderSe
     const th=t.closest('[data-theme-id]'); if(th)return setTheme(th.dataset.themeId);
   });
   el.addEventListener('input',e=>{if(e.target.dataset?.set)settingInput(e.target)});
-  el.addEventListener('change',e=>{if(e.target.dataset?.set)settingInput(e.target)});
+  el.addEventListener('change',e=>{if(e.target.id==='unitSel'){setUnits(e.target.value);document.getElementById('unitSel')?.focus();return}if(e.target.dataset?.set)settingInput(e.target)});
   el.addEventListener('keydown',e=>{
     if(e.key==='Escape'){e.preventDefault();closeSettings();return}
     if(e.key==='Enter'&&e.target.id==='sCmd'){e.preventDefault();radioCommand(e.target.value)}
@@ -1514,7 +1646,7 @@ const NO_SECURE_LOCATION='This browser only shares its location on a secure page
 function locate(ok,fail){
   navigator.geolocation.getCurrentPosition(p=>{
     const round=v=>Math.round(v*1e6)/1e6, acc=p.coords.accuracy;
-    ok(round(p.coords.latitude),round(p.coords.longitude),Number.isFinite(acc)?` (within about ${acc<1000?Math.round(acc)+' m':(acc/1000).toFixed(1)+' km'})`:'');
+    ok(round(p.coords.latitude),round(p.coords.longitude),Number.isFinite(acc)?` (within about ${acc<1000?fmtMetres(acc):fmtDist(acc/1000)})`:'');
   },e=>fail(e?.code===1?'Location access was blocked: allow it for this page in the browser (the icon by the address), then try again.'
       :e?.code===3?'The browser took too long to find its location. Try again.'
       :'The browser couldn’t find its location (no Wi-Fi or GPS position available).'),
@@ -1710,7 +1842,33 @@ let alertDefaults={quiet:true,quietMin:60,back:true,battery:true,batteryPct:20,m
 const alertSettings=new Map(); let alertList=[];
 const KIND={quiet:'Quiet',back:'Back',battery:'Battery',message:'Message',new:'New',radio:'Radio',channel:'Busy',keyword:'Keyword',team:'Team'};
 // ---- alerts about the radio and the whole mesh (⚙ in the Alerts header) ----
-let radioAlerts={radio:true,radioMin:2,channel:true,channelPct:25,keywords:[],mutedChannels:[],team:true};
+let radioAlerts={radio:true,radioMin:2,channel:true,channelPct:25,keywords:[],mutedChannels:[],notifyChannels:[],team:true};
+/** What a channel's messages do: "all" alerts on each one, "mute" neither alerts nor counts as unread, else "normal". */
+const chMode=i=>radioAlerts.mutedChannels.includes(i)?'mute':radioAlerts.notifyChannels?.includes(i)?'all':'normal';
+const BELL_MODES=[['all','🔔 Every message','an alert for each one'],['normal','Normal','alerts only for your keywords'],['mute','🔕 Muted','no alerts, and not in the unread count']];
+function setChMode(index,mode){
+  const not=c=>c!==index, a=radioAlerts.mutedChannels.filter(not), b=(radioAlerts.notifyChannels||[]).filter(not);
+  if(mode==='mute')a.push(index); else if(mode==='all')b.push(index);
+  send({type:'radioAlerts',settings:{mutedChannels:a,notifyChannels:b}});
+  if(mode==='all'&&typeof Notification!=='undefined'&&Notification.permission==='default')Promise.resolve(Notification.requestPermission()).then(renderAlerts);
+}
+// ---- 🔔 in the Messages header: the open channel's alerts ----
+let bellOpen=false;
+function renderBell(){
+  const b=document.getElementById('bellBtn'), el=document.getElementById('bellMenu'), tab=msgTabs().find(t=>t.key===msgTab&&t.key!=='dm');
+  b.hidden=!tab; if(!tab)bellOpen=false;
+  const mode=tab?chMode(tab.index):'normal', say=tab?`Alerts on ${tab.name}: ${BELL_MODES.find(m=>m[0]===mode)[1].replace(/^\W+/,'').toLowerCase()}`:'';
+  b.textContent=mode==='mute'?'🔕':'🔔'; b.classList.toggle('on',mode==='all'); b.title=say; b.setAttribute('aria-label',say); b.setAttribute('aria-expanded',String(bellOpen));
+  el.hidden=!bellOpen; if(!bellOpen)return;
+  const had=el.contains(document.activeElement);
+  el.innerHTML=`<b>${esc(tab.name)}</b>`+BELL_MODES.map(([k,name,note])=>`<button type="button" role="radio" data-bell="${k}" aria-checked="${k===mode}"><span>${name}</span><small>${note}</small></button>`).join('');
+  if(had)el.querySelector('[aria-checked=true]').focus();
+}
+document.getElementById('bellBtn').onclick=()=>{bellOpen=!bellOpen;renderBell()};
+document.getElementById('bellMenu').onclick=e=>{const o=e.target.closest('[data-bell]'); if(!o)return;
+  const tab=msgTabs().find(t=>t.key===msgTab); bellOpen=false; renderBell(); document.getElementById('bellBtn').focus(); if(tab)setChMode(tab.index,o.dataset.bell)};
+document.addEventListener('click',e=>{if(bellOpen&&!e.target.closest('#bellMenu,#bellBtn')){bellOpen=false;renderBell()}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&bellOpen){bellOpen=false;renderBell();document.getElementById('bellBtn').focus()}});
 function renderAlertCfg(){
   const el=document.getElementById('alertCfg'); if(el.hidden||el.contains(document.activeElement))return; // don't redraw under the cursor
   const r=radioAlerts, chs=msgTabs().filter(t=>t.key!=='dm');
@@ -1719,14 +1877,15 @@ function renderAlertCfg(){
     <label><input type="checkbox" data-ra="channel"${r.channel?' checked':''}> My radio's channel use above <input type="number" data-ra="channelPct" min="5" max="90" value="${r.channelPct}"> %</label>
     <label><input type="checkbox" data-ra="team"${r.team!==false?' checked':''}> Team alerts (SOS, In contact…) from teammates' beacons</label>
     <label><b>Keywords</b> <input type="text" data-ra="keywords" maxlength="900" placeholder="e.g. storm, help, emergency" value="${esc(r.keywords.join(', '))}"></label>
-    <div class="hint">Alert when anyone's message contains one of these words (whole words, any case). Watch these channels:</div>
-    <div class="chs">${chs.map(t=>`<label><input type="checkbox" data-rch="${t.index}"${r.mutedChannels.includes(t.index)?'':' checked'}> ${esc(t.name)}</label>`).join('')}<label><input type="checkbox" checked disabled> Direct</label></div>`;
+    <div class="hint">Alert when anyone's message contains one of these words (whole words, any case), in direct messages and on channels that aren't muted.</div>
+    <label><b>Channels</b></label>
+    <div class="chs">${chs.map(t=>`<label>${esc(t.name)} <select data-rch="${t.index}">${BELL_MODES.map(([k,name])=>`<option value="${k}"${k===chMode(t.index)?' selected':''}>${name}</option>`).join('')}</select></label>`).join('')}</div>`;
 }
 function saveAlertCfg(){
-  const el=document.getElementById('alertCfg'), v=k=>el.querySelector(`[data-ra="${k}"]`);
+  const el=document.getElementById('alertCfg'), v=k=>el.querySelector(`[data-ra="${k}"]`), chs=mode=>[...el.querySelectorAll('[data-rch]')].filter(c=>c.value===mode).map(c=>+c.dataset.rch);
   send({type:'radioAlerts',settings:{radio:v('radio').checked,radioMin:+v('radioMin').value,channel:v('channel').checked,channelPct:+v('channelPct').value,team:v('team').checked,
     keywords:v('keywords').value.split(',').map(s=>s.trim()).filter(Boolean),
-    mutedChannels:[...el.querySelectorAll('[data-rch]')].filter(c=>!c.checked).map(c=>+c.dataset.rch)}});
+    mutedChannels:chs('mute'),notifyChannels:chs('all')}});
 }
 document.getElementById('alertCfg').addEventListener('change',e=>{
   if(e.target.matches('[data-stale]')){const d=+e.target.value;if(Number.isInteger(d)&&d>=1&&d<=365)send({type:'staleDays',days:d});else status('Days must be 1 to 365');return}
@@ -1749,10 +1908,17 @@ document.getElementById('card').addEventListener('change',e=>{
     if(rr.value==='path'){routeDraft.set(num,'path');renderCard();document.querySelector(`#card [data-rpath="${num}"]`)?.focus()}
     else{routeDraft.delete(num);send({type:'repeaterRoute',num,mode:rr.value})}
     return}
+  const mr=e.target.closest('[data-mroute]');
+  if(mr){const num=+mr.dataset.mroute;
+    if(mr.value==='path'){mediaDraft.add(num);renderCard();document.querySelector(`#card [data-mpath="${num}"]`)?.focus()}
+    else if(mediaRoutes.has(num))send({type:'mediaRoute',num,path:null});
+    else{mediaDraft.delete(num);renderCard()}
+    return}
   const box=e.target.closest('[data-alnum]'); if(!box)return;
   const settings={}; box.querySelectorAll('[data-al]').forEach(i=>settings[i.dataset.al]=i.type==='checkbox'?i.checked:+i.value);
   send({type:'alertSettings',num:+box.dataset.alnum,settings});
 });
+let alertRows=[]; // as listed, newest first
 function renderAlerts(){
   const el=document.getElementById('alerts'), n=alertList.length;
   document.getElementById('acount').textContent=n||'';
@@ -1762,18 +1928,24 @@ function renderAlerts(){
   nb.disabled=perm==='denied'; nb.title=perm==='denied'?'Allow notifications for this site in your browser settings':'Show a desktop notification for each alert';
   document.title=(n?`(${n}) `:'')+'Meshtastic Watch';
   if(!n){el.innerHTML='<div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you. You also get one when a new node shows up.</div>';return}
-  el.innerHTML=[...alertList].reverse().map(a=>`<div class="row" data-n="${a.num}"><span class="kind ${esc(a.kind)}">${KIND[a.kind]||esc(a.kind)}</span><span>${esc(a.text)}</span><time>${hhmm(a.time)}</time></div>`).join('');
+  alertRows=[...alertList].reverse();
+  el.innerHTML=alertRows.map((a,i)=>`<div class="row" data-n="${a.num}" data-i="${i}"><span class="kind ${esc(a.kind)}">${KIND[a.kind]||esc(a.kind)}</span><span>${esc(a.text)}</span><time>${hhmm(a.time)}</time></div>`).join('');
 }
 document.getElementById('newNodesBox').onchange=e=>send({type:'newNodeAlerts',on:e.target.checked});
-document.getElementById('alerts').onclick=e=>{const r=e.target.closest('.row[data-n]');if(r)selectNode(+r.dataset.n,true)};
+document.getElementById('alerts').onclick=e=>{const r=e.target.closest('.row[data-n]');if(r)openAlert(alertList.find(a=>a===alertRows[+r.dataset.i]))};
+/** What an alert is about: the channel its message came on, else the node. */
+function openAlert(a){if(!a)return; if(a.channel!=null){replyingTo=null;mediaList=null;msgSearch=null;document.getElementById('msgq').value='';openTab('ch'+a.channel);showSide('messages');renderMsgs();renderComposer()}else if(a.num)selectNode(a.num,true)}
 document.getElementById('seenBtn').onclick=()=>{const ids=alertList.map(a=>a.id).filter(Number.isFinite);if(ids.length)send({type:'alertsSeen',upTo:Math.max(...ids)});alertList=[];renderAlerts()};
 document.getElementById('notifyBtn').onclick=()=>{if(typeof Notification!=='undefined')Promise.resolve(Notification.requestPermission()).then(renderAlerts)};
 function onAlert(a){
   alertList.push(a); if(alertList.length>100)alertList.shift(); renderAlerts();
   // on another tab: flash the Alerts tab so it is noticed
   if(sideTab()!=='alerts'){const b=document.querySelector('#sideTabs [data-side="alerts"]');b.classList.remove('ping');void b.offsetWidth;b.classList.add('ping')}
+  if(a.channel!=null&&msgTab==='ch'+a.channel&&!document.hidden&&document.hasFocus()&&msgsVisible())return; // you're looking at it
   if(typeof Notification!=='undefined'&&Notification.permission==='granted'){
-    try{const n=new Notification('Meshtastic Watch',{body:a.text,tag:`${a.kind}-${a.num}`});n.onclick=()=>{window.focus();selectNode(a.num,true)}}catch{}
+    // One per channel at a time (each new message shows again in its place), so a busy one doesn't fill the screen
+    const o=a.channel!=null&&a.kind==='message'?{body:a.text,tag:`ch${a.channel}`,renotify:true}:{body:a.text,tag:`${a.kind}-${a.num}`};
+    try{const n=new Notification('Meshtastic Watch',o);n.onclick=()=>{window.focus();openAlert(a)}}catch{}
   }
 }
 function loadAlerts(m){
@@ -2093,21 +2265,21 @@ function traffic(p,mode='live'){
     if(segs.length)launch(segs,color,!!p.radio2);
   }
   // Another copy of a packet already listed (a MeshCore repeater passing it on): count it on that row
-  if(p.repeat){const row=feedRows.get(p.pid);if(row){row.n++;heardBadge(row.el.querySelector('.heard'),row.n);heardOn(row.el,p.radio2)}return}
+  if(p.repeat){const row=feedRows.get(p.pid);if(row){row.n++;heardBadge(row.el.querySelector('.heard'),row.n);heardOn(row.el,p.radio2);
+    if(p.hops!=null){row.lo=Math.min(row.lo??p.hops,p.hops);row.hi=Math.max(row.hi??p.hops,p.hops);showHopsOf(row.el,p.port,row.lo,row.hi)}}return}
   const r=relayNode(p), f=document.getElementById('feed'), d=document.createElement('div'); d.className=hist?'row hist':'row';
-  const ti=typeTable()[t], hopsTip=p.hops==null?(radioKind==='meshcore'?'Came along a set route (the radio doesn’t say how many hops)':'Hop count not known')
-    :p.hops===0?'Straight from the sender, no repeaters':`${p.hops} hop${p.hops===1?'':'s'}`;
+  const ti=typeTable()[t], lo=p.hopsMin??p.hops, hi=p.hopsMax??p.hops;
   const rg=p.region==null?'':p.region?`<span class="rg" title="Tagged with the region ${esc(p.region)}">${esc(p.region)}</span>`
     :`<span class="rg unk" title="Tagged with a region that isn't in your list (Radio settings → Regions to recognize)">?</span>`;
   d.innerHTML=`<time${hist||replay?'':` data-t="${p.time}"`} title="${esc(new Date(p.time).toLocaleString())}">${hist||replay?hhmm(p.time):agoText(p.time)}</time>`+
     (p.media?`<span class="ty" style="color:${color}" title="${p.media==='piece'?'A piece of a photo or video sent on a channel (channel data)':'Someone asking for the pieces of a photo or video they’re missing (channel data)'}">📷 ${p.media==='piece'?'photo piece':'piece request'}</span> `
       :`<span class="ty" style="color:${color}" title="${esc(ti.name)}${ti.desc?': '+esc(ti.desc):''}">${ti.icon||''} ${esc(portLabel(p.port))}</span> `)+
-    `<span class="hp" title="${hopsTip}">${p.hops!=null?p.hops:radioKind==='meshcore'?'rt':'?'}→</span> ${rg}<span class="heard"></span> `+
+    `<span class="hp"></span> <span class="adv" hidden></span>${rg}<span class="heard"></span> `+
     `<span class="wh">${esc(who(p.from,p.fromName,p.fromKey))} → ${p.to===BROADCAST?'all':esc(who(p.to,null,p.toKey))}`+
     `<small>${r!=null&&r!==p.from?` · via ${esc(label(r))}`:''}${p.mqtt?' · MQTT':''}${p.snr?` · ${p.snr} dB`:''}</small></span>`;
   d.querySelector('.wh').title=d.querySelector('.wh').textContent;
-  heardBadge(d.querySelector('.heard'),p.heard||1); heardOn(d,p.radio2);
-  if(p.pid){feedRows.set(p.pid,{el:d,n:p.heard||1});if(feedRows.size>300)feedRows.delete(feedRows.keys().next().value)}
+  heardBadge(d.querySelector('.heard'),p.heard||1); heardOn(d,p.radio2); showHopsOf(d,p.port,lo,hi);
+  if(p.pid){feedRows.set(p.pid,{el:d,n:p.heard||1,lo,hi});if(feedRows.size>300)feedRows.delete(feedRows.keys().next().value)}
   d.title='Show the sender'; d.onclick=()=>showSender(p);
   f.querySelector('.empty')?.remove();
   f.prepend(d); while(f.children.length>200)f.lastChild.remove();
@@ -2130,6 +2302,18 @@ function showFeedRadio(){
 }
 document.getElementById('feedRadio').addEventListener('change',e=>{feedRadio=e.target.value;try{localStorage.setItem('feedRadio',feedRadio)}catch{};showFeedRadio()});
 showFeedRadio();
+/**
+ * A Traffic row's hops, over every copy heard: "2→", or "0–3→" when they came through different numbers of repeaters.
+ * A MeshCore advert also says whether it was flooded or sent only to nodes nearby (not flooded, so no hop count).
+ */
+function showHopsOf(row,port,lo,hi){
+  const mc=radioKind==='meshcore', advert=mc&&port==='ADVERT', near=advert&&lo==null, hp=row.querySelector('.hp'), adv=row.querySelector('.adv');
+  hp.textContent=`${near?0:lo==null?(mc?'rt':'?'):lo===hi?lo:`${lo}–${hi}`}→`;
+  hp.title=near?'Straight from the sender: repeaters don’t pass a nearby advert on':lo==null?(mc?'Came along a set route (the radio doesn’t say how many hops)':'Hop count not known')
+    :lo!==hi?`Its copies came through ${lo} to ${hi} repeaters`:lo===0?'Straight from the sender, no repeaters':`${lo} hop${lo===1?'':'s'}`;
+  adv.hidden=!advert; adv.textContent=advert?(near?'nearby':'flood'):'';
+  adv.title=near?'Sent only to nodes in direct range':advert?'Sent across the mesh: repeaters pass it on':'';
+}
 /** 👁 and how many copies of a packet were heard (repeaters passing it on), when more than one. */
 function heardBadge(el,n){el.textContent=n>1?`👁 ${n}`:'';el.title=n>1?`Heard ${n} times: repeaters passed it on`:''}
 /** "12s ago", "4m ago", then the time, for live Traffic rows (kept up to date below). */
@@ -2162,6 +2346,7 @@ let lc=0;function renderLegendCounts(){if(lc)return;lc=setTimeout(()=>{lc=0;docu
 // ---- messages: one tab per channel on the radio, plus Direct for DMs (both directions) ----
 let channels=[]; const msgs=[];
 const chd={open:false,mode:'hashtag',busy:'',err:'',confirm:null,rename:null,share:null,fresh:null,draft:{}}; // the channels dialog
+let gotSnapshot=false;
 let msgTab='ch0'; try{msgTab=localStorage.getItem('msgTab')||'ch0'}catch{}
 let lastRead={}; try{lastRead=JSON.parse(localStorage.getItem('msgRead')||'{}')}catch{}
 const tabOf=m=>m.to!==BROADCAST?'dm':'ch'+(m.channel||0);
@@ -2172,15 +2357,111 @@ function msgTabs(){
   t.sort((a,b)=>a.index-b.index); t.push({key:'dm',name:'Direct'});
   return t;
 }
-const unread=key=>msgs.filter(m=>tabOf(m)===key&&m.from!==me&&!m.reaction&&m.time>(lastRead[key]||0)&&!isBeacon(m)).length;
-function markRead(){if(document.hidden||!msgsVisible())return;lastRead[msgTab]=Date.now();try{localStorage.setItem('msgRead',JSON.stringify(lastRead))}catch{}}
+const countsNew=(m,since)=>m.from!==me&&!m.reaction&&m.time>since&&!isBeacon(m);
+const unread=key=>msgs.filter(m=>tabOf(m)===key&&countsNew(m,lastRead[key]||0)).length;
+let newLine=null; // where "New messages" goes: {tab, since, go: scroll to it once drawn, seen: been past it}
+/** The open conversation is being looked at: what was unread gets the "New messages" line above it. True when there was any. */
+function markRead(live){
+  if(document.hidden||!msgsVisible())return false;
+  let fresh=false;
+  if(!live){
+    if(unread(msgTab)){newLine={tab:msgTab,since:lastRead[msgTab]||0,go:true};fresh=true}
+    else if(newLine&&newLine.tab!==msgTab)newLine=null;
+  }
+  lastRead[msgTab]=Date.now();try{localStorage.setItem('msgRead',JSON.stringify(lastRead))}catch{}
+  return fresh;
+}
+/** Open a conversation's tab, and remember it. */
+function openTab(k){msgTab=k;try{localStorage.setItem('msgTab',k)}catch{}markRead()}
+// ---- drafts: what's half typed stays with the channel or person it was for (until the page is closed) ----
+const drafts=new Map(); // conversation -> its text, for all but the one the box is for now
+let boxKey=null;        // the conversation the box is for: "ch2", "dm<number>", or "dm" with nobody picked
+let dmPin=null;         // who the text half typed on Direct is for: a message from someone else doesn't change it
+const pinned=()=>dmPin!=null&&(drafts.has('dm'+dmPin)||boxKey==='dm'+dmPin&&document.getElementById('txt').value)?dmPin:null;
+function boxFor(){
+  if(replyingTo){const r=replyingTo;return tabOf(r)==='dm'?'dm'+(r.from===me?r.to:r.from):tabOf(r)}
+  const dm=dmTarget(); return dm!=null?'dm'+dm:msgTab;
+}
+/** Swap the box's text when it's for another conversation now. True when it was. */
+function syncDraft(){
+  const k=boxFor(), t=document.getElementById('txt'), was=boxKey; if(k===was)return false;
+  boxKey=k; if(was==null)return true;
+  const kept=drafts.get(k)||''; drafts.delete(k);
+  if(was==='dm'&&t.value&&!kept&&k.startsWith('dm'))return true; // typed first, then picked who it's for
+  if(t.value)drafts.set(was,t.value);
+  t.value=kept; return true;
+}
+function draftMark(key){
+  const ks=[...drafts.keys()].filter(k=>key==='dm'?k.startsWith('dm'):k===key); if(!ks.length)return '';
+  const who=ks.filter(k=>k.length>2&&key==='dm').map(k=>label(+k.slice(2))).join(', '), t='Unsent draft'+(who?' to '+who:'');
+  return `<span class="dmark" role="img" title="${esc(t)}" aria-label="${esc(t)}">✎</span>`;
+}
+/** Send something other than what's typed (a GIF, a picture, a drawing) the way the box would, and keep what's typed. */
+function sendAside(text){
+  const t=document.getElementById('txt'), kept=t.value, k=boxKey;
+  t.value=text; document.getElementById('chat').onsubmit();
+  if(boxKey===k)t.value=kept; else if(kept)drafts.set(k,kept);
+  renderRoom();
+}
+/** Copy to the clipboard, also on a page opened over plain http from another device, where browsers offer no clipboard. */
+function copyText(text,done){
+  const old=()=>{
+    const a=document.createElement('textarea'), at=document.activeElement; a.value=text; a.style.cssText='position:fixed;opacity:0'; document.body.append(a); a.focus({preventScroll:true}); a.select();
+    let ok=false; try{ok=document.execCommand('copy')}catch{} a.remove(); at?.focus?.({preventScroll:true});
+    status(ok?done:'The browser didn\'t allow copying');
+  };
+  if(navigator.clipboard?.writeText)navigator.clipboard.writeText(text).then(()=>status(done),old); else old();
+}
 function renderMsgTabs(){
-  const tabs=msgTabs(); if(!tabs.some(t=>t.key===msgTab))msgTab=tabs[0].key;
-  const total=msgsVisible()?0:tabs.reduce((a,t)=>a+unread(t.key),0), mc=document.getElementById('mcount');
+  const tabs=msgTabs(); if(gotSnapshot&&!tabs.some(t=>t.key===msgTab))msgTab=tabs[0].key; // before that, the channels aren't known yet
+  syncDraft();
+  const isMuted=t=>t.key!=='dm'&&chMode(t.index)==='mute';
+  const total=msgsVisible()?0:tabs.reduce((a,t)=>a+(isMuted(t)?0:unread(t.key)),0), mc=document.getElementById('mcount');
   mc.textContent=total?(total>99?'99+':total):''; mc.setAttribute('aria-label',total?`${total} unread`:'');
-  document.getElementById('msgtabs').innerHTML=tabs.map(t=>{const n=t.key===msgTab?0:unread(t.key);
-    return `<button role="tab" data-mt="${t.key}" class="${t.key===msgTab?'on':''}" aria-selected="${t.key===msgTab}">${esc(t.name)}${n?`<span class="badge" aria-label="${n} unread">${n>99?'99+':n}</span>`:''}</button>`}).join('')
+  const bar=document.getElementById('msgtabs'), at=bar.scrollLeft, focused=bar.contains(document.activeElement)&&document.activeElement.dataset.mt;
+  bar.innerHTML=tabs.map(t=>{const n=t.key===msgTab?0:unread(t.key);
+    return `<button role="tab" data-mt="${t.key}" class="${t.key===msgTab?'on':''}" aria-selected="${t.key===msgTab}">${esc(t.name)}${n?`<span class="badge${isMuted(t)?' quiet':''}" aria-label="${n} unread${isMuted(t)?', muted':''}">${n>99?'99+':n}</span>`:''}${draftMark(t.key)}</button>`}).join('')
     +(caps.channels?`<button type="button" class="addch" id="chAdd" title="Add a channel, or rename, remove or share one" aria-label="Channels" aria-expanded="${chd.open}" aria-controls="chdlg">+</button>`:'');
+  bar.scrollLeft=at;
+  if(focused)bar.querySelector(`[data-mt="${focused}"]`)?.focus({preventScroll:true});
+  if(tabShown!==msgTab&&bar.clientWidth){tabShown=msgTab;showTab()}   // another channel opened: bring its tab into view, but leave it where it's scrolled otherwise
+  tabArrows(); renderBell();
+}
+// ---- more channels than fit: arrows at the ends, the mouse wheel, and the left and right keys ----
+let tabShown=null;
+/** The arrows show only on a side with more tabs. */
+function tabArrows(){
+  const bar=document.getElementById('msgtabs'), most=bar.scrollWidth-bar.clientWidth;
+  const l=document.getElementById('tabsL'), r=document.getElementById('tabsR'), over=most>(l.hidden?0:l.offsetWidth)+(r.hidden?0:r.offsetWidth)+1;
+  // over: still too many once the arrows' own room is given back, or they would come and go
+  l.hidden=!over||bar.scrollLeft<=1; r.hidden=!over||bar.scrollLeft>=most-1;
+}
+/** Scroll the open channel's tab into view (the + at the right covers part of the row). */
+function showTab(){
+  const bar=document.getElementById('msgtabs'), b=bar.querySelector('.on'); if(!b)return;
+  const left=b.offsetLeft-bar.offsetLeft, right=left+b.offsetWidth, plus=(document.getElementById('chAdd')?.offsetWidth||0)+8;
+  if(left<bar.scrollLeft+8)bar.scrollLeft=Math.max(0,left-24);
+  else if(right>bar.scrollLeft+bar.clientWidth-plus)bar.scrollLeft=right-bar.clientWidth+plus+24;
+}
+function scrollTabs(d){
+  const bar=document.getElementById('msgtabs'), to=bar.scrollLeft+d*Math.max(80,bar.clientWidth*.7);
+  if(bar.scrollTo)bar.scrollTo({left:to,behavior:'smooth'}); else bar.scrollLeft=to;
+}
+document.getElementById('tabsL').onclick=()=>scrollTabs(-1);
+document.getElementById('tabsR').onclick=()=>scrollTabs(1);
+{const bar=document.getElementById('msgtabs');
+  bar.addEventListener('scroll',tabArrows);
+  bar.addEventListener('wheel',e=>{
+    if(e.ctrlKey||Math.abs(e.deltaY)<=Math.abs(e.deltaX))return;  // zooming, or a touchpad already going sideways
+    const was=bar.scrollLeft; bar.scrollLeft+=e.deltaY*(e.deltaMode===1?30:1);
+    if(bar.scrollLeft!==was)e.preventDefault();
+  },{passive:false});
+  bar.addEventListener('keydown',e=>{
+    const d={ArrowLeft:-1,ArrowRight:1}[e.key]; if(!d||!e.target.dataset.mt)return; e.preventDefault();
+    const keys=msgTabs().map(t=>t.key), next=keys[(keys.indexOf(e.target.dataset.mt)+d+keys.length)%keys.length];
+    bar.querySelector(`[data-mt="${next}"]`)?.click(); bar.querySelector(`[data-mt="${next}"]`)?.focus({preventScroll:true});
+  });
+  if(window.ResizeObserver)new ResizeObserver(()=>tabArrows()).observe(document.getElementById('msgtabRow'));
 }
 function msgStatus(m){
   if(m.from===me&&!m.status&&m.path?.copies?.length)return heardTag(m.path.copies.length,[]);  // from history: no live status
@@ -2306,8 +2587,50 @@ $q.addEventListener('search',()=>{if(!$q.value)runSearch('')}); // the clear (x)
 // ---- chat look: who sent it (avatar and name colour), runs of one sender, and the day each message was sent ----
 let msgStick=true; // the chat is scrolled to its newest message: keep it there as messages and pictures come in
 {const el=document.getElementById('msgs');
-  el.addEventListener('scroll',()=>{msgStick=el.scrollHeight-el.scrollTop-el.clientHeight<60},{passive:true});
+  el.addEventListener('scroll',()=>{
+    msgStick=el.scrollHeight-el.scrollTop-el.clientHeight<60; showToNew();
+    if(el.scrollTop<80&&el.scrollHeight>el.clientHeight&&!older.get(msgTab)?.err)loadOlder();
+  },{passive:true});
   el.addEventListener('load',()=>{if(msgStick&&!mediaList&&!msgSearch)el.scrollTop=el.scrollHeight},true)}
+// ---- older messages: the page gets each conversation's newest, and asks for more when scrolled to the top ----
+const older=new Map(); // conversation with older ones still saved -> {busy, err}
+const SHOW_ROWS=200;
+let msgShow=SHOW_ROWS, msgsAbove=0; // how many of the open conversation's rows are drawn; how many loaded ones are above them
+function loadOlder(){
+  if(mediaList||msgSearch)return;
+  if(msgsAbove){msgShow+=100;drawAbove();return}
+  const tab=msgTab, o=older.get(tab), first=msgs.find(m=>tabOf(m)===tab); if(!o||o.busy||!first)return;
+  o.busy=true; o.err=''; drawAbove();
+  fetch(`/api/messages?${tab==='dm'?'direct=1':'channel='+tab.slice(2)}&before=${first.time}&id=${first.mid??0}`)
+    .then(r=>r.json().then(j=>r.ok?j:Promise.reject(new Error(j.error||('HTTP '+r.status)))))
+    .then(j=>{if(older.get(tab)!==o)return; // the history was loaded afresh meanwhile
+      const have=new Set(msgs.map(m=>m.mid)), got=j.messages.filter(m=>!have.has(m.mid));
+      msgs.unshift(...got); if(tab===msgTab)msgShow+=got.length;
+      if(!j.more)older.delete(tab)},e=>{o.err=e.message})
+    .finally(()=>{o.busy=false;if(tab===msgTab&&!mediaList&&!msgSearch)drawAbove()});
+}
+/** Draw again with more (or less) at the top, keeping what's being read where it is. */
+function drawAbove(){
+  const el=document.getElementById('msgs'), h=el.scrollHeight, top=el.scrollTop, edge=el.getBoundingClientRect().top;
+  const at=[...el.querySelectorAll('.row[data-mid]')].find(r=>r.getBoundingClientRect().bottom>edge), y=at?.querySelector('.bub')?.getBoundingClientRect().top;
+  msgStick=false; renderMsgs(); el.scrollTop=top+el.scrollHeight-h;
+  const now=at&&el.querySelector(`.row[data-mid="${at.dataset.mid}"] .bub`); // exactly: its name or day line may have come or gone
+  if(now&&y!=null)el.scrollTop+=now.getBoundingClientRect().top-y;
+  showToNew();
+}
+function olderRow(){
+  const o=older.get(msgTab); if(!o&&!msgsAbove)return '';
+  return `<div class="older">${o?.busy?'Loading older messages…':`${o?.err?`Couldn't load them: ${esc(o.err)}`:''}<button type="button" data-older>${o?.err?'Try again':'Load older messages'}</button>`}</div>`;
+}
+// ---- back to the newest: a button while scrolled up, with how many came in since ----
+let below=0;
+function showToNew(){
+  const el=document.getElementById('msgs'), b=document.getElementById('toNew');
+  if(msgStick){below=0;if(newLine?.tab===msgTab&&!newLine.go)newLine.seen=true}
+  b.hidden=!!mediaList||!!msgSearch||msgStick||!(below||el.scrollHeight-el.scrollTop-el.clientHeight>200);
+  b.textContent=below?`↓ ${below} new`:'↓ Newest';
+}
+document.getElementById('toNew').onclick=()=>{const el=document.getElementById('msgs');msgStick=true;el.scrollTop=el.scrollHeight;showToNew()};
 function badgeHue(num){return (Math.imul(num>>>0,0x9E3779B1)>>>0)%360} // a node's colour, the same on its badge, map marker and avatar
 /** A name's hue as the phone apps work it out (FNV-1a), for senders Watch has no node for (room posts). */
 function nameHue(s){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)>>>0}return h%360}
@@ -2329,27 +2652,30 @@ function dayLabel(t){
 function renderMsgs(){
   renderMsgTabs();
   const mb=document.getElementById('mediaBtn'); mb.classList.toggle('on',!!mediaList); mb.setAttribute('aria-pressed',mediaList?'true':'false');
-  if(mediaList){renderMedia();fillClips();return}
-  if(msgSearch){renderSearch();return}
+  if(mediaList){showToNew();renderMedia();fillClips();return}
+  if(msgSearch){showToNew();renderSearch();return}
   const el=document.getElementById('msgs'), all=msgs.filter(m=>tabOf(m)===msgTab), list=showBeacons?all:all.filter(m=>!isBeacon(m));
-  if(el.dataset.tab!==msgTab){el.dataset.tab=msgTab;msgStick=true}
+  if(el.dataset.tab!==msgTab){el.dataset.tab=msgTab;msgStick=true;msgShow=SHOW_ROWS;below=0}
   el.classList.toggle('dmv',msgTab==='dm');
   const hidden=all.length-list.length, nBeacons=showBeacons?all.filter(isBeacon).length:hidden;
   const foot=nBeacons?`<div class="empty beacons">${showBeacons?`Showing ${nBeacons} team beacon${nBeacons>1?'s':''} · <button type="button" data-beacons>Hide them</button>`:`${nBeacons} team beacon${nBeacons>1?'s':''} hidden · <button type="button" data-beacons>Show</button>`}</div>`:'';
-  if(!list.length){el.innerHTML=`<div class="empty">${msgTab==='dm'?'No direct messages yet. Click a node to send it one.':'No messages on this channel yet'}</div>${foot}`;return}
+  if(!list.length){msgsAbove=0;el.innerHTML=olderRow()+`<div class="empty">${msgTab==='dm'?'No direct messages yet. Click a node to send it one.':'No messages on this channel yet'}</div>${foot}`;showToNew();return}
   const top=el.scrollTop; let prev=null;
   // Reactions gather under the message they react to; one whose message isn't shown gets a slim row of its own
   const shown=new Set(list.map(m=>m.mid).filter(x=>x!=null)), rx=new Map();
   for(const m of list)if(m.reaction&&shown.has(m.replyTo)){if(!rx.has(m.replyTo))rx.set(m.replyTo,[]);rx.get(m.replyTo).push(m)}
-  el.innerHTML=foot+list.filter(m=>!(m.reaction&&shown.has(m.replyTo))).slice(-200).map(m=>{
-    const p=prev, day=dayKey(m.time)!==(p?dayKey(p.time):null)?`<div class="day" role="separator"><span>${esc(dayLabel(m.time))}</span></div>`:'';
+  const rows=list.filter(m=>!(m.reaction&&shown.has(m.replyTo))); msgsAbove=Math.max(0,rows.length-msgShow);
+  const firstNew=newLine?.tab===msgTab?rows.find(m=>countsNew(m,newLine.since)):null;
+  el.innerHTML=olderRow()+foot+rows.slice(-msgShow).map(m=>{
+    const p=prev, nl=m===firstNew?'<div class="newline" role="separator">New messages</div>':'';
+    const day=nl+(dayKey(m.time)!==(p?dayKey(p.time):null)?`<div class="day" role="separator"><span>${esc(dayLabel(m.time))}</span></div>`:'');
     const cont=!day&&p&&!p.reaction&&!m.reaction&&sameSender(p,m)&&m.time-p.time<5*60e3; prev=m;
     const who=msgTab==='dm'?(m.from===me?`You <small>→ ${esc(label(m.to))}</small>`:m.fromName?`${esc(m.fromName)} <small>in ${esc(label(m.from))}</small>`:`${esc(label(m.from))} <small>→ you</small>`):(m.from===me?'You':esc(senderName(m)));
     const peer=m.from===me?m.to:m.from, dmAttr=msgTab==='dm'?` data-peer="${peer}" title="Direct message ${esc(label(peer))}"`:'';
     const midAttr=m.mid!=null?` data-mid="${m.mid}"`:'';
     if(m.reaction)return day+`<div class="row react${m.from===me?' mine':''}"${dmAttr}${midAttr}><time>${hhmm(m.time)}</time><b class="who">${m.from===me?'You':esc(sender(m))}</b> reacted ${esc(m.text)}${m.quote?` to “${esc(clip(plainText(m.quote.text),60))}”`:''}${msgStatus(m)}</div>`;
     const pathBtn=m.path?`<button type="button" data-path="${m.mid}" title="Route: how it got here" aria-label="Route"${pathOpen===m.mid?' class="on"':''}>⤳</button>`:'';
-    const acts=m.mid!=null?`<span class="acts">${pathBtn}<button type="button" data-reply="${m.mid}" title="Reply" aria-label="Reply">↩</button><button type="button" data-react="${m.mid}" title="React" aria-label="React">☺</button></span>`:'';
+    const acts=m.mid!=null?`<span class="acts">${pathBtn}<button type="button" data-reply="${m.mid}" title="Reply" aria-label="Reply">↩</button><button type="button" data-react="${m.mid}" title="React" aria-label="React">☺</button><button type="button" data-copy="${m.mid}" title="Copy the text" aria-label="Copy the text">⧉</button></span>`:'';
     const quote=m.quote?`<span class="quote" data-goto="${m.replyTo}" title="Show the message this answers">↩ ${esc(quoteWho(m.quote))}: ${esc(clip(plainText(m.quote.text),80))}</span>`:'';
     const chips=rx.has(m.mid)?`<div class="rxs">${reactionChips(rx.get(m.mid))}</div>`:'';
     const picker=reactFor===m.mid?`<span class="picker">${REACTIONS.map(e=>`<button type="button" data-emoji="${e}" data-for="${m.mid}" aria-label="React ${e}">${e}</button>`).join('')}</span>`:'';
@@ -2357,6 +2683,11 @@ function renderMsgs(){
     const mine=m.from===me, hue=senderHue(m), av=mine?'':`<span class="av" aria-hidden="true">${esc(avatarText(senderName(m)))}</span>`;
     return day+`<div class="row msg${mine?' mine':''}${cont?' cont':''}"${dmAttr}${midAttr} style="--ah:${hue}">${av}<div class="col">${acts}<b class="who">${who}</b><div class="bub">${quote}${msgBody(m)}${route}${picker}</div><div class="meta"><time>${hhmm(m.time)}</time>${msgStatus(m)}${regionTag(m)}</div>${chips}</div></div>`}).join('');
   el.scrollTop=msgStick?el.scrollHeight:top;
+  if(newLine?.go&&newLine.tab===msgTab){ // more new ones than fit: start at the first of them
+    newLine.go=false; const nl=el.querySelector('.newline'), y=nl?nl.getBoundingClientRect().top-el.getBoundingClientRect().top:0;
+    if(y<0){el.scrollTop+=y-8;msgStick=false}
+  }
+  showToNew();
   fillClips();
   if(msgTab==='dm')renderComposer();
 }
@@ -2401,7 +2732,7 @@ function msgBody(m){
   if(c.lat!=null)return `<span class="coded" data-latlon="${c.lat},${c.lon}" title="Show it on the map${esc(raw)}">${esc(c.label)}</span>`;
   if(/^im3:/.test(m.text.trim()))return `<span class="coded" title="A picture sent from MeshCore Open (sent as “${esc(clip(m.text,60))}”)">${esc(c.label)}</span>${mcoSlot(m.text)}`;
   const cl=clipOf(m.text);
-  if(cl)return `<span class="coded" title="A ${cl.kind} sent from a phone app. The apps fetch it on request; Watch shows it once it hears its pieces, when someone fetches it on this channel or Watch asks for them${esc(raw)}">${esc(c.label)}</span>${clipSlot(cl,m.to>>>0===BROADCAST)}`;
+  if(cl)return `<span class="coded" title="A ${clipWord(cl.kind)} sent from a phone app. The apps fetch it on request; Watch ${cl.kind==='voice'?'plays':'shows'} it once it hears its pieces, when someone fetches it on this channel or Watch asks for them${esc(raw)}">${esc(c.label)}</span>${clipSlot(cl,m.to>>>0===BROADCAST)}`;
   if(/^im4:/.test(m.text.trim()))return `<span class="coded" title="A drawing sent from MeshCore Open${esc(raw)}">${esc(c.label)}</span>${mcoSlot(m.text)}`;
   return `<span class="coded" title="${c.kind==='gif'?'A GIF':'A clip'} sent from a phone app. Watch can't ${c.kind==='photo'||c.kind==='gif'?'show':'play'} it: open it in the app${esc(raw)}">${esc(c.label)}</span>`;
 }
@@ -2409,13 +2740,15 @@ function msgBody(m){
 const URL_RE=/\bhttps?:\/\/[^\s<>"'`]+[^\s<>"'`.,;:!?)\]]/g;
 const isPicUrl=u=>/^https?:\/\/[^/]+\/\S*\.(?:png|jpe?g|gif|webp|avif)(?:[?#]\S*)?$/i.test(u);
 const shownPics=new Set(); // picture links shown since the page opened
+/** Text with "@[Name]", as MeshCore apps write a mention, shown as @Name (yours lit). */
+const atHtml=t=>esc(t).replace(/@\[([^\[\]\n]{1,60})\]/g,(_,n)=>`<span class="at${n===esc(nodes.get(me)?.name||'')?' me':''}">@${n}</span>`);
 function linkify(text){
   let out='',at=0; const pics=[];
   for(const mt of String(text).matchAll(URL_RE)){
-    const u=mt[0]; out+=esc(text.slice(at,mt.index))+`<a href="${esc(u)}" target="_blank" rel="noopener noreferrer nofollow">${esc(u)}</a>`; at=mt.index+u.length;
+    const u=mt[0]; out+=atHtml(text.slice(at,mt.index))+`<a href="${esc(u)}" target="_blank" rel="noopener noreferrer nofollow">${esc(u)}</a>`; at=mt.index+u.length;
     if(isPicUrl(u)&&!pics.includes(u))pics.push(u);
   }
-  out+=esc(text.slice(at));
+  out+=atHtml(text.slice(at));
   return out+pics.slice(0,3).map(u=>{const host=new URL(u).host;
     return shownPics.has(u)?`<span class="mimg"><img src="${esc(u)}" alt="Picture from ${esc(host)}" loading="lazy" referrerpolicy="no-referrer" data-pic></span>`
       :`<button type="button" class="showpic" data-showpic="${esc(u)}" title="Loads it from ${esc(host)}, which then sees this computer's address">🖼 Show picture</button>`}).join(' ');
@@ -2554,10 +2887,14 @@ const PHOTO_LEVELS=[{id:'standard',label:'Standard',bytes:2750},{id:'more',label
 const PHOTO_PIECE=156, PHOTO_PIECE_SECS=0.9; // a piece's data; about how far apart pieces go out on MediaMesh
 /** The channel a photo would go to: the open channel tab, not a reply or a direct message. */
 function photoTab(){if(replyingTo||dmTarget()!=null||msgTab==='dm')return null;return msgTabs().find(x=>x.key===msgTab&&x.key!=='dm')||null}
+/** Where a MediaMesh photo would go: the open channel tab, or the node a direct message is going to (not a reply). */
+function photoTarget(){if(replyingTo)return null;const dm=dmTarget();if(dm!=null)return {to:dm,name:nodes.get(dm)?.name||label(dm)};const t=photoTab();return t?{channel:t.index,name:t.name}:null}
 /** Why a MediaMesh photo can't go from here ('' when it can). */
 function photoWhyNot(){
-  if(radioKind!=='meshcore'||!caps.photos||!channelData)return 'MediaMesh photos need a MeshCore radio whose firmware sends channel data';
-  const t=photoTab(); if(!t)return 'MediaMesh photos go on a channel: direct messages and replies take the small picture';
+  if(radioKind!=='meshcore'||!caps.photos)return 'MediaMesh photos need a MeshCore radio that can send them';
+  const t=photoTarget(); if(!t)return msgTab==='dm'?'Pick who to send it to first':'MediaMesh photos go on a channel or in a direct message: replies take the small picture';
+  if(t.to!=null)return typeof VideoEncoder!=='function'||typeof Worker!=='function'?'This browser can’t encode AV1 photos: use Chrome or Edge':'';
+  if(!channelData)return 'MediaMesh photos on a channel need a MeshCore radio whose firmware sends channel data';
   if(/^#?public$/i.test(String(t.name||'').trim()))return 'Photos aren’t sent on the Public channel: use a channel for media, such as #mediamesh';
   if(typeof VideoEncoder!=='function'||typeof Worker!=='function')return 'This browser can’t encode AV1 photos: use Chrome or Edge';
   return '';
@@ -2595,15 +2932,16 @@ function renderPhoto(el){
     ${r?`<div class="pd-fit">${r.width}×${r.height} · ${n} pieces · ${r.payload.length.toLocaleString('en-US')} bytes · about ${fmtSecs(n*PHOTO_PIECE_SECS)} on air</div>`:''}
     ${pic.pbusy?`<div class="pd-fit" id="pdStatus">Encoding… ${esc(pic.pbusy)}</div>`:''}
     ${why?`<div class="err">${esc(why)}</div>`:''}${pic.perr?`<div class="err" role="alert">${esc(pic.perr)}</div>`:''}
-    <div class="pd-acts"><span>Announced on this channel, then its pieces go out on MediaMesh, as the phone apps send photos. Listeners who miss some ask for them, and Watch answers.</span><button type="button" class="go" id="pdSend" ${!r||why||pic.pbusy?'disabled':''}>Send</button></div>`;
+    <div class="pd-acts"><span>${photoTarget()?.to!=null?`Announced to ${esc(photoTarget().name)} in a direct message, as the phone apps send photos. Their app asks for it, and Watch sends the pieces along the route to their radio, on MediaMesh.`:'Announced on this channel, then its pieces go out on MediaMesh, as the phone apps send photos. Listeners who miss some ask for them, and Watch answers.'}</span><button type="button" class="go" id="pdSend" ${!r||why||pic.pbusy?'disabled':''}>Send</button></div>`;
   if(typing){const c=document.getElementById('pdCap');c.focus();c.setSelectionRange(c.value.length,c.value.length)}
 }
 /** Send the photo encoded: announced on the channel, then its pieces (the server does both). */
 function sendPhoto(){
-  const r=pic.photo, t=photoTab(); if(!r||!t||photoWhyNot())return;
+  const r=pic.photo, t=photoTarget(); if(!r||!t||photoWhyNot())return;
   if(document.getElementById('send').disabled){status(linkStatus?.state==='connected'?'Choose a channel first':'Connect the radio to send a photo');return}
   let bin=''; for(const b of r.payload)bin+=String.fromCharCode(b);
-  send({type:'sendPhoto',channel:t.index,data:btoa(bin),aspect:r.aspect,caption:pic.caption.trim()});
+  send({type:'sendPhoto',...(t.to!=null?{to:t.to}:{channel:t.channel}),data:btoa(bin),aspect:r.aspect,caption:pic.caption.trim()});
+  if(t.to!=null&&msgTab!=='dm'){openTab('dm');renderMsgs()} // as a direct text does
   pic.caption=''; closePic(); document.getElementById('txt').focus(); status('Sending the photo…');
 }
 /** Send the fitted picture where the message box would: as channel data on a channel (when the radio can), else as text. */
@@ -2615,7 +2953,7 @@ function sendPic(){
   if(document.getElementById('send').disabled){status(linkStatus?.state==='connected'?'Choose who to send it to first':'Connect the radio to send a picture');return}
   if(b.how==='data'){const tab=msgTabs().find(x=>x.key===msgTab); if(!tab)return;
     send({type:'sendPicture',data:btoa(String.fromCharCode(...r.enc.app)),channel:tab.index})}
-  else{const t=document.getElementById('txt'), kept=t.value; t.value=r.enc.text; document.getElementById('chat').onsubmit(); t.value=kept; renderRoom()}
+  else sendAside(r.enc.text);
   closePic(); document.getElementById('txt').focus(); if(dropped)status('Sent as its own message, not as a reply: MeshCore Open shows pictures only that way');
 }
 document.getElementById('picBtn').onclick=()=>pic.open?closePic():document.getElementById('picFile').click();
@@ -2745,7 +3083,7 @@ function sendDraw(){
   if(document.getElementById('send').disabled){status(linkStatus?.state==='connected'?'Choose who to send it to first':'Connect the radio to send a drawing');return}
   if(b.how==='data'){const tab=msgTabs().find(x=>x.key===msgTab); if(!tab)return;
     send({type:'sendPicture',data:btoa(String.fromCharCode(...e.app)),channel:tab.index})}
-  else{const t=document.getElementById('txt'), kept=t.value; t.value=e.text; document.getElementById('chat').onsubmit(); t.value=kept; renderRoom()}
+  else sendAside(e.text);
   draw.figs=[]; draw.undone=[]; draw.enc=null; draw.err=''; closeDraw(); document.getElementById('txt').focus();
   if(dropped)status('Sent as its own message, not as a reply: MeshCore Open shows drawings only that way');
 }
@@ -2768,7 +3106,8 @@ document.getElementById('drawBtn').onclick=()=>draw.open?closeDraw():openDraw();
     else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='y'){e.preventDefault();drawRedo()}});
 }
 function showPicBtn(){const mc=radioKind==='meshcore';document.getElementById('picBtn').hidden=!mc;document.getElementById('drawBtn').hidden=!mc;
-  if(!mc&&pic.open)closePic();if(!mc&&draw.open)closeDraw()}
+  document.getElementById('micBtn').hidden=!(mc&&caps.photos&&channelData);
+  if(!mc&&pic.open)closePic();if(!mc&&draw.open)closeDraw();if(!(mc&&caps.photos&&channelData)&&voice.open)closeVoice()}
 // ---- GIFs: GIPHY search (the server asks GIPHY, src/gifs.ts); sent as "g:<id>" on MeshCore, as MeshCore Open does, or as its link ----
 const GIF_PATTERNS=[/^g:([A-Za-z0-9_-]{1,64})$/,
   /^https?:\/\/(?:media\d?|i)\.giphy\.com\/media\/(?:v1\.[A-Za-z0-9_.-]+\/)?([A-Za-z0-9_-]{1,64})\/[A-Za-z0-9_.-]+\.(?:gif|webp)(?:\?\S*)?$/,
@@ -2814,10 +3153,8 @@ function renderGifs(){
 /** Send a GIF where the message box would send: the channel, the person, or as a reply. */
 function sendGif(id){
   if(document.getElementById('send').disabled){status(linkStatus?.state==='connected'?'Choose who to send it to first':'Connect the radio to send a GIF');return}
-  const t=document.getElementById('txt'), kept=t.value;
-  t.value=radioKind==='meshcore'?'g:'+id:gifUrl(id);
-  document.getElementById('chat').onsubmit();
-  t.value=kept; renderRoom(); closeGifs(); t.focus();
+  sendAside(radioKind==='meshcore'?'g:'+id:gifUrl(id));
+  closeGifs(); document.getElementById('txt').focus();
 }
 document.getElementById('gifBtn').onclick=()=>gifP.open?closeGifs():openGifs();
 {const el=document.getElementById('gifdlg');
@@ -2840,13 +3177,15 @@ document.getElementById('msgs').addEventListener('error',e=>{const i=e.target;if
   if(i.dataset.gif!=null)i.outerHTML='<span class="nogif">Couldn\'t load it: is this computer online?</span>';
   else if(i.dataset.pic!=null)i.outerHTML='<span class="nogif">Couldn\'t load the picture.</span>'},true);
 // ---- media: photos and videos caught by listening (src/media.ts), and the list of every media message ----
-/** The photo or video a message announces (VI1:/VV1:): its session id and how many pieces it has. */
+/** The photo, video or Codec2 voice clip a message announces (VI1:/VV1:/VE3:): its session id and how many pieces it has. */
 function clipOf(text){
-  const m=/^(VI1|VV1):([0-9a-z]+):([0-9a-z]+):([0-9a-z]+):([0-9a-z]+)(?:\s|$)/.exec(String(text||'').trim()); if(!m)return null;
-  const sid=parseInt(m[2],36), n=parseInt(m[4],36);
+  const m=/^(VI1|VV1|VE3):([0-9a-z]+):([0-9a-z]+):([0-9a-z]+):([0-9a-z]+)(?:\s|$)/.exec(String(text||'').trim()); if(!m)return null;
+  const sid=parseInt(m[2],36), n=parseInt(m[4],36), mode=parseInt(m[3],36);
   if(!(sid<=0xffffffff)||!(n>=1&&n<=255)||m[2].length>7)return null;
-  return {kind:m[1]==='VI1'?'photo':'video', sid:sid.toString(16).padStart(8,'0'), pieces:n};
+  if(m[1]==='VE3'&&!(mode>=0&&mode<=6))return null;
+  return {kind:m[1]==='VI1'?'photo':m[1]==='VV1'?'video':'voice', sid:sid.toString(16).padStart(8,'0'), pieces:n};
 }
+const clipWord=k=>k==='voice'?'voice clip':k;
 const clips=new Map(); // sid -> {state:'loading'|'done'|'none', have, pieces, complete, thumb, photo (image URLs), why, stale}
 const mediaFetches=new Map(); // sid -> the latest {state:'asking'|'failed', asks, asked, have, pieces, error} of asking for its pieces
 const mediaSends=new Map(); // sid -> the latest {state, sent, pieces, error} of sending a photo from here, or answering for it
@@ -2855,6 +3194,7 @@ function sendHtml(sid){
   const s=mediaSends.get(sid); if(!s)return '';
   const t=s.state==='announcing'?'📤 Announcing…':s.state==='pushing'?`📤 Sending ${s.sent} of ${s.pieces} pieces…`
     :s.state==='answering'?`📤 Answering a request: ${s.sent} of ${s.pieces} pieces`:s.state==='sent'?'📤 Sent'
+    :s.state==='offered'?'📤 Sent: the pieces go when their app asks for them'
     :`Stopped after ${s.sent} of ${s.pieces} pieces${s.error?': '+s.error:''}`;
   return `<span class="fetch${s.state==='failed'?' err':''}">${esc(t)}</span>`;
 }
@@ -2862,6 +3202,7 @@ function onMediaSend(s){mediaSends.set(s.sid,s);paintClip(s.sid)}
 const clipSlot=(c,chan)=>`<span class="mimg" data-sid="${c.sid}" data-kind="${c.kind}" data-pieces="${c.pieces}"${chan?' data-chan="1"':''}>${clipHtml(c.sid,c.kind,c.pieces,chan)}</span>`;
 function clipHtml(sid,kind,pieces,chan){
   const c=clips.get(sid), ask=(chan?fetchHtml(sid,kind,c):'')+sendHtml(sid);
+  if(kind==='voice')return voiceHtml(sid,c,pieces)+ask;
   if(!c||c.state==='none'||(c.state==='loading'&&!c.thumb&&!c.photo))return ask;
   const img=c.photo||c.thumb, of=`${c.have} of ${c.pieces||pieces} pieces heard`;
   const pic=img?`<img src="${img}" data-view="${sid}" class="${c.photo?'':'thumb'}" alt="${kind==='video'?'Video preview':'Photo'}" title="${c.photo?'Show it larger':kind==='video'?'The video\'s preview: Watch can\'t play videos':'A preview, while the rest is on its way'}">`:'';
@@ -2877,7 +3218,7 @@ function fetchHtml(sid,kind,c){
     return `<span class="fetch">📥 ${what}</span>`;
   }
   const why=f?.state==='failed'&&f.error?`<span class="err">${esc(f.error)}</span>`:'';
-  return `<span class="fetch"><button class="act" data-fetch="${sid}" title="Ask on this channel for the pieces Watch hasn't heard. Whoever has the ${kind} sends them, which uses some of the channel's airtime">📥 ${why?'Try again':'Get '+kind}</button>${why}</span>`;
+  return `<span class="fetch"><button class="act" data-fetch="${sid}" title="Ask on this channel for the pieces Watch hasn't heard. Whoever has the ${clipWord(kind)} sends them, which uses some of the channel's airtime">📥 ${why?'Try again':'Get '+clipWord(kind)}</button>${why}</span>`;
 }
 function askClip(sid){mediaFetches.set(sid,{state:'asking',asks:0,asked:0});lastFetch=sid;paintClip(sid);send({type:'fetchMedia',sid})}
 let lastFetch=null;
@@ -2919,6 +3260,7 @@ async function loadClip(sid){
   try{
     const r=await fetch('/api/media/'+sid); const j=await r.json();
     if(!r.ok){c.state='none';return}
+    if(j.kind==='voice'){await loadVoice(c,j);c.state='done';return}
     Object.assign(c,{have:j.have,pieces:j.pieces,complete:j.complete});
     const parts=clipParts(b64bytes(j.data),j.complete);
     try{
@@ -2932,6 +3274,129 @@ async function loadClip(sid){
   finally{paintClip(sid); if(c.stale)loadClip(sid)}
 }
 function paintClip(sid){for(const el of document.querySelectorAll(`#msgs .mimg[data-sid="${sid}"]`))el.innerHTML=clipHtml(sid,el.dataset.kind,+el.dataset.pieces,!!el.dataset.chan)}
+// ---- voice clips: Codec2 (codec2-voice.js and vendor/codec2, loaded the first time one is shown), played by one shared player ----
+let codec2Load=null;
+function loadCodec2(){return codec2Load||=(window.Codec2Voice?Promise.resolve():addScript('codec2-voice.js')).then(()=>window.Codec2Voice.load()).then(()=>window.Codec2Voice).catch(e=>{codec2Load=null;throw new Error('Watch couldn’t load its voice codec')})}
+const fmtClock=s=>{s=Math.max(0,Math.round(s||0));return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`};
+/** A voice clip's pieces (what /api/media/:sid gives) decoded to something to play: gaps are silence. */
+async function loadVoice(c,j){
+  Object.assign(c,{have:j.have,pieces:j.pieces,complete:j.complete});
+  if(!j.have)return;
+  try{
+    const C=await loadCodec2(), w=C.clipWav(j.parts.map(p=>p==null?null:b64bytes(p)),j.mode);
+    if(c.audio&&voice.player.src!==c.audio)URL.revokeObjectURL(c.audio);
+    c.audio=URL.createObjectURL(new Blob([w],{type:'audio/wav'})); c.secs=(w.length-44)/2/C.PLAY_RATE; c.why='';
+  }catch(e){c.why=`${j.complete?'All':j.have+' of '+j.pieces} pieces heard, but ${e.message[0].toLowerCase()+e.message.slice(1)}`}
+}
+function voiceHtml(sid,c,pieces){
+  if(!c||c.state==='none'||(!c.audio&&!c.why))return c?.state==='loading'&&c.have?`<span class="vnote">📥 ${c.have} of ${c.pieces||pieces} pieces heard</span>`:'';
+  const p=voice.player, on=p.sid===sid&&!p.paused;
+  const btn=c.audio?`<button type="button" class="act vplay" data-play="${sid}" aria-pressed="${on}" aria-label="${on?'Pause':'Play'} the voice clip" title="${on?'Pause':'Play'}">${on?'⏸':'▶'} <span class="vt">${fmtClock(p.sid===sid&&(on||p.time>0)?p.time:c.secs)}</span></button>`:'';
+  const note=c.why?esc(c.why):c.complete?'':`📥 ${c.have} of ${c.pieces||pieces} pieces heard: the missing ones play as silence`;
+  return btn+(note?`<span class="vnote" title="Pieces are heard when someone fetches the voice clip on this channel">${note}</span>`:'');
+}
+/** Play or pause a clip: one at a time, in an Audio element outside the list, so a redraw doesn't stop it. */
+function playVoice(sid){
+  const c=clips.get(sid), p=voice.player; if(!c?.audio)return;
+  if(p.sid===sid&&p.el){if(p.el.paused)Promise.resolve(p.el.play()).catch(()=>{});else p.el.pause();return}
+  const was=p.sid; if(p.el){p.el.pause();p.el.onpause=p.el.onplay=p.el.ontimeupdate=p.el.onended=null}
+  const el=p.el=new Audio(c.audio); p.sid=sid; p.src=c.audio; p.time=0; p.paused=true;
+  el.onplay=()=>{p.paused=false;paintClip(sid)}; el.onpause=()=>{p.paused=true;paintClip(sid)};
+  el.onended=()=>{p.paused=true;p.time=0;paintClip(sid)};
+  el.ontimeupdate=()=>{p.time=el.currentTime;for(const t of document.querySelectorAll(`#msgs [data-play="${sid}"] .vt`))t.textContent=fmtClock(p.time)};
+  if(was&&was!==sid)paintClip(was);
+  Promise.resolve(el.play()).catch(e=>status('Couldn’t play it: '+(e?.message||e)));
+}
+// ---- recording one and sending it (MeshCore, on a channel, on MediaMesh): the mic, levelled and encoded as Codec2 1200 ----
+const voice={open:false,state:'idle',secs:0,clip:null,url:'',err:'',caption:'',rec:null,level:0,
+  player:{el:null,sid:null,src:'',time:0,paused:true}};
+const VOICE_MAX=20;
+/** Why a voice clip can't go from here ('' when it can). */
+function voiceWhyNot(){
+  if(radioKind!=='meshcore'||!caps.photos||!channelData)return 'Voice clips need a MeshCore radio whose firmware sends channel data';
+  const t=photoTab(); if(!t)return 'Voice clips go on a channel, not in direct messages or replies';
+  if(/^#?public$/i.test(String(t.name||'').trim()))return 'Voice clips aren’t sent on the Public channel: use a channel for media, such as #mediamesh';
+  if(!canEditSettings)return 'Voice clips can only be sent from the PC running Meshtastic Watch';
+  if(!navigator.mediaDevices?.getUserMedia)return 'This browser can’t record here: it needs a secure page (http://localhost counts)';
+  return '';
+}
+function openVoice(){
+  closeGifs(); if(pic.open)closePic(); if(draw.open)closeDraw();
+  Object.assign(voice,{open:true,state:'idle',secs:0,clip:null,err:''}); if(voice.url){URL.revokeObjectURL(voice.url);voice.url=''}
+  document.getElementById('voicedlg').hidden=false; document.getElementById('micBtn').setAttribute('aria-expanded','true'); renderVoice();
+  document.getElementById('vdRec')?.focus();
+}
+function closeVoice(){
+  stopRecording(true); voice.open=false;
+  document.getElementById('voicedlg').hidden=true; document.getElementById('micBtn').setAttribute('aria-expanded','false');
+}
+async function startRecording(){
+  if(voiceWhyNot())return renderVoice();
+  voice.err=''; voice.clip=null; if(voice.url){URL.revokeObjectURL(voice.url);voice.url=''}
+  let stream;
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}})}
+  catch(e){voice.err=e?.name==='NotAllowedError'?'The microphone is blocked: allow it for this page in the browser, then try again':'Couldn’t open the microphone'+(e?.message?': '+e.message:'');return renderVoice()}
+  if(!voice.open){stream.getTracks().forEach(t=>t.stop());return}
+  const ctx=new AudioContext(), src=ctx.createMediaStreamSource(stream), node=ctx.createScriptProcessor(4096,1,1), chunks=[];
+  const rec=voice.rec={stream,ctx,src,node,chunks,rate:ctx.sampleRate,started:performance.now(),timer:0};
+  node.onaudioprocess=e=>{if(voice.rec!==rec)return; const d=e.inputBuffer.getChannelData(0); chunks.push(new Float32Array(d));
+    let pk=0; for(let i=0;i<d.length;i+=8)pk=Math.max(pk,Math.abs(d[i])); voice.level=pk};
+  src.connect(node); node.connect(ctx.destination); // the processor only runs when connected; it outputs silence
+  voice.state='rec'; voice.secs=0; renderVoice();
+  rec.timer=setInterval(()=>{
+    voice.secs=(performance.now()-rec.started)/1000;
+    const t=document.getElementById('vdTime'), m=document.querySelector('#voicedlg .vd-meter i');
+    if(t)t.textContent=`${fmtClock(voice.secs)} / ${fmtClock(VOICE_MAX)}`; if(m)m.style.width=Math.min(100,Math.round(voice.level*140))+'%';
+    if(voice.secs>=VOICE_MAX)stopRecording();
+  },200);
+}
+/** Stop the mic; then encode what was recorded (unless `discard`). */
+function stopRecording(discard){
+  const rec=voice.rec; if(!rec)return; voice.rec=null; clearInterval(rec.timer);
+  try{rec.src.disconnect();rec.node.disconnect()}catch{} rec.stream.getTracks().forEach(t=>t.stop()); rec.ctx.close().catch(()=>{});
+  if(discard){voice.state='idle';return}
+  const n=rec.chunks.reduce((a,c)=>a+c.length,0), x=new Float32Array(n); let o=0; for(const c of rec.chunks){x.set(c,o);o+=c.length}
+  if(n<rec.rate*0.5){voice.state='idle';voice.err='That was too short: hold on to the button a little longer';return renderVoice()}
+  voice.state='encoding'; renderVoice();
+  loadCodec2().then(C=>{
+    const r=C.encodeRecording(x,rec.rate), w=C.clipWav(C.splitPieces(r.data,r.mode),r.mode);
+    if(!voice.open)return;
+    voice.clip=r; voice.url=URL.createObjectURL(new Blob([w],{type:'audio/wav'})); voice.state='ready'; renderVoice();
+  },e=>{voice.state='idle';voice.err=e.message;renderVoice()});
+}
+function renderVoice(){
+  const el=document.getElementById('voicedlg'); if(!voice.open)return;
+  const why=voiceWhyNot(), t=photoTab(), r=voice.clip, n=r?Math.ceil(r.data.length/PHOTO_PIECE):0, typing=document.activeElement?.id==='vdCap';
+  const rec=voice.state==='rec', busy=voice.state==='encoding';
+  const body=voice.state==='ready'&&r?`<audio controls src="${voice.url}" aria-label="The clip as listeners will hear it"></audio>
+      <div class="pd-ctl"><label for="vdCap">Caption</label><input id="vdCap" maxlength="80" autocomplete="off" placeholder="optional" value="${esc(voice.caption)}"></div>`
+    :`<div class="vd-rec"><button type="button" id="vdRec" class="${rec?'on':''}"${why||busy?' disabled':''} aria-pressed="${rec}">${rec?'■ Stop':'● Record'}</button>
+      <span class="vd-time" id="vdTime">${rec?`${fmtClock(voice.secs)} / ${fmtClock(VOICE_MAX)}`:busy?'Encoding…':`Up to ${VOICE_MAX} s`}</span>${rec?'<span class="vd-meter" aria-hidden="true"><i></i></span>':''}</div>`;
+  el.innerHTML=`<div class="pd-hd"><b>Send a voice clip</b><small>${t?esc(t.name):''}</small><button type="button" class="x" id="vdX" title="Close (Esc)" aria-label="Close">×</button></div>
+    <div class="pd-body" style="flex-direction:column;align-items:stretch;gap:8px">${body}</div>
+    ${r&&voice.state==='ready'?`<div class="pd-fit">${r.seconds} s · ${n} piece${n===1?'':'s'} · ${r.data.length.toLocaleString('en-US')} bytes (Codec2 1200) · about ${fmtSecs(n*PHOTO_PIECE_SECS)} on air</div>`:''}
+    ${why?`<div class="err">${esc(why)}</div>`:''}${voice.err?`<div class="err" role="alert">${esc(voice.err)}</div>`:''}
+    <div class="pd-acts"><span>Announced on this channel, then its pieces go out on MediaMesh, as the phone apps send voice clips. Listeners who miss some ask for them, and Watch answers.</span>${voice.state==='ready'?'<button type="button" id="vdAgain">Record again</button>':''}<button type="button" class="go" id="vdSend" ${voice.state!=='ready'||why?'disabled':''}>Send</button></div>`;
+  if(typing){const c=document.getElementById('vdCap');c.focus();c.setSelectionRange(c.value.length,c.value.length)}
+}
+/** Send the clip recorded: announced on the channel, then its pieces (the server does both). */
+function sendVoice(){
+  const r=voice.clip, t=photoTab(); if(!r||!t||voiceWhyNot())return;
+  if(document.getElementById('send').disabled){status(linkStatus?.state==='connected'?'Choose a channel first':'Connect the radio to send a voice clip');return}
+  let bin=''; for(const b of r.data)bin+=String.fromCharCode(b);
+  send({type:'sendVoice',channel:t.index,data:btoa(bin),seconds:r.seconds,caption:voice.caption.trim()});
+  voice.caption=''; closeVoice(); document.getElementById('txt').focus(); status('Sending the voice clip…');
+}
+document.getElementById('micBtn').onclick=()=>voice.open?closeVoice():openVoice();
+{const el=document.getElementById('voicedlg');
+  el.addEventListener('click',e=>{const id=e.target.closest('button')?.id;
+    if(id==='vdX'){closeVoice();document.getElementById('micBtn').focus()}
+    else if(id==='vdRec'){voice.state==='rec'?stopRecording():startRecording()}
+    else if(id==='vdAgain'){voice.state='idle';voice.clip=null;renderVoice();startRecording()}
+    else if(id==='vdSend')sendVoice()});
+  el.addEventListener('input',e=>{if(e.target.id==='vdCap')voice.caption=e.target.value});
+  el.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();closeVoice();document.getElementById('micBtn').focus()}});
+}
 /** After the messages are drawn: fetch what Watch has of each photo or video shown. */
 function fillClips(){for(const el of document.querySelectorAll('#msgs .mimg[data-sid]')){const sid=el.dataset.sid;if(!clips.has(sid))loadClip(sid)}}
 /** More pieces of a clip were heard. */
@@ -2993,24 +3458,47 @@ function react(mid,emoji){
   send({type:'send',text:emoji,replyTo:mid,reaction:true});
 }
 function gotoMsg(mid){
-  const r=document.querySelector(`#msgs .row[data-mid="${mid}"]`);
-  if(!r){status('That message is older than the ones shown here');return}
+  const find=()=>document.querySelector(`#msgs .row[data-mid="${mid}"]`);
+  let r=find(); if(!r&&msgsAbove&&msgs.some(m=>m.mid===mid)){msgShow=Infinity;renderMsgs();r=find()}
+  if(!r){status('That message is older than the ones shown here: scroll up to load more');return}
   r.scrollIntoView?.({block:'nearest'}); r.classList.add('flash'); setTimeout(()=>r.classList.remove('flash'),1500);
 }
 /** The other side of the most recent direct message (who "Reply" goes to on the Direct tab). */
 function lastDmPeer(){for(let i=msgs.length-1;i>=0;i--){const m=msgs[i];if(tabOf(m)==='dm')return m.from===me?m.to:m.from}return null}
 /** Who a message typed now goes to: the selected node, else on the Direct tab the last DM partner; null = the channel. */
-function dmTarget(){const t=document.getElementById('txt');if(t.dataset.to)return +t.dataset.to;return msgTab==='dm'?lastDmPeer():null}
+/** How a direct message to this node goes, for the message box: " · via a1 › b2", " · flood"; nothing by its saved path. */
+function dmVia(num){const r=repRoutes.get(num);return !r?'':r.mode==='flood'?' · flood':r.path?` · via ${r.path.split(',').join(' › ')}`:' · direct range only'}
+/** The route button by the message box: lit when a route is chosen for where the message goes. */
+function renderPathBtn(){
+  const b=document.getElementById('pathBtn'), dm=dmTarget(), tab=msgTabs().find(x=>x.key===msgTab);
+  b.hidden=radioKind!=='meshcore'||!caps.login;
+  b.classList.toggle('on',dm!=null?repRoutes.has(dm)||mediaRoutes.has(dm):!!setField(`mediaPath.ch.${tab?.index}`)?.value);
+}
+/** Goes to where the route is chosen: the contact's card for a direct message, the channel's path in Settings. */
+function openRoute(){
+  const dm=dmTarget(), tab=msgTabs().find(x=>x.key===msgTab);
+  if(dm!=null){cardTab='info';selectNode(dm,false);const el=document.querySelector(`#card [data-rroute="${dm}"]`)||document.querySelector('#card .rroute');el?.scrollIntoView?.({block:'center'});el?.focus?.();return}
+  if(msgTab==='dm')return status('Pick who to send to first, then choose the route');
+  const key=`mediaPath.ch.${tab?.index}`;
+  if(!setField(key))return status(/^#?public$/i.test((tab?.name||'').trim())?'Messages on Public always flood, and photos and voice clips aren\'t sent there: no path to set':'This radio can\'t send along a set path on a channel');
+  openSettings();
+  const i=$sp().querySelector(`[data-set="${key}"]`); i?.scrollIntoView?.({block:'center'}); i?.focus();
+  status(`Texts on ${tab.name} always flood: the path is for its photos and voice clips`);
+}
+document.getElementById('pathBtn').onclick=openRoute;
+function dmTarget(){const t=document.getElementById('txt');if(t.dataset.to)return +t.dataset.to;return msgTab==='dm'?pinned()??lastDmPeer():null}
 function renderComposer(){
+  if(syncDraft())renderMsgTabs();
   const t=document.getElementById('txt'), b=document.getElementById('send'), dm=dmTarget();
   const radioUp=sock?.readyState===1&&linkStatus?.state==='connected';
   const tab=msgTabs().find(x=>x.key===msgTab);
   renderReplyBar();
   if(replyingTo)t.placeholder=`Reply to ${replyingTo.from===me?'your message':sender(replyingTo)}…  (Esc to cancel)`;
-  else if(dm!=null&&t.dataset.to)t.placeholder=`Direct message to ${label(dm)}  (click the map to cancel)`;
-  else if(dm!=null)t.placeholder=`Reply to ${label(dm)}  (click a message or node to change)`;
+  else if(dm!=null&&t.dataset.to)t.placeholder=`Direct message to ${label(dm)}${dmVia(dm)}  (click the map to cancel)`;
+  else if(dm!=null)t.placeholder=`Reply to ${label(dm)}${dmVia(dm)}  (click a message or node to change)`;
   else if(msgTab==='dm')t.placeholder='Click a node to send it a direct message';
   else{const r=tab?.index!=null?channelRegion(tab.index):null; t.placeholder=`Message ${tab?tab.name:'channel'}…${r?` · region ${r}`:r===''&&radioSettings?.fields?.find(x=>x.key==='region.name')?.value?' · no region':''}`}
+  renderPathBtn();
   b.disabled=!radioUp||(msgTab==='dm'&&dm==null&&!replyingTo);
   document.querySelectorAll('#msgs .row[data-peer]').forEach(r=>r.classList.toggle('to',+r.dataset.peer===dm));
   renderRoom();
@@ -3043,7 +3531,65 @@ function renderRoom(){
 }
 /** Past this many bytes a message gets the "long message" note (it takes several times the airtime of a short one). */
 const LONG_BYTES=80;
-document.getElementById('txt').addEventListener('input',renderRoom);
+document.getElementById('txt').addEventListener('input',e=>{
+  if(msgTab==='dm'&&!e.target.dataset.to&&!replyingTo)dmPin=e.target.value&&/^dm\d/.test(boxKey)?+boxKey.slice(2):null;
+  renderRoom()});
+// ---- typing @ on a channel: names to pick from, those who wrote here first ----
+const atPick={el:null,items:[],i:0,from:0};
+/** The @ and what follows it, just before the cursor: {q, from}. */
+function atTyped(t){
+  const end=t.selectionStart; if(end==null||end!==t.selectionEnd)return null;
+  const m=/(?:^|[\s(])@([^@\[\]\n]{0,30})$/.exec(t.value.slice(0,end));
+  return m?{q:m[1],from:end-m[1].length-1}:null;
+}
+function atNames(q){
+  if(/^\s/.test(q))return []; // "meet @ 6"
+  const found=new Map(), add=(name,note)=>{if(name&&!/[\[\]\n]/.test(name)&&!found.has(name))found.set(name,note)};
+  for(let i=msgs.length-1;i>=0;i--){const m=msgs[i];if(tabOf(m)===boxKey&&m.from!==me)add(m.fromName||nodes.get(m.from)?.name,'wrote here')}
+  for(const n of [...nodes.values()].filter(n=>n.num!==me&&n.name&&!['REPEATER','ROOM','SENSOR'].includes(n.role)).sort((a,b)=>(b.lastHeard||0)-(a.lastHeard||0)))
+    {const a=n.lastHeard?ago(n.lastHeard):'';add(n.name,!a?'':a==='now'?'heard now':`heard ${a} ago`)}
+  const t=q.toLowerCase();
+  if(/\s$/.test(q)&&[...found.keys()].some(n=>n.toLowerCase()===t.trimEnd()))return []; // the whole name is there
+  return [...found].filter(([n])=>(' '+n.toLowerCase()).includes(' '+t)).slice(0,8);
+}
+function closeAt(){const t=document.getElementById('txt');atPick.items=[];if(atPick.el)atPick.el.hidden=true;t.removeAttribute('aria-activedescendant');t.setAttribute('aria-expanded','false')}
+function showAt(){
+  const t=document.getElementById('txt'), typed=!boxKey||boxKey.startsWith('dm')?null:atTyped(t), items=typed?atNames(typed.q):[];
+  if(!items.length)return closeAt();
+  let el=atPick.el;
+  if(!el){
+    el=atPick.el=document.createElement('div');el.id='atList';el.setAttribute('role','listbox');el.setAttribute('aria-label','People to mention');document.body.append(el);
+    t.setAttribute('role','combobox');t.setAttribute('aria-autocomplete','list');t.setAttribute('aria-controls','atList');
+    el.addEventListener('mousedown',e=>e.preventDefault());  // the box keeps the focus
+    el.addEventListener('click',e=>{e.stopPropagation();const o=e.target.closest('[data-at]');if(o)pickAt(+o.dataset.at)});
+  }
+  atPick.items=items;atPick.i=0;atPick.from=typed.from;
+  el.innerHTML=items.map(([n,note],i)=>`<div class="hopt" role="option" id="at${i}" data-at="${i}"><span>${esc(n)}</span><small>${esc(note)}</small></div>`).join('');
+  el.hidden=false;t.setAttribute('aria-expanded','true');lightAt(0);placeAt();
+}
+function lightAt(i){atPick.i=i;atPick.el.querySelectorAll('.hopt').forEach((o,x)=>{o.classList.toggle('on',x===i);o.setAttribute('aria-selected',x===i);if(x===i)o.scrollIntoView?.({block:'nearest'})});document.getElementById('txt').setAttribute('aria-activedescendant','at'+i)}
+function placeAt(){
+  if(!atPick.items.length)return; const el=atPick.el, r=document.getElementById('txt').getBoundingClientRect(), w=Math.min(Math.max(r.width,240),innerWidth-16);
+  el.style.width=w+'px';el.style.left=Math.max(8,Math.min(r.left,innerWidth-w-8))+'px';el.style.top=Math.max(8,r.top-6-el.offsetHeight)+'px';
+}
+/** Puts the name in as the phone apps write a mention: "@[Name]" on MeshCore, "@Name" on Meshtastic. */
+function pickAt(i){
+  const t=document.getElementById('txt'), it=atPick.items[i]; if(!it)return;
+  const put=(radioKind==='meshcore'?`@[${it[0]}]`:'@'+it[0])+' ', after=t.value.slice(t.selectionStart).replace(/^ /,''), at=atPick.from+put.length;
+  t.value=t.value.slice(0,atPick.from)+put+after; t.setSelectionRange(at,at); closeAt(); t.dispatchEvent(new Event('input',{bubbles:true}));
+}
+document.getElementById('txt').addEventListener('input',showAt);
+document.getElementById('txt').addEventListener('blur',closeAt);
+addEventListener('resize',placeAt);
+// Before the box's own keys: Enter picks instead of sending, Escape closes only the list
+document.addEventListener('keydown',e=>{
+  const n=atPick.items.length; if(!n||e.target.id!=='txt'||e.isComposing)return;
+  if(e.key==='ArrowDown'||e.key==='ArrowUp')lightAt((atPick.i+(e.key==='ArrowDown'?1:n-1))%n);
+  else if((e.key==='Enter'||e.key==='Tab')&&!e.shiftKey)pickAt(atPick.i);
+  else if(e.key==='Escape')closeAt();
+  else{if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key))closeAt();return}
+  e.preventDefault();e.stopPropagation();
+},true);
 /** Several messages in a short time: a busy mesh may miss some (the radio sends them one by one, as airtime allows). */
 const sentAt=[]; let paceTimer;
 function notePace(){
@@ -3055,23 +3601,26 @@ function notePace(){
 document.getElementById('msgs').onclick=e=>{
   const pic=e.target.closest('img[data-view]'); if(pic){viewClip(pic.dataset.view);return}
   const fb=e.target.closest('[data-fetch]'); if(fb){askClip(fb.dataset.fetch);return}
+  const vp=e.target.closest('[data-play]'); if(vp){playVoice(vp.dataset.play);return}
   if(e.target.closest('a[href]'))return; // a link opens in a new tab, and doesn't pick the person to answer
   const sp=e.target.closest('[data-showpic]'); if(sp){shownPics.add(sp.dataset.showpic);renderMsgs();return}
   if(e.target.closest('[data-media-close]')){closeMedia();return}
   const mh=e.target.closest('.row[data-mhit]');
   if(mh&&mediaList?.items&&!e.target.closest('[data-latlon]')){ // open the conversation the media message is in, at that message
     const m=mediaList.items[+mh.dataset.mhit]; if(!m)return;
-    msgTab=tabOf(m); try{localStorage.setItem('msgTab',msgTab)}catch{}
-    mediaList=null; markRead(); renderMsgs(); renderComposer(); gotoMsg(m.mid); return;
+    openTab(tabOf(m));
+    mediaList=null; renderMsgs(); renderComposer(); gotoMsg(m.mid); return;
   }
   const hit=e.target.closest('.row[data-hit]');
   if(hit&&msgSearch?.results){ // open the conversation the match came from, and leave the search
     const m=msgSearch.results[+hit.dataset.hit]; if(!m)return;
-    msgTab=tabOf(m); try{localStorage.setItem('msgTab',msgTab)}catch{}
-    $q.value=''; msgSearch=null; markRead(); renderMsgs(); renderComposer(); return;
+    openTab(tabOf(m));
+    $q.value=''; msgSearch=null; renderMsgs(); renderComposer(); return;
   }
-  const btn=e.target.closest('[data-reply],[data-react],[data-emoji],[data-goto],[data-path],[data-pathmap],[data-resend],[data-latlon],[data-beacons]');
+  const btn=e.target.closest('[data-reply],[data-react],[data-emoji],[data-goto],[data-path],[data-pathmap],[data-resend],[data-latlon],[data-beacons],[data-older],[data-copy]');
   if(btn){
+    if(btn.dataset.older!=null){loadOlder();return}
+    if(btn.dataset.copy){const m=msgs.find(x=>x.mid===+btn.dataset.copy);if(m)copyText(m.text,'Message copied');return}
     if(btn.dataset.beacons!=null){showBeacons=!showBeacons;try{localStorage.setItem('showBeacons',showBeacons?'1':'0')}catch{}renderMsgs();return}
     if(btn.dataset.latlon){const [lat,lon]=btn.dataset.latlon.split(',').map(Number);map.setView([lat,lon],Math.max(map.getZoom(),14));
       L.popup().setLatLng([lat,lon]).setContent(esc(btn.textContent)).openOn(map);return}
@@ -3088,14 +3637,23 @@ document.getElementById('msgs').onclick=e=>{
   const peer=+r.dataset.peer; if(peer===me)return;
   const t=document.getElementById('txt'); t.dataset.to=peer; selected=peer; renderNodes(); renderCard(); renderComposer(); t.focus()};
 document.getElementById('msgtabs').onclick=e=>{if(e.target.closest('#chAdd'))return chd.open?closeChannels():openChannels();const b=e.target.closest('[data-mt]');if(!b)return;
-  msgTab=b.dataset.mt;try{localStorage.setItem('msgTab',msgTab)}catch{}replyingTo=null;reactFor=null;markRead();renderMsgs();renderComposer()};
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){markRead();renderMsgTabs()}});
+  replyingTo=null;reactFor=null;openTab(b.dataset.mt);renderMsgs();renderComposer()};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(markRead())renderMsgs();else renderMsgTabs()}});
 function text(m,fromHistory=false){
   if(m.id!=null&&msgs.some(x=>x.id===m.id&&x.from===m.from))return; // already shown
   if(m.mid!=null&&msgs.some(x=>x.mid===m.mid))return;
   const msg={...m}; if(!fromHistory&&m.from===me&&m.id!=null)msg.status='sending';
-  msgs.push(msg); if(msgs.length>1000)msgs.shift();
-  if(tabOf(msg)===msgTab)markRead();
+  msgs.push(msg);
+  if(msgs.length>5000){const k=tabOf(msgs.shift());if(!older.has(k))older.set(k,{})} // its conversation's oldest: can be loaded again
+  if(!fromHistory&&tabOf(msg)===msgTab){
+    if(msg.from===me)newLine=null; // you answered: nothing is new any more
+    else if(!msgStick&&!document.hidden&&msgsVisible()&&countsNew(msg,0)){
+      if(newLine?.tab!==msgTab||newLine.seen)newLine={tab:msgTab,since:(msg.time||Date.now())-1};
+      below++;
+    }
+    if(!msgStick)msgShow++; // the rows being read stay drawn
+    markRead(true);
+  }
   if(!fromHistory)renderMsgs(); // saved history is drawn once, after all of it is in
 }
 function textStatus(s){const m=msgs.find(x=>x.id===s.id&&x.from===me);if(!m)return;m.status=s.ok?'ok':'fail';m.error=s.error;
@@ -3125,6 +3683,7 @@ function hhmm(t){const d=new Date(t||Date.now()), now=new Date();
 
 // ---- saved history, sent with every snapshot (also after the page reconnects) ----
 function loadHistory(m){
+  gotSnapshot=true;
   if(!m.packets&&!m.messages)return;
   const feed=document.getElementById('feed');
   feed.innerHTML=''; msgs.length=0; feedTotal=0; Object.keys(counts).forEach(k=>counts[k]=0);
@@ -3135,7 +3694,10 @@ function loadHistory(m){
   isNeighbor=MeshPaths.neighborCheck(nbReports,Date.now()); scheduleNb(); // also redraw when the list is now empty
   (m.packets||[]).forEach(p=>traffic(p,true));
   if(!Object.keys(lastRead).length){const now=Date.now();for(const t of ['dm',...Array.from({length:8},(_,i)=>'ch'+i)])lastRead[t]=now} // first visit: history counts as read
-  (m.messages||[]).forEach(x=>text(x,true)); renderMsgs();
+  (m.messages||[]).forEach(x=>text(x,true));
+  older.clear();
+  if(m.historyPer){const n={};for(const x of msgs)n[tabOf(x)]=(n[tabOf(x)]||0)+1;for(const k in n)if(n[k]>=m.historyPer)older.set(k,{})}
+  renderMsgTabs(); markRead(); renderMsgs(); renderComposer();
   (m.pings||[]).forEach(p=>pings.set(p.num,p.ok?{state:'ok',rtt:p.rtt,route:p.route||[],routeBack:p.routeBack||[],snrTowards:p.snrTowards||[],snrBack:p.snrBack||[],at:p.time}:{state:'fail',error:p.error,at:p.time,...(p.route?{route:p.route,routeBack:p.routeBack||[]}:{})}));
   if(!feed.children.length)feed.innerHTML='<div class="empty">Waiting for packets…</div>';
   renderLegendCounts(); renderNodes(); renderCard();
@@ -3151,7 +3713,7 @@ function connect(){
   const ws=sock=new WebSocket('ws://'+location.host);
   ws.onopen=renderStatus; ws.onclose=()=>{renderStatus();checkSignedIn();setTimeout(connect,2000)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);
-    if(m.type==='snapshot'){if(m.radio&&onRadio(m.radio))return;applyCaps(m);if(TL.mode==='history')leaveHistory();loadAlerts(m);if('firmware' in m)firmware=m.firmware??null;if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);if('staleDays' in m)staleDays=m.staleDays;if('scanReadyAt' in m)scanReadyAt=m.scanReadyAt||0;contactsMax=m.contactsMax??null;channelData=!!m.channelData;showPicBtn();mediaFetches.clear();(m.mediaFetches||[]).forEach(f=>mediaFetches.set(f.sid,f));(m.mediaSends||[]).forEach(s=>mediaSends.set(s.sid,s));contactBusy.clear();logins.clear();nodeStatus.clear();(m.logins||[]).forEach(l=>logins.set(l.num,{state:'ok',admin:l.admin}));repRoutes.clear();routeDraft.clear();(m.repeaterRoutes||[]).forEach(r=>repRoutes.set(r.num,{mode:r.mode,path:r.path}));renderRefreshBtns();linkStatus=m.link||null;radioSettings=m.settings||null;if('canEditSettings' in m)canEditSettings=!!m.canEditSettings;setForm.edits={};setForm.saving=false;renderStatus();renderPicker();renderSettingsPage();loadHistory(m)}
+    if(m.type==='snapshot'){if(m.radio&&onRadio(m.radio))return;applyCaps(m);if(TL.mode==='history')leaveHistory();loadAlerts(m);if('firmware' in m)firmware=m.firmware??null;if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);if('staleDays' in m)staleDays=m.staleDays;if('scanReadyAt' in m)scanReadyAt=m.scanReadyAt||0;contactsMax=m.contactsMax??null;channelData=!!m.channelData;showPicBtn();mediaFetches.clear();(m.mediaFetches||[]).forEach(f=>mediaFetches.set(f.sid,f));(m.mediaSends||[]).forEach(s=>mediaSends.set(s.sid,s));contactBusy.clear();logins.clear();nodeStatus.clear();(m.logins||[]).forEach(l=>logins.set(l.num,{state:'ok',admin:l.admin}));repRoutes.clear();routeDraft.clear();(m.repeaterRoutes||[]).forEach(r=>repRoutes.set(r.num,{mode:r.mode,path:r.path}));mediaRoutes.clear();mediaDraft.clear();(m.mediaRoutes||[]).forEach(r=>mediaRoutes.set(r.num,r.path));renderRefreshBtns();linkStatus=m.link||null;radioSettings=m.settings||null;if('canEditSettings' in m)canEditSettings=!!m.canEditSettings;setForm.edits={};setForm.saving=false;renderStatus();renderPicker();renderSettingsPage();loadHistory(m)}
     else if(m.type==='link'){linkStatus=m.link;if(m.link?.state!=='connected'&&logins.size){logins.clear();if(selected!=null)renderCard()}renderStatus();renderPicker()}
     else if(m.type==='firmware'){firmware=m.firmware;renderPicker()}
     else if(m.type==='me')setMe(m.num);
@@ -3164,6 +3726,7 @@ function connect(){
     else if(m.type==='contact')onContact(m);
     else if(m.type==='login')onLogin(m);
     else if(m.type==='repeaterRoute')onRepeaterRoute(m);
+    else if(m.type==='mediaRoute')onMediaRoute(m);
     else if(m.type==='repeaterSettings')onRepeaterSettings(m);
     else if(m.type==='repeaterSaved')onRepeaterSaved(m);
     else if(m.type==='repeaterCmd')onRepeaterCmd(m);
@@ -3171,12 +3734,12 @@ function connect(){
     else if(m.type==='radioAction')onRadioAction(m);
     else if(m.type==='status')onNodeStatus(m);
     else if(m.type==='contactsMax'){contactsMax=m.max;renderNodes()}
-    else if(m.type==='channelData'){channelData=!!m.on;renderPic();renderDraw()}
+    else if(m.type==='channelData'){channelData=!!m.on;renderPic();renderDraw();showPicBtn()}
     else if(m.type==='nodeRefresh')onNodeRefresh(m);
     else if(m.type==='nodesRemoved')removeNodes(m.nums);
     else if(m.type==='alert')onAlert(m.alert);
     else if(m.type==='newNodeAlerts')document.getElementById('newNodesBox').checked=m.on;
-    else if(m.type==='radioAlerts'){radioAlerts=m.settings;renderAlertCfg()}
+    else if(m.type==='radioAlerts'){radioAlerts=m.settings;renderAlertCfg();renderMsgTabs()}
     else if(m.type==='alertSettings'){alertSettings.set(m.num,m.settings);if(selected===m.num)renderCard()}
     else if(m.type==='alertsSeen'){alertList=alertList.filter(a=>!(a.id<=m.upTo));renderAlerts()}
     else if(m.type==='neighbors'){setNeighborReport(m);if(selected===m.reporter||m.neighbors.some(v=>v.num===selected))renderCard()}
@@ -3190,8 +3753,8 @@ function connect(){
     else if(m.type==='error'&&/^Settings not saved/.test(m.text)){setForm.saving=false;setForm.err=m.text;renderSettingsPage()}
     else if(m.type==='error'&&/^Not done/.test(m.text)){for(const k in setActs)if(setActs[k].state==='running')setActs[k]={state:'fail',error:m.text};renderSettingsPage()}
     else if(m.type==='error'&&chd.busy&&/^(Channel not|Could not show the channel)/.test(m.text)){chd.busy='';chd.err=m.text.replace(/^[^:]+: /,'');renderChannels()}
-    else if(m.type==='channelAdded'){chd.busy='';chd.err='';chd.fresh=m.index;chd.draft={};status(`Added ${m.name}`);msgTab='ch'+m.index;try{localStorage.setItem('msgTab',msgTab)}catch{};renderMsgs();renderComposer();renderChannels()}
-    else if(m.type==='channelSaved'||m.type==='channelRemoved'){chd.busy='';chd.err='';chd.rename=null;chd.confirm=null;if(chd.share?.index===m.index)chd.share=null;renderChannels()}
+    else if(m.type==='channelAdded'){chd.busy='';chd.err='';chd.fresh=m.index;chd.draft={};status(`Added ${m.name}`);openTab('ch'+m.index);renderMsgs();renderComposer();renderChannels()}
+    else if(m.type==='channelSaved'||m.type==='channelRemoved'){chd.busy='';chd.err='';chd.rename=null;chd.confirm=null;if(chd.share?.index===m.index)chd.share=null;if(m.type==='channelRemoved'){const k='ch'+m.index;drafts.delete(k);if(boxKey===k)document.getElementById('txt').value=''}renderChannels()}
     else if(m.type==='channelShare'){chd.busy='';chd.err='';chd.share=m;renderChannels()}
     else if(m.type==='error'){status(m.text);if(/radio/i.test(m.text)){picker.err=m.text;renderPicker()}}
     else if(m.type==='channels'){channels=m.channels;renderMsgs();renderComposer();renderAlertCfg();renderChannels()}
@@ -3209,11 +3772,11 @@ document.getElementById('chat').onsubmit=()=>{
   notePace();
   if(replyingTo){ // it goes where the message it answers was
     const r=replyingTo, k=tabOf(r); send({type:'send',text:t.value,replyTo:r.mid}); replyingTo=null; t.value=''; renderRoom();
-    if(k!==msgTab){msgTab=k;try{localStorage.setItem('msgTab',k)}catch{}}
+    if(k!==msgTab)openTab(k);
     renderMsgs(); renderComposer(); return false;
   }
   const dm=dmTarget();
-  if(dm!=null){send({type:'send',text:t.value,to:dm});if(msgTab!=='dm'){msgTab='dm';try{localStorage.setItem('msgTab','dm')}catch{}renderMsgs()}}
+  if(dm!=null){send({type:'send',text:t.value,to:dm});if(msgTab!=='dm'){openTab('dm');renderMsgs()}}
   else{const tab=msgTabs().find(x=>x.key===msgTab);if(!tab||msgTab==='dm')return false;send({type:'send',text:t.value,channel:tab.index})}
   t.value=''; renderRoom(); return false};
 document.getElementById('send').onclick=()=>document.getElementById('chat').onsubmit();

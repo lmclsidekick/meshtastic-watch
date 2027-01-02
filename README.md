@@ -248,7 +248,8 @@ The browser asks first. Its position comes from Wi-Fi or the computer's location
 before you **Save**. Browsers only share a location with a secure page, which `http://localhost` counts as, and that
 is where the settings can be changed anyway.
 
-**Appearance**, last in the list, picks the page's colour theme (the same as **🎨**). It is kept in the browser, not
+**Appearance**, last in the list, picks the page's colour theme (the same as **🎨**) and whether
+distances show in miles or kilometres (miles at first for a US browser). It is kept in the browser, not
 on the radio, so it is there for every radio and also on a PC that can't change the radio's settings.
 
 A changed field is highlighted until you **Save** or **Reset**. Fields marked *may restart the radio* do that.
@@ -304,7 +305,9 @@ What you get for a MeshCore radio:
 - **Traffic**: every packet the radio hears, in the Traffic list, the legend counts and the heard links on the map.
   Each MeshCore packet type has its own color, and the legend says what each one is (advert, channel or direct
   message, request, response, ack, path, trace, anonymous request, group data, multipart, control, raw custom).
-  A Traffic row shows, on one line: the type, the hops (**3→**; **rt→** when it came along a set route), the region it
+  A Traffic row shows, on one line: the type, the hops (**3→**; **0–3→** when its copies came through different
+  numbers of repeaters; **rt→** when it came along a set route), for an advert whether it was a **flood** (across the
+  mesh) or **nearby** (only to nodes in direct range, never passed on), the region it
   is tagged with, **👁 N** when it was heard N times, who sent it and to whom, and how long ago (**12s ago**). Point at
   a row's names to see all of it, with the relay and signal. Repeaters pass each packet on, so the radio often hears
   it many times: it is listed once, with the 👁 count, and every repeater it came through still shows as a heard link. Who sent it: adverts carry the sender's key (and name); channel messages
@@ -358,6 +361,7 @@ forgets logins when it reconnects, so log in again after that.
 
   The choice is kept for each repeater with the radio's history. After logging in, the card says whether the login
   went by flood or along a path.
+  Contacts have the same choice, for messages: see **Sending along a set path** below.
 - **Manage** (logged in as admin) opens the repeater or room server in the radio panel, over the mesh. Each reading
   or change is one of its text commands, usually answered in a few seconds; a command with no answer within 30
   seconds or so is sent once more, and an answer to either is taken. Each command and how long its answer took is
@@ -396,7 +400,8 @@ Watch only listens: it never sends team traffic. Markers, reports and drawings a
 
 Some phone apps send voice clips, photos, GIFs and map markers as coded text in an ordinary message. The Messages
 list shows what each one is instead of the code: **🎤 Voice message**, **🎤 Push-to-talk**, **📷 Photo**,
-**✏️ Drawing**, **🎬 Video** or **GIF**, with any caption. Watch can't play voice clips or videos: open them in the app. GIFs play
+**✏️ Drawing**, **🎬 Video** or **GIF**, with any caption. Watch plays voice clips on MeshCore channels (below) but
+not videos: open those in the app. GIFs play
 in the list (see [GIFs and pictures](#gifs-and-pictures)). Hover
 one to see the code it was sent as. A **📍 Map marker** or **📍 Waypoint** shows on the map when you click it.
 Alerts and keyword alerts use the same labels.
@@ -422,12 +427,12 @@ message announced) and shows the photo under its message once all of them are in
   for MediaMesh (a second frequency for photos and voice, set in a phone app), the request and the answer go there.
 - Pieces a phone sends straight to your radio (along a route, not on the channel) are kept too: phone apps answer
   that way when they have a route to the radio that asked. Pieces sent straight to another radio can't be heard,
-  and photos in direct messages can't be asked for.
+  and Watch can't yet ask for photos someone sent you in a direct message.
 - The photos are AV1 pictures, decoded by the browser (WebCodecs): current Chrome and Edge can, some other browsers
   can't. The pieces are kept in the history with the messages.
 
-**Sending one.** **📷** (next to **GIF**) on a channel tab opens **📷 MediaMesh photo**: Watch encodes the picture as
-the phone apps do, at their four detail levels, and sends it the same way:
+**Sending one.** **📷** (next to **GIF**) on a channel tab, or in a direct message, opens **📷 MediaMesh photo**:
+Watch encodes the picture as the phone apps do, at their four detail levels, and sends it the same way:
 
 | Detail | Bytes | Pieces | On air, about |
 |---|---|---|---|
@@ -444,13 +449,72 @@ the phone apps do, at their four detail levels, and sends it the same way:
   spaced for the repeaters around (under the photo: **📤 Sending 12 of 18 pieces…**). Listeners who miss some
   pieces ask for them, and Watch answers with those, on the same channel (**📤 Answering a request**). It answers a
   few requests per photo every 10 minutes at most, for as long as the photo is in the history.
+- **In a direct message** (click a node, then **📷**), Watch sends only the announcement, as the phone apps do:
+  **📤 Sent: the pieces go when their app asks for them**. Their app asks, straight to your radio along its route, or
+  with a hidden message (`VR3:`, never shown in the chat) when it has no route; Watch then sends the pieces along
+  the route back to their radio (raw data, which can't be flooded). After a hidden message, the radio learns that
+  route within seconds; Watch waits up to 25 s for it, and says so under the photo when none came. Only that contact
+  is answered, and a photo sent in a direct message never goes out on a channel.
 - Photos only go out on MediaMesh, the radio's second radio (radio2) set up for photos and voice: Watch asks the
   radio first (`get tx.media` on its command line) and refuses when the photo would go out on the main mesh, where
   it would hold up everyone's messages. Firmware without a command line can't say, so Watch doesn't send photos with
   it. Photos aren't sent on the Public channel either, as phone apps don't.
-- Encoding needs a browser that encodes AV1 (WebCodecs): current Chrome and Edge do. Elsewhere, and in direct
-  messages or replies, **Small picture (one packet)** is still there (below).
+- Encoding needs a browser that encodes AV1 (WebCodecs): current Chrome and Edge do. Elsewhere, and in replies,
+  **Small picture (one packet)** is still there (below).
 - Only from the PC running Watch, like changing the radio's settings: a photo takes the channel's air for a while.
+
+#### Sending along a set path (MeshCore)
+
+Normally the radio picks how things travel. You can choose the repeaters instead, each by the start of its key in hex,
+the first one from your radio first (`a1,b2`). **🧭** by the message box goes to the setting for the contact or channel
+you're writing to. A contact has to be in your radio's contacts first (**Add to radio** on its card).
+
+Typing brings up the repeaters your radio has heard, by key or name, with how far away each is and when it was last
+heard: pick one, then the next. For messages, the first list starts with repeaters heard directly; for photos and voice
+clips, with the ones heard on MediaMesh. It shows what was heard, not whether two repeaters can hear each other.
+
+| What | Where to set it | Longest path |
+|---|---|---|
+| Direct messages | The contact's card, **Message route**: *Direct*, *Flood* or *Set path* | 63 repeaters |
+| Photo pieces to a contact | The contact's card, **MediaMesh route**: *Automatic* or *Set path* | 8 bytes (8 repeaters as `a1`, 4 as `a1b2`) |
+| Photo and voice pieces on a channel | **Settings > Channels & regions**, the channel's **photo & voice path** | 4 bytes (4 repeaters as `a1`, 2 as `a1b2`) |
+| Texts on a channel | Not possible: MeshCore radios always flood them | |
+
+- Messages and photos have separate paths because MediaMesh is another frequency: the repeaters that carry your
+  messages may not be on it. A photo's announcement is a message, so it goes the message's way.
+- The path limits come from the radio: a full piece nearly fills the largest frame it takes.
+- On a channel, only radios in range of the path's last repeater get the pieces (`direct`: only those in range of
+  yours), including the answers to people asking for missing ones. Leave it blank to flood them to everyone.
+- There's no fallback: when a repeater on the path is off, the message isn't delivered (**No delivery confirmation
+  along the path set for it**). Small one-packet pictures and **Get photo** requests on a channel still flood.
+- The MediaMesh and channel paths can only be changed on the PC running Watch. All are kept with the radio's history.
+
+#### Voice clips on a channel (MeshCore)
+
+A voice message (`VE3:`) works like a photo: the message announces the clip, and the pieces follow on the channel
+(or on MediaMesh) when someone asks. Watch keeps the pieces of clips announced on a channel and plays them under the
+message:
+
+- **▶ 0:12** plays the clip, decoded in the page with Codec2 and cleaned up for listening the way the phone apps do
+  (levelled, filtered, softly limited). It keeps playing while new messages come in; click again to pause.
+- A clip that isn't all here plays anyway: each missing piece is a moment of silence, as in the phone apps
+  (**📥 5 of 8 pieces heard: the missing ones play as silence**). **📥 Get voice clip** asks for the rest, the same
+  way as **📥 Get photo**.
+- Clips recorded in the phone apps' newer Mimi mode (`VM1:`) are labelled but can't be played in Watch.
+- Clips in direct messages aren't played yet.
+
+**Recording one.** **🎤** (next to **📷**) on a channel tab opens **Send a voice clip**. **● Record** asks the
+browser for the microphone; **■ Stop** ends it, and it stops by itself at 20 seconds. Watch prepares the sound as
+the phone apps do (removes rumble, evens the level, gates background noise) and encodes it as Codec2 1200, the
+phone apps' default: about 150 bytes a second, one piece per 1.04 s. Listen to it, add a caption if you like, then
+**Send**. It goes out like a photo: the announcement, then the pieces, answered again when listeners ask.
+The same rules as photos apply: only on MediaMesh, never on the Public channel, and only from the PC running Watch.
+Browsers only let a secure page use the microphone, which `http://localhost` counts as.
+
+Codec2 is the open speech codec by David Rowe, built from its official source (release 1.2.0) to WebAssembly with
+Zig by `scripts/build-codec2.py`. The build is reproducible: `public/vendor/codec2/NOTICE.md` has the steps and the
+file's checksum, which a test checks. Codec2 is under the LGPL 2.1 (`public/vendor/codec2/COPYING`): you can build
+your own copy from the same or a changed source and put it in place of `codec2.wasm`.
 
 #### MeshCore Open's small pictures
 
@@ -595,6 +659,10 @@ A free key allows only so many searches an hour, so Watch keeps each search's re
 
 ### Adding channels (MeshCore)
 
+With more channels than fit, **‹** and **›** appear at the ends of the row: click them, or turn the mouse wheel over the
+tabs, to scroll along it (swipe on a touch screen). On a focused tab, the left and right arrow keys open the channel
+beside it. The open channel's tab is scrolled into view.
+
 **+** after the tabs opens **Channels**: the channels on your radio, and adding one in a free slot.
 
 - **Hashtag**: type a name like `#seattle`. Everyone who adds the same name is on the same channel: its key comes
@@ -631,9 +699,14 @@ channel doesn't show another's messages. Channels can only be changed, and keys 
   reactions from the phone apps show the same way. A favorite's reply or reaction to one of your messages raises a
   message alert.
   - **Meshtastic** sends them as real replies and reactions, so the Meshtastic apps show them as such.
-  - **MeshCore** has no replies on air: like its phone app, a reply starts with `@[Name]`, and a reaction is
-    `@[Name] 👍`. An incoming message starting with `@[Name]` is linked to that person's latest message in the same
-    conversation (within a day); with none it shows as it came.
+  - **MeshCore** has no replies on air: like its phone app, a reply starts with `@[Name]`. An incoming message
+    starting with `@[Name]` is linked to that person's latest message in the same conversation (within a day); with
+    none it shows as it came.
+  - **MeshCore reactions** name the message by a short hash of its sender's time and text, as the phone apps do.
+    Watch reads both forms they send (`r:1d01:00`, or the emoji and an 8-character code on the next line) and shows
+    the reaction on that message, when it arrived in the last day. One whose message isn't saved shows as just the
+    emoji. Watch sends its reactions in the 8-character form, which both phone apps read. A reaction to a message
+    saved before this version goes as `@[Name] 👍`, because Watch didn't keep its hash then.
 - Your own messages show with their delivery status: **…** sending, **✓ heard** (another node was heard passing
   a channel message on) or **✓ delivered** (a DM was acknowledged), or **✕** with the reason. On MeshCore a channel
   message shows **✓ sent** once the radio sent it, then **✓ heard 3 repeats** as copies come back from repeaters
@@ -653,6 +726,19 @@ channel doesn't show another's messages. Channels can only be changed, and keys 
   - **Meshtastic** messages don't carry a route: they show the number of hops, the node your radio heard them from
     (a best guess: the radio gives only the last byte of its number), the signal, and whether it came over MQTT. For
     the full route to a node, **Ping** it (a traceroute).
+- **Older messages:** the page opens with the newest 100 of each channel and of direct messages. Scroll to the top (or
+  click **Load older messages**) for the ones before, back to the start of the history. `GET
+  /api/messages?channel=&before=&id=&limit=` (or `direct=1`) returns the same.
+- **New messages:** a line marks where the ones you haven't seen start. Scrolled up, **↓ Newest** goes back down, and
+  counts messages that came in meanwhile.
+- **Drafts:** what you've half typed stays with the channel or person it was for; **✎** marks a tab with an unsent
+  draft. Drafts last until the page is closed or reloaded.
+- **Copy:** point at a message and click **⧉** to copy its text.
+- **Alerts per channel:** **🔔** in the Messages header sets the open channel to **Every message** (an alert for each
+  one), **Normal** (only your keywords) or **Muted** (no alerts; its unread count is grey and not in the total).
+- **Mentions:** type **@** on a channel for a list of names, those who wrote there first. Arrow keys and **Enter** or
+  **Tab** pick one, **Esc** closes the list. It goes as `@[Name]` on MeshCore, as the phone apps write it, and as `@Name` on
+  Meshtastic. A MeshCore message that starts with one shows up as a reply to that person's latest message.
 - Channel names are remembered, so the tabs keep their names while the radio is offline.
 - **Search** (box in the Messages header) looks through every saved message on every channel and in direct messages,
   not just the ones on the page. It matches the text (any case, `%` and `_` are ordinary characters) or the name of
@@ -690,7 +776,8 @@ goes out as soon as it arrives (or with just the node id if it doesn't). Click t
 |---|---|---|
 | Radio disconnected | on, 2 min | The link to your radio has been down that long (unplugged, out of Bluetooth range, rebooting), with the reason, and again when it is back. Disconnecting or switching radios yourself doesn't count. |
 | Channel use | on, 25 % | Your own radio reports channel use above that: the mesh is busy and messages may be delayed or lost. Once per busy spell, re-armed when it drops 5 points below. |
-| Keywords | none | A message from anyone contains one of your words or phrases (whole words, any case, up to 20). Untick a channel to ignore broadcasts there; direct messages always count. A favorite's direct message raises one alert, not two. |
+| Keywords | none | A message from anyone contains one of your words or phrases (whole words, any case, up to 20). Muted channels are skipped; direct messages always count. A favorite's direct message raises one alert, not two. |
+| Channels | Normal | Per channel: **Every message** alerts on each message there (reactions and team beacons don't count), **Normal** only on keywords, **Muted** never. The same as **🔔** in the Messages header. These are *message* alerts, so they also go to your phone if you set that up. |
 
 ## Phone alerts
 

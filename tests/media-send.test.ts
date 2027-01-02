@@ -1,19 +1,35 @@
 import { describe, it, expect, vi } from "vitest";
-import { mediaPiece, mediaRequest, mediaRequestOf, photoAnnouncement } from "../src/media.js";
-import { MediaSender, MEDIA_PUSH_LEAD_MS, MEDIA_ANSWERS_MAX, floodGapMs, loraAirMs, pieceAirBytes, relayMs, type MediaSendStatus } from "../src/media-send.js";
+import { mediaPiece, mediaRequest, mediaRequestOf, photoAnnouncement, textRequestOf, type MediaRoute } from "../src/media.js";
+import { MediaSender, MEDIA_PUSH_LEAD_MS, MEDIA_ANSWERS_MAX, MEDIA_ROUTE_WAIT_MS, directGapMs, floodGapMs, loraAirMs, pieceAirBytes, relayMs, type MediaSendStatus } from "../src/media-send.js";
 
 /** A sender on a fake clock, with a stand-in for the photo store and the radio. */
 function rig(route: { airMs: number } | string = { airMs: 100 }) {
-  const kept = new Map<string, { channel: number; pieces: Uint8Array[] }>();
-  const sent: { at: number; channel: number; data: Uint8Array }[] = [], announced: { channel: number; text: string }[] = [];
+  const kept = new Map<string, ({ channel: number } | { to: number }) & { pieces: Uint8Array[] }>();
+  const sent: { at: number; channel: number; data: Uint8Array }[] = [], announced: { channel: number; text: string; to?: number }[] = [];
+  const direct: { at: number; route: MediaRoute; data: Uint8Array }[] = [];
+  /** The radio's route to each contact (the fake radio learns one when `learn` comes due), and route lookups asked. */
+  const routes = new Map<number, MediaRoute>(), asked: { to: number; waitMs: number }[] = [];
+  let lastTo: number | undefined;
   const events: MediaSendStatus[] = [];
   let now = 0, nextTimer = 1, lastChannel = -1, failAt = -1;
   const timers = new Map<number, { at: number; fn: () => void }>();
   const s = new MediaSender({
     route: async () => route,
     channelName: (ch) => ({ 0: "Public", 1: "#mediamesh", 2: "Family" } as Record<number, string>)[ch],
-    announce: async (channel, text) => { lastChannel = channel; announced.push({ channel, text }); },
-    keep: (sid, pieces) => { kept.set(sid, { channel: lastChannel, pieces }); },
+    contact: (to) => to === 0x5a110003 ? { name: "Sam" } : "This node's key isn't known yet",
+    announce: async (t, text) => {
+      if ("to" in t) { lastTo = t.to; announced.push({ channel: -1, to: t.to, text }); }
+      else { lastTo = undefined; lastChannel = t.channel; announced.push({ channel: t.channel, text }); }
+    },
+    keep: (sid, pieces) => { kept.set(sid, lastTo !== undefined ? { to: lastTo, pieces } : { channel: lastChannel, pieces }); },
+    isContact: (to, key6) => to === 0x5a110003 && key6 === "5a1100030303",
+    routeTo: async (to, waitMs) => {
+      asked.push({ to, waitMs });
+      const end = now + waitMs;
+      while (!routes.has(to) && now < end) await new Promise<void>((ok) => { const id = nextTimer++; timers.set(id, { at: Math.min(end, now + 500), fn: ok }); });
+      return routes.get(to) ?? null;
+    },
+    sendDirect: async (route, data) => { direct.push({ at: now, route, data }); },
     own: (sid) => kept.get(sid) ?? null,
     sendPiece: async (channel, data) => { if (sent.length === failAt) throw new Error("the radio is busy"); sent.push({ at: now, channel, data }); },
     emit: (e) => events.push(e),
@@ -34,7 +50,7 @@ function rig(route: { airMs: number } | string = { airMs: 100 }) {
     now = end;
     await new Promise((ok) => setImmediate(ok));
   };
-  return { s, kept, sent, announced, events, advance, failAt: (n: number) => { failAt = n; } };
+  return { s, kept, sent, direct, routes, asked, announced, events, advance, failAt: (n: number) => { failAt = n; } };
 }
 
 const KEY = Uint8Array.of(1, 2, 3, 4, 5, 6);
@@ -136,6 +152,43 @@ describe("sending a photo", () => {
       await q.advance(MEDIA_PUSH_LEAD_MS + 3 * GAP);
       expect(q.events.at(-1)).toMatchObject({ state: "failed", sent: 1, pieces: 3, error: "the radio is busy" });
     } finally { warn.mockRestore(); }
+  });
+
+  it("in a direct message: only announces it, then answers its contact's requests along the route, never on a channel", async () => {
+    const r = rig(), SAM = 0x5a110003, SAM6 = Uint8Array.of(0x5a, 0x11, 0x00, 0x03, 0x03, 0x03);
+    await expect(r.s.send({ to: 0x11112222 }, photo(3), text)).rejects.toThrow("This node's key isn't known yet");
+    const sid = await r.s.send({ to: SAM }, photo(3), text);
+    expect(r.announced.at(-1)).toMatchObject({ to: SAM, text: expect.stringMatching(/^VI1:/) });
+    expect(r.events.map((e) => e.state)).toEqual(["announcing", "offered"]);
+    await r.advance(10_000);
+    expect([r.sent, r.direct]).toEqual([[], []]);                                    // nothing pushed
+    // Asked on a channel, or by someone else: not answered
+    r.s.request(mediaRequestOf(mediaRequest(sid, SAM6, [], 0))!, 0, "channel");
+    r.s.request(mediaRequestOf(mediaRequest(sid, KEY, [], 0))!, 0, "raw");
+    await r.advance(10_000);
+    expect([r.sent, r.direct]).toEqual([[], []]);
+    // Raw data along their route to us (two hops, a1 then b2): answered the way it came, reversed, salted
+    const viaPath = Uint8Array.from([...mediaRequest(sid, SAM6, [], 0)]); viaPath[5] = 0x02 | 0x04;
+    r.s.request(mediaRequestOf(Uint8Array.from([...viaPath, 2, 0xa1, 0xb2]))!, 0, "raw");
+    await r.advance(10_000);
+    expect(r.direct.map((d) => [d.route.len, [...d.route.bytes], d.data[0], mediaPiece(d.data)?.index])).toEqual(
+      [[2, [0xb2, 0xa1], 0x57, 0], [2, [0xb2, 0xa1], 0x57, 1], [2, [0xb2, 0xa1], 0x57, 2]]);
+    expect(r.direct[1]!.at - r.direct[0]!.at).toBe(directGapMs(100, 2));
+    expect(r.asked).toEqual([]);
+    // A VR3 text with no route yet: waits for the radio to learn one, then sends what it asked for (plain pieces)
+    r.direct.length = 0;
+    r.s.request(textRequestOf(`VR3:${parseInt(sid, 16).toString(36)}:m1:5a1100030303`)!, 0, "text");
+    await r.advance(4_000);
+    expect(r.asked).toEqual([{ to: SAM, waitMs: MEDIA_ROUTE_WAIT_MS }]);
+    expect(r.direct).toEqual([]);
+    r.routes.set(SAM, { len: 0, bytes: new Uint8Array(0) });                       // in direct range
+    await r.advance(2_000);
+    expect(r.direct.map((d) => [d.route.len, d.data[0], mediaPiece(d.data)?.index])).toEqual([[0, 0x56, 1]]);
+    // No route at all within the wait: says so
+    r.routes.delete(SAM); r.events.length = 0;
+    r.s.request(textRequestOf(`VR3:${parseInt(sid, 16).toString(36)}:a:5a1100030303`)!, 0, "text");
+    await r.advance(MEDIA_ROUTE_WAIT_MS + 2_000);
+    expect(r.events.at(-1)).toMatchObject({ state: "failed", error: expect.stringMatching(/^No route to them yet/) });
   });
 
   it("spaces pieces by their airtime on MediaMesh", () => {

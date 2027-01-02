@@ -24,6 +24,22 @@ beforeEach(async () => {
 });
 afterEach(async () => { await web.close(); db.close(); });
 
+describe("GET /api/messages", () => {
+  it("returns one conversation's messages before a given one, oldest first, and says if there are more", async () => {
+    for (let i = 1; i <= 4; i++) db.addMessage({ time: NOW + i, from: 5, to: 0xffffffff, channel: 1, text: `m${i}` });
+    db.addMessage({ time: NOW + 1, from: 5, to: BIG, channel: 1, text: "psst" });
+    const texts = async (q: string) => { const { body } = await get("/api/messages?" + q); return [body.messages.map((m: any) => m.text), body.more]; };
+    expect(await texts(`channel=1&before=${NOW + 4}&limit=2`)).toEqual([["m2", "m3"], true]);
+    expect(await texts(`channel=1&before=${NOW + 2}&limit=2`)).toEqual([["m1"], false]);
+    expect(await texts(`direct=1&before=${NOW + 9}`)).toEqual([["psst"], false]);
+    expect(await texts(`channel=2&before=${NOW + 9}`)).toEqual([[], false]);
+  });
+  it("validates what it's asked for", async () => {
+    for (const q of ["before=1", "channel=1", "channel=9&before=1", "channel=x&before=1", "channel=-1&before=1", "channel=1&direct=1&before=1", "channel=1&before=x", "channel=1&before=1&id=x", "channel=1&before=1&limit=0"])
+      expect((await get("/api/messages?" + q)).status, q).toBe(400);
+  });
+});
+
 describe("GET /api/messages/search", () => {
   beforeEach(() => {
     db.saveNodes([{ num: BIG, name: "Ridge", lastHeard: 1 }]);
@@ -93,7 +109,7 @@ describe("GET /api/media", () => {
       ["marker", "📍 Map marker: Rally point"], ["photo", "📷 Photo: camp"], ["voice", "🎤 Voice message: on my way"]]);
     expect(body.messages[0]).toMatchObject({ lat: 47.6062, lon: -122.3321, to: BIG });
     expect(body.messages[1]).toMatchObject({ from: BIG, channel: 4, clip: { sid: "1a2b3c4d", pieces: 3, have: 2 } });
-    expect(body.messages[2].clip).toBeUndefined();                                     // voice clips aren't caught
+    expect(body.messages[2].clip).toEqual({ sid: "deadbeef", pieces: 5, have: 0 });                // voice clips (Codec2) too
     const one = (await get("/api/media?limit=1")).body;
     expect([one.messages.length, one.truncated]).toEqual([1, true]);
     expect((await get("/api/media?limit=0")).status).toBe(400);
@@ -105,6 +121,12 @@ describe("GET /api/media", () => {
     db.addMediaPiece("1a2b3c4d", 1, Uint8Array.of(8), NOW);
     expect((await get("/api/media/1a2b3c4d")).body).toMatchObject({ have: 3, complete: true, data: Buffer.from([2, 1, 7, 8, 9]).toString("base64") });
     expect((await get("/api/media/ffffffff")).status).toBe(404);                      // nothing announced it
+    // A voice clip: each piece by itself too (null for one not heard), and its Codec2 mode, so it plays with gaps
+    db.addMediaPiece("deadbeef", 0, Uint8Array.of(1, 2, 3, 4, 5, 6), NOW);
+    db.addMediaPiece("deadbeef", 2, Uint8Array.of(7, 8, 9, 10, 11, 12), NOW);
+    const voice = (await get("/api/media/deadbeef")).body;
+    expect(voice).toMatchObject({ kind: "voice", pieces: 5, have: 2, complete: false, mode: 1 });
+    expect(voice.parts).toEqual([Buffer.from([1, 2, 3, 4, 5, 6]).toString("base64"), null, Buffer.from([7, 8, 9, 10, 11, 12]).toString("base64"), null, null]);
     expect((await get("/api/media/xyz")).status).toBe(400);
   });
 });
@@ -384,11 +406,23 @@ describe("switching radios", () => {
     away.ws.send(JSON.stringify({ type: "sendPhoto", channel: 1, data: Buffer.alloc(10).toString("base64"), aspect: 1.5 }));
     here.ws.send(JSON.stringify({ type: "sendPhoto", channel: 1, data: Buffer.alloc(38_501).toString("base64"), aspect: 1.5 }));
     here.ws.send(JSON.stringify({ type: "sendPhoto", channel: 1, data: Buffer.alloc(2750).toString("base64"), aspect: 1.5, caption: "camp", id: 4 }));
+    here.ws.send(JSON.stringify({ type: "sendPhoto", to: 0x5a110003, data: Buffer.alloc(2750).toString("base64"), aspect: 1 }));   // a direct message
     await new Promise((r) => setTimeout(r, 50));
-    expect(photos).toEqual([{ channel: 1, bytes: 2750, aspect: 1.5, caption: "camp" }]);
+    expect(photos).toEqual([{ channel: 1, bytes: 2750, aspect: 1.5, caption: "camp" }, { channel: { to: 0x5a110003 }, bytes: 2750, aspect: 1, caption: "" }]);
     expect(away.got.find((m) => m.type === "error" && /^Photo not sent/.test(m.text))?.text).toBe("Photo not sent: Photos can only be sent from the PC running Meshtastic Watch");
     expect(here.got.find((m) => m.type === "error" && /^Photo not sent/.test(m.text))?.text).toBe("Photo not sent: A photo is at most 38,500 bytes");
     expect(here.got).toContainEqual({ type: "photoSent", id: 4, sid: "0000abcd" });
+    // A voice clip too: from this PC only, at most 20 s of Codec2 1200
+    const voices: unknown[] = [];
+    state.sendVoice = async (channel, data, seconds, caption) => { voices.push({ channel, bytes: data.length, seconds, caption }); return "0000beef"; };
+    away.ws.send(JSON.stringify({ type: "sendVoice", channel: 1, data: Buffer.alloc(6).toString("base64"), seconds: 1 }));
+    here.ws.send(JSON.stringify({ type: "sendVoice", channel: 1, data: Buffer.alloc(3006).toString("base64"), seconds: 20 }));
+    here.ws.send(JSON.stringify({ type: "sendVoice", channel: 1, data: Buffer.alloc(600).toString("base64"), seconds: 4, caption: "on my way", id: 5 }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(voices).toEqual([{ channel: 1, bytes: 600, seconds: 4, caption: "on my way" }]);
+    expect(away.got.find((m) => m.type === "error" && /^Voice clip not sent/.test(m.text))?.text).toBe("Voice clip not sent: Voice clips can only be sent from the PC running Meshtastic Watch");
+    expect(here.got.find((m) => m.type === "error" && /^Voice clip not sent/.test(m.text))?.text).toBe("Voice clip not sent: A voice clip is at most 3,000 bytes");
+    expect(here.got).toContainEqual({ type: "voiceSent", id: 5, sid: "0000beef" });
     here.got.length = 0;
     away.ws.send(JSON.stringify({ type: "addChannel", channel: { kind: "hashtag", name: "x" } }));
     away.ws.send(JSON.stringify({ type: "shareChannel", index: 1 }));
@@ -403,6 +437,17 @@ describe("switching radios", () => {
     here.ws.send(JSON.stringify({ type: "repeaterRoute", num: 5, mode: "flood" }));         // a radio that has no routes to choose
     await new Promise((r) => setTimeout(r, 50));
     expect(here.got.find((m) => m.type === "error")?.text).toMatch(/^Route not changed: /);
+    // The path a contact's photo pieces take: from this PC only, like sending photos; null puts it back to automatic
+    const paths: unknown[] = [];
+    state.setMediaRoute = (num, path) => { paths.push([num, path]); };
+    away.ws.send(JSON.stringify({ type: "mediaRoute", num: 5, path: "a1" }));
+    here.ws.send(JSON.stringify({ type: "mediaRoute", num: 5, path: "a1,b2" }));
+    here.ws.send(JSON.stringify({ type: "mediaRoute", num: 5, path: null }));
+    here.ws.send(JSON.stringify({ type: "mediaRoute", num: 5 }));                            // no path given: ignored
+    await new Promise((r) => setTimeout(r, 50));
+    expect(paths).toEqual([[5, "a1,b2"], [5, null]]);
+    expect(away.got.find((m) => m.type === "error" && /^Route not changed/.test(m.text))?.text)
+      .toBe("Route not changed: The path for photos can only be set on the PC running Meshtastic Watch");
     for (const c of [here, away]) { c.ws.close(); await c.w.close(); }
   });
 

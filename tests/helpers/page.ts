@@ -41,7 +41,7 @@ class LocalScripts extends ResourceLoader {
 }
 
 /** Answer a page fetch: return { status, body } or undefined for 404. */
-export type Api = (url: URL) => { status?: number; body: unknown } | undefined;
+export type Api = (url: URL) => { status?: number; body: unknown; bytes?: Uint8Array } | undefined;
 
 export async function bootPage(opts: {
   localStorage?: Record<string, string | undefined>; api?: Api; url?: string;
@@ -68,8 +68,8 @@ export async function bootPage(opts: {
       // jsdom draws nothing: a canvas "picture" says only its size
       w.ImageData ??= class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} };
       w.HTMLCanvasElement.prototype.toDataURL = function () { return `data:image/png;base64,${this.width}x${this.height}`; };
-      // the legend starts folded; tests have it open unless they unset legendHidden
-      for (const [k, v] of Object.entries({ legendHidden: "0", ...opts.localStorage })) if (v !== undefined) w.localStorage.setItem(k, v);
+      // the legend starts folded; tests have it open unless they unset legendHidden; and distances in km (jsdom is a US browser)
+      for (const [k, v] of Object.entries({ legendHidden: "0", units: "km", ...opts.localStorage })) if (v !== undefined) w.localStorage.setItem(k, v);
       w.SVGSVGElement.prototype.createSVGRect = () => ({}); // Leaflet's SVG support check
       w.Path2D ??= class { moveTo() {} lineTo() {} closePath() {} ellipse() {} quadraticCurveTo() {} arc() {} };
       w.HTMLCanvasElement.prototype.getContext = function () {
@@ -86,7 +86,7 @@ export async function bootPage(opts: {
         fetched.push(url.pathname + url.search);
         const r = opts.api?.(url) ?? { status: 404, body: { error: "not found" } };
         const status = r.status ?? 200;
-        return { ok: status < 300, status, json: async () => JSON.parse(JSON.stringify(r.body)) };
+        return { ok: status < 300, status, json: async () => JSON.parse(JSON.stringify(r.body)), arrayBuffer: async () => r.bytes ?? new ArrayBuffer(0) };
       };
       if (opts.notification !== "unsupported") {
         let permission = opts.notification ?? "default";
