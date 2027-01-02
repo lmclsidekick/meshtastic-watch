@@ -304,7 +304,9 @@ What you get for a MeshCore radio:
 - **Traffic**: every packet the radio hears, in the Traffic list, the legend counts and the heard links on the map.
   Each MeshCore packet type has its own color, and the legend says what each one is (advert, channel or direct
   message, request, response, ack, path, trace, anonymous request, group data, multipart, control, raw custom).
-  A Traffic row shows, on one line: the type, the hops (**3→**; **rt→** when it came along a set route), the region it
+  A Traffic row shows, on one line: the type, the hops (**3→**; **0–3→** when its copies came through different
+  numbers of repeaters; **rt→** when it came along a set route), for an advert whether it was a **flood** (across the
+  mesh) or **nearby** (only to nodes in direct range, never passed on), the region it
   is tagged with, **👁 N** when it was heard N times, who sent it and to whom, and how long ago (**12s ago**). Point at
   a row's names to see all of it, with the relay and signal. Repeaters pass each packet on, so the radio often hears
   it many times: it is listed once, with the 👁 count, and every repeater it came through still shows as a heard link. Who sent it: adverts carry the sender's key (and name); channel messages

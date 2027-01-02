@@ -626,7 +626,7 @@ export class MeshState {
       this.alerts?.heard(msg.relay);
     }
     this.save("packet", (db) => {
-      if (msg.repeat && msg.pid) db.countCopy(msg.pid, msg.time - 10 * 60_000);
+      if (msg.repeat && msg.pid) db.countCopy(msg.pid, msg.time - 10 * 60_000, msg.hops);
       else db.addPacket(msg as any);
       // A hop our radio actually heard: last hop -> us (RF only, not our own packets)
       const hop = msg.mqtt || this.myNode == null || msg.from === this.myNode ? null : this.lastHop(msg);
