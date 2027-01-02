@@ -114,11 +114,12 @@
  .alert-cfg label{display:block;cursor:pointer} .alert-cfg input[type=number]{width:54px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:4px;padding:0 4px;font:12px var(--sans)}
  .alert-cfg .hint{color:var(--mut)}
  #msgs .row{cursor:default} #msgs time,#feed time{float:right;color:var(--mut);font-size:12px}
- #msgtabs{display:flex;gap:2px;padding:0 10px;overflow-x:auto;scrollbar-width:none;flex:none}
+ #msgtabRow{display:flex;align-items:center;flex:none} #msgtabRow .tabgo{flex:none;align-self:stretch;width:26px;border:0;background:none;color:var(--mut);font-size:18px;line-height:1;cursor:pointer} #msgtabRow .tabgo:hover{color:var(--fg);background:var(--bg2)} #msgtabRow .tabgo[hidden]{display:none}
+ #msgtabs{display:flex;gap:2px;padding:0 10px;overflow-x:auto;scrollbar-width:none;flex:1;min-width:0}
  #msgtabs button{background:none;border:0;border-bottom:2px solid transparent;color:var(--mut);padding:4px 8px 5px;font:12px var(--sans);cursor:pointer;white-space:nowrap}
  #msgtabs button:hover{color:var(--fg)} #msgtabs button.on{color:var(--fg);border-bottom-color:var(--acc)}
  #msgtabs .badge{display:inline-block;min-width:16px;margin-left:5px;padding:0 4px;border-radius:8px;background:var(--acc);color:#0b1220;font-size:10px;font-weight:700;line-height:16px;text-align:center}
- #msgtabs .addch{position:sticky;right:0;margin-left:auto;background:var(--panel);color:var(--mut);font-size:15px;line-height:1;padding:2px 8px 4px;box-shadow:-8px 0 8px var(--panel)} #msgtabs .addch:hover{color:var(--acc)}
+ #msgtabs .addch{position:sticky;right:-10px;margin-left:auto;background:var(--panel);color:var(--mut);font-size:15px;line-height:1;padding:2px 8px 4px;box-shadow:-8px 0 8px var(--panel)} #msgtabs .addch:hover{color:var(--acc)}
  /* channels dialog: the radio's channels, and adding one */
  #chdlg{right:12px;top:46px;width:400px;max-width:calc(100% - 24px);max-height:calc(100% - 140px);overflow:auto;z-index:1003;display:none;background:var(--panel);padding:12px;border:1px solid var(--line);box-shadow:0 10px 30px rgba(0,0,0,.45);border-radius:14px}
  #chdlg.show{display:block} #chdlg .cd-hd{display:flex;align-items:center;gap:8px;margin-bottom:8px} #chdlg .cd-hd b{flex:1;font-size:15px}
@@ -162,7 +163,7 @@
  #msgs .row.hit,#msgs .row.media{margin:6px 0;border:1px solid var(--line);border-radius:12px;background:var(--bg2)} #msgs .row.hit:hover,#msgs .row.media:hover{border-color:var(--line2);background:var(--bg3)}
  #msgs .empty{text-align:center;padding:28px 14px}
  /* channel tabs as pills, the composer as a rounded bar */
- #msgtabs{padding:2px 10px 6px;gap:4px;border-bottom:1px solid var(--line)} #msgtabs button{border:1px solid transparent;border-radius:999px;padding:3px 11px;margin:0}
+ #msgtabRow{border-bottom:1px solid var(--line)} #msgtabs{padding:2px 10px 6px;gap:4px} #msgtabs button{border:1px solid transparent;border-radius:999px;padding:3px 11px;margin:0}
  #msgtabs button.on{background:color-mix(in srgb,var(--acc) 16%,transparent);border-color:color-mix(in srgb,var(--acc) 55%,transparent);color:var(--fg)} #msgtabs button:hover:not(.on){background:var(--bg2)}
  #chat{align-items:center;padding:8px 10px 10px;border-top:1px solid var(--line)} #chat input{padding:9px 14px;border-radius:999px;background:var(--bg2);border-color:var(--line)}
  #chat input:focus{outline:0;border-color:var(--acc);box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 20%,transparent)}
@@ -443,7 +444,7 @@
   <div id="alertCfg" hidden></div>
   <div class="pane" id="alerts"><div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you.</div></div></section>
  <section id="trafficBox" class="sec" data-sec="traffic" role="tabpanel"><h3 id="feedHd"><select id="feedRadio" hidden aria-label="Show packets heard on" title="Show packets heard on the main radio, the MediaMesh second radio, or both"><option value="">All radios</option><option value="r1">Main radio</option><option value="r2">MediaMesh</option></select></h3><div class="pane" id="feed"><div class="empty">Waiting for packets…</div></div></section>
- <section id="msgBox" class="sec" data-sec="messages" role="tabpanel"><h3><input id="msgq" type="search" placeholder="Search messages…" aria-label="Search saved messages" autocomplete="off" maxlength="100"><button type="button" id="mediaBtn" class="hb" aria-pressed="false" title="Media: every photo, voice clip, video, GIF and map marker in the saved messages">🖼 Media</button></h3><div id="msgtabs" role="tablist" aria-label="Channels"></div><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
+ <section id="msgBox" class="sec" data-sec="messages" role="tabpanel"><h3><input id="msgq" type="search" placeholder="Search messages…" aria-label="Search saved messages" autocomplete="off" maxlength="100"><button type="button" id="mediaBtn" class="hb" aria-pressed="false" title="Media: every photo, voice clip, video, GIF and map marker in the saved messages">🖼 Media</button></h3><div id="msgtabRow"><button type="button" class="tabgo" id="tabsL" title="More channels" aria-label="Scroll to earlier channels" tabindex="-1" hidden>‹</button><div id="msgtabs" role="tablist" aria-label="Channels"></div><button type="button" class="tabgo" id="tabsR" title="More channels" aria-label="Scroll to more channels" tabindex="-1" hidden>›</button></div><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
  <div id="gifdlg" role="dialog" aria-label="GIFs" hidden></div><div id="picdlg" role="dialog" aria-label="Send a picture" hidden></div><div id="drawdlg" role="dialog" aria-label="Send a drawing" hidden></div><div id="voicedlg" role="dialog" aria-label="Send a voice clip" hidden></div><div id="replyBar" hidden></div><form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><span id="room" aria-live="polite"></span><button type="button" id="picBtn" title="Send a small picture (as MeshCore Open sends them)" aria-label="Send a picture" aria-expanded="false" aria-controls="picdlg" hidden>📷</button><button type="button" id="drawBtn" title="Draw something small and send it (as MeshCore Open sends drawings)" aria-label="Send a drawing" aria-expanded="false" aria-controls="drawdlg" hidden>✏️</button><button type="button" id="micBtn" title="Record a voice clip and send it on this channel (as the phone apps send voice clips, on MediaMesh)" aria-label="Send a voice clip" aria-expanded="false" aria-controls="voicedlg" hidden>🎤</button><input type="file" id="picFile" accept="image/*" hidden><button type="button" id="gifBtn" title="Send a GIF" aria-label="Send a GIF" aria-expanded="false" aria-controls="gifdlg">GIF</button><button id="send">Send</button></form><div id="pace" hidden></div><div id="longNote" hidden></div></section>
 </aside>
 <script>
@@ -2197,9 +2198,50 @@ function renderMsgTabs(){
   const tabs=msgTabs(); if(!tabs.some(t=>t.key===msgTab))msgTab=tabs[0].key;
   const total=msgsVisible()?0:tabs.reduce((a,t)=>a+unread(t.key),0), mc=document.getElementById('mcount');
   mc.textContent=total?(total>99?'99+':total):''; mc.setAttribute('aria-label',total?`${total} unread`:'');
-  document.getElementById('msgtabs').innerHTML=tabs.map(t=>{const n=t.key===msgTab?0:unread(t.key);
+  const bar=document.getElementById('msgtabs'), at=bar.scrollLeft, focused=bar.contains(document.activeElement)&&document.activeElement.dataset.mt;
+  bar.innerHTML=tabs.map(t=>{const n=t.key===msgTab?0:unread(t.key);
     return `<button role="tab" data-mt="${t.key}" class="${t.key===msgTab?'on':''}" aria-selected="${t.key===msgTab}">${esc(t.name)}${n?`<span class="badge" aria-label="${n} unread">${n>99?'99+':n}</span>`:''}</button>`}).join('')
     +(caps.channels?`<button type="button" class="addch" id="chAdd" title="Add a channel, or rename, remove or share one" aria-label="Channels" aria-expanded="${chd.open}" aria-controls="chdlg">+</button>`:'');
+  bar.scrollLeft=at;
+  if(focused)bar.querySelector(`[data-mt="${focused}"]`)?.focus({preventScroll:true});
+  if(tabShown!==msgTab&&bar.clientWidth){tabShown=msgTab;showTab()}   // another channel opened: bring its tab into view, but leave it where it's scrolled otherwise
+  tabArrows();
+}
+// ---- more channels than fit: arrows at the ends, the mouse wheel, and the left and right keys ----
+let tabShown=null;
+/** The arrows show only on a side with more tabs. */
+function tabArrows(){
+  const bar=document.getElementById('msgtabs'), most=bar.scrollWidth-bar.clientWidth;
+  const l=document.getElementById('tabsL'), r=document.getElementById('tabsR'), over=most>(l.hidden?0:l.offsetWidth)+(r.hidden?0:r.offsetWidth)+1;
+  // over: still too many once the arrows' own room is given back, or they would come and go
+  l.hidden=!over||bar.scrollLeft<=1; r.hidden=!over||bar.scrollLeft>=most-1;
+}
+/** Scroll the open channel's tab into view (the + at the right covers part of the row). */
+function showTab(){
+  const bar=document.getElementById('msgtabs'), b=bar.querySelector('.on'); if(!b)return;
+  const left=b.offsetLeft-bar.offsetLeft, right=left+b.offsetWidth, plus=(document.getElementById('chAdd')?.offsetWidth||0)+8;
+  if(left<bar.scrollLeft+8)bar.scrollLeft=Math.max(0,left-24);
+  else if(right>bar.scrollLeft+bar.clientWidth-plus)bar.scrollLeft=right-bar.clientWidth+plus+24;
+}
+function scrollTabs(d){
+  const bar=document.getElementById('msgtabs'), to=bar.scrollLeft+d*Math.max(80,bar.clientWidth*.7);
+  if(bar.scrollTo)bar.scrollTo({left:to,behavior:'smooth'}); else bar.scrollLeft=to;
+}
+document.getElementById('tabsL').onclick=()=>scrollTabs(-1);
+document.getElementById('tabsR').onclick=()=>scrollTabs(1);
+{const bar=document.getElementById('msgtabs');
+  bar.addEventListener('scroll',tabArrows);
+  bar.addEventListener('wheel',e=>{
+    if(e.ctrlKey||Math.abs(e.deltaY)<=Math.abs(e.deltaX))return;  // zooming, or a touchpad already going sideways
+    const was=bar.scrollLeft; bar.scrollLeft+=e.deltaY*(e.deltaMode===1?30:1);
+    if(bar.scrollLeft!==was)e.preventDefault();
+  },{passive:false});
+  bar.addEventListener('keydown',e=>{
+    const d={ArrowLeft:-1,ArrowRight:1}[e.key]; if(!d||!e.target.dataset.mt)return; e.preventDefault();
+    const keys=msgTabs().map(t=>t.key), next=keys[(keys.indexOf(e.target.dataset.mt)+d+keys.length)%keys.length];
+    bar.querySelector(`[data-mt="${next}"]`)?.click(); bar.querySelector(`[data-mt="${next}"]`)?.focus({preventScroll:true});
+  });
+  if(window.ResizeObserver)new ResizeObserver(()=>tabArrows()).observe(document.getElementById('msgtabRow'));
 }
 function msgStatus(m){
   if(m.from===me&&!m.status&&m.path?.copies?.length)return heardTag(m.path.copies.length,[]);  // from history: no live status
