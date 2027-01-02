@@ -2546,6 +2546,103 @@ describe("MeshCore radios", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("chooses a contact's message route, and a separate MediaMesh path for its photos", async () => {
+    page = await bootPage({ api: mcApi });
+    const sam = { num: B, name: "Sam", short: "Sam", role: "COMPANION", lastHeard: now, contact: true, hopsAway: 1 };
+    const snap = (canEditSettings: boolean) => snapshot({ radio: MC, kind: "meshcore", caps: { ...MC_CAPS, login: true, photos: true }, packets: [], links: [], pings: [], neighbors: [],
+      nodes: [{ num: ME, name: "Me", lastHeard: now }, sam], logins: [], canEditSettings });
+    page.send(snap(true)); await page.wait(300);
+    page.click(page.$(`#nodes .row[data-n="${B}"]`)); await page.wait(30);
+    const pick = (sel: string, v: string) => { const el = page!.$(sel); el.value = v; el.dispatchEvent(new page!.window.Event("change", { bubbles: true })); };
+    expect(page.$("#card [data-login]")).toBeNull();
+    pick(`#card [data-rroute="${B}"]`, "path"); await page.wait(30);
+    page.$(`#card [data-rpath="${B}"]`).value = "a1,b2";
+    page.click(page.$(`#card [data-rpathuse="${B}"]`));
+    expect(page.sent().at(-1)).toEqual({ type: "repeaterRoute", num: B, mode: "path", path: "a1,b2" });
+    page.$(`#card [data-rpath="${B}"]`).blur?.();
+    page.send({ type: "repeaterRoute", num: B, mode: "path", path: "a1,b2" }); await page.wait(30);
+    expect(page.$("#txt").placeholder).toContain("via a1 › b2");
+    pick(`#card [data-mroute="${B}"]`, "path"); await page.wait(30);
+    page.$(`#card [data-mpath="${B}"]`).value = "c3";
+    page.click(page.$(`#card [data-mpathuse="${B}"]`));
+    expect(page.sent().at(-1)).toEqual({ type: "mediaRoute", num: B, path: "c3" });
+    page.$(`#card [data-mpath="${B}"]`).blur?.();
+    page.send({ type: "mediaRoute", num: B, path: "c3" }); await page.wait(30);
+    expect(page.$(`#card [data-mpath="${B}"]`).value).toBe("c3");
+    pick(`#card [data-mroute="${B}"]`, "auto");
+    expect(page.sent().at(-1)).toEqual({ type: "mediaRoute", num: B, path: null });
+    // The button by the message box leads to it; a node that isn't a contact says what to do first
+    page.click(page.$("#pathBtn")); await page.wait(30);
+    expect(page.window.document.activeElement).toBe(page.$(`#card [data-rroute="${B}"]`));
+    page.send({ type: "settings", settings: { fields: [{ key: "mediaPath.ch.1", section: "Channels & regions", label: "Hikers: photo & voice path", type: "text", value: "a1", optional: true }] } });
+    page.send({ type: "channels", channels: [{ index: 0, name: "Public", named: true }, { index: 1, name: "Hikers", named: true }] }); await page.wait(30);
+    page.click(page.$("#card .x")); page.click(page.$('#msgtabs [data-mt="ch1"]')); await page.wait(30);
+    expect(page.$("#pathBtn").className).toBe("on");
+    page.click(page.$("#pathBtn")); await page.wait(30);
+    expect(page.window.document.activeElement).toBe(page.$('[data-set="mediaPath.ch.1"]'));
+    page.click(page.$("#spClose")); page.click(page.$('#msgtabs [data-mt="ch0"]')); page.click(page.$("#pathBtn")); await page.wait(30);
+    expect(text(page.$("#status"))).toContain("always flood");
+    page.click(page.$(`#nodes .row[data-n="${B}"]`));
+    page.send({ type: "node", node: { ...sam, contact: false } }); await page.wait(100);
+    page.$(`#card [data-rroute="${B}"]`)?.blur?.();
+    expect(text(page.$("#card .rroute"))).toContain("first use Add to radio");
+    page.send(snap(false)); await page.wait(100);                                    // not the PC running Watch: no photos from there
+    expect(page.$("#card [data-mroute]")).toBeNull();
+    expect(page.$(`#card [data-rroute="${B}"]`)).not.toBeNull();
+    expect(page.errors).toEqual([]);
+  });
+
+  it("lists the repeaters heard while a path is typed, and puts the one picked in it", async () => {
+    page = await bootPage({ api: mcApi });
+    const rep = (num: number, name: string, more = {}) => ({ num, name, role: "REPEATER", lastHeard: now - 3_600_000, contact: false, ...more });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: { ...MC_CAPS, login: true, photos: true }, packets: [], links: [], pings: [], neighbors: [], logins: [], canEditSettings: true,
+      nodes: [{ num: ME, name: "Me", lastHeard: now }, { num: B, name: "Sam", role: "COMPANION", lastHeard: now, contact: true },
+        rep(0xa1000001, "Hill", { hopsAway: 2, lastHeard: now - 60_000 }), rep(0xb2000002, "Oak Ridge", { hopsAway: 0 }),
+        rep(0xc3000003, "Tower", { hopsAway: 3, mm: now - 120_000 }), rep(0xd4000004, "Never heard", { lastHeard: 0 })] }));
+    await page.wait(300);
+    page.click(page.$(`#nodes .row[data-n="${B}"]`)); await page.wait(30);
+    const doc = page.window.document, E = page.window.Event, K = (page.window as any).KeyboardEvent;
+    const names = () => [...doc.querySelectorAll("#hopList .hopt")].map((o: any) => text(o.querySelector("span")));
+    const type = (el: any, v: string) => { el.value = v; el.dispatchEvent(new E("input", { bubbles: true })); };
+    const key = (el: any, k: string) => el.dispatchEvent(new K("keydown", { key: k, bubbles: true, cancelable: true }));
+    const open = (sel: string) => { const el = page!.$(sel); el.value = "path"; el.dispatchEvent(new E("change", { bubbles: true })); };
+    open(`#card [data-rroute="${B}"]`);
+    const box = page.$(`#card [data-rpath="${B}"]`);
+    expect(names()).toEqual(["Oak Ridge", "Hill", "Tower"]);                          // heard directly first, then the latest
+    type(box, "a"); expect(names()).toEqual(["Oak Ridge", "Hill"]);                   // in the name, or the key's start
+    type(box, "oak r"); expect(names()).toEqual(["Oak Ridge"]);
+    page.click(page.$("#hopList .hopt"));
+    expect(box.value).toBe("b2,");
+    expect(names()).toEqual(["Hill", "Tower"]);                                       // on to the next hop, without the one used
+    key(box, "ArrowDown"); key(box, "Enter");
+    expect(box.value).toBe("b2,a1,");
+    type(box, "b2 a1 c"); expect(names()).toEqual(["Tower"]);                         // typed with spaces
+    type(box, "b2,zz"); expect(text(page.$("#hopList"))).toBe("No repeater heard matches");
+    type(box, "b2,a1,"); page.$("#card").dispatchEvent(new E("scroll"));
+    expect(page.$("#hopList").hidden).toBe(false);                                   // scrolling keeps it, by its box
+    key(box, "Escape");
+    expect(page.$("#hopList").hidden).toBe(true);
+    key(box, "Enter");                                                               // none lit: uses the path
+    expect(page.sent().at(-1)).toEqual({ type: "repeaterRoute", num: B, mode: "path", path: "b2,a1," });
+    box.blur();
+    page.send({ type: "repeaterRoute", num: B, mode: "path", path: "b2,a1" }); await page.wait(30);
+    open(`#card [data-mroute="${B}"]`);
+    expect(names()).toEqual(["Tower", "Hill", "Oak Ridge"]);                          // photos: heard on MediaMesh first
+    page.$(`#card [data-mpath="${B}"]`).blur();
+    expect(page.$("#hopList").hidden).toBe(true);
+    // A channel's path in Settings: the pick is an edit to save, and the list stops at the most it takes
+    page.send({ type: "settings", settings: { fields: [{ key: "mediaPath.ch.1", section: "Channels & regions", label: "Hikers: photo & voice path", type: "text", value: "", optional: true }] } });
+    page.click(page.$("#setBtn")); await page.wait(30);
+    const set = page.$('[data-set="mediaPath.ch.1"]'); set.focus();
+    page.click(page.$("#hopList .hopt"));
+    expect(set.value).toBe("c3,");
+    expect(text(page.$(".sp-bar .n"))).toBe("1 change not saved");
+    type(set, "c3,a1,b2,d4,"); expect(text(page.$("#hopList"))).toBe("That's the most this path can take (4)");
+    key(set, "Escape");
+    expect([page.$("#hopList").hidden, page.$("#spClose") != null && !page.$("#spTitle").closest("[hidden]")]).toEqual([true, true]); // Settings stays open
+    expect(page.errors).toEqual([]);
+  });
+
   it("manages a repeater logged in to as admin: its settings, actions and a command line", async () => {
     page = await bootPage({ api: mcApi });
     const rep = { num: B, name: "Ridge Relay", short: "RR", role: "REPEATER", lat: 47.2, lon: -122.2, lastHeard: now, contact: true };

@@ -360,6 +360,7 @@ forgets logins when it reconnects, so log in again after that.
 
   The choice is kept for each repeater with the radio's history. After logging in, the card says whether the login
   went by flood or along a path.
+  Contacts have the same choice, for messages: see **Sending along a set path** below.
 - **Manage** (logged in as admin) opens the repeater or room server in the radio panel, over the mesh. Each reading
   or change is one of its text commands, usually answered in a few seconds; a command with no answer within 30
   seconds or so is sent once more, and an answer to either is taken. Each command and how long its answer took is
@@ -460,6 +461,32 @@ Watch encodes the picture as the phone apps do, at their four detail levels, and
 - Encoding needs a browser that encodes AV1 (WebCodecs): current Chrome and Edge do. Elsewhere, and in replies,
   **Small picture (one packet)** is still there (below).
 - Only from the PC running Watch, like changing the radio's settings: a photo takes the channel's air for a while.
+
+#### Sending along a set path (MeshCore)
+
+Normally the radio picks how things travel. You can choose the repeaters instead, each by the start of its key in hex,
+the first one from your radio first (`a1,b2`). **🧭** by the message box goes to the setting for the contact or channel
+you're writing to. A contact has to be in your radio's contacts first (**Add to radio** on its card).
+
+Typing brings up the repeaters your radio has heard, by key or name, with how far away each is and when it was last
+heard: pick one, then the next. For messages, the first list starts with repeaters heard directly; for photos and voice
+clips, with the ones heard on MediaMesh. It shows what was heard, not whether two repeaters can hear each other.
+
+| What | Where to set it | Longest path |
+|---|---|---|
+| Direct messages | The contact's card, **Message route**: *Direct*, *Flood* or *Set path* | 63 repeaters |
+| Photo pieces to a contact | The contact's card, **MediaMesh route**: *Automatic* or *Set path* | 8 bytes (8 repeaters as `a1`, 4 as `a1b2`) |
+| Photo and voice pieces on a channel | **Settings > Channels & regions**, the channel's **photo & voice path** | 4 bytes (4 repeaters as `a1`, 2 as `a1b2`) |
+| Texts on a channel | Not possible: MeshCore radios always flood them | |
+
+- Messages and photos have separate paths because MediaMesh is another frequency: the repeaters that carry your
+  messages may not be on it. A photo's announcement is a message, so it goes the message's way.
+- The path limits come from the radio: a full piece nearly fills the largest frame it takes.
+- On a channel, only radios in range of the path's last repeater get the pieces (`direct`: only those in range of
+  yours), including the answers to people asking for missing ones. Leave it blank to flood them to everyone.
+- There's no fallback: when a repeater on the path is off, the message isn't delivered (**No delivery confirmation
+  along the path set for it**). Small one-packet pictures and **Get photo** requests on a channel still flood.
+- The MediaMesh and channel paths can only be changed on the PC running Watch. All are kept with the radio's history.
 
 #### Voice clips on a channel (MeshCore)
 

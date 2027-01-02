@@ -13,6 +13,9 @@
 // asks for it (raw data along its route to this radio, or a VR3 text when it has none), and Watch answers only that
 // contact, with raw data along the route back: the way the request came, else the radio's route to them (after a
 // VR3 text, the radio learns one within seconds). A photo sent to one contact never goes out on a channel.
+//
+// A path can be set for a contact or a channel (pathFor): every piece sent there then takes it, pushed or answered.
+// On a channel only the radios in range of its last repeater get them, as nothing is flooded.
 
 import { MEDIA_PHOTO_MAX_BYTES, pieceData, reverseRoute, splitPieces, type MediaRequest, type MediaRoute } from "./media.js";
 
@@ -55,8 +58,10 @@ export interface MediaSendDeps {
    * all here).
    */
   own(sid: string): (MediaTarget & { pieces: Uint8Array[] }) | null;
-  /** Send one piece on the channel (channel data); resolves once the radio took it. */
-  sendPiece(channel: number, data: Uint8Array): Promise<void>;
+  /** Send one piece on the channel (channel data), flooded or along a route; resolves once the radio took it. */
+  sendPiece(channel: number, data: Uint8Array, route?: MediaRoute): Promise<void>;
+  /** The path set for pieces to this contact or on this channel; null: none set. */
+  pathFor?(target: MediaTarget): MediaRoute | null;
   /** Whether the contact's key starts with these 6 bytes (hex): the only one a direct-message photo is sent to. */
   isContact?(to: number, key6: string): boolean;
   /** The radio's route to the contact, waiting up to `waitMs` for one; null when it has none (raw data can't flood). */
@@ -89,6 +94,8 @@ export const MEDIA_ROUTE_WAIT_RAW_MS = 3_000;
 /** The longest route a request's own path is answered along (the phone apps' limit), and the radio's largest frame. */
 export const MEDIA_RAW_PATH_MAX = 8;
 const COMPANION_FRAME_MAX = 172;
+/** The longest path (bytes) that fits in a channel data frame beside a full piece: 5 bytes of command, 7 of piece header and salt, 156 of data. */
+export const MEDIA_CHANNEL_PATH_MAX = COMPANION_FRAME_MAX - 5 - 7 - 156;
 /** A repeater's relay of a flood: its random wait (up to 2.5 airtimes, at maybe a slower coding rate) and the airtime. */
 export const relayMs = (airMs: number) => Math.round(airMs + 2.5 * airMs * 1.15);
 
@@ -268,6 +275,8 @@ export class MediaSender {
       this.deps.emit({ type: "mediaSend", sid: job.sid, state, sent: job.sent, pieces: job.size, ...(error ? { error } : {}) });
     status(job.push ? "pushing" : "answering");
     try {
+      const set = this.deps.pathFor?.(job.to !== undefined ? { to: job.to } : { channel: job.channel });
+      if (set) { job.route = set; gap = directGapMs(this.airMs, set.len & 63); }
       if (job.to !== undefined) {
         // Only along a route: raw data can't be flooded
         job.route ??= (await this.deps.routeTo!(job.to, job.routeWait ?? MEDIA_ROUTE_WAIT_RAW_MS)) ?? undefined;
@@ -281,11 +290,11 @@ export class MediaSender {
         const left = job.pending.length;
         const route = job.route;
         // Salted so a resend isn't dropped as a copy: on a route, only when the frame still fits the radio's
-        const fits = !route || 2 + route.bytes.length + 6 + job.pieces[index]!.length + 1 <= COMPANION_FRAME_MAX;
+        const fits = !route || (job.to !== undefined ? 2 : 5) + route.bytes.length + 6 + job.pieces[index]!.length + 1 <= COMPANION_FRAME_MAX;
         const extra = job.mark ? { mark: ((resend & 3) << 6) | Math.min(left, 63) } : job.salt && fits ? { salt: Math.floor(this.random() * 256) } : undefined;
         const started = this.now(), data = pieceData(job.sid, index, job.pieces[index]!, extra);
-        if (route) await this.deps.sendDirect!(route, data);
-        else await this.deps.sendPiece(job.channel, data);
+        if (job.to !== undefined) await this.deps.sendDirect!(route!, data);
+        else await this.deps.sendPiece(job.channel, data, route);
         this.sends.set(key, resend + 1);
         job.sent++;
         if (gen !== this.generation) return;

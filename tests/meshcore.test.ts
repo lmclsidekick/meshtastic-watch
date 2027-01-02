@@ -1361,6 +1361,79 @@ describe("a MeshCore radio", () => {
     expect(s.database!.allMessages().some((m) => m.text.startsWith("VR3:"))).toBe(false);
   });
 
+  it("sends direct messages by the route chosen for the contact, and photo pieces along the path set for them", async () => {
+    const s = mgr.state, alice = () => radio.opts.contacts!.find((c) => numOfKey(c.key) === ALICE)!;
+    radio.opts.firmwareVer = 11;
+    radio.drop();
+    await until(() => mgr.status.state === "reconnecting");
+    await until(() => mgr.status.state === "connected" && mgr.state.nodes.get(ALICE)?.contact === true);
+    const say = async (text: string) => { const n = radio.dmRoutes.length; await s.sendText(text, ALICE, 0); await until(() => radio.dmRoutes.length > n); return radio.dmRoutes.at(-1); };
+    alice().outPath = [0x55];
+    expect(await say("by her saved path")).toEqual([0x55]);
+    expect(radio.contactWrites).toEqual([]);                                         // nothing chosen: left alone
+    s.setRepeaterRoute(ALICE, "path", "aa,bb");
+    const was = { name: alice().name, type: alice().type, flags: alice().flags ?? 0 };
+    expect(await say("by the path set")).toEqual([0xaa, 0xbb]);
+    expect(radio.contactWrites.at(-1)).toMatchObject({ ...was, outPath: [0xaa, 0xbb] }); // only the path changed
+    alice().outPath = [0x66];                                                        // the radio learned another path
+    expect(await say("still by the path set")).toEqual([0xaa, 0xbb]);
+    s.setRepeaterRoute(ALICE, "flood");
+    expect(await say("flooded")).toBeNull();
+    s.setRepeaterRoute(ALICE, "direct");
+
+    // Photo pieces have their own path: it wins over the way the request came
+    radio.radioCli = (cmd) => cmd === "get tx.media" ? "> tx.media radio2; active=radio2" : cmd === "get radio2" ? "> 911.150,250.000,7,5,rxtx,72 (auto)" : "Unknown command";
+    expect(() => s.setMediaRoute(ALICE, "1,2")).toThrow(/isn't a repeater's key prefix/);
+    expect(() => s.setMediaRoute(ALICE, "1a1a,2b2b,3c3c,4d4d,5e5e")).toThrow("at most 4 repeaters of 4 hex digits");
+    s.setMediaRoute(ALICE, " C1 d2 ");
+    expect(out.at(-1)).toEqual({ type: "mediaRoute", num: ALICE, path: "c1,d2" });
+    const sid = await s.sendPhoto({ to: ALICE }, new Uint8Array(100).fill(5), 1);
+    const ask = () => radio.push(Uint8Array.of(0x84, 40, 0xb0, 0xff, 0x72, ...Buffer.from(sid, "hex"), 0x02 | 0x04, ...fakeKey(ALICE, 0x22).subarray(0, 6), 0, 1, 0x7f));
+    const raw = () => radio.received.filter((f) => f[0] === 25).map((f) => [...f.subarray(1, 2 + f[1]!)]);
+    ask();
+    await until(() => raw().length === 1, 8000);
+    expect(raw()).toEqual([[2, 0xc1, 0xd2]]);
+    s.setMediaRoute(ALICE, "");                                                       // in direct range
+    expect(s.snapshot()).toMatchObject({ mediaRoutes: [{ num: ALICE, path: "direct" }] });
+    ask();
+    await until(() => raw().length === 2, 8000);
+    expect(raw()[1]).toEqual([0]);
+    s.setMediaRoute(ALICE, null);                                                     // back to the way each request came
+    ask();
+    await until(() => raw().length === 3, 8000);
+    expect(raw()[2]).toEqual([1, 0x7f]);
+  });
+
+  it("sends a channel's photo and voice pieces along the path set for it, its texts still by flood", async () => {
+    const s = mgr.state;
+    radio.opts.firmwareVer = 11;
+    radio.drop();
+    await until(() => mgr.status.state === "reconnecting");
+    await until(() => mgr.status.state === "connected" && (s.snapshot() as { channelData?: boolean }).channelData === true);
+    radio.radioCli = (cmd) => cmd === "get tx.media" ? "> tx.media radio2; active=radio2" : cmd === "get radio2" ? "> 911.150,250.000,7,5,rxtx,72 (auto)" : "Unknown command";
+    const field = (i: number) => s.settings()!.fields.find((f) => f.key === `mediaPath.ch.${i}`);
+    expect(field(0)).toBeUndefined();                                                // no photos on Public
+    expect(field(1)).toMatchObject({ label: "Hikers: photo & voice path", value: "" });
+    await expect(s.saveSettings({ "mediaPath.ch.1": "a1,b2,c3,d4,e5" })).rejects.toThrow("at most 4 repeaters of 2 hex digits");
+    await s.saveSettings({ "mediaPath.ch.1": "A1 b2 c3 d4" });
+    expect(field(1)!.value).toBe("a1,b2,c3,d4");
+    const frames = () => radio.received.filter((f) => f[0] === 62);
+    const sid = await s.sendPhoto(1, new Uint8Array(156).fill(5), 1);                // a full piece: the biggest frame
+    await until(() => frames().length === 1, 6000);
+    const f = frames()[0]!;
+    expect([...f.subarray(0, 9)]).toEqual([62, 1, 4, 0xa1, 0xb2, 0xc3, 0xd4, 0x43, 0x56]);
+    expect(mediaPiece(f.subarray(9))).toMatchObject({ sid, index: 0 });
+    expect(f.length).toBe(172);                                                      // just fits the radio's frame
+    await s.saveSettings({ "mediaPath.ch.1": "direct" });
+    await s.sendPhoto(1, new Uint8Array(20), 1);
+    await until(() => frames().length === 2, 6000);
+    expect([...frames()[1]!.subarray(0, 5)]).toEqual([62, 1, 0, 0x43, 0x56]);
+    await s.saveSettings({ "mediaPath.ch.1": "" });
+    await s.sendPhoto(1, new Uint8Array(20), 1);
+    await until(() => frames().length === 3, 6000);
+    expect([...frames()[2]!.subarray(0, 5)]).toEqual([62, 1, 0xff, 0x43, 0x56]);     // flooded again
+  }, 20_000);
+
   it("asks on the channel for the missing pieces of an announced photo, and stops once all are in", async () => {
     const s = mgr.state, pub = new Uint8Array(16).fill(7), SID = 0x1a2b3c4d, sid = "1a2b3c4d";
     const piece = (index: number, data: number[], magic = 0x56, tail: number[] = []) => rawPacket({ type: 6,
@@ -1698,7 +1771,7 @@ describe("a MeshCore radio", () => {
       expect(radio.sentRoutes.at(-1)).toEqual([]);
       expect(() => s.setRepeaterRoute(RELAY, "path", "a1,zz")).toThrow(/"zz" isn't a repeater's key prefix/);
       expect(() => s.setRepeaterRoute(RELAY, "path", "a1,b2c3")).toThrow("Give every hop the same number of hex digits");
-      expect(() => s.setRepeaterRoute(ALICE, "flood")).toThrow("Only repeaters and room servers take a login");
+      expect(() => s.setRepeaterRoute(0x12345678, "flood")).toThrow("This node's key isn't known yet");
       expect(s.snapshot()).toMatchObject({ repeaterRoutes: [{ num: RELAY, mode: "path", path: "" }] });
       // Kept with the radio's history: still there after a reconnect
       radio.drop();

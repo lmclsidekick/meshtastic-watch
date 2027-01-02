@@ -10,6 +10,7 @@ import { Stages, secs } from "../stages.js";
 import type { MessagePath, PathHop } from "../db.js";
 import { channelKind } from "../channels.js";
 import { MEDIA_DATA_TYPE, mediaPiece, mediaRequest, mediaRequestOf, type MediaRoute } from "../media.js";
+import { MEDIA_CHANNEL_PATH_MAX, MEDIA_RAW_PATH_MAX, type MediaTarget } from "../media-send.js";
 import { parseReaction, reactionHashes, reactionText, type ReactionHashes } from "../reactions.js";
 import { MCOIMG_DATA_TYPE, MCOIMG_CHANNEL_DATA_MAX, CHANNEL_DATA_MIN_FIRMWARE, mcoimgChannelData, mcoimgFromChannelData, mcoimgText } from "../mcoimg.js";
 import { TEAM_DATA_TYPE, parseTeamData, parseTeamTel, type TeamAlert, type TeamInfo, type TeamPosition } from "../team.js";
@@ -148,7 +149,19 @@ export function parseRoutePath(text: string): { len: number; bytes: Uint8Array; 
   if (hops.length > 63 || hops.length * size > 64) throw new Error(`At most ${Math.floor(64 / size)} hops of ${size} byte${size > 1 ? "s" : ""}`);
   return { len: ((size - 1) << 6) | hops.length, bytes: Uint8Array.from(Buffer.from(hops.join(""), "hex")), hops };
 }
-/** How a login, status request or command goes to a repeater: the radio's saved path, always flood, or a path set here. */
+/**
+ * A path set for photo and voice pieces: as parseRoutePath, or "direct" for no repeaters between. A full piece nearly
+ * fills the radio's frame, so only `maxBytes` of path fit beside it. Returns the path as kept ("a1,b2" or "direct").
+ */
+export function parseMediaPath(text: string, maxBytes: number): MediaRoute & { path: string } {
+  const { len, bytes, hops } = parseRoutePath(/^\s*direct\s*$/i.test(text) ? "" : text);
+  if (bytes.length > maxBytes) {
+    const size = (len >> 6) + 1, most = Math.floor(maxBytes / size);
+    throw new Error(`That path is too long for photo and voice pieces: at most ${most} repeater${most === 1 ? "" : "s"} of ${size * 2} hex digits here`);
+  }
+  return { len, bytes, path: hops.join(",") || "direct" };
+}
+/** How a message, login, status request or command goes to a node: the radio's saved path, always flood, or a path set here. */
 export type RepeaterRoute = { mode: "direct" | "flood" | "path"; path?: string };
 
 const int8 = (v: number) => (v > 127 ? v - 256 : v);
@@ -488,7 +501,8 @@ export class MeshCoreDriver implements RadioDriver {
 
   snapshot() {
     return { scanReadyAt: this.scanReadyAt, contactsMax: this.contactsMax, channelData: this.channelData, logins: [...this.logins].map(([num, l]) => ({ num, ...l })),
-      repeaterRoutes: [...this.savedRepeaterRoutes()].map(([num, r]) => ({ num, ...r })) };
+      repeaterRoutes: [...this.savedRepeaterRoutes()].map(([num, r]) => ({ num, ...r })),
+      mediaRoutes: Object.entries(this.mediaPaths().nodes).map(([num, path]) => ({ num: Number(num), path })) };
   }
 
   /**
@@ -1258,12 +1272,43 @@ export class MeshCoreDriver implements RadioDriver {
    * way the phone apps ask there. Whoever holds the clip answers with the pieces on that channel. Resolves once the
    * radio has taken it.
    */
-  async sendMediaPiece(channel: number, data: Uint8Array) {
+  async sendMediaPiece(channel: number, data: Uint8Array, route?: MediaRoute) {
     if (this.stopped) throw new Error("Radio is not connected right now");
     if (!this.channelData) throw new Error("This radio's firmware can't send channel data, which photos need");
-    const frame = Uint8Array.from([SEND_CHANNEL_DATA, channel, FLOOD, MEDIA_DATA_TYPE & 0xff, MEDIA_DATA_TYPE >> 8, ...data]);
-    await this.run("send a photo piece", () => this.scoped(channel, () => this.sendExpecting(frame, Constants.ResponseCodes.Ok,
-      { 2: "no such channel on the radio", 3: "the radio is busy" })));
+    const frame = Uint8Array.from([SEND_CHANNEL_DATA, channel, ...(route ? [route.len, ...route.bytes] : [FLOOD]), MEDIA_DATA_TYPE & 0xff, MEDIA_DATA_TYPE >> 8, ...data]);
+    const send = () => this.sendExpecting(frame, Constants.ResponseCodes.Ok, { 2: "no such channel on the radio", 3: "the radio is busy" });
+    await this.run("send a photo piece", () => route ? send() : this.scoped(channel, send)); // regions only tag floods
+  }
+
+  /** The paths set for photo and voice pieces: by contact (node number), and by channel (chanKey). Kept with this radio's history. */
+  private mediaPaths(): { nodes: Record<string, string>; channels: Record<string, string> } {
+    const read = (key: string): Record<string, string> => {
+      try {
+        const v = JSON.parse(this.state.database?.getMeta(key) ?? "{}") ?? {};
+        return Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === "string"));
+      } catch { return {}; }
+    };
+    return { nodes: read("mediaRoutes"), channels: read("channelMediaPaths") };
+  }
+
+  /** The path set for the pieces sent to a contact or on a channel; null when none is (found, or flooded). */
+  mediaPath(target: MediaTarget): MediaRoute | null {
+    const all = this.mediaPaths(), path = "to" in target ? all.nodes[target.to] : all.channels[this.chanKey(target.channel)];
+    if (!path) return null;
+    const { len, bytes } = parseMediaPath(path, "to" in target ? MEDIA_RAW_PATH_MAX : MEDIA_CHANNEL_PATH_MAX);
+    return { len, bytes };
+  }
+
+  /**
+   * Set the path photo pieces take to a contact ("a1,b2", or "direct" for none between), or null to answer the way
+   * each request came. Its own setting: MediaMesh is another frequency, whose repeaters may not be the main mesh's.
+   */
+  setMediaRoute(num: number, path: string | null) {
+    this.routable(num);
+    const all = this.mediaPaths().nodes, kept = path === null ? null : parseMediaPath(path, MEDIA_RAW_PATH_MAX).path;
+    if (kept === null) delete all[num]; else all[num] = kept;
+    this.state.save("media routes", (db) => db.setMeta("mediaRoutes", JSON.stringify(all)));
+    this.state.emit({ type: "mediaRoute", num, path: kept });
   }
 
   /** One piece of a photo along a route (raw data: [25][path length][path][data]), as answers to direct-message photos go. */
@@ -1348,12 +1393,14 @@ export class MeshCoreDriver implements RadioDriver {
     if (!key) throw new Error("This node's key isn't known yet: wait until it advertises, then try again");
     const { mid } = s.recordMessage({ from: me, to, channel: 0, text: shown, ...link }, id);
     this.sending.set(id, "Radio disconnected before delivery was confirmed");
-    this.run("send", () => { stamp(mid!, undefined); return this.conn.sendTextMessage(key, text); }).then((sent: any) => {
+    const onPath = this.savedRepeaterRoutes().get(to)?.mode === "path";
+    // The route chosen for it and the message in one step of the queue, so nothing changes the route in between
+    this.run("send", async () => { await this.applyRoute(to); stamp(mid!, undefined); return this.conn.sendTextMessage(key, text); }).then((sent: any) => {
       if (!this.sending.delete(id)) return;                       // the radio was disconnected meanwhile: already failed
       const ack = Number(sent?.expectedAckCrc) >>> 0;
       if (this.earlyAcks.delete(ack)) return void s.emit({ type: "textStatus", id, ok: true });
       const wait = Number(sent?.estTimeout) || 0;
-      const timer = setTimeout(() => { this.pendingAcks.delete(ack); fail("No delivery confirmation"); }, wait + this.opts.ackGraceMs);
+      const timer = setTimeout(() => { this.pendingAcks.delete(ack); fail(onPath ? "No delivery confirmation along the path set for it" : "No delivery confirmation"); }, wait + this.opts.ackGraceMs);
       timer.unref?.();
       this.pendingAcks.set(ack, { id, timer });
     }, (e) => { if (this.sending.delete(id)) fail(e?.message ?? "The radio refused the message"); });
@@ -1642,6 +1689,13 @@ export class MeshCoreDriver implements RadioDriver {
 
   // ---- repeaters and room servers: login and status ----
 
+  /** A node a route can be chosen for; throws saying why not. */
+  private routable(num: number) {
+    if (this.stopped) throw new Error("Radio is not connected right now");
+    if (num === this.state.myNode) throw new Error("That is this radio");
+    if (!this.keys.has(num)) throw new Error("This node's key isn't known yet: wait until it advertises, then try again");
+  }
+
   /**
    * Send a request to a node and wait for its answer (a push naming the node by its key prefix): first the radio's
    * "sent" (with its estimate of how long an answer takes), then the answer, or a time limit.
@@ -1846,7 +1900,7 @@ export class MeshCoreDriver implements RadioDriver {
     else if (!/^[0-9A-F]{2}\|/i.test(text)) p.resolve(text);
   }
 
-  /** The route chosen for each repeater, kept with this radio's history ("direct", the radio's saved path, isn't kept). */
+  /** The route chosen for each node, kept with this radio's history ("direct", the radio's saved path, isn't kept). */
   private savedRepeaterRoutes(): Map<number, RepeaterRoute> {
     try {
       const v = JSON.parse(this.state.database?.getMeta("repeaterRoutes") ?? "{}");
@@ -1856,12 +1910,12 @@ export class MeshCoreDriver implements RadioDriver {
   }
 
   /**
-   * Choose how logins, status requests and commands go to a repeater or room server: "direct" along the radio's saved
+   * Choose how messages go to a node (and logins, status requests and commands to a repeater or room server): "direct" along the radio's saved
    * path (it floods when it has none, and saves the path the answer came back by), always "flood", or a "path" set
    * here. Kept with this radio's history, and sent to every page: {type:"repeaterRoute", num, mode, path?}.
    */
   setRepeaterRoute(num: number, mode: string, path?: string): RepeaterRoute {
-    this.server(num);
+    this.routable(num);
     let route: RepeaterRoute;
     if (mode === "direct" || mode === "flood") route = { mode };
     else if (mode === "path") route = { mode, path: parseRoutePath(String(path ?? "")).hops.join(",") };
@@ -1874,17 +1928,21 @@ export class MeshCoreDriver implements RadioDriver {
   }
 
   /**
-   * Before sending to a repeater, set the radio's saved path to the route chosen for it: none for flood (the radio
+   * Before sending to a node, set the radio's saved path to the route chosen for it: none for flood (the radio
    * then floods, and saves the path the answer comes back by, so it is cleared every time), or the path set here.
    */
   private async useRoute(num: number) {
+    if (this.savedRepeaterRoutes().has(num)) await this.run("setting its route", () => this.applyRoute(num));
+  }
+  /** useRoute's commands, for inside run(). */
+  private async applyRoute(num: number) {
     const route = this.savedRepeaterRoutes().get(num), key = this.keys.get(num);
     if (!route || !key) return;
     const R = Constants.ResponseCodes, s = this.state;
     if (route.mode === "flood") {
-      await this.run("clearing its path", () => this.sendExpecting(Uint8Array.from([13, ...key]), R.Ok,
-        { 2: "it isn't in your radio's contacts: add it first" }));
+      await this.sendExpecting(Uint8Array.from([13, ...key]), R.Ok, { 2: "it isn't in your radio's contacts: add it first" });
       this.routes.delete(num);
+      this.cachePath(num, -1, new Uint8Array(0));
       return;
     }
     const { len, bytes } = parseRoutePath(route.path ?? "");
@@ -1900,10 +1958,19 @@ export class MeshCoreDriver implements RadioDriver {
     i = f.writeUInt32LE((ct.lastAdvert ?? 0) >>> 0, i);
     i = f.writeInt32LE(ct.advLat ?? 0, i);
     f.writeInt32LE(ct.advLon ?? 0, i);
-    await this.run("setting its path", () => this.sendExpecting(f, R.Ok, { 3: "The radio's contact list is full: remove some first" }));
+    await this.sendExpecting(f, R.Ok, { 3: "The radio's contact list is full: remove some first" });
+    this.cachePath(num, len, bytes);
     const hops = routeHops(len, bytes) ?? [];
     this.routes.set(num, hops);
     if (s.nodes.get(num)?.hopsAway !== hops.length) s.emit({ type: "node", node: s.touch(num, { hopsAway: hops.length }, false) });
+  }
+
+  /** The saved copy of a contact gets the path just written to the radio, or the next read would bring the old one back. */
+  private cachePath(num: number, len: number, bytes: Uint8Array) {
+    const cache = this.savedContacts(), ct = cache?.list.find((c) => numOfKey(c.publicKey) === num);
+    if (!cache || !ct || (ct.outPathLen === len && keyHex(Uint8Array.from(ct.outPath)) === keyHex(bytes))) return;
+    ct.outPathLen = len; ct.outPath = bytes;
+    this.saveContacts(cache.lastmod, cache.list);
   }
 
   /** Ask a repeater or room server for its status; its battery and uptime also go to its history. */
@@ -2083,6 +2150,15 @@ export class MeshCoreDriver implements RadioDriver {
             (this.noRegionOk() ? "" : " No region needs newer firmware when the radio keeps a region.") } : {}) });
       });
     }
+    if (this.channelData) {
+      // Not on Public: photos and voice clips aren't sent there
+      const chans = this.state.channels().filter((c) => !/^#?public$/i.test((c.name ?? "").trim())).sort((a, b) => a.index - b.index), paths = this.mediaPaths().channels;
+      chans.forEach((ch, i) => fields.push({ key: `mediaPath.ch.${ch.index}`, section: "Channels & regions",
+        label: `${ch.named && ch.name ? ch.name : `Channel ${ch.index}`}: photo & voice path`, type: "text", value: paths[this.chanKey(ch.index)] ?? "", maxBytes: 40, optional: true,
+        ...(i === chans.length - 1 ? { help: "Send this channel's photo and voice pieces along set MediaMesh repeaters instead of flooding them: each by the start of its key, " +
+          `the first one from your radio first, e.g. a1,b2 (at most ${MEDIA_CHANNEL_PATH_MAX}). Only radios in range of the last one get them. "direct": no repeaters, only radios in ` +
+          "range of yours. Blank: flood. Channel texts always flood: the radio has no path for them. Kept by this app." } : {}) }));
+    }
     if (ex) fields.push({ key: "advanced.pathHash", section: "Advanced", label: "Path hash size", type: "select", value: Math.min(2, ex.pathHashMode) + 1, unit: "bytes",
       options: [1, 2, 3].map((v) => ({ value: v, label: String(v) })),
       help: "How many bytes name each repeater in a route. More tells repeaters apart better; use what your mesh uses" });
@@ -2106,6 +2182,9 @@ export class MeshCoreDriver implements RadioDriver {
     const now = this.settings(), c = this.conn, s = this.state;
     if (!now || this.stopped) throw new Error("Radio is not connected right now");
     const p = checkPatch(now.fields, patch);
+    // Checked before anything is changed on the radio
+    const pathKeys = Object.keys(p).filter((k) => k.startsWith("mediaPath.ch."));
+    for (const k of pathKeys) if (String(p[k]).trim()) p[k] = parseMediaPath(String(p[k]), MEDIA_CHANNEL_PATH_MAX).path;
     const val = (k: string) => (k in p ? p[k] : now.fields.find((f) => f.key === k)!.value) as number;
     const has = (...keys: string[]) => keys.some((k) => k in p);
     const step = async (what: string, fn: () => Promise<unknown>) => {
@@ -2157,6 +2236,14 @@ export class MeshCoreDriver implements RadioDriver {
         }
         this.chanRegions = regions;
         this.state.database?.setMeta("channelRegions", JSON.stringify(regions));
+      }
+      if (pathKeys.length) {
+        const paths = this.mediaPaths().channels;
+        for (const k of pathKeys) {
+          const v = String(p[k]).trim(), key = this.chanKey(Number(k.slice(13)));
+          if (v) paths[key] = v; else delete paths[key];
+        }
+        this.state.database?.setMeta("channelMediaPaths", JSON.stringify(paths));
       }
     } finally {
       // What the radio took, even when one part was refused
