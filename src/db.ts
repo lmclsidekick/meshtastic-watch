@@ -337,6 +337,19 @@ export class MeshDb {
     return (this.db.prepare(`${WITH_QUOTE} ORDER BY m.time DESC, m.id DESC LIMIT ?`).all(limit) as any[]).reverse()
       .map(messageFromRow);
   }
+  /** The newest `each` messages of every conversation (each channel, and direct messages together), oldest first. */
+  recentByConversation(each: number): MessageRow[] {
+    return (this.db.prepare(`${WITH_QUOTE} WHERE m.id IN (SELECT id FROM (
+        SELECT id, ROW_NUMBER() OVER (PARTITION BY CASE WHEN to_num = 4294967295 THEN channel ELSE -1 END ORDER BY time DESC, id DESC) AS n
+        FROM messages) WHERE n <= ?)
+      ORDER BY m.time, m.id`).all(each) as any[]).map(messageFromRow);
+  }
+  /** Up to `limit` messages of one conversation (a channel, or "direct") from just before the one given, oldest first. */
+  messagesBefore(conv: number | "direct", before: { time: number; id: number }, limit: number): MessageRow[] {
+    const [where, args]: [string, number[]] = conv === "direct" ? ["m.to_num <> 4294967295", []] : ["m.to_num = 4294967295 AND m.channel = ?", [conv]];
+    return (this.db.prepare(`${WITH_QUOTE} WHERE ${where} AND (m.time < ? OR (m.time = ? AND m.id < ?)) ORDER BY m.time DESC, m.id DESC LIMIT ?`)
+      .all(...args, before.time, before.time, before.id, limit) as any[]).reverse().map(messageFromRow);
+  }
   message(mid: number): MessageRow | undefined {
     const r = this.db.prepare(`${WITH_QUOTE} WHERE m.id = ?`).get(mid);
     return r ? messageFromRow(r) : undefined;

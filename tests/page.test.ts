@@ -679,6 +679,155 @@ describe("message channel tabs", () => {
     expect(page.errors).toEqual([]);
   });
 
+  const typeIn = (p: Page, v: string) => { const t = p.$("#txt"); t.value = v; t.dispatchEvent(new p.window.Event("input", { bubbles: true })); };
+
+  it("loads older messages of the open channel, until there are no more", async () => {
+    const asked: string[] = []; let fail = true;
+    const old = (i: number) => msg(A, BCAST, 1, "old " + i, { mid: i, time: now - 900e3 + i });
+    page = await bootPage({ api: (u) => {
+      if (u.pathname !== "/api/messages") return undefined;
+      asked.push(u.search);
+      if (fail) return { status: 500, body: { error: "disk trouble" } };
+      return { body: u.searchParams.get("id") === "10" ? { more: true, messages: [old(8), old(9), old(10)] } : { more: false, messages: [old(7)] } };
+    } });
+    page.send(snapshot({ channels: CH, historyPer: 2, messages: [msg(B, BCAST, 0, "only one", { mid: 30 }), old(10), old(11)] }));
+    await page.wait(100);
+    expect(page.$("#msgs [data-older]")).toBeNull();                       // all of this channel is here
+    clickTab(page, "ch1");
+    page.click(page.$("#msgs [data-older]"));
+    expect(text(page.$("#msgs .older"))).toBe("Loading older messages…");
+    await page.wait(30);
+    expect(text(page.$("#msgs .older"))).toBe("Couldn't load them: disk troubleTry again");
+    fail = false;
+    page.click(page.$("#msgs [data-older]"));
+    await page.wait(30);
+    const bubs = () => page!.$$("#msgs .bub").map(text);
+    expect(bubs()).toEqual(["old 8", "old 9", "old 10", "old 11"]);        // the one already here isn't doubled
+    page.click(page.$("#msgs [data-older]"));
+    await page.wait(30);
+    expect(bubs()).toEqual(["old 7", "old 8", "old 9", "old 10", "old 11"]);
+    expect(page.$("#msgs [data-older]")).toBeNull();
+    expect(asked.map((q) => new URLSearchParams(q)).map((q) => [q.get("channel"), q.get("id")])).toEqual([["1", "10"], ["1", "10"], ["1", "8"]]);
+    expect(page.errors).toEqual([]);
+  });
+
+  it("loads more by itself when scrolled to the top, and keeps the place", async () => {
+    page = await bootPage({ api: (u) => u.pathname === "/api/messages" ? { body: { more: false, messages: [msg(A, BCAST, 0, "older", { mid: 1, time: now - 900e3 })] } } : undefined });
+    const el = page.$("#msgs");
+    Object.defineProperty(el, "clientHeight", { get: () => 300 }); Object.defineProperty(el, "scrollHeight", { get: () => 1000 + 50 * page!.$$("#msgs .row").length });
+    page.send(snapshot({ channels: CH, historyPer: 1, messages: [msg(A, BCAST, 0, "newer", { mid: 2 })] }));
+    await page.wait(50);
+    el.scrollTop = 20; el.dispatchEvent(new page.window.Event("scroll"));
+    await page.wait(50);
+    expect(page.$$("#msgs .bub").map(text)).toEqual(["older", "newer"]);
+    expect(el.scrollTop).toBe(70);                                          // what was being read stays put
+    expect(page.errors).toEqual([]);
+  });
+
+  it("keeps a draft for each channel and person", async () => {
+    page = await bootPage();
+    page.send(snapshot({ channels: CH, messages: [msg(A, ME, 0, "from alpha", { mid: 1 })] }));
+    await page.wait(100);
+    const box = page.$("#txt");
+    typeIn(page, "for longfast");
+    clickTab(page, "ch1");
+    expect(box.value).toBe("");
+    expect(page.$('#msgtabs [data-mt="ch0"] .dmark').title).toBe("Unsent draft");
+    typeIn(page, "for family");
+    page.click(page.$('#nodes .row[data-n="' + B + '"]'));                  // a person picked: their own draft
+    expect(box.value).toBe("");
+    typeIn(page, "for bravo");
+    page.click(page.$('#nodes .row[data-n="' + ME + '"]'));                 // nobody picked: back to the channel
+    expect(box.value).toBe("for family");
+    expect(page.$('#msgtabs [data-mt="dm"] .dmark').title).toBe("Unsent draft to Bravo");
+    clickTab(page, "ch0");
+    expect(box.value).toBe("for longfast");
+    page.click(page.$("#send"));
+    expect(page.sent().filter((m) => m.type === "send")).toEqual([{ type: "send", text: "for longfast", channel: 0 }]);
+    clickTab(page, "ch1"); clickTab(page, "ch0");
+    expect(box.value).toBe("");                                             // sent: no draft left
+    // A removed channel's draft isn't left for the next channel in its place
+    page.send({ type: "channelRemoved", index: 1 });
+    clickTab(page, "ch1");
+    expect(box.value).toBe("");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("doesn't turn a half-typed direct message to someone else who writes meanwhile", async () => {
+    page = await bootPage();
+    page.send(snapshot({ channels: CH, messages: [msg(A, ME, 0, "from alpha", { mid: 1 })] }));
+    await page.wait(100);
+    clickTab(page, "dm");
+    typeIn(page, "dear alpha");
+    page.send(msg(B, ME, 0, "bravo here", { mid: 2 }));
+    await page.wait(20);
+    expect(page.$("#txt").value).toBe("dear alpha");
+    clickTab(page, "ch0"); clickTab(page, "dm");
+    expect(page.$("#txt").value).toBe("dear alpha");                        // and it's still there on coming back
+    page.click(page.$("#send"));
+    expect(page.sent().at(-1)).toEqual({ type: "send", text: "dear alpha", to: A });
+    page.send(msg(B, ME, 0, "bravo again", { mid: 3 }));
+    await page.wait(20);
+    expect(page.$("#txt").placeholder).toMatch(/^Reply to Bravo/);          // nothing typed: whoever wrote last
+    typeIn(page, "dear bravo"); page.click(page.$("#send"));
+    expect(page.sent().at(-1)).toEqual({ type: "send", text: "dear bravo", to: B });
+    expect(page.errors).toEqual([]);
+  });
+
+  it("marks where the new messages start, and goes back to the newest from further up", async () => {
+    page = await bootPage({ localStorage: { msgTab: "ch1", msgRead: JSON.stringify({ ch0: now - 60e3, ch1: now }) } });
+    const el = page.$("#msgs"); let high = 0;
+    Object.defineProperty(el, "clientHeight", { get: () => 300 }); Object.defineProperty(el, "scrollHeight", { get: () => high });
+    page.send(snapshot({ channels: CH, messages: [
+      msg(A, BCAST, 0, "read", { mid: 1, time: now - 90e3 }), msg(ME, BCAST, 0, "mine", { mid: 2, time: now - 50e3 }), msg(A, BCAST, 0, "unread", { mid: 3, time: now - 40e3 }),
+    ] }));
+    await page.wait(50);
+    expect(page.$("#msgtabs .on").dataset.mt).toBe("ch1");                  // the channel that was open last
+    expect(tabs(page)).toEqual(["LongFast1", "Family", "Direct"]);
+    clickTab(page, "ch0");
+    const after = () => text(page!.$("#msgs .newline")?.nextElementSibling);
+    expect(page.$$("#msgs .newline").map(text)).toEqual(["New messages"]);
+    expect(after()).toMatch(/unread/);                                      // above the first unread one from someone else
+    page.send(msg(A, BCAST, 0, "live", { mid: 4 }));
+    expect(after()).toMatch(/unread/);                                      // stays there while you read
+    clickTab(page, "ch1"); clickTab(page, "ch0");
+    expect(page.$("#msgs .newline")).toBeNull();                            // all read
+
+    const b = page.$("#toNew");
+    expect(b.hidden).toBe(true);
+    high = 2000; el.scrollTop = 500; el.dispatchEvent(new page.window.Event("scroll"));
+    expect([b.hidden, b.textContent]).toEqual([false, "↓ Newest"]);
+    page.send(msg(A, BCAST, 0, "below one", { mid: 5 })); page.send(msg(A, BCAST, 0, "below two", { mid: 6 }));
+    expect(b.textContent).toBe("↓ 2 new");
+    expect(el.scrollTop).toBe(500);
+    expect(after()).toMatch(/below one/);
+    page.click(b);
+    expect([el.scrollTop, b.hidden]).toEqual([2000, true]);
+    page.send(msg(ME, BCAST, 0, "answer", { mid: 7 }));
+    expect(page.$("#msgs .newline")).toBeNull();                            // you answered
+    expect(page.errors).toEqual([]);
+  });
+
+  it("copies a message's text, with or without the clipboard API", async () => {
+    page = await bootPage();
+    page.send(snapshot({ channels: CH, messages: [msg(A, BCAST, 0, "meet <here>\nat 6", { mid: 1 })] }));
+    await page.wait(50);
+    const W = page.window; let got = "";
+    Object.defineProperty(W.navigator, "clipboard", { configurable: true, value: { writeText: async (t: string) => { got = t; } } });
+    page.click(page.$('#msgs [data-copy="1"]')); await page.wait(10);
+    expect(got).toBe("meet <here>\nat 6");
+    expect(text(page.$("#status"))).toContain("Message copied");
+    Object.defineProperty(W.navigator, "clipboard", { configurable: true, value: undefined });   // http from another device
+    got = ""; W.document.execCommand = () => { got = W.document.activeElement.value; return true; };
+    page.click(page.$('#msgs [data-copy="1"]'));
+    expect(got).toBe("meet <here>\nat 6");
+    W.document.execCommand = () => false;
+    page.click(page.$('#msgs [data-copy="1"]'));
+    expect(text(page.$("#status"))).toContain("didn't allow copying");
+    expect(page.$$("body > textarea")).toHaveLength(0);
+    expect(page.errors).toEqual([]);
+  });
+
   it("sends to the open channel, shows own messages with delivery status", async () => {
     page = await bootPage();
     page.send(snapshot({ channels: CH }));
