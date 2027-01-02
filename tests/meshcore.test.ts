@@ -1390,17 +1390,19 @@ describe("a MeshCore radio", () => {
     const sid = await s.sendPhoto({ to: ALICE }, new Uint8Array(100).fill(5), 1);
     const ask = () => radio.push(Uint8Array.of(0x84, 40, 0xb0, 0xff, 0x72, ...Buffer.from(sid, "hex"), 0x02 | 0x04, ...fakeKey(ALICE, 0x22).subarray(0, 6), 0, 1, 0x7f));
     const raw = () => radio.received.filter((f) => f[0] === 25).map((f) => [...f.subarray(1, 2 + f[1]!)]);
+    // Each answer is over, not just heard by the radio: a request during one joins it, and goes by its path
+    const answered = (n: number) => until(() => raw().length === n && out.filter((m) => m.type === "mediaSend" && m.sid === sid && m.state === "sent").length === n, 8000);
     ask();
-    await until(() => raw().length === 1, 8000);
+    await answered(1);
     expect(raw()).toEqual([[2, 0xc1, 0xd2]]);
     s.setMediaRoute(ALICE, "");                                                       // in direct range
     expect(s.snapshot()).toMatchObject({ mediaRoutes: [{ num: ALICE, path: "direct" }] });
     ask();
-    await until(() => raw().length === 2, 8000);
+    await answered(2);
     expect(raw()[1]).toEqual([0]);
     s.setMediaRoute(ALICE, null);                                                     // back to the way each request came
     ask();
-    await until(() => raw().length === 3, 8000);
+    await answered(3);
     expect(raw()[2]).toEqual([1, 0x7f]);
   });
 
