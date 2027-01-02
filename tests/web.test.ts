@@ -421,6 +421,17 @@ describe("switching radios", () => {
     here.ws.send(JSON.stringify({ type: "repeaterRoute", num: 5, mode: "flood" }));         // a radio that has no routes to choose
     await new Promise((r) => setTimeout(r, 50));
     expect(here.got.find((m) => m.type === "error")?.text).toMatch(/^Route not changed: /);
+    // The path a contact's photo pieces take: from this PC only, like sending photos; null puts it back to automatic
+    const paths: unknown[] = [];
+    state.setMediaRoute = (num, path) => { paths.push([num, path]); };
+    away.ws.send(JSON.stringify({ type: "mediaRoute", num: 5, path: "a1" }));
+    here.ws.send(JSON.stringify({ type: "mediaRoute", num: 5, path: "a1,b2" }));
+    here.ws.send(JSON.stringify({ type: "mediaRoute", num: 5, path: null }));
+    here.ws.send(JSON.stringify({ type: "mediaRoute", num: 5 }));                            // no path given: ignored
+    await new Promise((r) => setTimeout(r, 50));
+    expect(paths).toEqual([[5, "a1,b2"], [5, null]]);
+    expect(away.got.find((m) => m.type === "error" && /^Route not changed/.test(m.text))?.text)
+      .toBe("Route not changed: The path for photos can only be set on the PC running Meshtastic Watch");
     for (const c of [here, away]) { c.ws.close(); await c.w.close(); }
   });
 

@@ -233,6 +233,9 @@
  #gifdlg .gp-foot{display:flex;gap:8px;align-items:center;color:var(--mut);font-size:11px} #gifdlg .gp-foot span{flex:1}
  #gifdlg .gp-foot button,#gifdlg form button,#gifdlg .more{background:var(--bg3);color:var(--fg);border:0;border-radius:4px;padding:2px 9px;font:12px var(--sans);cursor:pointer}
  #gifdlg form{display:flex;gap:6px}
+ #hopList{position:fixed;z-index:2600;box-sizing:border-box;max-height:264px;overflow-y:auto;background:var(--bg2);color:var(--fg);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.45);font-size:12px} #hopList[hidden]{display:none}
+ #hopList .hopt{display:flex;align-items:baseline;gap:8px;padding:6px 10px;cursor:pointer} #hopList .hopt.on,#hopList .hopt:hover{background:var(--bg4)} #hopList .hopt code{color:var(--acc);font-weight:600} #hopList .hopt span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #hopList small{color:var(--mut);white-space:nowrap} #hopList .none{padding:8px 10px;color:var(--mut)}
+ #chat #pathBtn{background:var(--bg3);color:var(--fg);padding:0 8px;font-size:14px} #chat #pathBtn.on{box-shadow:inset 0 0 0 1px var(--acc)} #chat #pathBtn[hidden]{display:none}
  #chat :is(#picBtn,#drawBtn,#micBtn){background:var(--bg3);color:var(--fg);padding:0 8px;font-size:14px} #chat :is(#picBtn,#drawBtn,#micBtn)[aria-expanded="true"]{background:var(--bg4);box-shadow:inset 0 0 0 1px var(--acc)} #chat :is(#picBtn,#drawBtn,#micBtn)[hidden]{display:none}
  #drawdlg .dr-tools{display:flex;flex-wrap:wrap;gap:3px;align-items:center} #drawdlg .dr-tools button{background:var(--bg3);color:var(--fg);border:0;border-radius:8px;min-width:28px;height:26px;cursor:pointer;font:14px var(--sans)} #drawdlg .dr-tools button[aria-pressed="true"]{box-shadow:inset 0 0 0 2px var(--acc)}
  #drawdlg .dr-tools .dr-col{min-width:18px;width:18px;height:18px;padding:0;border-radius:4px;box-shadow:inset 0 0 0 1px #0006} #drawdlg .dr-tools .dr-col[aria-pressed="true"]{box-shadow:0 0 0 2px var(--acc)} #drawdlg .dr-sep{width:6px}
@@ -443,7 +446,7 @@
   <div class="pane" id="alerts"><div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you.</div></div></section>
  <section id="trafficBox" class="sec" data-sec="traffic" role="tabpanel"><h3 id="feedHd"><select id="feedRadio" hidden aria-label="Show packets heard on" title="Show packets heard on the main radio, the MediaMesh second radio, or both"><option value="">All radios</option><option value="r1">Main radio</option><option value="r2">MediaMesh</option></select></h3><div class="pane" id="feed"><div class="empty">Waiting for packets…</div></div></section>
  <section id="msgBox" class="sec" data-sec="messages" role="tabpanel"><h3><input id="msgq" type="search" placeholder="Search messages…" aria-label="Search saved messages" autocomplete="off" maxlength="100"><button type="button" id="mediaBtn" class="hb" aria-pressed="false" title="Media: every photo, voice clip, video, GIF and map marker in the saved messages">🖼 Media</button></h3><div id="msgtabs" role="tablist" aria-label="Channels"></div><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
- <div id="gifdlg" role="dialog" aria-label="GIFs" hidden></div><div id="picdlg" role="dialog" aria-label="Send a picture" hidden></div><div id="drawdlg" role="dialog" aria-label="Send a drawing" hidden></div><div id="voicedlg" role="dialog" aria-label="Send a voice clip" hidden></div><div id="replyBar" hidden></div><form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><span id="room" aria-live="polite"></span><button type="button" id="picBtn" title="Send a small picture (as MeshCore Open sends them)" aria-label="Send a picture" aria-expanded="false" aria-controls="picdlg" hidden>📷</button><button type="button" id="drawBtn" title="Draw something small and send it (as MeshCore Open sends drawings)" aria-label="Send a drawing" aria-expanded="false" aria-controls="drawdlg" hidden>✏️</button><button type="button" id="micBtn" title="Record a voice clip and send it on this channel (as the phone apps send voice clips, on MediaMesh)" aria-label="Send a voice clip" aria-expanded="false" aria-controls="voicedlg" hidden>🎤</button><input type="file" id="picFile" accept="image/*" hidden><button type="button" id="gifBtn" title="Send a GIF" aria-label="Send a GIF" aria-expanded="false" aria-controls="gifdlg">GIF</button><button id="send">Send</button></form><div id="pace" hidden></div><div id="longNote" hidden></div></section>
+ <div id="gifdlg" role="dialog" aria-label="GIFs" hidden></div><div id="picdlg" role="dialog" aria-label="Send a picture" hidden></div><div id="drawdlg" role="dialog" aria-label="Send a drawing" hidden></div><div id="voicedlg" role="dialog" aria-label="Send a voice clip" hidden></div><div id="replyBar" hidden></div><form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><span id="room" aria-live="polite"></span><button type="button" id="picBtn" title="Send a small picture (as MeshCore Open sends them)" aria-label="Send a picture" aria-expanded="false" aria-controls="picdlg" hidden>📷</button><button type="button" id="drawBtn" title="Draw something small and send it (as MeshCore Open sends drawings)" aria-label="Send a drawing" aria-expanded="false" aria-controls="drawdlg" hidden>✏️</button><button type="button" id="micBtn" title="Record a voice clip and send it on this channel (as the phone apps send voice clips, on MediaMesh)" aria-label="Send a voice clip" aria-expanded="false" aria-controls="voicedlg" hidden>🎤</button><input type="file" id="picFile" accept="image/*" hidden><button type="button" id="pathBtn" title="Choose the route: by the radio, flood, or a set path" aria-label="Choose the route" hidden>🧭</button><button type="button" id="gifBtn" title="Send a GIF" aria-label="Send a GIF" aria-expanded="false" aria-controls="gifdlg">GIF</button><button id="send">Send</button></form><div id="pace" hidden></div><div id="longNote" hidden></div></section>
 </aside>
 <script>
 const BROADCAST=0xffffffff, SEG_MS=900, FADE_MS=1600, MAX_ANIMS=80, LINK_TTL=30*60e3;
@@ -789,6 +792,7 @@ document.addEventListener('click',e=>{
   else if(c){e.stopPropagation();setInRadio(+c.dataset.contact,c.dataset.on==='1')}
   else if(e.target.closest('[data-login]')){e.stopPropagation();doLogin(+e.target.closest('[data-login]').dataset.login)}
   else if(e.target.closest('[data-rpathuse]')){e.stopPropagation();useRoutePath(+e.target.closest('[data-rpathuse]').dataset.rpathuse)}
+  else if(e.target.closest('[data-mpathuse]')){e.stopPropagation();useMediaPath(+e.target.closest('[data-mpathuse]').dataset.mpathuse)}
   else if(e.target.closest('[data-manage]')){e.stopPropagation();openRepeater(+e.target.closest('[data-manage]').dataset.manage)}
   else if(e.target.closest('[data-status]')){e.stopPropagation();send({type:'nodeStatus',num:+e.target.closest('[data-status]').dataset.status})}
 },true);
@@ -922,7 +926,9 @@ function onContact(m){
 // ---- MeshCore repeaters and room servers: log in (the password is sent once, never kept), then ask for status ----
 const logins=new Map();     // num -> {state:'sending'|'ok'|'fail', admin, error}; the server forgets them on reconnect
 const nodeStatus=new Map(); // num -> {state, status, error, at}
-const repRoutes=new Map();  // num -> {mode:'flood'|'path', path}: how logins and commands go to a repeater (none: its saved path)
+const repRoutes=new Map();  // num -> {mode:'flood'|'path', path}: how messages, logins and commands go to a node (none: its saved path)
+const mediaRoutes=new Map(); // num -> path set for photo pieces to a contact ("a1,b2" or "direct"; none: the way each request came)
+const mediaDraft=new Set();  // contacts whose photo path is being typed, before Use
 const routeDraft=new Map(); // num -> 'path' while a path is being typed, before Use
 /** The repeaters a typed hop could be: those whose key starts with it. */
 function hopNames(h){
@@ -930,7 +936,7 @@ function hopNames(h){
   const pre=hex.slice(0,Math.min(8,hex.length)), m=[...nodes.values()].filter(x=>['REPEATER','ROOM'].includes(x.role)&&(x.num>>>0).toString(16).padStart(8,'0').startsWith(pre));
   return m.length?m.slice(0,3).map(x=>esc(x.name||label(x.num))).join(' or ')+(m.length>3?` (+${m.length-3})`:''):'not known here';
 }
-/** Choosing how logins, status requests and commands go to a repeater: its saved path, flood, or a path typed in. */
+/** Choosing how messages (and a repeater's logins, status requests and commands) go to a node: its saved path, flood, or a path typed in. */
 function routeRow(n){
   if(!caps.login)return '';
   const r=repRoutes.get(n.num), mode=routeDraft.get(n.num)||r?.mode||'direct', saved=n.hopsAway!=null?`${n.hopsAway} hop${n.hopsAway===1?'':'s'}`:'none saved: it floods';
@@ -941,7 +947,29 @@ function routeRow(n){
     more=`<div><input type="text" data-rpath="${n.num}" value="${esc(path)}" placeholder="a1,b2 (first repeater first)" spellcheck="false" autocomplete="off"> <button class="act" data-rpathuse="${n.num}">Use</button></div>`+
       `<div class="note">${r?.mode==='path'?(hops.length?`Using ${hops.map(h=>`<b>${esc(h)}</b> ${hopNames(h)}`).join(' › ')}`:'Using no repeaters: it is in direct range'):'Each repeater by the start of its key, the first one from your radio first. Blank: none, it is in direct range.'}</div>`;
   }else if(mode==='flood')more='<div class="note">Floods every time: slower and busier for the mesh, but finds it wherever it is.</div>';
-  return `<div class="rroute">Route <select data-rroute="${n.num}">${opt('direct',`Direct (radio's saved path: ${saved})`)}${opt('flood','Flood')}${opt('path','Set path')}</select>${more}</div>`;
+  return `<div class="rroute">${['REPEATER','ROOM'].includes(n.role)?'Route':'Message route'} <select data-rroute="${n.num}">${opt('direct',`Direct (radio's saved path: ${saved})`)}${opt('flood','Flood')}${opt('path','Set path')}</select>${more}</div>`;
+}
+/** A contact's routes: for direct messages, and (from the PC running Watch) for the photo pieces sent to it. */
+function contactRoutes(n){
+  if(!caps.login||n.num===me||['REPEATER','ROOM'].includes(n.role))return '';
+  if(n.contact===false)return `<div class="rroute"><div class="note">To choose its message route, first use <b>Add to radio</b>: a route is kept with the radio's contact.</div></div>`;
+  return routeRow(n)+(caps.photos&&canEditSettings?mediaRow(n):'');
+}
+function mediaRow(n){
+  const path=mediaRoutes.get(n.num), on=path!=null||mediaDraft.has(n.num), hops=path&&path!=='direct'?path.split(','):[];
+  const more=on?`<div><input type="text" data-mpath="${n.num}" value="${esc(hops.join(','))}" placeholder="a1,b2 (first repeater first)" spellcheck="false" autocomplete="off"> <button class="act" data-mpathuse="${n.num}">Use</button></div>`+
+    `<div class="note">${path!=null?(hops.length?`Using ${hops.map(h=>`<b>${esc(h)}</b> ${hopNames(h)}`).join(' › ')}`:'Using no repeaters: it is in direct range'):'MediaMesh repeaters, the first one from your radio first (8 at most). They may not be the ones your messages use. Blank: none, it is in direct range.'}</div>`:'';
+  return `<div class="rroute">MediaMesh route <select data-mroute="${n.num}"><option value="auto"${on?'':' selected'}>Automatic (the way they asked)</option><option value="path"${on?' selected':''}>Set path</option></select>${more}</div>`;
+}
+function useMediaPath(num){
+  const i=document.querySelector(`#card [data-mpath="${num}"]`);
+  send({type:'mediaRoute',num,path:i?.value??''});
+}
+function onMediaRoute(m){
+  if(m.path==null)mediaRoutes.delete(m.num); else mediaRoutes.set(m.num,m.path);
+  mediaDraft.delete(m.num);
+  if(m.num===selected)renderCard();
+  renderPathBtn();
 }
 function useRoutePath(num){
   const i=document.querySelector(`#card [data-rpath="${num}"]`);
@@ -951,14 +979,85 @@ function onRepeaterRoute(m){
   if(m.mode==='direct')repRoutes.delete(m.num); else repRoutes.set(m.num,{mode:m.mode,path:m.path});
   routeDraft.delete(m.num);
   if(m.num===selected)renderCard();
+  renderComposer();
 }
+// ---- typing a path: the repeaters heard, to pick each hop from ----
+const HOP_INPUTS='[data-rpath],[data-mpath],[data-set^="mediaPath.ch."]';
+const hopPick={input:null,items:[],at:-1,el:null};
+const keyHex8=n=>(n.num>>>0).toString(16).padStart(8,'0');
+/** What's typed, split into the hops already given and the one being typed (a name can have spaces: "a1,oak hill"). */
+function hopTyped(v){
+  const cut=Math.max(...[',','>','›','→'].map(c=>v.lastIndexOf(c)))+1, tail=v.slice(cut), isHex=h=>/^([0-9a-f]{2}){1,3}$/i.test(h);
+  const words=tail.trim().split(/\s+/).filter(Boolean), open=/\S$/.test(tail);
+  // hops typed with spaces between: all but the last are done (the last too, after a space)
+  const done=words.length&&words.every((w,i)=>isHex(w)||(open&&i===words.length-1))?(open?words.slice(0,-1):words):[];
+  return {hops:[...v.slice(0,cut).split(/[\s,>›→]+/).filter(Boolean),...done],q:words.slice(done.length).join(' ')};
+}
+/** Hex digits per hop: as the ones already typed, else the radio's path hash size. */
+const hopDigits=hops=>hops[0]?.length||2*(Number(setField('advanced.pathHash')?.value)||1);
+/** Repeaters heard that match, the likely next hop first: for the first hop those heard directly, then the latest heard. */
+function hopMatches(hops,q,media){
+  const t=q.toLowerCase(), size=hopDigits(hops), used=new Set(hops.map(h=>h.toLowerCase())), first=!hops.length;
+  const near=n=>media?(n.mm!=null?1:0):first&&n.hopsAway===0?1:0, when=n=>media&&n.mm!=null?n.mm:n.lastHeard||0;
+  return [...nodes.values()].filter(n=>['REPEATER','ROOM'].includes(n.role)&&n.lastHeard&&!used.has(keyHex8(n).slice(0,size))
+    &&(!t||keyHex8(n).startsWith(t)||(n.name||'').toLowerCase().includes(t))).sort((a,b)=>near(b)-near(a)||when(b)-when(a)).slice(0,40);
+}
+function closeHops(){hopPick.input=null;hopPick.at=-1;if(hopPick.el)hopPick.el.hidden=true}
+function showHops(input){
+  let el=hopPick.el;
+  if(!el){
+    el=hopPick.el=document.createElement('div');el.id='hopList';el.setAttribute('role','listbox');el.setAttribute('aria-label','Repeaters heard');document.body.append(el);
+    el.addEventListener('mousedown',e=>e.preventDefault());                       // the box keeps the focus
+    el.addEventListener('click',e=>{e.stopPropagation();const o=e.target.closest('[data-hop]');if(o)pickHop(+o.dataset.hop)});
+  }
+  const media=!input.matches('[data-rpath]'), {hops,q}=hopTyped(input.value), size=hopDigits(hops);
+  const most=Math.floor((input.matches('[data-mpath]')?8:media?4:63)/(media?size/2:1)), full=hops.length>=most;
+  hopPick.input=input;hopPick.at=-1;
+  hopPick.items=full||/^direct$/i.test(input.value.trim())?[]:hopMatches(hops,q,media);
+  el.innerHTML=hopPick.items.map((n,i)=>{
+    const t=media&&n.mm!=null?n.mm:n.lastHeard, a=ago(t), tag=media&&n.mm!=null?'MediaMesh':fmtHops(n);
+    return `<div class="hopt" role="option" data-hop="${i}"><code>${keyHex8(n).slice(0,size)}</code><span>${esc(n.name||label(n.num))}</span><small>${tag?esc(tag)+' · ':''}${a==='now'?'now':a+' ago'}</small></div>`}).join('')
+    ||`<div class="none">${full?`That's the most this path can take (${most})`:/^direct$/i.test(input.value.trim())?'No repeaters: only radios in range of yours':'No repeater heard matches'}</div>`;
+  el.hidden=false;el.scrollTop=0;placeHops();
+}
+/** Under the box (above it when there's no room), also as the card or Settings scrolls. */
+function placeHops(){
+  const {input,el}=hopPick; if(!input)return;
+  const r=input.getBoundingClientRect(), w=Math.min(Math.max(r.width,300),innerWidth-16), h=el.offsetHeight;
+  el.style.width=w+'px';el.style.left=Math.max(8,Math.min(r.left,innerWidth-w-8))+'px';
+  el.style.top=(r.bottom+4+h>innerHeight&&r.top-4-h>0?r.top-4-h:r.bottom+4)+'px';
+}
+/** Puts the repeater picked in place of what was being typed, ready for the next hop. */
+function pickHop(i){
+  const input=hopPick.input, n=hopPick.items[i]; if(!input||!n)return;
+  const {hops}=hopTyped(input.value);
+  input.value=[...hops,keyHex8(n).slice(0,hopDigits(hops))].join(',')+',';
+  input.dispatchEvent(new Event('input',{bubbles:true}));                          // Settings notes the edit, and the list moves on
+}
+document.addEventListener('focusin',e=>{if(e.target.matches?.(HOP_INPUTS))showHops(e.target);else if(hopPick.input)closeHops()});
+document.addEventListener('focusout',e=>{if(e.target===hopPick.input)closeHops()});
+document.addEventListener('input',e=>{if(e.target.matches?.(HOP_INPUTS))showHops(e.target)});
+document.addEventListener('scroll',e=>{if(e.target!==hopPick.el)placeHops()},true);
+addEventListener('resize',placeHops);
+// Before the card's and Settings' own keys: Enter picks the one lit, Escape closes only the list
+document.addEventListener('keydown',e=>{
+  if(!hopPick.input||e.target!==hopPick.input){if(e.key==='ArrowDown'&&e.target.matches?.(HOP_INPUTS)){e.preventDefault();showHops(e.target)}return}
+  const n=hopPick.items.length;
+  if((e.key==='ArrowDown'||e.key==='ArrowUp')&&n){
+    e.preventDefault();hopPick.at=hopPick.at<0?(e.key==='ArrowDown'?0:n-1):(hopPick.at+(e.key==='ArrowDown'?1:n-1))%n;
+    hopPick.el.querySelectorAll('.hopt').forEach((o,i)=>{o.classList.toggle('on',i===hopPick.at);if(i===hopPick.at)o.scrollIntoView?.({block:'nearest'})});
+  }else if(e.key==='Enter'&&hopPick.at>=0){e.preventDefault();e.stopPropagation();pickHop(hopPick.at)}
+  else if(e.key==='Enter')closeHops();
+  else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeHops()}
+},true);
 function doLogin(num){
   const input=document.querySelector(`#card [data-pw="${num}"]`), password=input?.value??'';
   if(input)input.value='';
   send({type:'login',num,password});
 }
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches?.('#card [data-pw]'))doLogin(+e.target.dataset.pw);
-  else if(e.key==='Enter'&&e.target.matches?.('#card [data-rpath]'))useRoutePath(+e.target.dataset.rpath)});
+  else if(e.key==='Enter'&&e.target.matches?.('#card [data-rpath]'))useRoutePath(+e.target.dataset.rpath);
+  else if(e.key==='Enter'&&e.target.matches?.('#card [data-mpath]'))useMediaPath(+e.target.dataset.mpath)});
 function onLogin(m){
   const name=nodes.get(m.num)?.name||label(m.num);
   logins.set(m.num,{state:m.state,admin:m.admin,via:m.via,error:m.error});
@@ -1031,7 +1130,7 @@ function renderCard(){
   const el=document.getElementById('card'), n=nodes.get(selected);
   drawTried();
   if(!n){el.classList.remove('show');return}
-  if(el.contains(document.activeElement)&&document.activeElement.matches('input[type=number],input[type=password],[data-rpath]'))return; // don't interrupt typing
+  if(el.contains(document.activeElement)&&document.activeElement.matches('input[type=number],input[type=password],[data-rpath],[data-mpath]'))return; // don't interrupt typing
   const p=pings.get(n.num);
   let route='';
   if(p?.state==='ok')route=`<div class="hop">There: ${routeText([me,...p.route,n.num],p.snrTowards)}<br>Back: ${routeText([n.num,...p.routeBack,me],p.snrBack)}</div>`;
@@ -1046,7 +1145,7 @@ function renderCard(){
     ${telemetryTiles(n)}
     ${neighborLine(n.num)}
     ${isMe?'':`<div class="btns">${pingBtn(n.num)}${refreshBtn(n.num)}${contactBtn(n)}<button class="act" data-fav="${n.num}">${n.fav?'Unfavorite':'Favorite'}</button></div>
-    ${loginBlock(n)}${pingLine(n.num)}${refreshLine(n.num)}${route}${alertCfg(n)}`}`}`;
+    ${loginBlock(n)}${contactRoutes(n)}${pingLine(n.num)}${refreshLine(n.num)}${route}${alertCfg(n)}`}`}`;
   el.classList.add('show');
 }
 // ---- teams: position beacons and alerts on one of the radio's channels (read only) ----
@@ -1754,6 +1853,12 @@ document.getElementById('card').addEventListener('change',e=>{
   if(rr){const num=+rr.dataset.rroute;
     if(rr.value==='path'){routeDraft.set(num,'path');renderCard();document.querySelector(`#card [data-rpath="${num}"]`)?.focus()}
     else{routeDraft.delete(num);send({type:'repeaterRoute',num,mode:rr.value})}
+    return}
+  const mr=e.target.closest('[data-mroute]');
+  if(mr){const num=+mr.dataset.mroute;
+    if(mr.value==='path'){mediaDraft.add(num);renderCard();document.querySelector(`#card [data-mpath="${num}"]`)?.focus()}
+    else if(mediaRoutes.has(num))send({type:'mediaRoute',num,path:null});
+    else{mediaDraft.delete(num);renderCard()}
     return}
   const box=e.target.closest('[data-alnum]'); if(!box)return;
   const settings={}; box.querySelectorAll('[data-al]').forEach(i=>settings[i.dataset.al]=i.type==='checkbox'?i.checked:+i.value);
@@ -3140,6 +3245,26 @@ function gotoMsg(mid){
 /** The other side of the most recent direct message (who "Reply" goes to on the Direct tab). */
 function lastDmPeer(){for(let i=msgs.length-1;i>=0;i--){const m=msgs[i];if(tabOf(m)==='dm')return m.from===me?m.to:m.from}return null}
 /** Who a message typed now goes to: the selected node, else on the Direct tab the last DM partner; null = the channel. */
+/** How a direct message to this node goes, for the message box: " · via a1 › b2", " · flood"; nothing by its saved path. */
+function dmVia(num){const r=repRoutes.get(num);return !r?'':r.mode==='flood'?' · flood':r.path?` · via ${r.path.split(',').join(' › ')}`:' · direct range only'}
+/** The route button by the message box: lit when a route is chosen for where the message goes. */
+function renderPathBtn(){
+  const b=document.getElementById('pathBtn'), dm=dmTarget(), tab=msgTabs().find(x=>x.key===msgTab);
+  b.hidden=radioKind!=='meshcore'||!caps.login;
+  b.classList.toggle('on',dm!=null?repRoutes.has(dm)||mediaRoutes.has(dm):!!setField(`mediaPath.ch.${tab?.index}`)?.value);
+}
+/** Goes to where the route is chosen: the contact's card for a direct message, the channel's path in Settings. */
+function openRoute(){
+  const dm=dmTarget(), tab=msgTabs().find(x=>x.key===msgTab);
+  if(dm!=null){cardTab='info';selectNode(dm,false);const el=document.querySelector(`#card [data-rroute="${dm}"]`)||document.querySelector('#card .rroute');el?.scrollIntoView?.({block:'center'});el?.focus?.();return}
+  if(msgTab==='dm')return status('Pick who to send to first, then choose the route');
+  const key=`mediaPath.ch.${tab?.index}`;
+  if(!setField(key))return status(/^#?public$/i.test((tab?.name||'').trim())?'Messages on Public always flood, and photos and voice clips aren\'t sent there: no path to set':'This radio can\'t send along a set path on a channel');
+  openSettings();
+  const i=$sp().querySelector(`[data-set="${key}"]`); i?.scrollIntoView?.({block:'center'}); i?.focus();
+  status(`Texts on ${tab.name} always flood: the path is for its photos and voice clips`);
+}
+document.getElementById('pathBtn').onclick=openRoute;
 function dmTarget(){const t=document.getElementById('txt');if(t.dataset.to)return +t.dataset.to;return msgTab==='dm'?lastDmPeer():null}
 function renderComposer(){
   const t=document.getElementById('txt'), b=document.getElementById('send'), dm=dmTarget();
@@ -3147,10 +3272,11 @@ function renderComposer(){
   const tab=msgTabs().find(x=>x.key===msgTab);
   renderReplyBar();
   if(replyingTo)t.placeholder=`Reply to ${replyingTo.from===me?'your message':sender(replyingTo)}…  (Esc to cancel)`;
-  else if(dm!=null&&t.dataset.to)t.placeholder=`Direct message to ${label(dm)}  (click the map to cancel)`;
-  else if(dm!=null)t.placeholder=`Reply to ${label(dm)}  (click a message or node to change)`;
+  else if(dm!=null&&t.dataset.to)t.placeholder=`Direct message to ${label(dm)}${dmVia(dm)}  (click the map to cancel)`;
+  else if(dm!=null)t.placeholder=`Reply to ${label(dm)}${dmVia(dm)}  (click a message or node to change)`;
   else if(msgTab==='dm')t.placeholder='Click a node to send it a direct message';
   else{const r=tab?.index!=null?channelRegion(tab.index):null; t.placeholder=`Message ${tab?tab.name:'channel'}…${r?` · region ${r}`:r===''&&radioSettings?.fields?.find(x=>x.key==='region.name')?.value?' · no region':''}`}
+  renderPathBtn();
   b.disabled=!radioUp||(msgTab==='dm'&&dm==null&&!replyingTo);
   document.querySelectorAll('#msgs .row[data-peer]').forEach(r=>r.classList.toggle('to',+r.dataset.peer===dm));
   renderRoom();
@@ -3292,7 +3418,7 @@ function connect(){
   const ws=sock=new WebSocket('ws://'+location.host);
   ws.onopen=renderStatus; ws.onclose=()=>{renderStatus();checkSignedIn();setTimeout(connect,2000)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);
-    if(m.type==='snapshot'){if(m.radio&&onRadio(m.radio))return;applyCaps(m);if(TL.mode==='history')leaveHistory();loadAlerts(m);if('firmware' in m)firmware=m.firmware??null;if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);if('staleDays' in m)staleDays=m.staleDays;if('scanReadyAt' in m)scanReadyAt=m.scanReadyAt||0;contactsMax=m.contactsMax??null;channelData=!!m.channelData;showPicBtn();mediaFetches.clear();(m.mediaFetches||[]).forEach(f=>mediaFetches.set(f.sid,f));(m.mediaSends||[]).forEach(s=>mediaSends.set(s.sid,s));contactBusy.clear();logins.clear();nodeStatus.clear();(m.logins||[]).forEach(l=>logins.set(l.num,{state:'ok',admin:l.admin}));repRoutes.clear();routeDraft.clear();(m.repeaterRoutes||[]).forEach(r=>repRoutes.set(r.num,{mode:r.mode,path:r.path}));renderRefreshBtns();linkStatus=m.link||null;radioSettings=m.settings||null;if('canEditSettings' in m)canEditSettings=!!m.canEditSettings;setForm.edits={};setForm.saving=false;renderStatus();renderPicker();renderSettingsPage();loadHistory(m)}
+    if(m.type==='snapshot'){if(m.radio&&onRadio(m.radio))return;applyCaps(m);if(TL.mode==='history')leaveHistory();loadAlerts(m);if('firmware' in m)firmware=m.firmware??null;if(m.channels)channels=m.channels;m.nodes.forEach(upsert);if(m.me!=null)setMe(m.me);if('staleDays' in m)staleDays=m.staleDays;if('scanReadyAt' in m)scanReadyAt=m.scanReadyAt||0;contactsMax=m.contactsMax??null;channelData=!!m.channelData;showPicBtn();mediaFetches.clear();(m.mediaFetches||[]).forEach(f=>mediaFetches.set(f.sid,f));(m.mediaSends||[]).forEach(s=>mediaSends.set(s.sid,s));contactBusy.clear();logins.clear();nodeStatus.clear();(m.logins||[]).forEach(l=>logins.set(l.num,{state:'ok',admin:l.admin}));repRoutes.clear();routeDraft.clear();(m.repeaterRoutes||[]).forEach(r=>repRoutes.set(r.num,{mode:r.mode,path:r.path}));mediaRoutes.clear();mediaDraft.clear();(m.mediaRoutes||[]).forEach(r=>mediaRoutes.set(r.num,r.path));renderRefreshBtns();linkStatus=m.link||null;radioSettings=m.settings||null;if('canEditSettings' in m)canEditSettings=!!m.canEditSettings;setForm.edits={};setForm.saving=false;renderStatus();renderPicker();renderSettingsPage();loadHistory(m)}
     else if(m.type==='link'){linkStatus=m.link;if(m.link?.state!=='connected'&&logins.size){logins.clear();if(selected!=null)renderCard()}renderStatus();renderPicker()}
     else if(m.type==='firmware'){firmware=m.firmware;renderPicker()}
     else if(m.type==='me')setMe(m.num);
@@ -3305,6 +3431,7 @@ function connect(){
     else if(m.type==='contact')onContact(m);
     else if(m.type==='login')onLogin(m);
     else if(m.type==='repeaterRoute')onRepeaterRoute(m);
+    else if(m.type==='mediaRoute')onMediaRoute(m);
     else if(m.type==='repeaterSettings')onRepeaterSettings(m);
     else if(m.type==='repeaterSaved')onRepeaterSaved(m);
     else if(m.type==='repeaterCmd')onRepeaterCmd(m);

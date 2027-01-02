@@ -156,6 +156,8 @@ export class FakeMeshCore {
   sentRoutes: (number[] | null)[] = [];
   pathResets = 0;
   contactWrites: FakeContact[] = [];
+  /** The saved path each direct message went along; null: flooded. */
+  dmRoutes: (number[] | null)[] = [];
   private ack = 0x1000;
   /** The radio's own settings (as in its SelfInfo), changed by the app's set commands. */
   radio = { txPower: 22, maxTxPower: 22, freq: 869525, bw: 250000, sf: 11, cr: 5, manualAdd: 0, multiAcks: 0, advertLoc: 0, telemetry: 0 };
@@ -375,6 +377,8 @@ export class FakeMeshCore {
           if (answer != null) setTimeout(() => this.deliver({ kind: "dm", from: c.key, text: (this.cliTags ? tag : "") + answer, txtType: 1 }), 20);
           return;
         }
+        const dest = (this.opts.contacts ?? []).find((x) => Buffer.from(x.key).subarray(0, 6).toString("hex") === to);
+        this.dmRoutes.push(dest?.outPath ? [...dest.outPath] : null);
         this.sent.push({ to, text }); this.sentTs.push(Buffer.from(f.slice(3, 7)).readUInt32LE(0));
         const ack = this.ack++;
         reply(new W().u8(6).i8(0).u32(ack).u32(1000).done());

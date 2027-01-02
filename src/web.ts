@@ -314,6 +314,9 @@ export function createWeb(opts: {
           await state.saveRepeaterSettings(m.num >>> 0, m.settings);
         } else if (m.type === "repeaterRoute" && Number.isInteger(m.num) && typeof m.mode === "string") {
           await state.setRepeaterRoute(m.num >>> 0, m.mode, typeof m.path === "string" ? m.path : undefined);
+        } else if (m.type === "mediaRoute" && Number.isInteger(m.num) && (typeof m.path === "string" || m.path === null)) {
+          if (!canEditSettings) throw new Error("The path for photos can only be set on the PC running Meshtastic Watch");
+          state.setMediaRoute(m.num >>> 0, m.path);
         } else if (m.type === "repeaterCmd" && Number.isInteger(m.num) && typeof m.text === "string") {
           if (!canEditSettings) throw new Error("A repeater can only be managed on the PC running Meshtastic Watch");
           await state.repeaterCommand(m.num >>> 0, m.text, Number.isInteger(m.id) ? m.id : 0);
@@ -375,7 +378,7 @@ export function createWeb(opts: {
           : m.type === "removeChannel" ? "Channel not removed" : m.type === "shareChannel" ? "Could not show the channel's key"
           : m.type === "addContact" || m.type === "removeContact" ? "Could not change the radio's contacts"
           : m.type === "repeaterSettings" ? "Could not read its settings" : m.type === "saveRepeater" ? "Repeater settings not saved"
-          : m.type === "repeaterCmd" || m.type === "radioCmd" ? "Command not sent" : m.type === "radioAction" ? "Not done" : m.type === "repeaterRoute" ? "Route not changed"
+          : m.type === "repeaterCmd" || m.type === "radioCmd" ? "Command not sent" : m.type === "radioAction" ? "Not done" : m.type === "repeaterRoute" || m.type === "mediaRoute" ? "Route not changed"
           : m.type === "login" ? "Could not log in" : m.type === "nodeStatus" ? "Could not ask for its status" : "Request failed";
         reply({ type: "error", text: `${what}: ${routingError(e)}` });
         if (m.type === "favorite") { const n = state.nodes.get(m.num >>> 0); if (n) reply({ type: "node", node: n }); } // undo optimistic star

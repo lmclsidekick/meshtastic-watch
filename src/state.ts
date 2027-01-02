@@ -133,10 +133,11 @@ export class MeshState {
         this.emit({ type: "media", sid, have: pieces.length, pieces: pieces.length });
       },
       own: (sid) => this.ownClip(sid),
-      sendPiece: (channel, data) => {
+      sendPiece: (channel, data, route) => {
         if (!this.driver.sendMediaPiece) throw new NotSupportedError("Sending photos");
-        return this.driver.sendMediaPiece(channel, data);
+        return this.driver.sendMediaPiece(channel, data, route);
       },
+      pathFor: (target) => this.driver.mediaPath?.(target) ?? null,
       isContact: (to, key6) => this.driver.contactKey?.(to)?.startsWith(key6.toLowerCase()) ?? false,
       routeTo: async (to, waitMs) => (await this.driver.mediaRouteTo?.(to, waitMs)) ?? null,
       sendDirect: (route, data) => {
@@ -771,13 +772,19 @@ export class MeshState {
     this.emit({ type: "repeaterSaved", num, state: results.every((r) => r.ok) ? "ok" : "fail", results, fields: this.repeaterFields.get(num) });
   }
   /**
-   * How logins, status requests and commands go to a repeater or room server (MeshCore): "direct" along the radio's
+   * How messages go to a node, and logins, status requests and commands to a repeater or room server (MeshCore): "direct" along the radio's
    * saved path, always "flood", or a "path" of repeater key prefixes. Sent to every page as {type:"repeaterRoute"}.
    */
   setRepeaterRoute(num: number, mode: string, path?: string) {
     const d = this.driver;
     if (!d.setRepeaterRoute) throw new NotSupportedError("Choosing a repeater's route");
     d.setRepeaterRoute(num, mode, path);
+  }
+  /** The path photo pieces take to a contact ("a1,b2" or "direct"; null: the way each request came): {type:"mediaRoute", num, path}. */
+  setMediaRoute(num: number, path: string | null) {
+    const d = this.driver;
+    if (!d.setMediaRoute) throw new NotSupportedError("Choosing a path for photos");
+    d.setMediaRoute(num, path);
   }
   /** A command typed or a button pressed: {type:"repeaterCmd", num, id, text, state:"sending"|"ok"|"fail", reply?, error?}. */
   async repeaterCommand(num: number, text: string, id: number) {
