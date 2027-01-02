@@ -553,6 +553,32 @@ describe("message channel tabs", () => {
   const clickTab = (p: Page, key: string) => p.click(p.$('#msgtabs [data-mt="' + key + '"]'));
   const rows = (p: Page) => p.$$("#msgs .row").map((r) => text(r));
 
+  it("scrolls along the tabs when they don't fit: arrows, mouse wheel, and arrow keys between channels", async () => {
+    page = await bootPage();
+    const bar = page.$("#msgtabs"), L = page.$("#tabsL"), R = page.$("#tabsR"), W = page.window as any;
+    let wide = 200;                                                                  // the simulated browser has no layout: give it one
+    Object.defineProperty(bar, "clientWidth", { get: () => 200 }); Object.defineProperty(bar, "scrollWidth", { get: () => wide });
+    page.send(snapshot({ channels: [...CH, { index: 2, name: "Hikers", role: "secondary", named: true }], messages: [] })); await page.wait(100);
+    expect([L.hidden, R.hidden]).toEqual([true, true]);                              // all fit
+    wide = 500;
+    const wheel = (deltaY: number) => { const e = new W.WheelEvent("wheel", { deltaY, bubbles: true, cancelable: true }); bar.dispatchEvent(e); bar.dispatchEvent(new W.Event("scroll")); return e.defaultPrevented; };
+    expect(wheel(120)).toBe(true);
+    expect([bar.scrollLeft, L.hidden, R.hidden]).toEqual([120, false, false]);
+    bar.scrollTo = undefined;                                                        // at once, not smoothly
+    page.click(R); bar.dispatchEvent(new W.Event("scroll"));
+    expect(bar.scrollLeft).toBe(260);
+    bar.scrollLeft = 300; bar.dispatchEvent(new W.Event("scroll"));
+    expect([L.hidden, R.hidden]).toEqual([false, true]);                             // at the end
+    page.send(msg(A, BCAST, 1, "news")); await page.wait(50);
+    expect(bar.scrollLeft).toBe(300);                                                // a new message leaves it where it is
+    const key = (k: string) => page!.window.document.activeElement!.dispatchEvent(new W.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+    page.$('#msgtabs [data-mt="ch0"]').focus();
+    key("ArrowRight"); expect(page.$("#msgtabs .on").dataset.mt).toBe("ch1");
+    expect((page.window.document.activeElement as any).dataset.mt).toBe("ch1");
+    key("ArrowLeft"); key("ArrowLeft"); expect(page.$("#msgtabs .on").dataset.mt).toBe("dm");  // round the end
+    expect(page.errors).toEqual([]);
+  });
+
   it("shows a tab per channel plus Direct, and files messages under the right tab", async () => {
     page = await bootPage();
     page.send(snapshot({ channels: CH, messages: [
