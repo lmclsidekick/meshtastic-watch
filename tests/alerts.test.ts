@@ -252,9 +252,9 @@ describe("settings, storage and snapshot", () => {
     expect(db.stats().alerts).toBe(2);
   });
 
-  it("is schema version 17", () => {
-    expect(SCHEMA_VERSION).toBe(17);
-    expect(Number((db.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(17);
+  it("is schema version 19", () => {
+    expect(SCHEMA_VERSION).toBe(19);
+    expect(Number((db.db.prepare("PRAGMA user_version").get() as any).user_version)).toBe(19);
   });
 });
 
@@ -416,6 +416,31 @@ describe("keywords", () => {
     mon.message(bcast(OTHER, "nothing to see", 1));
     expect(alerts()).toEqual(["keyword: “storm” on channel 1 from Valley: storm on channel 1",
       "keyword: “storm” in a direct message from Valley: storm in a DM"]);
+  });
+
+  it("alerts on every message of a channel set to, once each, not on reactions, beacons or your own", () => {
+    mon.setRadioAlerts({ notifyChannels: [1] });
+    mon.message(bcast(OTHER, "hello", 1));
+    mon.message(bcast(OTHER, "a storm", 1));                        // the keyword alert is enough
+    mon.message(bcast(OTHER, "hello there", 0));
+    mon.message({ ...bcast(OTHER, "👍", 1), reaction: true });
+    mon.message(bcast(OTHER, "#CAP:2:0f:-:-:hi", 1));
+    mon.message(bcast(ME, "mine", 1));
+    expect(alerts()).toEqual(["message: Valley on channel 1: hello", "keyword: “storm” on channel 1 from Valley: a storm"]);
+    expect(out.filter((m) => m.type === "alert").map((m) => m.alert.channel)).toEqual([1, 1]);   // for the page to open
+  });
+
+  it("names a sender known by name only", () => {
+    mon.setRadioAlerts({ notifyChannels: [1] });
+    mon.message({ ...bcast(0, "hello", 1), fromName: "Greg" });
+    mon.message({ ...bcast(0, "storm", 1), fromName: "Greg" });
+    expect(alerts()).toEqual(["message: Greg on channel 1: hello", "keyword: “storm” on channel 1 from Greg: storm"]);
+  });
+
+  it("forgets a removed channel's setting; muted wins over every message", () => {
+    expect(mon.setRadioAlerts({ mutedChannels: [1, 2], notifyChannels: [2, 3, 9] })).toMatchObject({ mutedChannels: [1, 2], notifyChannels: [3] });
+    mon.channelRemoved(3); mon.channelRemoved(1); mon.channelRemoved(5);
+    expect(mon.radioAlerts).toMatchObject({ mutedChannels: [2], notifyChannels: [] });
   });
 
   it("does not alert twice for a favorite's direct message that also has a keyword", () => {

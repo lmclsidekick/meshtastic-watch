@@ -2,12 +2,14 @@
 // Kinds: quiet (not heard for N minutes), back (heard again after quiet), battery (below N%), message (a DM),
 // and new (a node this radio had never heard before; not tied to favorites, one switch for all nodes).
 // Radio-wide alerts (RadioAlertSettings): radio (the link to the radio is down for N minutes, and back), channel (this
-// radio's channel use is above N%), keyword (a message anywhere contains one of your words).
+// radio's channel use is above N%), keyword (a message anywhere contains one of your words). A message on a channel set
+// to alert on every message is a "message" alert too.
 import type { MeshDb, AlertKind, AlertRow, AlertSettings } from "./db.js";
 import { codedMessage } from "./msg-label.js";
 import { DEFAULT_ALERT_SETTINGS } from "./db.js";
 import type { NodeState, Emit } from "./state.js";
 import type { TeamAlert } from "./team.js";
+import { MAX_CHANNEL } from "./drivers/types.js";
 
 export interface AlertDeps {
   emit: Emit;
@@ -30,10 +32,11 @@ export interface RadioAlertSettings {
   radio: boolean; radioMin: number;     // the link to the radio has been down this long (and when it's back)
   channel: boolean; channelPct: number; // this radio's channel use went above this
   keywords: string[];                   // a message from anyone contains one of these (whole words, any case)
-  mutedChannels: number[];              // ...except broadcasts on these channels
+  mutedChannels: number[];              // ...except broadcasts on these channels (the page doesn't count their unread either)
+  notifyChannels: number[];             // every message on these channels alerts
   team: boolean;                        // a teammate's alert (SOS / 911, In contact...) and its cancel
 }
-export const DEFAULT_RADIO_ALERTS: RadioAlertSettings = { radio: true, radioMin: 2, channel: true, channelPct: 25, keywords: [], mutedChannels: [], team: true };
+export const DEFAULT_RADIO_ALERTS: RadioAlertSettings = { radio: true, radioMin: 2, channel: true, channelPct: 25, keywords: [], mutedChannels: [], notifyChannels: [], team: true };
 export const KEYWORD_LIMITS = { count: 20, length: 40 };
 /** How long a new node's alert waits for the node's name before going out with just its id. */
 export const NEW_NODE_NAME_WAIT_MS = 60_000;
@@ -49,12 +52,13 @@ export function validRadioAlerts(s: Partial<RadioAlertSettings>, base: RadioAler
   const words = Array.isArray(s.keywords) ? s.keywords : base.keywords;
   const keywords = [...new Set(words.map((w) => String(w).replace(/\s+/g, " ").trim().slice(0, KEYWORD_LIMITS.length)).filter(Boolean))]
     .slice(0, KEYWORD_LIMITS.count);
-  const muted = Array.isArray(s.mutedChannels) ? s.mutedChannels : base.mutedChannels;
+  const channels = (v: unknown, d: number[]) => [...new Set((Array.isArray(v) ? v : d).map(Number).filter((c) => Number.isInteger(c) && c >= 0 && c <= MAX_CHANNEL))].sort((a, b) => a - b);
+  const mutedChannels = channels(s.mutedChannels, base.mutedChannels);
   return {
     radio: typeof s.radio === "boolean" ? s.radio : base.radio, radioMin: clamp(s.radioMin, 1, 120, base.radioMin),
     channel: typeof s.channel === "boolean" ? s.channel : base.channel, channelPct: clamp(s.channelPct, 5, 90, base.channelPct),
     keywords,
-    mutedChannels: [...new Set(muted.map(Number).filter((c) => Number.isInteger(c) && c >= 0 && c <= 7))].sort((a, b) => a - b),
+    mutedChannels, notifyChannels: channels(s.notifyChannels, base.notifyChannels).filter((c) => !mutedChannels.includes(c)),
     team: typeof s.team === "boolean" ? s.team : base.team,
   };
 }
@@ -267,10 +271,11 @@ export class AlertMonitor {
   }
 
   /**
-   * A text message arrived: direct messages from favorites, and keywords in anyone's messages.
+   * A text message arrived: direct messages from favorites, keywords in anyone's messages, and everything on a channel
+   * set to alert on every message.
    * @param answersMe it replies or reacts to one of this radio's messages, so it counts as a message to it
    */
-  message(m: { from: number; to: number; text: string; channel?: number; reaction?: boolean }, answersMe = false) {
+  message(m: { from: number; fromName?: string; to: number; text: string; channel?: number; reaction?: boolean }, answersMe = false) {
     const me = this.d.myNode();
     // a voice clip, photo or marker sent as code alerts as what it is; a team beacon isn't a message
     const coded = codedMessage(m.text);
@@ -283,14 +288,21 @@ export class AlertMonitor {
       return;                                     // already alerted: no second alert for a keyword in it
     }
     const s = this.radioAlerts;
-    if (!s.keywords.length || m.from === me) return;
+    if (m.from === me) return;
     const direct = m.to >>> 0 !== 0xffffffff;
     const channel = m.channel ?? 0;
     if (!direct && s.mutedChannels.includes(channel)) return;
-    const hit = keywordHit(said, s.keywords);
-    if (!hit) return;
-    const where = direct ? "in a direct message" : `on ${this.d.channelName?.(channel) ?? `channel ${channel}`}`;
-    this.raise(m.from, "keyword", `“${hit}” ${where} from ${this.name(m.from)}: ${text}`);
+    const hit = keywordHit(said, s.keywords), who = m.fromName ?? this.name(m.from); // MeshCore: a sender may be known by name only
+    const where = direct ? "in a direct message" : `on ${this.d.channelName?.(channel) ?? `channel ${channel}`}`, on = direct ? undefined : channel;
+    if (hit) this.raise(m.from, "keyword", `“${hit}” ${where} from ${who}: ${text}`, on);
+    else if (!direct && !m.reaction && s.notifyChannels.includes(channel)) this.raise(m.from, "message", `${who} ${where}: ${text}`, on);
+  }
+
+  /** A channel was taken off the radio: the next one in its place starts with the usual alerts. */
+  channelRemoved(index: number) {
+    const s = this.radioAlerts, not = (c: number) => c !== index;
+    if (s.mutedChannels.includes(index) || s.notifyChannels.includes(index))
+      this.setRadioAlerts({ mutedChannels: s.mutedChannels.filter(not), notifyChannels: s.notifyChannels.filter(not) });
   }
 
   markSeen(upTo: number) {
@@ -325,11 +337,12 @@ export class AlertMonitor {
 
   private name(num: number) { const n = this.d.node(num); return n?.name || n?.short || hex(num); }
 
-  private raise(num: number, kind: AlertKind, text: string) {
+  /** @param channel the channel a message came on, for the page to open */
+  private raise(num: number, kind: AlertKind, text: string, channel?: number) {
     const a: AlertRow = { time: this.d.now(), num: num >>> 0, kind, text };
     let id: number | undefined;
     try { id = this.d.db?.addAlert(a); } catch (e) { console.error("[db] saving alert failed", e); }
     console.log(`[alert] ${text}`);
-    this.d.emit({ type: "alert", alert: { id, ...a, seen: false } });
+    this.d.emit({ type: "alert", alert: { id, ...a, seen: false, ...(channel != null ? { channel } : {}) } });
   }
 }

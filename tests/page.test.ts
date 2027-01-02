@@ -1,11 +1,12 @@
 // The map page in a simulated browser: it must boot, render server messages and react to controls without errors.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { bootPage, type Page } from "./helpers/page.js";
 import { mcoimgText } from "../src/mcoimg.js";
 
 const ME = 0x11111111, A = 0x222222aa, B = 0x333333bb, BCAST = 0xffffffff;
-const now = Date.now();
+let now = Date.now();
+beforeEach(() => { now = Date.now(); }); // each test its own: the whole file takes a minute, and "5s ago" would be "1m ago" by the end
 const snapshot = (extra: object = {}) => ({
   type: "snapshot", me: ME, link: { state: "connected", label: "ble test", attempt: 0, since: now },
   nodes: [
@@ -500,15 +501,15 @@ describe("favorite alerts", () => {
     const v = (k: string) => panel.querySelector(`[data-ra="${k}"]`);
     expect([v("radio").checked, v("radioMin").value, v("channel").checked, v("channelPct").value, v("keywords").value])
       .toEqual([true, "5", false, "30", "storm, help me"]);
-    const chs = [...panel.querySelectorAll("[data-rch]")].map((c: any) => [text(c.parentElement), c.checked]);
-    expect(chs).toEqual([["LongFast", true], ["Family", false]]);   // Family is muted for keywords
+    const chs = [...panel.querySelectorAll("[data-rch]")].map((c: any) => [c.parentElement.firstChild.textContent.trim(), c.value]);
+    expect(chs).toEqual([["LongFast", "normal"], ["Family", "mute"]]);
 
     v("keywords").value = "storm,  evacuate , ";
-    panel.querySelector('[data-rch="1"]').checked = true;
+    panel.querySelector('[data-rch="1"]').value = "all";
     v("channel").checked = true;
     v("keywords").dispatchEvent(new page.window.Event("change", { bubbles: true }));
     expect(page.sent().filter((m: any) => m.type === "radioAlerts").at(-1)).toEqual({ type: "radioAlerts", settings: {
-      radio: true, radioMin: 5, channel: true, channelPct: 30, team: true, keywords: ["storm", "evacuate"], mutedChannels: [] } });
+      radio: true, radioMin: 5, channel: true, channelPct: 30, team: true, keywords: ["storm", "evacuate"], mutedChannels: [], notifyChannels: [1] } });
 
     page.send({ type: "radioAlerts", settings: { radio: false, radioMin: 5, channel: true, channelPct: 30, keywords: ["storm"], mutedChannels: [] } });
     await page.wait(20);
@@ -553,6 +554,32 @@ describe("message channel tabs", () => {
   const clickTab = (p: Page, key: string) => p.click(p.$('#msgtabs [data-mt="' + key + '"]'));
   const rows = (p: Page) => p.$$("#msgs .row").map((r) => text(r));
 
+  it("scrolls along the tabs when they don't fit: arrows, mouse wheel, and arrow keys between channels", async () => {
+    page = await bootPage();
+    const bar = page.$("#msgtabs"), L = page.$("#tabsL"), R = page.$("#tabsR"), W = page.window as any;
+    let wide = 200;                                                                  // the simulated browser has no layout: give it one
+    Object.defineProperty(bar, "clientWidth", { get: () => 200 }); Object.defineProperty(bar, "scrollWidth", { get: () => wide });
+    page.send(snapshot({ channels: [...CH, { index: 2, name: "Hikers", role: "secondary", named: true }], messages: [] })); await page.wait(100);
+    expect([L.hidden, R.hidden]).toEqual([true, true]);                              // all fit
+    wide = 500;
+    const wheel = (deltaY: number) => { const e = new W.WheelEvent("wheel", { deltaY, bubbles: true, cancelable: true }); bar.dispatchEvent(e); bar.dispatchEvent(new W.Event("scroll")); return e.defaultPrevented; };
+    expect(wheel(120)).toBe(true);
+    expect([bar.scrollLeft, L.hidden, R.hidden]).toEqual([120, false, false]);
+    bar.scrollTo = undefined;                                                        // at once, not smoothly
+    page.click(R); bar.dispatchEvent(new W.Event("scroll"));
+    expect(bar.scrollLeft).toBe(260);
+    bar.scrollLeft = 300; bar.dispatchEvent(new W.Event("scroll"));
+    expect([L.hidden, R.hidden]).toEqual([false, true]);                             // at the end
+    page.send(msg(A, BCAST, 1, "news")); await page.wait(50);
+    expect(bar.scrollLeft).toBe(300);                                                // a new message leaves it where it is
+    const key = (k: string) => page!.window.document.activeElement!.dispatchEvent(new W.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+    page.$('#msgtabs [data-mt="ch0"]').focus();
+    key("ArrowRight"); expect(page.$("#msgtabs .on").dataset.mt).toBe("ch1");
+    expect((page.window.document.activeElement as any).dataset.mt).toBe("ch1");
+    key("ArrowLeft"); key("ArrowLeft"); expect(page.$("#msgtabs .on").dataset.mt).toBe("dm");  // round the end
+    expect(page.errors).toEqual([]);
+  });
+
   it("shows a tab per channel plus Direct, and files messages under the right tab", async () => {
     page = await bootPage();
     page.send(snapshot({ channels: CH, messages: [
@@ -580,7 +607,10 @@ describe("message channel tabs", () => {
     expect(rows(page)).toHaveLength(51);
     const when = new Intl.DateTimeFormat([], { month: "short", day: "numeric" }).format(day) + " " + new Intl.DateTimeFormat([], { hour: "2-digit", minute: "2-digit" }).format(day);
     expect(text(page.$$("#msgs .row").find((r) => text(r).includes("older")).querySelector("time"))).toBe(when); // not today: the date comes first
-    expect(page.$$("#msgs .day").map(text)).toEqual(["Today", new Intl.DateTimeFormat([], { weekday: "short", month: "short", day: "numeric" }).format(day)]); // a separator for each day
+    // A separator for each day; one in another year (early January: 3 days back is last year) also names the year
+    const sameYear = day.getFullYear() === new Date().getFullYear();
+    const dayName = new Intl.DateTimeFormat([], { weekday: "short", month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) }).format(day);
+    expect(page.$$("#msgs .day").map(text)).toEqual(["Today", dayName]);
     expect(page.errors).toEqual([]);
   });
 
@@ -600,7 +630,9 @@ describe("message channel tabs", () => {
 
   it("draws a chat as the phone apps do: your bubbles on the right, others under their avatar, runs of one sender together", async () => {
     page = await bootPage();
-    const at = Date.now() - 20 * 60e3;
+    // 20 minutes ago, but never before midnight (the messages all stay today, under one separator)
+    const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
+    const at = Math.max(Date.now() - 20 * 60e3, midnight.getTime() + 1000);
     page.send(snapshot({ channels: CH, messages: [
       msg(A, BCAST, 0, "one", { time: at }), msg(A, BCAST, 0, "two", { time: at + 30e3 }), msg(B, BCAST, 0, "three", { time: at + 60e3 }),
       msg(ME, BCAST, 0, "mine", { time: at + 90e3 }), msg(A, BCAST, 0, "much later", { time: at + 12 * 60e3 }),
@@ -644,6 +676,267 @@ describe("message channel tabs", () => {
     page.send(msg(B, BCAST, 1, "VI1:11um4ka:14:h:3p IMAGE camp"));
     await page.wait(20);
     expect(tabs(page)).toEqual(["LongFast", "Family1", "Direct"]);
+    expect(page.errors).toEqual([]);
+  });
+
+  const typeIn = (p: Page, v: string) => { const t = p.$("#txt"); t.value = v; t.dispatchEvent(new p.window.Event("input", { bubbles: true })); };
+
+  it("loads older messages of the open channel, until there are no more", async () => {
+    const asked: string[] = []; let fail = true;
+    const old = (i: number) => msg(A, BCAST, 1, "old " + i, { mid: i, time: now - 900e3 + i });
+    page = await bootPage({ api: (u) => {
+      if (u.pathname !== "/api/messages") return undefined;
+      asked.push(u.search);
+      if (fail) return { status: 500, body: { error: "disk trouble" } };
+      return { body: u.searchParams.get("id") === "10" ? { more: true, messages: [old(8), old(9), old(10)] } : { more: false, messages: [old(7)] } };
+    } });
+    page.send(snapshot({ channels: CH, historyPer: 2, messages: [msg(B, BCAST, 0, "only one", { mid: 30 }), old(10), old(11)] }));
+    await page.wait(100);
+    expect(page.$("#msgs [data-older]")).toBeNull();                       // all of this channel is here
+    clickTab(page, "ch1");
+    page.click(page.$("#msgs [data-older]"));
+    expect(text(page.$("#msgs .older"))).toBe("Loading older messages…");
+    await page.wait(30);
+    expect(text(page.$("#msgs .older"))).toBe("Couldn't load them: disk troubleTry again");
+    fail = false;
+    page.click(page.$("#msgs [data-older]"));
+    await page.wait(30);
+    const bubs = () => page!.$$("#msgs .bub").map(text);
+    expect(bubs()).toEqual(["old 8", "old 9", "old 10", "old 11"]);        // the one already here isn't doubled
+    page.click(page.$("#msgs [data-older]"));
+    await page.wait(30);
+    expect(bubs()).toEqual(["old 7", "old 8", "old 9", "old 10", "old 11"]);
+    expect(page.$("#msgs [data-older]")).toBeNull();
+    expect(asked.map((q) => new URLSearchParams(q)).map((q) => [q.get("channel"), q.get("id")])).toEqual([["1", "10"], ["1", "10"], ["1", "8"]]);
+    expect(page.errors).toEqual([]);
+  });
+
+  it("loads more by itself when scrolled to the top, and keeps the place", async () => {
+    page = await bootPage({ api: (u) => u.pathname === "/api/messages" ? { body: { more: false, messages: [msg(A, BCAST, 0, "older", { mid: 1, time: now - 900e3 })] } } : undefined });
+    const el = page.$("#msgs");
+    Object.defineProperty(el, "clientHeight", { get: () => 300 }); Object.defineProperty(el, "scrollHeight", { get: () => 1000 + 50 * page!.$$("#msgs .row").length });
+    page.send(snapshot({ channels: CH, historyPer: 1, messages: [msg(A, BCAST, 0, "newer", { mid: 2 })] }));
+    await page.wait(50);
+    el.scrollTop = 20; el.dispatchEvent(new page.window.Event("scroll"));
+    await page.wait(50);
+    expect(page.$$("#msgs .bub").map(text)).toEqual(["older", "newer"]);
+    expect(el.scrollTop).toBe(70);                                          // what was being read stays put
+    expect(page.errors).toEqual([]);
+  });
+
+  it("sets a channel's alerts with the bell, and keeps a muted one out of the unread count", async () => {
+    page = await bootPage({ notification: "granted" });
+    const ra = (extra: object) => ({ radio: true, radioMin: 2, channel: true, channelPct: 25, keywords: [], mutedChannels: [], notifyChannels: [], team: true, ...extra });
+    page.send(snapshot({ channels: CH, radioAlerts: ra({}) }));
+    await page.wait(50);
+    const bell = page.$("#bellBtn"), menu = page.$("#bellMenu");
+    expect(bell.title).toBe("Alerts on LongFast: normal");
+    clickTab(page, "ch1");
+    page.click(bell);
+    expect(page.$$("#bellMenu [aria-checked=true]").map((b) => b.dataset.bell)).toEqual(["normal"]);
+    page.click(page.$('[data-bell="mute"]'));
+    expect(menu.hidden).toBe(true);
+    expect(page.sent().at(-1)).toEqual({ type: "radioAlerts", settings: { mutedChannels: [1], notifyChannels: [] } });
+    page.send({ type: "radioAlerts", settings: ra({ mutedChannels: [1] }) });
+    expect([bell.textContent, bell.title]).toEqual(["🔕", "Alerts on Family: muted"]);
+    page.click(bell); page.click(page.$('[data-bell="all"]'));
+    expect(page.sent().at(-1)).toEqual({ type: "radioAlerts", settings: { mutedChannels: [], notifyChannels: [1] } });
+
+    clickTab(page, "ch0");
+    page.send(msg(B, BCAST, 1, "on the muted one"));
+    expect(page.$('#msgtabs [data-mt="ch1"] .badge').classList.contains("quiet")).toBe(true);
+    page.evalInPage("showSide('alerts')");
+    expect(page.$("#mcount").textContent).toBe("");                         // not in the total
+    page.send({ type: "radioAlerts", settings: ra({ notifyChannels: [1] }) });
+    expect(page.$("#mcount").textContent).toBe("1");
+
+    // Its alert: one desktop notification per channel, which opens the channel
+    page.send({ type: "alert", alert: { id: 5, time: now, num: B, kind: "message", text: "Bravo on Family: hi", seen: false, channel: 1 } });
+    expect(page.notifications.at(-1)).toMatchObject({ body: "Bravo on Family: hi", tag: "ch1" });
+    page.notifications.at(-1)!.click();
+    expect([page.$("#msgtabs .on").dataset.mt, page.$("#msgBox").classList.contains("off")]).toEqual(["ch1", false]);
+    clickTab(page, "ch0");
+    page.click(page.$("#alerts .row"));
+    expect(page.$("#msgtabs .on").dataset.mt).toBe("ch1");
+    clickTab(page, "dm");
+    expect(bell.hidden).toBe(true);
+    expect(page.errors).toEqual([]);
+  });
+
+  it("doesn't pop up an alert for the channel being looked at", async () => {
+    page = await bootPage({ notification: "granted" });
+    page.send(snapshot({ channels: CH }));
+    await page.wait(50);
+    page.window.document.hasFocus = () => true;
+    const alert = (channel: number) => page!.send({ type: "alert", alert: { id: channel + 1, time: now, num: B, kind: "message", text: "hi", seen: false, channel } });
+    alert(0);
+    expect([page.notifications.length, page.$$("#alerts .row").length]).toEqual([0, 1]);   // still listed
+    alert(1);
+    expect(page.notifications).toHaveLength(1);
+  });
+
+  it("suggests names after an @, and puts one in as the phone apps write it", async () => {
+    page = await bootPage();
+    const snap = (kind: string) => snapshot({ kind, channels: CH, messages: [msg(0, BCAST, 0, "hi", { mid: 1, fromName: "Zed [x]" }), msg(0, BCAST, 0, "hi", { mid: 2, fromName: "Big Greg" })] });
+    page.send(snap("meshcore"));
+    await page.wait(50);
+    const box = page.$("#txt"), key = (k: string) => { const e = new page!.window.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }); box.dispatchEvent(e); return e.defaultPrevented; };
+    const names = () => (page!.$("#atList")?.hidden ?? true) ? null : page!.$$("#atList .hopt span").map(text);
+    typeIn(page, "mail me@");
+    expect(names()).toBeNull();                                             // an address, not a mention
+    typeIn(page, "hey @");
+    expect(names()).toEqual(["Big Greg", "Alpha", "Bravo"]);                // who wrote here first, then the latest heard; not you
+    typeIn(page, "hey @gr");
+    expect(names()).toEqual(["Big Greg"]);                                  // any word of the name
+    expect(key("Enter")).toBe(true);
+    expect([box.value, names()]).toEqual(["hey @[Big Greg] ", null]);
+    expect(page.sent().filter((m) => m.type === "send")).toEqual([]);
+    typeIn(page, "@"); key("ArrowDown"); key("Tab");
+    expect(box.value).toBe("@[Alpha] ");
+    typeIn(page, "@b"); key("Escape");
+    expect([box.value, names()]).toEqual(["@b", null]);
+    expect(key("Enter")).toBe(false);                                       // the list is closed: Enter sends again
+    typeIn(page, "at @ 6"); expect(names()).toBeNull();
+    box.value = "ask @al about it"; box.setSelectionRange(7, 7); box.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+    page.click(page.$("#atList .hopt"));
+    expect([box.value, box.selectionStart]).toEqual(["ask @[Alpha] about it", 13]);
+    page.send(snap("meshtastic"));
+    await page.wait(20);
+    typeIn(page, "@brav"); key("Enter");
+    expect([box.value, names()]).toEqual(["@Bravo ", null]);
+    page.click(page.$('#nodes .row[data-n="' + B + '"]'));                  // to one person: no list
+    typeIn(page, "@"); expect(names()).toBeNull();
+    expect(page.errors).toEqual([]);
+  });
+
+  it("shows a MeshCore mention as @Name, yours lit", async () => {
+    page = await bootPage();
+    page.send(snapshot({ channels: CH, messages: [msg(A, BCAST, 0, "ask @[<Greg>] or @[Me] at https://x.org/@[a", { mid: 1 })] }));
+    await page.wait(50);
+    expect(text(page.$("#msgs .bub"))).toBe("ask @<Greg> or @Me at https://x.org/@[a");
+    expect(page.$$("#msgs .at").map((a) => [text(a), a.classList.contains("me")])).toEqual([["@<Greg>", false], ["@Me", true]]);
+  });
+
+  it("shows distances in miles or kilometres, as picked", async () => {
+    page = await bootPage({ localStorage: { units: undefined } });          // a US browser: miles
+    page.send(snapshot());
+    await page.wait(50);
+    const f = (code: string) => page!.evalInPage(code);
+    expect(f("[fmtDist(0),fmtDist(0.1),fmtDist(5),fmtDist(100),fmtDist(null),fmtMetres(100),fmtSpeed(10)]")).toEqual(["0 ft", "330 ft", "3.1 mi", "62 mi", null, "328 ft", "22 mph"]);
+    const dist = () => text(page!.$('#nodes .row[data-n="' + A + '"] .stats'));
+    expect(dist()).toContain("8.4 mi");
+    page.click(page.$("#setBtn"));
+    const sel = page.$("#unitSel");
+    expect(sel.value).toBe("mi");
+    sel.value = "km"; sel.dispatchEvent(new page.window.Event("change", { bubbles: true }));
+    await page.wait(50);
+    expect(dist()).toContain("13 km");
+    expect(page.window.localStorage.getItem("units")).toBe("km");
+    expect(f("[fmtDist(5),fmtMetres(100),fmtSpeed(10)]")).toEqual(["5.0 km", "100 m", "36 km/h"]);
+    expect(page.errors).toEqual([]);
+  });
+
+  it("keeps a draft for each channel and person", async () => {
+    page = await bootPage();
+    page.send(snapshot({ channels: CH, messages: [msg(A, ME, 0, "from alpha", { mid: 1 })] }));
+    await page.wait(100);
+    const box = page.$("#txt");
+    typeIn(page, "for longfast");
+    clickTab(page, "ch1");
+    expect(box.value).toBe("");
+    expect(page.$('#msgtabs [data-mt="ch0"] .dmark').title).toBe("Unsent draft");
+    typeIn(page, "for family");
+    page.click(page.$('#nodes .row[data-n="' + B + '"]'));                  // a person picked: their own draft
+    expect(box.value).toBe("");
+    typeIn(page, "for bravo");
+    page.click(page.$('#nodes .row[data-n="' + ME + '"]'));                 // nobody picked: back to the channel
+    expect(box.value).toBe("for family");
+    expect(page.$('#msgtabs [data-mt="dm"] .dmark').title).toBe("Unsent draft to Bravo");
+    clickTab(page, "ch0");
+    expect(box.value).toBe("for longfast");
+    page.click(page.$("#send"));
+    expect(page.sent().filter((m) => m.type === "send")).toEqual([{ type: "send", text: "for longfast", channel: 0 }]);
+    clickTab(page, "ch1"); clickTab(page, "ch0");
+    expect(box.value).toBe("");                                             // sent: no draft left
+    // A removed channel's draft isn't left for the next channel in its place
+    page.send({ type: "channelRemoved", index: 1 });
+    clickTab(page, "ch1");
+    expect(box.value).toBe("");
+    expect(page.errors).toEqual([]);
+  });
+
+  it("doesn't turn a half-typed direct message to someone else who writes meanwhile", async () => {
+    page = await bootPage();
+    page.send(snapshot({ channels: CH, messages: [msg(A, ME, 0, "from alpha", { mid: 1 })] }));
+    await page.wait(100);
+    clickTab(page, "dm");
+    typeIn(page, "dear alpha");
+    page.send(msg(B, ME, 0, "bravo here", { mid: 2 }));
+    await page.wait(20);
+    expect(page.$("#txt").value).toBe("dear alpha");
+    clickTab(page, "ch0"); clickTab(page, "dm");
+    expect(page.$("#txt").value).toBe("dear alpha");                        // and it's still there on coming back
+    page.click(page.$("#send"));
+    expect(page.sent().at(-1)).toEqual({ type: "send", text: "dear alpha", to: A });
+    page.send(msg(B, ME, 0, "bravo again", { mid: 3 }));
+    await page.wait(20);
+    expect(page.$("#txt").placeholder).toMatch(/^Reply to Bravo/);          // nothing typed: whoever wrote last
+    typeIn(page, "dear bravo"); page.click(page.$("#send"));
+    expect(page.sent().at(-1)).toEqual({ type: "send", text: "dear bravo", to: B });
+    expect(page.errors).toEqual([]);
+  });
+
+  it("marks where the new messages start, and goes back to the newest from further up", async () => {
+    page = await bootPage({ localStorage: { msgTab: "ch1", msgRead: JSON.stringify({ ch0: now - 60e3, ch1: now }) } });
+    const el = page.$("#msgs"); let high = 0;
+    Object.defineProperty(el, "clientHeight", { get: () => 300 }); Object.defineProperty(el, "scrollHeight", { get: () => high });
+    page.send(snapshot({ channels: CH, messages: [
+      msg(A, BCAST, 0, "read", { mid: 1, time: now - 90e3 }), msg(ME, BCAST, 0, "mine", { mid: 2, time: now - 50e3 }), msg(A, BCAST, 0, "unread", { mid: 3, time: now - 40e3 }),
+    ] }));
+    await page.wait(50);
+    expect(page.$("#msgtabs .on").dataset.mt).toBe("ch1");                  // the channel that was open last
+    expect(tabs(page)).toEqual(["LongFast1", "Family", "Direct"]);
+    clickTab(page, "ch0");
+    const after = () => text(page!.$("#msgs .newline")?.nextElementSibling);
+    expect(page.$$("#msgs .newline").map(text)).toEqual(["New messages"]);
+    expect(after()).toMatch(/unread/);                                      // above the first unread one from someone else
+    page.send(msg(A, BCAST, 0, "live", { mid: 4 }));
+    expect(after()).toMatch(/unread/);                                      // stays there while you read
+    clickTab(page, "ch1"); clickTab(page, "ch0");
+    expect(page.$("#msgs .newline")).toBeNull();                            // all read
+
+    const b = page.$("#toNew");
+    expect(b.hidden).toBe(true);
+    high = 2000; el.scrollTop = 500; el.dispatchEvent(new page.window.Event("scroll"));
+    expect([b.hidden, b.textContent]).toEqual([false, "↓ Newest"]);
+    page.send(msg(A, BCAST, 0, "below one", { mid: 5 })); page.send(msg(A, BCAST, 0, "below two", { mid: 6 }));
+    expect(b.textContent).toBe("↓ 2 new");
+    expect(el.scrollTop).toBe(500);
+    expect(after()).toMatch(/below one/);
+    page.click(b);
+    expect([el.scrollTop, b.hidden]).toEqual([2000, true]);
+    page.send(msg(ME, BCAST, 0, "answer", { mid: 7 }));
+    expect(page.$("#msgs .newline")).toBeNull();                            // you answered
+    expect(page.errors).toEqual([]);
+  });
+
+  it("copies a message's text, with or without the clipboard API", async () => {
+    page = await bootPage();
+    page.send(snapshot({ channels: CH, messages: [msg(A, BCAST, 0, "meet <here>\nat 6", { mid: 1 })] }));
+    await page.wait(50);
+    const W = page.window; let got = "";
+    Object.defineProperty(W.navigator, "clipboard", { configurable: true, value: { writeText: async (t: string) => { got = t; } } });
+    page.click(page.$('#msgs [data-copy="1"]')); await page.wait(10);
+    expect(got).toBe("meet <here>\nat 6");
+    expect(text(page.$("#status"))).toContain("Message copied");
+    Object.defineProperty(W.navigator, "clipboard", { configurable: true, value: undefined });   // http from another device
+    got = ""; W.document.execCommand = () => { got = W.document.activeElement.value; return true; };
+    page.click(page.$('#msgs [data-copy="1"]'));
+    expect(got).toBe("meet <here>\nat 6");
+    W.document.execCommand = () => false;
+    page.click(page.$('#msgs [data-copy="1"]'));
+    expect(text(page.$("#status"))).toContain("didn't allow copying");
+    expect(page.$$("body > textarea")).toHaveLength(0);
     expect(page.errors).toEqual([]);
   });
 
@@ -2514,6 +2807,103 @@ describe("MeshCore radios", () => {
     expect(page.errors).toEqual([]);
   });
 
+  it("chooses a contact's message route, and a separate MediaMesh path for its photos", async () => {
+    page = await bootPage({ api: mcApi });
+    const sam = { num: B, name: "Sam", short: "Sam", role: "COMPANION", lastHeard: now, contact: true, hopsAway: 1 };
+    const snap = (canEditSettings: boolean) => snapshot({ radio: MC, kind: "meshcore", caps: { ...MC_CAPS, login: true, photos: true }, packets: [], links: [], pings: [], neighbors: [],
+      nodes: [{ num: ME, name: "Me", lastHeard: now }, sam], logins: [], canEditSettings });
+    page.send(snap(true)); await page.wait(300);
+    page.click(page.$(`#nodes .row[data-n="${B}"]`)); await page.wait(30);
+    const pick = (sel: string, v: string) => { const el = page!.$(sel); el.value = v; el.dispatchEvent(new page!.window.Event("change", { bubbles: true })); };
+    expect(page.$("#card [data-login]")).toBeNull();
+    pick(`#card [data-rroute="${B}"]`, "path"); await page.wait(30);
+    page.$(`#card [data-rpath="${B}"]`).value = "a1,b2";
+    page.click(page.$(`#card [data-rpathuse="${B}"]`));
+    expect(page.sent().at(-1)).toEqual({ type: "repeaterRoute", num: B, mode: "path", path: "a1,b2" });
+    page.$(`#card [data-rpath="${B}"]`).blur?.();
+    page.send({ type: "repeaterRoute", num: B, mode: "path", path: "a1,b2" }); await page.wait(30);
+    expect(page.$("#txt").placeholder).toContain("via a1 › b2");
+    pick(`#card [data-mroute="${B}"]`, "path"); await page.wait(30);
+    page.$(`#card [data-mpath="${B}"]`).value = "c3";
+    page.click(page.$(`#card [data-mpathuse="${B}"]`));
+    expect(page.sent().at(-1)).toEqual({ type: "mediaRoute", num: B, path: "c3" });
+    page.$(`#card [data-mpath="${B}"]`).blur?.();
+    page.send({ type: "mediaRoute", num: B, path: "c3" }); await page.wait(30);
+    expect(page.$(`#card [data-mpath="${B}"]`).value).toBe("c3");
+    pick(`#card [data-mroute="${B}"]`, "auto");
+    expect(page.sent().at(-1)).toEqual({ type: "mediaRoute", num: B, path: null });
+    // The button by the message box leads to it; a node that isn't a contact says what to do first
+    page.click(page.$("#pathBtn")); await page.wait(30);
+    expect(page.window.document.activeElement).toBe(page.$(`#card [data-rroute="${B}"]`));
+    page.send({ type: "settings", settings: { fields: [{ key: "mediaPath.ch.1", section: "Channels & regions", label: "Hikers: photo & voice path", type: "text", value: "a1", optional: true }] } });
+    page.send({ type: "channels", channels: [{ index: 0, name: "Public", named: true }, { index: 1, name: "Hikers", named: true }] }); await page.wait(30);
+    page.click(page.$("#card .x")); page.click(page.$('#msgtabs [data-mt="ch1"]')); await page.wait(30);
+    expect(page.$("#pathBtn").className).toBe("on");
+    page.click(page.$("#pathBtn")); await page.wait(30);
+    expect(page.window.document.activeElement).toBe(page.$('[data-set="mediaPath.ch.1"]'));
+    page.click(page.$("#spClose")); page.click(page.$('#msgtabs [data-mt="ch0"]')); page.click(page.$("#pathBtn")); await page.wait(30);
+    expect(text(page.$("#status"))).toContain("always flood");
+    page.click(page.$(`#nodes .row[data-n="${B}"]`));
+    page.send({ type: "node", node: { ...sam, contact: false } }); await page.wait(100);
+    page.$(`#card [data-rroute="${B}"]`)?.blur?.();
+    expect(text(page.$("#card .rroute"))).toContain("first use Add to radio");
+    page.send(snap(false)); await page.wait(100);                                    // not the PC running Watch: no photos from there
+    expect(page.$("#card [data-mroute]")).toBeNull();
+    expect(page.$(`#card [data-rroute="${B}"]`)).not.toBeNull();
+    expect(page.errors).toEqual([]);
+  });
+
+  it("lists the repeaters heard while a path is typed, and puts the one picked in it", async () => {
+    page = await bootPage({ api: mcApi });
+    const rep = (num: number, name: string, more = {}) => ({ num, name, role: "REPEATER", lastHeard: now - 3_600_000, contact: false, ...more });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: { ...MC_CAPS, login: true, photos: true }, packets: [], links: [], pings: [], neighbors: [], logins: [], canEditSettings: true,
+      nodes: [{ num: ME, name: "Me", lastHeard: now }, { num: B, name: "Sam", role: "COMPANION", lastHeard: now, contact: true },
+        rep(0xa1000001, "Hill", { hopsAway: 2, lastHeard: now - 60_000 }), rep(0xb2000002, "Oak Ridge", { hopsAway: 0 }),
+        rep(0xc3000003, "Tower", { hopsAway: 3, mm: now - 120_000 }), rep(0xd4000004, "Never heard", { lastHeard: 0 })] }));
+    await page.wait(300);
+    page.click(page.$(`#nodes .row[data-n="${B}"]`)); await page.wait(30);
+    const doc = page.window.document, E = page.window.Event, K = (page.window as any).KeyboardEvent;
+    const names = () => [...doc.querySelectorAll("#hopList .hopt")].map((o: any) => text(o.querySelector("span")));
+    const type = (el: any, v: string) => { el.value = v; el.dispatchEvent(new E("input", { bubbles: true })); };
+    const key = (el: any, k: string) => el.dispatchEvent(new K("keydown", { key: k, bubbles: true, cancelable: true }));
+    const open = (sel: string) => { const el = page!.$(sel); el.value = "path"; el.dispatchEvent(new E("change", { bubbles: true })); };
+    open(`#card [data-rroute="${B}"]`);
+    const box = page.$(`#card [data-rpath="${B}"]`);
+    expect(names()).toEqual(["Oak Ridge", "Hill", "Tower"]);                          // heard directly first, then the latest
+    type(box, "a"); expect(names()).toEqual(["Oak Ridge", "Hill"]);                   // in the name, or the key's start
+    type(box, "oak r"); expect(names()).toEqual(["Oak Ridge"]);
+    page.click(page.$("#hopList .hopt"));
+    expect(box.value).toBe("b2,");
+    expect(names()).toEqual(["Hill", "Tower"]);                                       // on to the next hop, without the one used
+    key(box, "ArrowDown"); key(box, "Enter");
+    expect(box.value).toBe("b2,a1,");
+    type(box, "b2 a1 c"); expect(names()).toEqual(["Tower"]);                         // typed with spaces
+    type(box, "b2,zz"); expect(text(page.$("#hopList"))).toBe("No repeater heard matches");
+    type(box, "b2,a1,"); page.$("#card").dispatchEvent(new E("scroll"));
+    expect(page.$("#hopList").hidden).toBe(false);                                   // scrolling keeps it, by its box
+    key(box, "Escape");
+    expect(page.$("#hopList").hidden).toBe(true);
+    key(box, "Enter");                                                               // none lit: uses the path
+    expect(page.sent().at(-1)).toEqual({ type: "repeaterRoute", num: B, mode: "path", path: "b2,a1," });
+    box.blur();
+    page.send({ type: "repeaterRoute", num: B, mode: "path", path: "b2,a1" }); await page.wait(30);
+    open(`#card [data-mroute="${B}"]`);
+    expect(names()).toEqual(["Tower", "Hill", "Oak Ridge"]);                          // photos: heard on MediaMesh first
+    page.$(`#card [data-mpath="${B}"]`).blur();
+    expect(page.$("#hopList").hidden).toBe(true);
+    // A channel's path in Settings: the pick is an edit to save, and the list stops at the most it takes
+    page.send({ type: "settings", settings: { fields: [{ key: "mediaPath.ch.1", section: "Channels & regions", label: "Hikers: photo & voice path", type: "text", value: "", optional: true }] } });
+    page.click(page.$("#setBtn")); await page.wait(30);
+    const set = page.$('[data-set="mediaPath.ch.1"]'); set.focus();
+    page.click(page.$("#hopList .hopt"));
+    expect(set.value).toBe("c3,");
+    expect(text(page.$(".sp-bar .n"))).toBe("1 change not saved");
+    type(set, "c3,a1,b2,d4,"); expect(text(page.$("#hopList"))).toBe("That's the most this path can take (4)");
+    key(set, "Escape");
+    expect([page.$("#hopList").hidden, page.$("#spClose") != null && !page.$("#spTitle").closest("[hidden]")]).toEqual([true, true]); // Settings stays open
+    expect(page.errors).toEqual([]);
+  });
+
   it("manages a repeater logged in to as admin: its settings, actions and a command line", async () => {
     page = await bootPage({ api: mcApi });
     const rep = { num: B, name: "Ridge Relay", short: "RR", role: "REPEATER", lat: 47.2, lon: -122.2, lastHeard: now, contact: true };
@@ -2608,7 +2998,7 @@ describe("MeshCore radios", () => {
     expect(page.$$("#legend .k[data-k] .tn").map((e: any) => e.firstChild.textContent))   // every MeshCore packet type, no Position or Telemetry
       .toEqual(["Advert", "Channel msg", "Direct msg", "Request", "Response", "Ack", "Path", "Trace", "Anon request", "Group data", "Multipart", "Control", "Raw custom", "Other"]);
     expect(text(page.$('#legend .k[data-k="mc_chan"] .d'))).toBe("A message on a channel");
-    expect(text(page.$("#feed .row"))).toMatch(/⦿ advert 0→ AL → all · 6.5 dB$/);
+    expect(text(page.$("#feed .row"))).toMatch(/⦿ advert 0→ flood AL → all · 6.5 dB$/);
     page.click(page.$(`#nodes .row[data-n="${B}"]`)); await page.wait(30);
     expect(text(page.$("#card"))).toContain("heard 1h ago");
     page.send({ type: "packet", time: now, from: 0, to: BCAST, relay: B, hops: 2, port: "GRP_TXT", snr: -4, mqtt: false });
@@ -2639,7 +3029,7 @@ describe("MeshCore radios", () => {
       { type: "packet", time: now - 6e3, from: 0, to: 0, relay: null, hops: null, port: "ACK", mqtt: false }] }));
     await page.wait(300);
     const row = (re: RegExp) => page!.$$("#feed .row").find((r: any) => re.test(text(r)));
-    page.click(row(/advert 0→ AL → all/));
+    page.click(row(/advert 0→ flood AL → all/));
     expect(text(page.$("#card"))).toContain("Alpha");                         // its card opens (and the map goes to it)
     page.click(row(/Car Kit → all/));
     expect(page.$("#nfilter").value).toBe("Car Kit");                         // not in the list: searched for by name
@@ -2854,7 +3244,7 @@ describe("MeshCore radios", () => {
     page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, links: [], pings: [], neighbors: [], messages: [], packets: [
       { type: "packet", time: now - 60e3, from: 0, to: BCAST, relay: null, hops: 0, port: "ADVERT", mqtt: false, fromName: "Car Kit", pid: "a1", heard: 4 }] }));
     await page.wait(300);
-    expect(text(page.$("#feed .row"))).toMatch(/advert 0→ 👁 4 Car Kit → all$/);
+    expect(text(page.$("#feed .row"))).toMatch(/advert 0→ flood ?👁 4 Car Kit → all$/);
     expect(page.$("#feed .row .heard").title).toBe("Heard 4 times: repeaters passed it on");
     page.send({ type: "packet", time: now, from: 0, to: BCAST, relay: null, hops: 0, port: "GRP_TXT", mqtt: false, fromName: "Passing Through", pid: "b2" });
     page.send({ type: "packet", time: now, from: 0, to: BCAST, relay: B, hops: 1, port: "GRP_TXT", mqtt: false, pid: "b2", repeat: true });
@@ -2863,10 +3253,29 @@ describe("MeshCore radios", () => {
     await page.wait(400);
     const rows = page.$$("#feed .row").map(text);
     expect(rows).toHaveLength(2);
-    expect(rows[0]).toMatch(/channel text 0→ 👁 3 Passing Through → all$/);
-    expect(rows[1]).toMatch(/advert 0→ 👁 5 Car Kit → all$/);
+    expect(rows[0]).toMatch(/channel text 0–2→ 👁 3 Passing Through → all$/);      // over all its copies
+    expect(page.$("#feed .row .hp").title).toBe("Its copies came through 0 to 2 repeaters");
+    expect(rows[1]).toMatch(/advert 0–1→ flood ?👁 5 Car Kit → all$/);
     expect(text(page.$("#fcount"))).toBe("2");
     expect(text(page.$('#legend .k[data-k="mc_chan"] b'))).toBe("1");       // copies aren't counted again
+    expect(page.errors).toEqual([]);
+  });
+
+  it("tells a nearby advert from a flood, and shows the saved range of hops", async () => {
+    page = await bootPage({ api: mcApi });
+    const pkt = (more: object) => ({ type: "packet", time: now, from: 0, to: BCAST, relay: null, mqtt: false, fromName: "Car Kit", ...more });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, links: [], pings: [], neighbors: [], messages: [],
+      packets: [pkt({ hops: 0, hopsMin: 0, hopsMax: 3, heard: 6, port: "ADVERT", pid: "f" })] }));
+    await page.wait(300);
+    const row = () => page!.$("#feed .row"), adv = () => row().querySelector(".adv");
+    expect([text(row().querySelector(".hp")), text(adv())]).toEqual(["0–3→", "flood"]);
+    page.send(pkt({ hops: null, port: "ADVERT", pid: "n" })); await page.wait(50);
+    expect([text(row().querySelector(".hp")), text(adv())]).toEqual(["0→", "nearby"]);
+    expect(row().querySelector(".hp").title).toMatch(/repeaters don’t pass a nearby advert on/);
+    page.send(pkt({ hops: 2, port: "ADVERT", pid: "n", repeat: true })); await page.wait(50);  // the same one, flooded after all
+    expect([text(row().querySelector(".hp")), text(adv())]).toEqual(["2→", "flood"]);
+    page.send(pkt({ hops: null, port: "TXT_MSG", pid: "d" })); await page.wait(50);             // along a route: as before
+    expect([text(row().querySelector(".hp")), adv().hidden]).toEqual(["rt→", true]);
     expect(page.errors).toEqual([]);
   });
 
@@ -3052,6 +3461,134 @@ describe("GIFs and pictures in chat", () => {
     w.HTMLCanvasElement.prototype.getContext = draw;
     expect(page.errors).toEqual([]);
   }, 60_000);
+
+  it("sends a MediaMesh photo in a direct message, and says the pieces go when their app asks", async () => {
+    page = await bootPage();
+    const w = page.window, W = 40, H = 30, data = new Uint8ClampedArray(W * H * 4).fill(128);
+    w.createImageBitmap = async () => ({ width: W, height: H });
+    const draw = w.HTMLCanvasElement.prototype.getContext;
+    w.HTMLCanvasElement.prototype.getContext = function (this: any, ...a: any[]) {
+      const ctx = draw.apply(this, a);
+      return new Proxy(ctx, { get: (t: any, k) => (k === "getImageData" ? () => ({ width: W, height: H, data }) : t[k]) });
+    };
+    const posted: any[] = [], workers: any[] = [];
+    w.Worker = class { onmessage: any = null; constructor(readonly url: string) { workers.push(this); } postMessage(m: unknown) { posted.push(m); } };
+    w.VideoEncoder = function () {};
+    // channel data isn't needed for a direct message: the pieces go as raw data along the route
+    page.send(snapshot({ channels: [{ index: 0, name: "Public", role: "primary", named: true }], kind: "meshcore", channelData: false, caps: { traffic: true, photos: true, text: { maxBytes: 160, prefix: true } } }));
+    await page.wait(100);
+    page.click(page.$(`#nodes .row[data-n="${B}"]`));
+    expect(page.$("#txt").placeholder).toMatch(/^Direct message to Bravo/);
+    page.evalInPage("openPic(new File(['x'], 'lake.png', { type: 'image/png' }))");
+    await until(() => posted.length === 1);
+    expect(page.$('#picdlg [data-pmode="photo"]').disabled).toBe(false);
+    expect(text(page.$("#picdlg .pd-acts span"))).toMatch(/^Announced to Bravo in a direct message, as the phone apps send photos\. Their app asks for it/);
+    const payload = Uint8Array.from({ length: 2700 }, (_, i) => (i === 0 ? 2 : i === 1 ? 10 : i & 0xff));
+    workers[0].onmessage({ data: { id: posted[0].id, result: { payload, width: 576, height: 384, aspect: 1.5, thumbBytes: 10, photoBytes: 2688 } } });
+    await until(() => !page!.$("#pdSend").disabled);
+    page.click(page.$("#pdSend"));
+    const sent = page.sent().filter((m: any) => m.type === "sendPhoto").at(-1);
+    expect(sent).toMatchObject({ to: B, aspect: 1.5 });
+    expect(sent.channel).toBeUndefined();
+    // Under it in the conversation
+    const sid = "0000abce";
+    page.send({ type: "text", mid: 31, from: ME, to: B, channel: 0, time: Date.now(), text: `VI1:${parseInt(sid, 16).toString(36)}:14:i:46 IMAGE` });
+    page.send({ type: "mediaSend", sid, state: "offered", sent: 0, pieces: 18 });
+    await page.wait(50);
+    expect(text(page.$(`#msgs .mimg[data-sid="${sid}"]`))).toBe("📤 Sent: the pieces go when their app asks for them");
+    page.send({ type: "mediaSend", sid, state: "answering", sent: 4, pieces: 18 });
+    expect(text(page.$(`#msgs .mimg[data-sid="${sid}"]`))).toBe("📤 Answering a request: 4 of 18 pieces");
+    w.HTMLCanvasElement.prototype.getContext = draw;
+    expect(page.errors).toEqual([]);
+  });
+
+  describe("voice clips", () => {
+    const WASM = readFileSync(new URL("../public/vendor/codec2/codec2.wasm", import.meta.url));
+    const CHS = [{ index: 0, name: "Public", role: "primary", named: true }, { index: 4, name: "#mediamesh", role: "secondary", named: true }];
+    const MCV = { channels: CHS, kind: "meshcore", channelData: true, canEditSettings: true, caps: { traffic: true, photos: true, text: { maxBytes: 160, prefix: true } } };
+    /** The page's player and blob URLs stood in for (jsdom plays nothing). */
+    const fakeAudio = (w: any) => {
+      const made: any[] = [];
+      w.URL.createObjectURL = () => `blob:clip${made.length}`; w.URL.revokeObjectURL = () => {};
+      w.Audio = class { paused = true; currentTime = 0; onplay: any; onpause: any; ontimeupdate: any; onended: any;
+        constructor(public src: string) { made.push(this); }
+        play() { this.paused = false; this.onplay?.(); return Promise.resolve(); } pause() { this.paused = true; this.onpause?.(); } };
+      return made;
+    };
+
+    it("plays one from its pieces with the codec, the missing ones as silence, and keeps playing through a redraw", async () => {
+      const sid = "0000beef", b64 = (n: number) => Buffer.from(Uint8Array.from({ length: n }, (_, i) => (i * 37) & 0xff)).toString("base64");
+      page = await bootPage({ api: (u) => u.pathname === "/vendor/codec2/codec2.wasm" ? { body: null, bytes: WASM }
+        : u.pathname === `/api/media/${sid}` ? { body: { sid, kind: "voice", pieces: 3, have: 2, complete: false, mode: 1, data: "", parts: [b64(156), null, b64(156)] } } : undefined });
+      const made = fakeAudio(page.window);
+      page.send(snapshot(MCV));
+      await page.wait(100);
+      page.click(page.$('#msgtabs [data-mt="ch4"]'));
+      page.send({ type: "text", mid: 21, from: A, to: BCAST, channel: 4, time: Date.now(), text: `VE3:${parseInt(sid, 16).toString(36)}:1:3:3 on my way` });
+      await until(() => !!page!.$('#msgs [data-play="0000beef"]'), 10_000);
+      expect(text(page.$("#msgs .coded"))).toBe("🎤 Voice message: on my way");
+      expect(text(page.$('#msgs [data-play="0000beef"]'))).toBe("▶ 0:03");            // 3 pieces of 1200 (26 frames each)
+      expect(text(page.$("#msgs .mimg .vnote"))).toBe("📥 2 of 3 pieces heard: the missing ones play as silence");
+      expect(text(page.$("#msgs [data-fetch]"))).toBe("📥 Get voice clip");
+      page.click(page.$('#msgs [data-play="0000beef"]'));
+      expect(made).toHaveLength(1);
+      expect(made[0].src).toMatch(/^blob:/);
+      expect(page.$('#msgs [data-play="0000beef"]').getAttribute("aria-pressed")).toBe("true");
+      page.send({ type: "text", mid: 22, from: B, to: BCAST, channel: 4, time: Date.now(), text: "heard you" });   // the list redraws
+      await page.wait(50);
+      expect(made[0].paused).toBe(false);
+      expect(text(page.$('#msgs [data-play="0000beef"]'))).toMatch(/^⏸/);
+      page.click(page.$('#msgs [data-play="0000beef"]'));                              // pause
+      expect(made[0].paused).toBe(true);
+      made[0].currentTime = 3; made[0].ontimeupdate(); made[0].onended();           // played to the end: shows its length again
+      expect(text(page.$('#msgs [data-play="0000beef"]'))).toBe("▶ 0:03");
+      expect(page.errors).toEqual([]);
+    }, 30_000);
+
+    it("records one from the microphone, encodes it as Codec2 1200, and sends it on a channel", async () => {
+      page = await bootPage({ api: (u) => u.pathname === "/vendor/codec2/codec2.wasm" ? { body: null, bytes: WASM } : undefined });
+      const w = page.window; fakeAudio(w);
+      let node: any; const stopped: string[] = [];
+      w.navigator.mediaDevices = { getUserMedia: async () => ({ getTracks: () => [{ stop: () => stopped.push("mic") }] }) };
+      w.AudioContext = class { sampleRate = 48000;
+        createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+        createScriptProcessor() { return node = { connect() {}, disconnect() {}, onaudioprocess: null }; }
+        close() { stopped.push("ctx"); return Promise.resolve(); } };
+      page.send(snapshot({ ...MCV, channelData: false }));
+      await page.wait(100);
+      expect(page.$("#micBtn").hidden).toBe(true);                               // the radio can't send channel data
+      page.send(snapshot(MCV));
+      await page.wait(100);
+      expect(page.$("#micBtn").hidden).toBe(false);
+      page.click(page.$("#micBtn"));                                             // on Public: not there
+      expect(text(page.$("#voicedlg .err"))).toMatch(/aren’t sent on the Public channel/);
+      expect(page.$("#vdRec").disabled).toBe(true);
+      page.click(page.$("#vdX"));
+      page.click(page.$('#msgtabs [data-mt="ch4"]'));
+      page.click(page.$("#micBtn"));
+      expect(page.$("#voicedlg").hidden).toBe(false);
+      page.click(page.$("#vdRec"));
+      await until(() => !!node?.onaudioprocess);
+      expect(text(page.$("#vdRec"))).toBe("■ Stop");
+      // 2.5 s of a voice-like sound at 48 kHz
+      for (let k = 0, t = 0; k < 30; k++) {
+        const d = new Float32Array(4096);
+        for (let i = 0; i < d.length; i++, t++) d[i] = 0.2 * Math.sin(2 * Math.PI * 140 * t / 48000) + 0.1 * Math.sin(2 * Math.PI * 280 * t / 48000);
+        node.onaudioprocess({ inputBuffer: { getChannelData: () => d } });
+      }
+      page.click(page.$("#vdRec"));
+      expect(stopped).toEqual(["mic", "ctx"]);
+      await until(() => !!page!.$("#vdSend") && !page!.$("#vdSend").disabled, 10_000);
+      expect(text(page.$("#voicedlg .pd-fit"))).toBe("3 s · 3 pieces · 384 bytes (Codec2 1200) · about 3 s on air");
+      const cap = page.$("#vdCap"); cap.value = " on my way "; cap.dispatchEvent(new w.Event("input", { bubbles: true }));
+      page.click(page.$("#vdSend"));
+      const sent = page.sent().filter((m: any) => m.type === "sendVoice").at(-1);
+      expect(sent).toMatchObject({ channel: 4, seconds: 3, caption: "on my way" });
+      expect(Buffer.from(sent.data, "base64").length).toBe(384);                 // 64 frames of 6 bytes
+      expect(page.$("#voicedlg").hidden).toBe(true);
+      expect(page.errors).toEqual([]);
+    }, 30_000);
+  });
 
   it("sends a MediaMesh photo on a channel at the phone apps' detail levels, Standard first", async () => {
     page = await bootPage();

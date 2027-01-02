@@ -7,11 +7,12 @@ import { RadioManager } from "../src/radios.js";
 import { AppConfig } from "../src/app-config.js";
 import { MeshDb } from "../src/db.js";
 import { connKey, connLabel, validConnection } from "../src/connections.js";
-import { MESHCORE, MESHCORE_TEXT_MAX, advertName, batteryPercent, channelKey, deviceModel, firmwareLabel, numOfKey, openChannelText, parseRxPacket, regionCode, regionKey, regionNames, routeHops, shortName, splitSender } from "../src/drivers/meshcore.js";
+import { MESHCORE, MESHCORE_TEXT_MAX, advertName, keyHex, batteryPercent, channelKey, deviceModel, firmwareLabel, numOfKey, openChannelText, parseRxPacket, regionCode, regionKey, regionNames, routeHops, shortName, splitSender } from "../src/drivers/meshcore.js";
 import { FakeMeshCore, advertPayload, fakeKey, rawPacket, sealChannelData, sealChannelText } from "./helpers/fake-meshcore.js";
 import { teamAlert, teamPosition, teamTel } from "./helpers/team-wire.js";
 import { BleConnection } from "../src/meshcore-link.js";
 import { mediaPiece, mediaRequest } from "../src/media.js";
+import { longHash, shortHash } from "../src/reactions.js";
 
 const ME = 0x1a2b3c01, ALICE = 0x2c4e6a81, RELAY = 0x7f00ae55;
 const until = async (ok: () => boolean, ms = 5000) => {
@@ -201,7 +202,7 @@ describe("a MeshCore radio", () => {
     radio.deliver({ kind: "channel", channel: 1, text: "Alice: trail is clear" });
     radio.deliver({ kind: "channel", channel: 0, text: "Stranger: anyone on?" });
     await until(() => out.filter((m) => m.type === "text").length === 3);
-    const texts = out.filter((m) => m.type === "text").map(({ id, time, mid, ...m }) => m);
+    const texts = out.filter((m) => m.type === "text").map(({ id, time, mid, react, ...m }) => m); // react: its own test
     expect(texts).toEqual([
       { type: "text", from: ALICE, to: ME, channel: 0, text: "hi there", path: { hops: 0, snr: 6.5 } },
       { type: "text", from: ALICE, to: 0xffffffff, channel: 1, text: "trail is clear", path: { hops: 0, snr: 0 } },
@@ -260,7 +261,7 @@ describe("a MeshCore radio", () => {
     expect(status).toEqual([{ type: "textStatus", id: mine[0].id, ok: true }, { type: "textStatus", id: mine[1].id, ok: true }]);
   });
 
-  it("replies and reacts with @[Name], and links replies that come in that way", async () => {
+  it("replies with @[Name], reacts as the phone apps do, and links replies that come in that way", async () => {
     const texts = () => out.filter((m) => m.type === "text");
     radio.deliver({ kind: "channel", channel: 1, text: "Alice: trail is clear" });
     radio.deliver({ kind: "channel", channel: 1, text: "Stranger: anyone on?" });
@@ -269,7 +270,8 @@ describe("a MeshCore radio", () => {
     await mgr.state.sendText("thanks!", undefined, 0, { replyTo: alice.mid });
     await mgr.state.sendText("👍", undefined, 0, { replyTo: stranger.mid, reaction: true });
     await until(() => radio.sent.length === 2);
-    expect(radio.sent).toEqual([{ channel: 1, text: "@[Alice] thanks!" }, { channel: 1, text: "@[Stranger] 👍" }]); // on the channel replied to
+    // On the channel replied to; the reaction names Stranger's message by its hash (sent at the fake's timestamp, 1)
+    expect(radio.sent).toEqual([{ channel: 1, text: "@[Alice] thanks!" }, { channel: 1, text: `@[Stranger]👍\n${longHash(1, "anyone on?")}` }]);
     expect(texts().slice(2).map(({ text, replyTo, reaction }) => ({ text, replyTo, reaction })))
       .toEqual([{ text: "thanks!", replyTo: alice.mid, reaction: undefined }, { text: "👍", replyTo: stranger.mid, reaction: true }]);
     const mine = texts()[2];
@@ -291,6 +293,41 @@ describe("a MeshCore radio", () => {
     await mgr.state.sendText("yes", undefined, 0, { replyTo: texts()[8].mid });
     await until(() => radio.sent.length === 3);
     expect(radio.sent[2]).toEqual({ to: Buffer.from(fakeKey(ALICE, 0x22).slice(0, 6)).toString("hex"), text: "@[Alice] yes" });
+  });
+
+  it("shows the phone apps' reactions on the message they name, in either form, and reacts to direct messages their way", async () => {
+    const texts = () => out.filter((m) => m.type === "text");
+    const shown = (from: number) => texts().slice(from).map(({ text, replyTo, reaction }) => ({ text, replyTo, reaction }));
+    radio.deliver({ kind: "channel", channel: 1, text: "Rosa: @[Sam] nice photo", ts: 1_800_000_000 });
+    radio.deliver({ kind: "dm", from: fakeKey(ALICE, 0x22), text: "see you", ts: 1_800_000_050 });
+    await until(() => texts().length === 2);
+    const [rosa, alice] = texts();
+    await mgr.state.sendText("asher on the trail", undefined, 1);
+    await until(() => radio.sent.length === 1);
+    const mine = texts()[2], sentAt = radio.sentTs[0];
+    // The short form hashes the text as it went (a reply's "@[Name] " included) with the sender's name and time;
+    // the long form hashes the text and time. One that names nothing saved shows as its emoji.
+    radio.deliver({ kind: "channel", channel: 1, text: `Sam: r:${shortHash(1_800_000_000, "Rosa", "@[Sam] nice photo")}:00` });
+    radio.deliver({ kind: "channel", channel: 1, text: `Sam: @[Rosa]🔥\n${longHash(1_800_000_000, "@[Sam] nice photo")}` });
+    radio.deliver({ kind: "channel", channel: 1, text: `Rosa: r:${shortHash(sentAt, "Demo Base", "asher on the trail")}:01` });
+    radio.deliver({ kind: "dm", from: fakeKey(ALICE, 0x22), text: `r:${shortHash(1_800_000_050, undefined, "see you")}:02` });
+    radio.deliver({ kind: "channel", channel: 2, text: `Sam: r:${shortHash(1_800_000_000, "Rosa", "@[Sam] nice photo")}:00` }); // another channel
+    await until(() => texts().length === 8);
+    expect(shown(3)).toEqual([
+      { text: "👍", replyTo: rosa.mid, reaction: true },
+      { text: "🔥", replyTo: rosa.mid, reaction: true },
+      { text: "❤️", replyTo: mine.mid, reaction: true },
+      { text: "😂", replyTo: alice.mid, reaction: true },
+      { text: "👍", replyTo: undefined, reaction: undefined },
+    ]);
+    // Reacting to a direct message: the emoji and the hash, no name
+    await mgr.state.sendText("👍", undefined, 0, { replyTo: alice.mid, reaction: true });
+    await until(() => radio.sent.length === 2);
+    expect(radio.sent[1]).toEqual({ to: Buffer.from(fakeKey(ALICE, 0x22).slice(0, 6)).toString("hex"), text: `👍\n${longHash(1_800_000_050, "see you")}` });
+    // The hashes are kept with the messages, so reactions still find them after a restart
+    const db = mgr.state.database!;
+    expect(db.message(rosa.mid)?.react).toEqual({ short: shortHash(1_800_000_000, "Rosa", "@[Sam] nice photo"), long: longHash(1_800_000_000, "@[Sam] nice photo") });
+    expect(db.message(mine.mid)?.react?.short).toBe(shortHash(sentAt, "Demo Base", "asher on the trail"));
   });
 
   it("refuses a direct message to a node whose key it doesn't have, and what the radio can't do", async () => {
@@ -1226,9 +1263,9 @@ describe("a MeshCore radio", () => {
     await until(() => mgr.status.state === "connected" && (s.snapshot() as { channelData?: boolean }).channelData === true);
     expect(s.snapshot()).toMatchObject({ caps: { photos: true } });
     // Only where photos go on radio2: the radio's command line says
-    await expect(s.sendPhoto(1, payload, 1.5)).rejects.toThrow(/can't say whether photos go out on MediaMesh/); // no command line
+    await expect(s.sendPhoto(1, payload, 1.5)).rejects.toThrow(/can't say whether photos and voice clips go out on MediaMesh/); // no command line
     radio.radioCli = () => "> tx.media radio; active=radio";
-    await expect(s.sendPhoto(1, payload, 1.5)).rejects.toThrow(/^Photos would go out on the main mesh, not MediaMesh \(the radio says “tx.media radio; active=radio”\)/);
+    await expect(s.sendPhoto(1, payload, 1.5)).rejects.toThrow(/^Photos and voice clips would go out on the main mesh, not MediaMesh \(the radio says “tx.media radio; active=radio”\)/);
     radio.radioCli = (cmd) => cmd === "get tx.media" ? "> tx.media radio2; active=radio2" : cmd === "get radio2" ? "> 911.150,250.000,7,5,rxtx,72 (auto)" : "Unknown command";
     await expect(s.sendPhoto(0, payload, 1.5)).rejects.toThrow(/Public channel/);
     expect(radio.sent).toEqual([]);
@@ -1250,6 +1287,154 @@ describe("a MeshCore radio", () => {
     expect(pieces()[2]).toMatchObject({ magic: 0x58, piece: { sid, index: 1, left: 0 } });
     expect(s.database!.mediaPieces(sid).size).toBe(2);                              // kept with this radio's history
   });
+
+  it("sends a voice clip on MediaMesh as the phone apps do (VE3), and keeps the pieces of others' Codec2 clips, not Mimi ones", async () => {
+    const s = mgr.state, clip = Uint8Array.from({ length: 1200 / 8 * 2 }, (_, i) => i & 0xff);  // 2 s of 1200: 300 bytes, two pieces
+    radio.opts.firmwareVer = 11;
+    radio.drop();
+    await until(() => mgr.status.state === "reconnecting");
+    await until(() => mgr.status.state === "connected" && (s.snapshot() as { channelData?: boolean }).channelData === true);
+    radio.radioCli = (cmd) => cmd === "get tx.media" ? "> tx.media radio2; active=radio2" : cmd === "get radio2" ? "> 911.150,250.000,7,5,rxtx,72 (auto)" : "Unknown command";
+    await expect(s.sendVoice(0, clip, 2)).rejects.toThrow(/^Voice clips aren't sent on the Public channel/);
+    await expect(s.sendVoice(1, clip.subarray(0, 299), 2)).rejects.toThrow(/whole Codec2 1200 frames/);
+    await expect(s.sendVoice(1, clip, 21)).rejects.toThrow(/1 to 20 seconds/);
+    await expect(s.sendVoice(1, new Uint8Array(3006), 20)).rejects.toThrow(/at most 3,000 bytes/);
+    const before = radio.received.length;
+    const sid = await s.sendVoice(1, clip, 2, " heading   up ");
+    await until(() => radio.sent.length === 1);
+    expect(radio.sent.at(-1)).toEqual({ channel: 1, text: `VE3:${parseInt(sid, 16).toString(36)}:1:2:2 heading up` });
+    const pieces = () => radio.received.slice(before).filter((f) => f[0] === 62).map((f) => mediaPiece(f.subarray(5))!);
+    await until(() => pieces().length === 2, 6000);
+    expect(pieces().map((p) => [p.sid, p.index, p.data.length])).toEqual([[sid, 0, 156], [sid, 1, 144]]);
+    // Someone asks for its second piece: answered, as for a photo
+    radio.deliver({ kind: "channelData", channel: 1, dataType: 0x5643, data: mediaRequest(sid, Uint8Array.of(9, 9, 9, 9, 9, 9), [1], 3), pathLen: 0 });
+    await until(() => pieces().length === 3, 4000);
+    expect(pieces()[2]).toMatchObject({ sid, index: 1 });
+
+    // Others' clips: a Codec2 one's pieces are kept, a Mimi one's aren't
+    const pub = new Uint8Array(16).fill(7);
+    const heard = (sidHex: string, index: number) => rawPacket({ type: 6, payload: sealChannelData(pub, 0x5643, Uint8Array.from([0x56, ...Buffer.from(sidHex, "hex"), index, 1, 2, 3, 4, 5, 6])) });
+    radio.deliver({ kind: "channel", channel: 0, text: `Bob: VE3:${0x11112222.toString(36)}:1:3:3 on my way` });
+    radio.deliver({ kind: "channel", channel: 0, text: `Bob: VM1:${0x33334444.toString(36)}:w:3:3 VOICE` });
+    await until(() => out.filter((m) => m.type === "text" && m.channel === 0 && /^V[EM]\d:/.test(m.text)).length === 2); // Bob's two (ours went on 1)
+    radio.hear(heard("11112222", 1));
+    radio.hear(heard("33334444", 1));
+    await until(() => out.some((m) => m.type === "media" && m.sid === "11112222"));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(s.database!.mediaPieces("11112222").size).toBe(1);
+    expect(s.database!.mediaPieces("33334444").size).toBe(0);
+    await expect(s.fetchMedia("33334444")).rejects.toThrow("No message announced that clip");
+  });
+
+  it("sends a photo in a direct message as the phone apps do: announced, then sent along the route to its contact when asked", async () => {
+    const s = mgr.state, payload = Uint8Array.from({ length: 156 * 2 + 40 }, (_, i) => i & 0xff);   // three pieces
+    radio.opts.firmwareVer = 11;
+    radio.drop();
+    await until(() => mgr.status.state === "reconnecting");
+    await until(() => mgr.status.state === "connected" && mgr.state.nodes.get(ALICE)?.contact === true);
+    radio.radioCli = (cmd) => cmd === "get tx.media" ? "> tx.media radio2; active=radio2" : cmd === "get radio2" ? "> 911.150,250.000,7,5,rxtx,72 (auto)" : "Unknown command";
+    const sid = await s.sendPhoto({ to: ALICE }, payload, 1.5, "  for   you ");
+    await until(() => radio.sent.length === 1);
+    expect(radio.sent.at(-1)).toEqual({ to: keyHex(fakeKey(ALICE, 0x22).subarray(0, 6)), text: `VI1:${parseInt(sid, 16).toString(36)}:14:3:46 IMAGE for you` });
+    expect(out.filter((m) => m.type === "mediaSend").map((m) => m.state)).toEqual(["announcing", "offered"]);
+    const raw = () => radio.received.filter((f) => f[0] === 25).map((f) => ({ len: f[1], path: [...f.subarray(2, 2 + (f[1]! & 63))], piece: mediaPiece(f.subarray(2 + (f[1]! & 63)))!, magic: f[2 + (f[1]! & 63)] }));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(raw()).toEqual([]);                                                       // nothing pushed
+    const alice6 = fakeKey(ALICE, 0x22).subarray(0, 6), sidBytes = Buffer.from(sid, "hex");
+    // Someone else asks: not theirs, not answered
+    radio.push(Uint8Array.of(0x84, 40, 0xb0, 0xff, ...mediaRequest(sid, fakeKey(RELAY, 0x33), [], 0)));
+    // Alice asks along her route to us, through 7f: answered back the same way, salted
+    radio.push(Uint8Array.of(0x84, 40, 0xb0, 0xff, 0x72, ...sidBytes, 0x02 | 0x04, ...alice6, 0, 1, 0x7f));
+    await until(() => raw().length === 3, 8000);
+    expect(raw().map((r) => [r.len, r.path, r.magic, r.piece.sid, r.piece.index, r.piece.data.length])).toEqual(
+      [[1, [0x7f], 0x57, sid, 0, 156], [1, [0x7f], 0x57, sid, 1, 156], [1, [0x7f], 0x57, sid, 2, 40]]);
+    // A VR3 text asking for piece 1: never shown; answered once the radio has a route to her (here, through 3c)
+    const shown = out.filter((m) => m.type === "text").length;
+    radio.deliver({ kind: "dm", from: fakeKey(ALICE, 0x22), text: `VR3:${parseInt(sid, 16).toString(36)}:m1:${keyHex(alice6)}` });
+    await new Promise((r) => setTimeout(r, 400));
+    const alice = radio.opts.contacts!.find((c) => numOfKey(c.key) === ALICE)!;
+    alice.outPath = [0x3c]; alice.lastMod = Math.floor(Date.now() / 1000) + 5;
+    radio.push(Uint8Array.of(0x81, ...fakeKey(ALICE, 0x22)));
+    await until(() => raw().length === 4, 8000);
+    expect(raw()[3]).toMatchObject({ len: 1, path: [0x3c], magic: 0x56, piece: { sid, index: 1 } });
+    expect(out.filter((m) => m.type === "text").length).toBe(shown);
+    expect(s.database!.allMessages().some((m) => m.text.startsWith("VR3:"))).toBe(false);
+  });
+
+  it("sends direct messages by the route chosen for the contact, and photo pieces along the path set for them", async () => {
+    const s = mgr.state, alice = () => radio.opts.contacts!.find((c) => numOfKey(c.key) === ALICE)!;
+    radio.opts.firmwareVer = 11;
+    radio.drop();
+    await until(() => mgr.status.state === "reconnecting");
+    await until(() => mgr.status.state === "connected" && mgr.state.nodes.get(ALICE)?.contact === true);
+    const say = async (text: string) => { const n = radio.dmRoutes.length; await s.sendText(text, ALICE, 0); await until(() => radio.dmRoutes.length > n); return radio.dmRoutes.at(-1); };
+    alice().outPath = [0x55];
+    expect(await say("by her saved path")).toEqual([0x55]);
+    expect(radio.contactWrites).toEqual([]);                                         // nothing chosen: left alone
+    s.setRepeaterRoute(ALICE, "path", "aa,bb");
+    const was = { name: alice().name, type: alice().type, flags: alice().flags ?? 0 };
+    expect(await say("by the path set")).toEqual([0xaa, 0xbb]);
+    expect(radio.contactWrites.at(-1)).toMatchObject({ ...was, outPath: [0xaa, 0xbb] }); // only the path changed
+    alice().outPath = [0x66];                                                        // the radio learned another path
+    expect(await say("still by the path set")).toEqual([0xaa, 0xbb]);
+    s.setRepeaterRoute(ALICE, "flood");
+    expect(await say("flooded")).toBeNull();
+    s.setRepeaterRoute(ALICE, "direct");
+
+    // Photo pieces have their own path: it wins over the way the request came
+    radio.radioCli = (cmd) => cmd === "get tx.media" ? "> tx.media radio2; active=radio2" : cmd === "get radio2" ? "> 911.150,250.000,7,5,rxtx,72 (auto)" : "Unknown command";
+    expect(() => s.setMediaRoute(ALICE, "1,2")).toThrow(/isn't a repeater's key prefix/);
+    expect(() => s.setMediaRoute(ALICE, "1a1a,2b2b,3c3c,4d4d,5e5e")).toThrow("at most 4 repeaters of 4 hex digits");
+    s.setMediaRoute(ALICE, " C1 d2 ");
+    expect(out.at(-1)).toEqual({ type: "mediaRoute", num: ALICE, path: "c1,d2" });
+    const sid = await s.sendPhoto({ to: ALICE }, new Uint8Array(100).fill(5), 1);
+    const ask = () => radio.push(Uint8Array.of(0x84, 40, 0xb0, 0xff, 0x72, ...Buffer.from(sid, "hex"), 0x02 | 0x04, ...fakeKey(ALICE, 0x22).subarray(0, 6), 0, 1, 0x7f));
+    const raw = () => radio.received.filter((f) => f[0] === 25).map((f) => [...f.subarray(1, 2 + f[1]!)]);
+    // Each answer is over, not just heard by the radio: a request during one joins it, and goes by its path
+    const answered = (n: number) => until(() => raw().length === n && out.filter((m) => m.type === "mediaSend" && m.sid === sid && m.state === "sent").length === n, 8000);
+    ask();
+    await answered(1);
+    expect(raw()).toEqual([[2, 0xc1, 0xd2]]);
+    s.setMediaRoute(ALICE, "");                                                       // in direct range
+    expect(s.snapshot()).toMatchObject({ mediaRoutes: [{ num: ALICE, path: "direct" }] });
+    ask();
+    await answered(2);
+    expect(raw()[1]).toEqual([0]);
+    s.setMediaRoute(ALICE, null);                                                     // back to the way each request came
+    ask();
+    await answered(3);
+    expect(raw()[2]).toEqual([1, 0x7f]);
+  });
+
+  it("sends a channel's photo and voice pieces along the path set for it, its texts still by flood", async () => {
+    const s = mgr.state;
+    radio.opts.firmwareVer = 11;
+    radio.drop();
+    await until(() => mgr.status.state === "reconnecting");
+    await until(() => mgr.status.state === "connected" && (s.snapshot() as { channelData?: boolean }).channelData === true);
+    radio.radioCli = (cmd) => cmd === "get tx.media" ? "> tx.media radio2; active=radio2" : cmd === "get radio2" ? "> 911.150,250.000,7,5,rxtx,72 (auto)" : "Unknown command";
+    const field = (i: number) => s.settings()!.fields.find((f) => f.key === `mediaPath.ch.${i}`);
+    expect(field(0)).toBeUndefined();                                                // no photos on Public
+    expect(field(1)).toMatchObject({ label: "Hikers: photo & voice path", value: "" });
+    await expect(s.saveSettings({ "mediaPath.ch.1": "a1,b2,c3,d4,e5" })).rejects.toThrow("at most 4 repeaters of 2 hex digits");
+    await s.saveSettings({ "mediaPath.ch.1": "A1 b2 c3 d4" });
+    expect(field(1)!.value).toBe("a1,b2,c3,d4");
+    const frames = () => radio.received.filter((f) => f[0] === 62);
+    const sid = await s.sendPhoto(1, new Uint8Array(156).fill(5), 1);                // a full piece: the biggest frame
+    await until(() => frames().length === 1, 6000);
+    const f = frames()[0]!;
+    expect([...f.subarray(0, 9)]).toEqual([62, 1, 4, 0xa1, 0xb2, 0xc3, 0xd4, 0x43, 0x56]);
+    expect(mediaPiece(f.subarray(9))).toMatchObject({ sid, index: 0 });
+    expect(f.length).toBe(172);                                                      // just fits the radio's frame
+    await s.saveSettings({ "mediaPath.ch.1": "direct" });
+    await s.sendPhoto(1, new Uint8Array(20), 1);
+    await until(() => frames().length === 2, 6000);
+    expect([...frames()[1]!.subarray(0, 5)]).toEqual([62, 1, 0, 0x43, 0x56]);
+    await s.saveSettings({ "mediaPath.ch.1": "" });
+    await s.sendPhoto(1, new Uint8Array(20), 1);
+    await until(() => frames().length === 3, 6000);
+    expect([...frames()[2]!.subarray(0, 5)]).toEqual([62, 1, 0xff, 0x43, 0x56]);     // flooded again
+  }, 20_000);
 
   it("asks on the channel for the missing pieces of an announced photo, and stops once all are in", async () => {
     const s = mgr.state, pub = new Uint8Array(16).fill(7), SID = 0x1a2b3c4d, sid = "1a2b3c4d";
@@ -1529,7 +1714,7 @@ describe("a MeshCore radio", () => {
       radio.deliver({ kind: "dm", from: ROOM_KEY, author: fakeKey(ME), text: "me, earlier" });
       radio.deliver({ kind: "dm", from: fakeKey(ALICE, 0x22), text: "plain direct message" });
       await until(() => out.filter((m) => m.type === "text").length === 4);
-      expect(out.filter((m) => m.type === "text").map(({ id, time, type, mid, path, ...m }) => m)).toEqual([
+      expect(out.filter((m) => m.type === "text").map(({ id, time, type, mid, path, react, ...m }) => m)).toEqual([
         { from: ROOM, to: ME, channel: 0, text: "Trail is muddy", fromName: "Alice" },
         { from: ROOM, to: ME, channel: 0, text: "Who's up?", fromName: "!0fedcba9" },
         { from: ROOM, to: ME, channel: 0, text: "me, earlier", fromName: "You" },
@@ -1588,7 +1773,7 @@ describe("a MeshCore radio", () => {
       expect(radio.sentRoutes.at(-1)).toEqual([]);
       expect(() => s.setRepeaterRoute(RELAY, "path", "a1,zz")).toThrow(/"zz" isn't a repeater's key prefix/);
       expect(() => s.setRepeaterRoute(RELAY, "path", "a1,b2c3")).toThrow("Give every hop the same number of hex digits");
-      expect(() => s.setRepeaterRoute(ALICE, "flood")).toThrow("Only repeaters and room servers take a login");
+      expect(() => s.setRepeaterRoute(0x12345678, "flood")).toThrow("This node's key isn't known yet");
       expect(s.snapshot()).toMatchObject({ repeaterRoutes: [{ num: RELAY, mode: "path", path: "" }] });
       // Kept with the radio's history: still there after a reconnect
       radio.drop();

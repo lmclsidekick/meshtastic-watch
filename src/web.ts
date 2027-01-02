@@ -4,16 +4,17 @@ import { createServer } from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import type { MeshState } from "./state.js";
 import { routingError } from "./state.js";
-import { MEDIA_PHOTO_MAX_BYTES } from "./media.js";
+import { MEDIA_PHOTO_MAX_BYTES, MEDIA_VOICE_MAX_BYTES } from "./media.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rm } from "node:fs/promises";
 import { nodesCsv, nodesGpx, messagesCsv, packetsCsv, namesFrom, exportName } from "./export.js";
+import { MAX_CHANNEL } from "./drivers/types.js";
 import type { LinkStatus } from "./device.js";
 import type { MeshDb } from "./db.js";
 import { meshHealth, HEALTH } from "./health.js";
 import { codedMessage } from "./msg-label.js";
-import { joinPieces, mediaAnnouncement } from "./media.js";
+import { joinPieces, mediaAnnouncement, usableClip } from "./media.js";
 import { connKey, validConnection, type Connection } from "./connections.js";
 import type { RecentRadio } from "./app-config.js";
 import { createAccess, fromThisPc } from "./access.js";
@@ -41,7 +42,7 @@ export interface Web {
 
 export const API_LIMITS = {
   maxPackets: 20_000, maxRangeMs: 31 * 86_400_000, minBucketMs: 60_000, maxBuckets: 2_000,
-  maxSearchChars: 100, defaultSearchResults: 100, maxSearchResults: 500,
+  defaultMessages: 100, maxMessages: 500, maxSearchChars: 100, defaultSearchResults: 100, maxSearchResults: 500,
 };
 const HOUR = 3_600_000;
 
@@ -126,6 +127,24 @@ export function createWeb(opts: {
     res.json({ ...r, bucket, buckets: db.packetHistogram(r.from, r.to, bucket) });
   });
 
+  /**
+   * GET /api/messages?channel=&before=&id=&limit= (or direct=1 instead of channel): one conversation's saved messages from
+   * just before the message with that time and id, oldest first. `more`: there are older ones still.
+   */
+  app.get("/api/messages", (req, res) => {
+    const db = needDb(res); if (!db) return;
+    const direct = req.query.direct === "1", channel = qint(req.query.channel);
+    if (direct === (channel !== undefined)) return bad(res, "give either channel or direct=1");
+    if (channel !== undefined && !(channel >= 0 && channel <= MAX_CHANNEL)) return bad(res, `channel must be 0 to ${MAX_CHANNEL}`);
+    const before = qint(req.query.before), id = qint(req.query.id) ?? 0;
+    if (before === undefined || Number.isNaN(before) || Number.isNaN(id)) return bad(res, "before must be a time in milliseconds, and id a message id");
+    const limit = qint(req.query.limit) ?? API_LIMITS.defaultMessages;
+    if (Number.isNaN(limit) || limit < 1) return bad(res, "limit must be a positive number");
+    const capped = Math.min(limit, API_LIMITS.maxMessages);
+    const found = db.messagesBefore(direct ? "direct" : channel!, { time: before, id }, capped + 1);
+    res.json({ more: found.length > capped, messages: found.slice(-capped) });
+  });
+
   /** GET /api/messages/search?q=&limit= : saved messages containing the text (or sent by a node with that name), newest first. */
   app.get("/api/messages/search", (req, res) => {
     const db = needDb(res); if (!db) return;
@@ -140,7 +159,7 @@ export function createWeb(opts: {
 
   /**
    * GET /api/media?limit= : saved messages with media or a place (voice clips, photos, videos, GIFs, map markers,
-   * waypoints), newest first. Photos and videos say how many of their pieces Watch has heard.
+   * waypoints), newest first. Photos, videos and voice clips say how many of their pieces Watch has heard.
    */
   app.get("/api/media", (req, res) => {
     const db = needDb(res); if (!db) return;
@@ -152,19 +171,24 @@ export function createWeb(opts: {
       if (!c || c.kind === "beacon") return [];
       const clip = mediaAnnouncement(m.text);
       return [{ ...m, kind: c.kind, label: c.label, ...("lat" in c ? { lat: c.lat, lon: c.lon } : {}),
-        ...(clip && clip.kind !== "voice" ? { clip: { sid: clip.sid, pieces: clip.pieces, have: Math.min(counts.get(clip.sid) ?? 0, clip.pieces) } } : {}) }];
+        ...(usableClip(clip) ? { clip: { sid: clip.sid, pieces: clip.pieces, have: Math.min(counts.get(clip.sid) ?? 0, clip.pieces) } } : {}) }];
     });
     res.json({ truncated: found.length > capped, messages: found.slice(0, capped) });
   });
-  /** GET /api/media/:sid : how much of a photo or video Watch has heard, and its leading pieces joined (base64). */
+  /**
+   * GET /api/media/:sid : how much of a photo, video or voice clip Watch has heard, and its leading pieces joined
+   * (base64). A voice clip also has `parts`, every piece by itself (null for one not heard), so the page can play it
+   * with gaps, and its codec `mode`.
+   */
   app.get("/api/media/:sid", (req, res) => {
     const db = needDb(res); if (!db) return;
     const sid = String(req.params.sid);
     if (!/^[0-9a-f]{8}$/.test(sid)) return bad(res, "sid must be 8 hex digits");
     const m = db.mediaAnnouncement(sid), clip = m ? mediaAnnouncement(m.text) : null;
     if (!clip) return void res.status(404).json({ error: "No message announced that clip" });
-    const j = joinPieces(db.mediaPieces(sid), clip.pieces);
-    res.json({ sid, kind: clip.kind, pieces: clip.pieces, have: j.have, complete: j.complete, data: Buffer.from(j.prefix).toString("base64") });
+    const held = db.mediaPieces(sid), j = joinPieces(held, clip.pieces);
+    const voice = clip.kind === "voice" ? { mode: clip.mode, parts: Array.from({ length: clip.pieces }, (_, i) => held.has(i) ? Buffer.from(held.get(i)!).toString("base64") : null) } : {};
+    res.json({ sid, kind: clip.kind, pieces: clip.pieces, have: j.have, complete: j.complete, data: Buffer.from(j.prefix).toString("base64"), ...voice });
   });
 
   /** GET /api/nodes/:num/history?hours= : telemetry, sensor readings and per-hour activity for one node (default 24 h). */
@@ -255,14 +279,22 @@ export function createWeb(opts: {
           await state.sendPicture(Uint8Array.from(Buffer.from(m.data, "base64")), m.channel === undefined ? 0 : m.channel);
         } else if (m.type === "fetchMedia" && typeof m.sid === "string") {
           await state.fetchMedia(m.sid);
-        } else if (m.type === "sendPhoto" && typeof m.data === "string" && Number.isInteger(m.channel)) {
+        } else if (m.type === "sendPhoto" && typeof m.data === "string" && (Number.isInteger(m.channel) || Number.isInteger(m.to))) {
           // A photo takes its channel's air for a while: from the PC running Watch only
           if (!canEditSettings) throw new Error("Photos can only be sent from the PC running Meshtastic Watch");
           const bytes = m.data.length <= Math.ceil(MEDIA_PHOTO_MAX_BYTES / 3) * 4 + 4 ? Uint8Array.from(Buffer.from(m.data, "base64")) : null;
           if (!bytes || bytes.length > MEDIA_PHOTO_MAX_BYTES) throw new Error(`A photo is at most ${MEDIA_PHOTO_MAX_BYTES.toLocaleString("en-US")} bytes`);
-          const sid = await state.sendPhoto(m.channel, bytes, Number(m.aspect) || 1,
+          // on a channel, or in a direct message to one contact
+          const sid = await state.sendPhoto(Number.isInteger(m.to) ? { to: m.to >>> 0 } : m.channel, bytes, Number(m.aspect) || 1,
             typeof m.caption === "string" ? m.caption.slice(0, 200) : "");
           reply({ type: "photoSent", id: Number.isInteger(m.id) ? m.id : 0, sid });
+        } else if (m.type === "sendVoice" && typeof m.data === "string" && Number.isInteger(m.channel)) {
+          // A voice clip takes its channel's air for a while too: from the PC running Watch only
+          if (!canEditSettings) throw new Error("Voice clips can only be sent from the PC running Meshtastic Watch");
+          const bytes = m.data.length <= Math.ceil(MEDIA_VOICE_MAX_BYTES / 3) * 4 + 4 ? Uint8Array.from(Buffer.from(m.data, "base64")) : null;
+          if (!bytes || bytes.length > MEDIA_VOICE_MAX_BYTES) throw new Error(`A voice clip is at most ${MEDIA_VOICE_MAX_BYTES.toLocaleString("en-US")} bytes`);
+          const sid = await state.sendVoice(m.channel, bytes, Number(m.seconds) || 0, typeof m.caption === "string" ? m.caption.slice(0, 200) : "");
+          reply({ type: "voiceSent", id: Number.isInteger(m.id) ? m.id : 0, sid });
         } else if (m.type === "ping" && Number.isInteger(m.num)) {
           state.ping(m.num >>> 0);
         } else if (m.type === "favorite" && Number.isInteger(m.num)) {
@@ -301,6 +333,9 @@ export function createWeb(opts: {
           await state.saveRepeaterSettings(m.num >>> 0, m.settings);
         } else if (m.type === "repeaterRoute" && Number.isInteger(m.num) && typeof m.mode === "string") {
           await state.setRepeaterRoute(m.num >>> 0, m.mode, typeof m.path === "string" ? m.path : undefined);
+        } else if (m.type === "mediaRoute" && Number.isInteger(m.num) && (typeof m.path === "string" || m.path === null)) {
+          if (!canEditSettings) throw new Error("The path for photos can only be set on the PC running Meshtastic Watch");
+          state.setMediaRoute(m.num >>> 0, m.path);
         } else if (m.type === "repeaterCmd" && Number.isInteger(m.num) && typeof m.text === "string") {
           if (!canEditSettings) throw new Error("A repeater can only be managed on the PC running Meshtastic Watch");
           await state.repeaterCommand(m.num >>> 0, m.text, Number.isInteger(m.id) ? m.id : 0);
@@ -354,7 +389,7 @@ export function createWeb(opts: {
       } catch (e) {
         const what = m.type === "favorite" ? "Could not update favorite" : m.type === "send" ? "Message not sent" : m.type === "sendPicture" ? "Picture not sent"
           : m.type === "fetchMedia" ? "Photo not asked for"
-          : m.type === "sendPhoto" ? "Photo not sent" : m.type === "saveSettings" ? "Settings not saved" : m.type === "giphyKey" ? "GIPHY key not saved"
+          : m.type === "sendPhoto" ? "Photo not sent" : m.type === "sendVoice" ? "Voice clip not sent" : m.type === "saveSettings" ? "Settings not saved" : m.type === "giphyKey" ? "GIPHY key not saved"
           : m.type === "alertSettings" || m.type === "radioAlerts" ? "Could not save alert settings" : m.type === "connect" ? "Could not switch radio" : m.type === "forgetRadio" ? "Could not remove the radio"
           : m.type === "refreshNodes" || m.type === "refreshNode" ? "Could not refresh" : m.type === "scanNodes" ? "Could not scan"
           : m.type === "staleDays" ? "Could not save the setting"
@@ -362,7 +397,7 @@ export function createWeb(opts: {
           : m.type === "removeChannel" ? "Channel not removed" : m.type === "shareChannel" ? "Could not show the channel's key"
           : m.type === "addContact" || m.type === "removeContact" ? "Could not change the radio's contacts"
           : m.type === "repeaterSettings" ? "Could not read its settings" : m.type === "saveRepeater" ? "Repeater settings not saved"
-          : m.type === "repeaterCmd" || m.type === "radioCmd" ? "Command not sent" : m.type === "radioAction" ? "Not done" : m.type === "repeaterRoute" ? "Route not changed"
+          : m.type === "repeaterCmd" || m.type === "radioCmd" ? "Command not sent" : m.type === "radioAction" ? "Not done" : m.type === "repeaterRoute" || m.type === "mediaRoute" ? "Route not changed"
           : m.type === "login" ? "Could not log in" : m.type === "nodeStatus" ? "Could not ask for its status" : "Request failed";
         reply({ type: "error", text: `${what}: ${routingError(e)}` });
         if (m.type === "favorite") { const n = state.nodes.get(m.num >>> 0); if (n) reply({ type: "node", node: n }); } // undo optimistic star

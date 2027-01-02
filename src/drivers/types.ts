@@ -1,5 +1,8 @@
 // What every kind of radio (Meshtastic, later MeshCore) offers the app. MeshState keeps the protocol-neutral
 // state (nodes, history, alerts, channels) and hands radio actions to the active driver.
+import type { ReactionHashes } from "../reactions.js";
+
+import type { MediaRoute } from "../media.js";
 
 /** What this kind of radio can do; the page hides what it can't. */
 export type Caps = {
@@ -55,8 +58,18 @@ export interface RadioDriver {
   sendPicture?(app: Uint8Array, channel: number): Promise<void>;
   /** Flood a request for some pieces of an announced photo or video on `channel` (src/media.ts mediaRequest). */
   sendMediaRequest?(channel: number, sid: string, missing: number[], salt: number): Promise<void>;
-  /** Flood one piece of a photo (channel data of the media type) on a channel; resolves once the radio took it. */
-  sendMediaPiece?(channel: number, data: Uint8Array): Promise<void>;
+  /** Send one piece of a photo (channel data of the media type) on a channel, flooded or along a route; resolves once the radio took it. */
+  sendMediaPiece?(channel: number, data: Uint8Array, route?: MediaRoute): Promise<void>;
+  /** The path set for photo and voice pieces to a contact or on a channel; null: none set. */
+  mediaPath?(target: { channel: number } | { to: number }): MediaRoute | null;
+  /** Set the path photo pieces take to a contact; null: the way each request came. */
+  setMediaRoute?(num: number, path: string | null): void;
+  /** Send one piece of a photo along a route (raw data), as answers to a direct-message photo go; resolves once the radio took it. */
+  sendMediaDirect?(route: MediaRoute, data: Uint8Array): Promise<void>;
+  /** The radio's route to a contact, waiting up to `waitMs` for it to learn one; null when it has none. */
+  mediaRouteTo?(num: number, waitMs: number): Promise<MediaRoute | null>;
+  /** A contact's public key (hex), when the radio has told it. */
+  contactKey?(num: number): string | undefined;
   ping?(num: number): void;
   setFavorite?(num: number, fav: boolean): Promise<void>;
   refreshNodes?(clearStale: boolean): void;
@@ -163,8 +176,11 @@ export class NotSupportedError extends Error { constructor(what: string) { super
 /** Highest channel index (Meshtastic has 8 channels). */
 export const MAX_CHANNEL = 7;
 
-/** A reply to a saved message: its mid, the radio's packet id for it (Meshtastic), who sent it, and whether this is a reaction. */
-export type Reply = { mid: number; pktId?: number; name: string; reaction: boolean };
+/**
+ * A reply to a saved message: its mid, the radio's packet id for it (Meshtastic), who sent it, whether this is a
+ * reaction, and the hashes the phone apps' reactions name that message by (MeshCore), when known.
+ */
+export type Reply = { mid: number; pktId?: number; name: string; reaction: boolean; react?: ReactionHashes };
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 /** One emoji (with its skin tone or joined parts), nothing else: what a reaction is. */

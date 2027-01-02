@@ -61,6 +61,31 @@ describe("MeshDb", () => {
     expect(db.loadNodes()).toEqual([{ num: 9, name: "Hill", lastHeard: 1, role: "ROUTER", hw: "HELTEC V3", channelUtil: 12.5, airUtilTx: 0.4 }]);
   });
 
+  it("keeps the fewest and most hops a packet's copies came through, when they differ", () => {
+    const p = (pid: string, hops: number | null) => db.addPacket({ time: 100, from: 1, to: 2, relay: null, hops, port: "ADVERT", mqtt: false, pid });
+    p("near", 0); db.countCopy("near", 50, 3); db.countCopy("near", 50, 1); db.countCopy("near", 50, null);
+    p("far", 4); db.countCopy("far", 50, 2);
+    p("same", 2); db.countCopy("same", 50, 2);
+    p("nohops", null); db.countCopy("nohops", 50, null);
+    p("later", null); db.countCopy("later", 50, 2);
+    expect(Object.fromEntries(db.recentPackets().map((r) => [r.pid, [r.hops, r.hopsMin, r.hopsMax, r.heard]]))).toEqual({
+      near: [0, 0, 3, 4], far: [4, 2, 4, 2], same: [2, undefined, undefined, 2], nohops: [null, undefined, undefined, 2], later: [null, 2, 2, 2] });
+  });
+
+  it("adds the packet hop range to a schema-18 history file, keeping its packets", () => {
+    const dir = mkdtempSync(join(tmpdir(), "mw-")), file = join(dir, "old.db");
+    try {
+      const old = new MeshDb(file, { retentionDays: 0 });
+      old.addPacket({ time: 100, from: 1, to: 2, relay: null, hops: 1, port: "ADVERT", mqtt: false, pid: "x" });
+      old.db.exec("ALTER TABLE packets DROP COLUMN hops_min; ALTER TABLE packets DROP COLUMN hops_max; PRAGMA user_version = 18");
+      old.close();
+      const upgraded = new MeshDb(file, { retentionDays: 0 });
+      upgraded.countCopy("x", 50, 3);
+      expect(upgraded.recentPackets()[0]).toMatchObject({ hops: 1, hopsMin: 1, hopsMax: 3, heard: 2 });
+      upgraded.close();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it("adds the new node columns to a history file from before them (schema 4), keeping its nodes", () => {
     const dir = mkdtempSync(join(tmpdir(), "nodes-v4-"));
     const file = join(dir, "old.db");
@@ -248,6 +273,22 @@ describe("MeshDb", () => {
     expect(pk[1].mqtt).toBe(true);
     expect(db.recentMessages(2).map((m) => m.text)).toEqual(["m4", "m5"]);
     expect(db.packetsBetween(20, 40).map((p) => p.time)).toEqual([20, 30, 40]);
+  });
+
+  it("returns the newest messages of each conversation, and the ones before a given message", () => {
+    const B = 0xffffffff;
+    for (let i = 1; i <= 5; i++) db.addMessage({ time: i * 10, from: 1, to: B, channel: 0, text: `a${i}` });
+    db.addMessage({ time: 5, from: 1, to: B, channel: 3, text: "quiet" });
+    db.addMessage({ time: 6, from: 1, to: 2, channel: 0, text: "dm1" });
+    db.addMessage({ time: 7, from: 2, to: 1, channel: 0, text: "dm2" });
+    db.addMessage({ time: 8, from: 3, to: 1, channel: 2, text: "dm3" });
+    expect(db.recentByConversation(2).map((m) => m.text)).toEqual(["quiet", "dm2", "dm3", "a4", "a5"]);   // the busy channel doesn't crowd out the rest
+    const a4 = db.recentByConversation(2).find((m) => m.text === "a4")!;
+    expect(db.messagesBefore(0, { time: a4.time, id: a4.mid! }, 2).map((m) => m.text)).toEqual(["a2", "a3"]);
+    expect(db.messagesBefore("direct", { time: 8, id: 0 }, 9).map((m) => m.text)).toEqual(["dm1", "dm2"]);
+    db.addMessage({ time: 40, from: 1, to: B, channel: 0, text: "same time" });                           // told apart by id
+    const same = db.recentByConversation(9).find((m) => m.text === "same time")!;
+    expect(db.messagesBefore(0, { time: 40, id: same.mid! }, 1).map((m) => m.text)).toEqual(["a4"]);
   });
 
   it("counts heard links regardless of direction and keeps the latest time", () => {
