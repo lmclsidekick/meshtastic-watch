@@ -725,6 +725,14 @@ channel doesn't show another's messages. Channels can only be changed, and keys 
   - **Meshtastic** messages don't carry a route: they show the number of hops, the node your radio heard them from
     (a best guess: the radio gives only the last byte of its number), the signal, and whether it came over MQTT. For
     the full route to a node, **Ping** it (a traceroute).
+- **Older messages:** the page opens with the newest 100 of each channel and of direct messages. Scroll to the top (or
+  click **Load older messages**) for the ones before, back to the start of the history. `GET
+  /api/messages?channel=&before=&id=&limit=` (or `direct=1`) returns the same.
+- **New messages:** a line marks where the ones you haven't seen start. Scrolled up, **↓ Newest** goes back down, and
+  counts messages that came in meanwhile.
+- **Drafts:** what you've half typed stays with the channel or person it was for; **✎** marks a tab with an unsent
+  draft. Drafts last until the page is closed or reloaded.
+- **Copy:** point at a message and click **⧉** to copy its text.
 - Channel names are remembered, so the tabs keep their names while the radio is offline.
 - **Search** (box in the Messages header) looks through every saved message on every channel and in direct messages,
   not just the ones on the page. It matches the text (any case, `%` and `_` are ordinary characters) or the name of

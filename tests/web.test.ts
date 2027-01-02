@@ -24,6 +24,22 @@ beforeEach(async () => {
 });
 afterEach(async () => { await web.close(); db.close(); });
 
+describe("GET /api/messages", () => {
+  it("returns one conversation's messages before a given one, oldest first, and says if there are more", async () => {
+    for (let i = 1; i <= 4; i++) db.addMessage({ time: NOW + i, from: 5, to: 0xffffffff, channel: 1, text: `m${i}` });
+    db.addMessage({ time: NOW + 1, from: 5, to: BIG, channel: 1, text: "psst" });
+    const texts = async (q: string) => { const { body } = await get("/api/messages?" + q); return [body.messages.map((m: any) => m.text), body.more]; };
+    expect(await texts(`channel=1&before=${NOW + 4}&limit=2`)).toEqual([["m2", "m3"], true]);
+    expect(await texts(`channel=1&before=${NOW + 2}&limit=2`)).toEqual([["m1"], false]);
+    expect(await texts(`direct=1&before=${NOW + 9}`)).toEqual([["psst"], false]);
+    expect(await texts(`channel=2&before=${NOW + 9}`)).toEqual([[], false]);
+  });
+  it("validates what it's asked for", async () => {
+    for (const q of ["before=1", "channel=1", "channel=9&before=1", "channel=x&before=1", "channel=-1&before=1", "channel=1&direct=1&before=1", "channel=1&before=x", "channel=1&before=1&id=x", "channel=1&before=1&limit=0"])
+      expect((await get("/api/messages?" + q)).status, q).toBe(400);
+  });
+});
+
 describe("GET /api/messages/search", () => {
   beforeEach(() => {
     db.saveNodes([{ num: BIG, name: "Ridge", lastHeard: 1 }]);

@@ -159,6 +159,10 @@
  #msgs .mine .mimg,#msgs .mine .coded{color:var(--me-soft)} #msgs .mine a{color:var(--me-link)}
  #msgs .day{display:flex;align-items:center;gap:10px;margin:16px 4px 4px;color:var(--mut);font-size:11px;font-weight:600;letter-spacing:.03em}
  #msgs .day::before,#msgs .day::after{content:"";flex:1;height:1px;background:var(--line)} #msgs .day span{padding:2px 10px;border-radius:999px;background:var(--bg2);border:1px solid var(--line)}
+ #msgs .newline{display:flex;align-items:center;gap:10px;margin:14px 4px 4px;color:var(--acc);font-size:11px;font-weight:600} #msgs .newline::before,#msgs .newline::after{content:"";flex:1;height:1px;background:var(--acc);opacity:.6}
+ #msgs .older{height:30px;display:flex;align-items:center;justify-content:center;gap:8px;color:var(--mut);font-size:12px} #msgs .older button{background:none;border:0;padding:0;color:var(--acc);font:inherit;text-decoration:underline;cursor:pointer}
+ #toNewAt{position:relative;height:0;z-index:3} #toNew{position:absolute;right:14px;bottom:10px;padding:5px 12px;border:1px solid var(--line2);border-radius:999px;background:var(--bg3);color:var(--fg);font:600 12px var(--sans);cursor:pointer;box-shadow:0 2px 10px rgba(0,0,0,.4)} #toNew[hidden]{display:none} #toNew:hover{background:var(--bg4)}
+ #msgtabs .dmark{margin-left:4px;opacity:.8}
  #msgs .row.react{margin:6px auto 0;padding:2px 12px;border:0;text-align:center;font-size:12px} #msgs .row.react time{float:none;margin-right:6px;font-size:11px}
  #msgs .row.hit,#msgs .row.media{margin:6px 0;border:1px solid var(--line);border-radius:12px;background:var(--bg2)} #msgs .row.hit:hover,#msgs .row.media:hover{border-color:var(--line2);background:var(--bg3)}
  #msgs .empty{text-align:center;padding:28px 14px}
@@ -447,7 +451,7 @@
   <div id="alertCfg" hidden></div>
   <div class="pane" id="alerts"><div class="empty">No alerts. Star a node to get alerts when it goes quiet, comes back, runs low on battery or messages you.</div></div></section>
  <section id="trafficBox" class="sec" data-sec="traffic" role="tabpanel"><h3 id="feedHd"><select id="feedRadio" hidden aria-label="Show packets heard on" title="Show packets heard on the main radio, the MediaMesh second radio, or both"><option value="">All radios</option><option value="r1">Main radio</option><option value="r2">MediaMesh</option></select></h3><div class="pane" id="feed"><div class="empty">Waiting for packets…</div></div></section>
- <section id="msgBox" class="sec" data-sec="messages" role="tabpanel"><h3><input id="msgq" type="search" placeholder="Search messages…" aria-label="Search saved messages" autocomplete="off" maxlength="100"><button type="button" id="mediaBtn" class="hb" aria-pressed="false" title="Media: every photo, voice clip, video, GIF and map marker in the saved messages">🖼 Media</button></h3><div id="msgtabRow"><button type="button" class="tabgo" id="tabsL" title="More channels" aria-label="Scroll to earlier channels" tabindex="-1" hidden>‹</button><div id="msgtabs" role="tablist" aria-label="Channels"></div><button type="button" class="tabgo" id="tabsR" title="More channels" aria-label="Scroll to more channels" tabindex="-1" hidden>›</button></div><div class="pane" id="msgs"><div class="empty">No messages yet</div></div>
+ <section id="msgBox" class="sec" data-sec="messages" role="tabpanel"><h3><input id="msgq" type="search" placeholder="Search messages…" aria-label="Search saved messages" autocomplete="off" maxlength="100"><button type="button" id="mediaBtn" class="hb" aria-pressed="false" title="Media: every photo, voice clip, video, GIF and map marker in the saved messages">🖼 Media</button></h3><div id="msgtabRow"><button type="button" class="tabgo" id="tabsL" title="More channels" aria-label="Scroll to earlier channels" tabindex="-1" hidden>‹</button><div id="msgtabs" role="tablist" aria-label="Channels"></div><button type="button" class="tabgo" id="tabsR" title="More channels" aria-label="Scroll to more channels" tabindex="-1" hidden>›</button></div><div class="pane" id="msgs"><div class="empty">No messages yet</div></div><div id="toNewAt"><button type="button" id="toNew" title="Go to the newest message" hidden>↓ Newest</button></div>
  <div id="gifdlg" role="dialog" aria-label="GIFs" hidden></div><div id="picdlg" role="dialog" aria-label="Send a picture" hidden></div><div id="drawdlg" role="dialog" aria-label="Send a drawing" hidden></div><div id="voicedlg" role="dialog" aria-label="Send a voice clip" hidden></div><div id="replyBar" hidden></div><form id="chat" onsubmit="return false"><input id="txt" placeholder="Message…"><span id="room" aria-live="polite"></span><button type="button" id="picBtn" title="Send a small picture (as MeshCore Open sends them)" aria-label="Send a picture" aria-expanded="false" aria-controls="picdlg" hidden>📷</button><button type="button" id="drawBtn" title="Draw something small and send it (as MeshCore Open sends drawings)" aria-label="Send a drawing" aria-expanded="false" aria-controls="drawdlg" hidden>✏️</button><button type="button" id="micBtn" title="Record a voice clip and send it on this channel (as the phone apps send voice clips, on MediaMesh)" aria-label="Send a voice clip" aria-expanded="false" aria-controls="voicedlg" hidden>🎤</button><input type="file" id="picFile" accept="image/*" hidden><button type="button" id="pathBtn" title="Choose the route: by the radio, flood, or a set path" aria-label="Choose the route" hidden>🧭</button><button type="button" id="gifBtn" title="Send a GIF" aria-label="Send a GIF" aria-expanded="false" aria-controls="gifdlg">GIF</button><button id="send">Send</button></form><div id="pace" hidden></div><div id="longNote" hidden></div></section>
 </aside>
 <script>
@@ -619,14 +623,14 @@ function setCol(side,w){
   const max=Math.max(c.min,Math.min(c.max,innerWidth-other-320)); // keep at least 320px of map
   layout[c.key]=Math.round(Math.min(max,Math.max(c.min,w))); applyLayout();
 }
-function toggleCol(side){layout[side]=!layout[side];saveLayout();applyLayout();if(side==='right'&&layout.right){markRead();renderMsgTabs()}}
+function toggleCol(side){layout[side]=!layout[side];saveLayout();applyLayout();if(side==='right'&&layout.right){markRead();renderMsgs()}}
 /** Show one of the right column's tabs (and the column, if hidden). */
 function showSide(s){
   if(!SECS.includes(s))return;
   layout.tab=s; if(!layout.right)layout.right=true; saveLayout(); applyLayout();
   if(location.hash!=='#'+s)try{history.replaceState(null,'','#'+s)}catch{}
   document.querySelector(`#sideTabs [data-side="${s}"]`).classList.remove('ping');
-  if(s==='messages'){markRead();renderMsgTabs()}
+  if(s==='messages'){markRead();renderMsgs()}
 }
 function dragWith(e,kind,onMove){
   e.preventDefault(); const g=e.target; g.classList.add('drag'); document.body.classList.add('dragging',kind);
@@ -1295,7 +1299,7 @@ function renderChannels(){
       case 'rnyes': return chSend({type:'renameChannel',index:i,name:document.getElementById('cdRename')?.value||''},'rename');
       case 'share': chd.confirm=null;chd.rename=null;return chSend({type:'shareChannel',index:i},'share');
       case 'shareno': chd.share=null;break;
-      case 'copy': navigator.clipboard?.writeText(chd.share?.link||'').then(()=>status('Link copied'),()=>{});return;
+      case 'copy': copyText(chd.share?.link||'','Link copied');return;
     }
     chd.err='';renderChannels();
   });
@@ -2287,6 +2291,7 @@ let lc=0;function renderLegendCounts(){if(lc)return;lc=setTimeout(()=>{lc=0;docu
 // ---- messages: one tab per channel on the radio, plus Direct for DMs (both directions) ----
 let channels=[]; const msgs=[];
 const chd={open:false,mode:'hashtag',busy:'',err:'',confirm:null,rename:null,share:null,fresh:null,draft:{}}; // the channels dialog
+let gotSnapshot=false;
 let msgTab='ch0'; try{msgTab=localStorage.getItem('msgTab')||'ch0'}catch{}
 let lastRead={}; try{lastRead=JSON.parse(localStorage.getItem('msgRead')||'{}')}catch{}
 const tabOf=m=>m.to!==BROADCAST?'dm':'ch'+(m.channel||0);
@@ -2297,15 +2302,69 @@ function msgTabs(){
   t.sort((a,b)=>a.index-b.index); t.push({key:'dm',name:'Direct'});
   return t;
 }
-const unread=key=>msgs.filter(m=>tabOf(m)===key&&m.from!==me&&!m.reaction&&m.time>(lastRead[key]||0)&&!isBeacon(m)).length;
-function markRead(){if(document.hidden||!msgsVisible())return;lastRead[msgTab]=Date.now();try{localStorage.setItem('msgRead',JSON.stringify(lastRead))}catch{}}
+const countsNew=(m,since)=>m.from!==me&&!m.reaction&&m.time>since&&!isBeacon(m);
+const unread=key=>msgs.filter(m=>tabOf(m)===key&&countsNew(m,lastRead[key]||0)).length;
+let newLine=null; // where "New messages" goes: {tab, since, go: scroll to it once drawn, seen: been past it}
+/** The open conversation is being looked at: what was unread gets the "New messages" line above it. True when there was any. */
+function markRead(live){
+  if(document.hidden||!msgsVisible())return false;
+  let fresh=false;
+  if(!live){
+    if(unread(msgTab)){newLine={tab:msgTab,since:lastRead[msgTab]||0,go:true};fresh=true}
+    else if(newLine&&newLine.tab!==msgTab)newLine=null;
+  }
+  lastRead[msgTab]=Date.now();try{localStorage.setItem('msgRead',JSON.stringify(lastRead))}catch{}
+  return fresh;
+}
+/** Open a conversation's tab, and remember it. */
+function openTab(k){msgTab=k;try{localStorage.setItem('msgTab',k)}catch{}markRead()}
+// ---- drafts: what's half typed stays with the channel or person it was for (until the page is closed) ----
+const drafts=new Map(); // conversation -> its text, for all but the one the box is for now
+let boxKey=null;        // the conversation the box is for: "ch2", "dm<number>", or "dm" with nobody picked
+let dmPin=null;         // who the text half typed on Direct is for: a message from someone else doesn't change it
+const pinned=()=>dmPin!=null&&(drafts.has('dm'+dmPin)||boxKey==='dm'+dmPin&&document.getElementById('txt').value)?dmPin:null;
+function boxFor(){
+  if(replyingTo){const r=replyingTo;return tabOf(r)==='dm'?'dm'+(r.from===me?r.to:r.from):tabOf(r)}
+  const dm=dmTarget(); return dm!=null?'dm'+dm:msgTab;
+}
+/** Swap the box's text when it's for another conversation now. True when it was. */
+function syncDraft(){
+  const k=boxFor(), t=document.getElementById('txt'), was=boxKey; if(k===was)return false;
+  boxKey=k; if(was==null)return true;
+  const kept=drafts.get(k)||''; drafts.delete(k);
+  if(was==='dm'&&t.value&&!kept&&k.startsWith('dm'))return true; // typed first, then picked who it's for
+  if(t.value)drafts.set(was,t.value);
+  t.value=kept; return true;
+}
+function draftMark(key){
+  const ks=[...drafts.keys()].filter(k=>key==='dm'?k.startsWith('dm'):k===key); if(!ks.length)return '';
+  const who=ks.filter(k=>k.length>2&&key==='dm').map(k=>label(+k.slice(2))).join(', '), t='Unsent draft'+(who?' to '+who:'');
+  return `<span class="dmark" role="img" title="${esc(t)}" aria-label="${esc(t)}">✎</span>`;
+}
+/** Send something other than what's typed (a GIF, a picture, a drawing) the way the box would, and keep what's typed. */
+function sendAside(text){
+  const t=document.getElementById('txt'), kept=t.value, k=boxKey;
+  t.value=text; document.getElementById('chat').onsubmit();
+  if(boxKey===k)t.value=kept; else if(kept)drafts.set(k,kept);
+  renderRoom();
+}
+/** Copy to the clipboard, also on a page opened over plain http from another device, where browsers offer no clipboard. */
+function copyText(text,done){
+  const old=()=>{
+    const a=document.createElement('textarea'), at=document.activeElement; a.value=text; a.style.cssText='position:fixed;opacity:0'; document.body.append(a); a.focus({preventScroll:true}); a.select();
+    let ok=false; try{ok=document.execCommand('copy')}catch{} a.remove(); at?.focus?.({preventScroll:true});
+    status(ok?done:'The browser didn\'t allow copying');
+  };
+  if(navigator.clipboard?.writeText)navigator.clipboard.writeText(text).then(()=>status(done),old); else old();
+}
 function renderMsgTabs(){
-  const tabs=msgTabs(); if(!tabs.some(t=>t.key===msgTab))msgTab=tabs[0].key;
+  const tabs=msgTabs(); if(gotSnapshot&&!tabs.some(t=>t.key===msgTab))msgTab=tabs[0].key; // before that, the channels aren't known yet
+  syncDraft();
   const total=msgsVisible()?0:tabs.reduce((a,t)=>a+unread(t.key),0), mc=document.getElementById('mcount');
   mc.textContent=total?(total>99?'99+':total):''; mc.setAttribute('aria-label',total?`${total} unread`:'');
   const bar=document.getElementById('msgtabs'), at=bar.scrollLeft, focused=bar.contains(document.activeElement)&&document.activeElement.dataset.mt;
   bar.innerHTML=tabs.map(t=>{const n=t.key===msgTab?0:unread(t.key);
-    return `<button role="tab" data-mt="${t.key}" class="${t.key===msgTab?'on':''}" aria-selected="${t.key===msgTab}">${esc(t.name)}${n?`<span class="badge" aria-label="${n} unread">${n>99?'99+':n}</span>`:''}</button>`}).join('')
+    return `<button role="tab" data-mt="${t.key}" class="${t.key===msgTab?'on':''}" aria-selected="${t.key===msgTab}">${esc(t.name)}${n?`<span class="badge" aria-label="${n} unread">${n>99?'99+':n}</span>`:''}${draftMark(t.key)}</button>`}).join('')
     +(caps.channels?`<button type="button" class="addch" id="chAdd" title="Add a channel, or rename, remove or share one" aria-label="Channels" aria-expanded="${chd.open}" aria-controls="chdlg">+</button>`:'');
   bar.scrollLeft=at;
   if(focused)bar.querySelector(`[data-mt="${focused}"]`)?.focus({preventScroll:true});
@@ -2472,8 +2531,50 @@ $q.addEventListener('search',()=>{if(!$q.value)runSearch('')}); // the clear (x)
 // ---- chat look: who sent it (avatar and name colour), runs of one sender, and the day each message was sent ----
 let msgStick=true; // the chat is scrolled to its newest message: keep it there as messages and pictures come in
 {const el=document.getElementById('msgs');
-  el.addEventListener('scroll',()=>{msgStick=el.scrollHeight-el.scrollTop-el.clientHeight<60},{passive:true});
+  el.addEventListener('scroll',()=>{
+    msgStick=el.scrollHeight-el.scrollTop-el.clientHeight<60; showToNew();
+    if(el.scrollTop<80&&el.scrollHeight>el.clientHeight&&!older.get(msgTab)?.err)loadOlder();
+  },{passive:true});
   el.addEventListener('load',()=>{if(msgStick&&!mediaList&&!msgSearch)el.scrollTop=el.scrollHeight},true)}
+// ---- older messages: the page gets each conversation's newest, and asks for more when scrolled to the top ----
+const older=new Map(); // conversation with older ones still saved -> {busy, err}
+const SHOW_ROWS=200;
+let msgShow=SHOW_ROWS, msgsAbove=0; // how many of the open conversation's rows are drawn; how many loaded ones are above them
+function loadOlder(){
+  if(mediaList||msgSearch)return;
+  if(msgsAbove){msgShow+=100;drawAbove();return}
+  const tab=msgTab, o=older.get(tab), first=msgs.find(m=>tabOf(m)===tab); if(!o||o.busy||!first)return;
+  o.busy=true; o.err=''; drawAbove();
+  fetch(`/api/messages?${tab==='dm'?'direct=1':'channel='+tab.slice(2)}&before=${first.time}&id=${first.mid??0}`)
+    .then(r=>r.json().then(j=>r.ok?j:Promise.reject(new Error(j.error||('HTTP '+r.status)))))
+    .then(j=>{if(older.get(tab)!==o)return; // the history was loaded afresh meanwhile
+      const have=new Set(msgs.map(m=>m.mid)), got=j.messages.filter(m=>!have.has(m.mid));
+      msgs.unshift(...got); if(tab===msgTab)msgShow+=got.length;
+      if(!j.more)older.delete(tab)},e=>{o.err=e.message})
+    .finally(()=>{o.busy=false;if(tab===msgTab&&!mediaList&&!msgSearch)drawAbove()});
+}
+/** Draw again with more (or less) at the top, keeping what's being read where it is. */
+function drawAbove(){
+  const el=document.getElementById('msgs'), h=el.scrollHeight, top=el.scrollTop, edge=el.getBoundingClientRect().top;
+  const at=[...el.querySelectorAll('.row[data-mid]')].find(r=>r.getBoundingClientRect().bottom>edge), y=at?.querySelector('.bub')?.getBoundingClientRect().top;
+  msgStick=false; renderMsgs(); el.scrollTop=top+el.scrollHeight-h;
+  const now=at&&el.querySelector(`.row[data-mid="${at.dataset.mid}"] .bub`); // exactly: its name or day line may have come or gone
+  if(now&&y!=null)el.scrollTop+=now.getBoundingClientRect().top-y;
+  showToNew();
+}
+function olderRow(){
+  const o=older.get(msgTab); if(!o&&!msgsAbove)return '';
+  return `<div class="older">${o?.busy?'Loading older messages…':`${o?.err?`Couldn't load them: ${esc(o.err)}`:''}<button type="button" data-older>${o?.err?'Try again':'Load older messages'}</button>`}</div>`;
+}
+// ---- back to the newest: a button while scrolled up, with how many came in since ----
+let below=0;
+function showToNew(){
+  const el=document.getElementById('msgs'), b=document.getElementById('toNew');
+  if(msgStick){below=0;if(newLine?.tab===msgTab&&!newLine.go)newLine.seen=true}
+  b.hidden=!!mediaList||!!msgSearch||msgStick||!(below||el.scrollHeight-el.scrollTop-el.clientHeight>200);
+  b.textContent=below?`↓ ${below} new`:'↓ Newest';
+}
+document.getElementById('toNew').onclick=()=>{const el=document.getElementById('msgs');msgStick=true;el.scrollTop=el.scrollHeight;showToNew()};
 function badgeHue(num){return (Math.imul(num>>>0,0x9E3779B1)>>>0)%360} // a node's colour, the same on its badge, map marker and avatar
 /** A name's hue as the phone apps work it out (FNV-1a), for senders Watch has no node for (room posts). */
 function nameHue(s){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)>>>0}return h%360}
@@ -2495,27 +2596,30 @@ function dayLabel(t){
 function renderMsgs(){
   renderMsgTabs();
   const mb=document.getElementById('mediaBtn'); mb.classList.toggle('on',!!mediaList); mb.setAttribute('aria-pressed',mediaList?'true':'false');
-  if(mediaList){renderMedia();fillClips();return}
-  if(msgSearch){renderSearch();return}
+  if(mediaList){showToNew();renderMedia();fillClips();return}
+  if(msgSearch){showToNew();renderSearch();return}
   const el=document.getElementById('msgs'), all=msgs.filter(m=>tabOf(m)===msgTab), list=showBeacons?all:all.filter(m=>!isBeacon(m));
-  if(el.dataset.tab!==msgTab){el.dataset.tab=msgTab;msgStick=true}
+  if(el.dataset.tab!==msgTab){el.dataset.tab=msgTab;msgStick=true;msgShow=SHOW_ROWS;below=0}
   el.classList.toggle('dmv',msgTab==='dm');
   const hidden=all.length-list.length, nBeacons=showBeacons?all.filter(isBeacon).length:hidden;
   const foot=nBeacons?`<div class="empty beacons">${showBeacons?`Showing ${nBeacons} team beacon${nBeacons>1?'s':''} · <button type="button" data-beacons>Hide them</button>`:`${nBeacons} team beacon${nBeacons>1?'s':''} hidden · <button type="button" data-beacons>Show</button>`}</div>`:'';
-  if(!list.length){el.innerHTML=`<div class="empty">${msgTab==='dm'?'No direct messages yet. Click a node to send it one.':'No messages on this channel yet'}</div>${foot}`;return}
+  if(!list.length){msgsAbove=0;el.innerHTML=olderRow()+`<div class="empty">${msgTab==='dm'?'No direct messages yet. Click a node to send it one.':'No messages on this channel yet'}</div>${foot}`;showToNew();return}
   const top=el.scrollTop; let prev=null;
   // Reactions gather under the message they react to; one whose message isn't shown gets a slim row of its own
   const shown=new Set(list.map(m=>m.mid).filter(x=>x!=null)), rx=new Map();
   for(const m of list)if(m.reaction&&shown.has(m.replyTo)){if(!rx.has(m.replyTo))rx.set(m.replyTo,[]);rx.get(m.replyTo).push(m)}
-  el.innerHTML=foot+list.filter(m=>!(m.reaction&&shown.has(m.replyTo))).slice(-200).map(m=>{
-    const p=prev, day=dayKey(m.time)!==(p?dayKey(p.time):null)?`<div class="day" role="separator"><span>${esc(dayLabel(m.time))}</span></div>`:'';
+  const rows=list.filter(m=>!(m.reaction&&shown.has(m.replyTo))); msgsAbove=Math.max(0,rows.length-msgShow);
+  const firstNew=newLine?.tab===msgTab?rows.find(m=>countsNew(m,newLine.since)):null;
+  el.innerHTML=olderRow()+foot+rows.slice(-msgShow).map(m=>{
+    const p=prev, nl=m===firstNew?'<div class="newline" role="separator">New messages</div>':'';
+    const day=nl+(dayKey(m.time)!==(p?dayKey(p.time):null)?`<div class="day" role="separator"><span>${esc(dayLabel(m.time))}</span></div>`:'');
     const cont=!day&&p&&!p.reaction&&!m.reaction&&sameSender(p,m)&&m.time-p.time<5*60e3; prev=m;
     const who=msgTab==='dm'?(m.from===me?`You <small>→ ${esc(label(m.to))}</small>`:m.fromName?`${esc(m.fromName)} <small>in ${esc(label(m.from))}</small>`:`${esc(label(m.from))} <small>→ you</small>`):(m.from===me?'You':esc(senderName(m)));
     const peer=m.from===me?m.to:m.from, dmAttr=msgTab==='dm'?` data-peer="${peer}" title="Direct message ${esc(label(peer))}"`:'';
     const midAttr=m.mid!=null?` data-mid="${m.mid}"`:'';
     if(m.reaction)return day+`<div class="row react${m.from===me?' mine':''}"${dmAttr}${midAttr}><time>${hhmm(m.time)}</time><b class="who">${m.from===me?'You':esc(sender(m))}</b> reacted ${esc(m.text)}${m.quote?` to “${esc(clip(plainText(m.quote.text),60))}”`:''}${msgStatus(m)}</div>`;
     const pathBtn=m.path?`<button type="button" data-path="${m.mid}" title="Route: how it got here" aria-label="Route"${pathOpen===m.mid?' class="on"':''}>⤳</button>`:'';
-    const acts=m.mid!=null?`<span class="acts">${pathBtn}<button type="button" data-reply="${m.mid}" title="Reply" aria-label="Reply">↩</button><button type="button" data-react="${m.mid}" title="React" aria-label="React">☺</button></span>`:'';
+    const acts=m.mid!=null?`<span class="acts">${pathBtn}<button type="button" data-reply="${m.mid}" title="Reply" aria-label="Reply">↩</button><button type="button" data-react="${m.mid}" title="React" aria-label="React">☺</button><button type="button" data-copy="${m.mid}" title="Copy the text" aria-label="Copy the text">⧉</button></span>`:'';
     const quote=m.quote?`<span class="quote" data-goto="${m.replyTo}" title="Show the message this answers">↩ ${esc(quoteWho(m.quote))}: ${esc(clip(plainText(m.quote.text),80))}</span>`:'';
     const chips=rx.has(m.mid)?`<div class="rxs">${reactionChips(rx.get(m.mid))}</div>`:'';
     const picker=reactFor===m.mid?`<span class="picker">${REACTIONS.map(e=>`<button type="button" data-emoji="${e}" data-for="${m.mid}" aria-label="React ${e}">${e}</button>`).join('')}</span>`:'';
@@ -2523,6 +2627,11 @@ function renderMsgs(){
     const mine=m.from===me, hue=senderHue(m), av=mine?'':`<span class="av" aria-hidden="true">${esc(avatarText(senderName(m)))}</span>`;
     return day+`<div class="row msg${mine?' mine':''}${cont?' cont':''}"${dmAttr}${midAttr} style="--ah:${hue}">${av}<div class="col">${acts}<b class="who">${who}</b><div class="bub">${quote}${msgBody(m)}${route}${picker}</div><div class="meta"><time>${hhmm(m.time)}</time>${msgStatus(m)}${regionTag(m)}</div>${chips}</div></div>`}).join('');
   el.scrollTop=msgStick?el.scrollHeight:top;
+  if(newLine?.go&&newLine.tab===msgTab){ // more new ones than fit: start at the first of them
+    newLine.go=false; const nl=el.querySelector('.newline'), y=nl?nl.getBoundingClientRect().top-el.getBoundingClientRect().top:0;
+    if(y<0){el.scrollTop+=y-8;msgStick=false}
+  }
+  showToNew();
   fillClips();
   if(msgTab==='dm')renderComposer();
 }
@@ -2774,7 +2883,7 @@ function sendPhoto(){
   if(document.getElementById('send').disabled){status(linkStatus?.state==='connected'?'Choose a channel first':'Connect the radio to send a photo');return}
   let bin=''; for(const b of r.payload)bin+=String.fromCharCode(b);
   send({type:'sendPhoto',...(t.to!=null?{to:t.to}:{channel:t.channel}),data:btoa(bin),aspect:r.aspect,caption:pic.caption.trim()});
-  if(t.to!=null&&msgTab!=='dm'){msgTab='dm';try{localStorage.setItem('msgTab','dm')}catch{}renderMsgs()} // as a direct text does
+  if(t.to!=null&&msgTab!=='dm'){openTab('dm');renderMsgs()} // as a direct text does
   pic.caption=''; closePic(); document.getElementById('txt').focus(); status('Sending the photo…');
 }
 /** Send the fitted picture where the message box would: as channel data on a channel (when the radio can), else as text. */
@@ -2786,7 +2895,7 @@ function sendPic(){
   if(document.getElementById('send').disabled){status(linkStatus?.state==='connected'?'Choose who to send it to first':'Connect the radio to send a picture');return}
   if(b.how==='data'){const tab=msgTabs().find(x=>x.key===msgTab); if(!tab)return;
     send({type:'sendPicture',data:btoa(String.fromCharCode(...r.enc.app)),channel:tab.index})}
-  else{const t=document.getElementById('txt'), kept=t.value; t.value=r.enc.text; document.getElementById('chat').onsubmit(); t.value=kept; renderRoom()}
+  else sendAside(r.enc.text);
   closePic(); document.getElementById('txt').focus(); if(dropped)status('Sent as its own message, not as a reply: MeshCore Open shows pictures only that way');
 }
 document.getElementById('picBtn').onclick=()=>pic.open?closePic():document.getElementById('picFile').click();
@@ -2916,7 +3025,7 @@ function sendDraw(){
   if(document.getElementById('send').disabled){status(linkStatus?.state==='connected'?'Choose who to send it to first':'Connect the radio to send a drawing');return}
   if(b.how==='data'){const tab=msgTabs().find(x=>x.key===msgTab); if(!tab)return;
     send({type:'sendPicture',data:btoa(String.fromCharCode(...e.app)),channel:tab.index})}
-  else{const t=document.getElementById('txt'), kept=t.value; t.value=e.text; document.getElementById('chat').onsubmit(); t.value=kept; renderRoom()}
+  else sendAside(e.text);
   draw.figs=[]; draw.undone=[]; draw.enc=null; draw.err=''; closeDraw(); document.getElementById('txt').focus();
   if(dropped)status('Sent as its own message, not as a reply: MeshCore Open shows drawings only that way');
 }
@@ -2986,10 +3095,8 @@ function renderGifs(){
 /** Send a GIF where the message box would send: the channel, the person, or as a reply. */
 function sendGif(id){
   if(document.getElementById('send').disabled){status(linkStatus?.state==='connected'?'Choose who to send it to first':'Connect the radio to send a GIF');return}
-  const t=document.getElementById('txt'), kept=t.value;
-  t.value=radioKind==='meshcore'?'g:'+id:gifUrl(id);
-  document.getElementById('chat').onsubmit();
-  t.value=kept; renderRoom(); closeGifs(); t.focus();
+  sendAside(radioKind==='meshcore'?'g:'+id:gifUrl(id));
+  closeGifs(); document.getElementById('txt').focus();
 }
 document.getElementById('gifBtn').onclick=()=>gifP.open?closeGifs():openGifs();
 {const el=document.getElementById('gifdlg');
@@ -3293,8 +3400,9 @@ function react(mid,emoji){
   send({type:'send',text:emoji,replyTo:mid,reaction:true});
 }
 function gotoMsg(mid){
-  const r=document.querySelector(`#msgs .row[data-mid="${mid}"]`);
-  if(!r){status('That message is older than the ones shown here');return}
+  const find=()=>document.querySelector(`#msgs .row[data-mid="${mid}"]`);
+  let r=find(); if(!r&&msgsAbove&&msgs.some(m=>m.mid===mid)){msgShow=Infinity;renderMsgs();r=find()}
+  if(!r){status('That message is older than the ones shown here: scroll up to load more');return}
   r.scrollIntoView?.({block:'nearest'}); r.classList.add('flash'); setTimeout(()=>r.classList.remove('flash'),1500);
 }
 /** The other side of the most recent direct message (who "Reply" goes to on the Direct tab). */
@@ -3320,8 +3428,9 @@ function openRoute(){
   status(`Texts on ${tab.name} always flood: the path is for its photos and voice clips`);
 }
 document.getElementById('pathBtn').onclick=openRoute;
-function dmTarget(){const t=document.getElementById('txt');if(t.dataset.to)return +t.dataset.to;return msgTab==='dm'?lastDmPeer():null}
+function dmTarget(){const t=document.getElementById('txt');if(t.dataset.to)return +t.dataset.to;return msgTab==='dm'?pinned()??lastDmPeer():null}
 function renderComposer(){
+  if(syncDraft())renderMsgTabs();
   const t=document.getElementById('txt'), b=document.getElementById('send'), dm=dmTarget();
   const radioUp=sock?.readyState===1&&linkStatus?.state==='connected';
   const tab=msgTabs().find(x=>x.key===msgTab);
@@ -3364,7 +3473,9 @@ function renderRoom(){
 }
 /** Past this many bytes a message gets the "long message" note (it takes several times the airtime of a short one). */
 const LONG_BYTES=80;
-document.getElementById('txt').addEventListener('input',renderRoom);
+document.getElementById('txt').addEventListener('input',e=>{
+  if(msgTab==='dm'&&!e.target.dataset.to&&!replyingTo)dmPin=e.target.value&&/^dm\d/.test(boxKey)?+boxKey.slice(2):null;
+  renderRoom()});
 /** Several messages in a short time: a busy mesh may miss some (the radio sends them one by one, as airtime allows). */
 const sentAt=[]; let paceTimer;
 function notePace(){
@@ -3383,17 +3494,19 @@ document.getElementById('msgs').onclick=e=>{
   const mh=e.target.closest('.row[data-mhit]');
   if(mh&&mediaList?.items&&!e.target.closest('[data-latlon]')){ // open the conversation the media message is in, at that message
     const m=mediaList.items[+mh.dataset.mhit]; if(!m)return;
-    msgTab=tabOf(m); try{localStorage.setItem('msgTab',msgTab)}catch{}
-    mediaList=null; markRead(); renderMsgs(); renderComposer(); gotoMsg(m.mid); return;
+    openTab(tabOf(m));
+    mediaList=null; renderMsgs(); renderComposer(); gotoMsg(m.mid); return;
   }
   const hit=e.target.closest('.row[data-hit]');
   if(hit&&msgSearch?.results){ // open the conversation the match came from, and leave the search
     const m=msgSearch.results[+hit.dataset.hit]; if(!m)return;
-    msgTab=tabOf(m); try{localStorage.setItem('msgTab',msgTab)}catch{}
-    $q.value=''; msgSearch=null; markRead(); renderMsgs(); renderComposer(); return;
+    openTab(tabOf(m));
+    $q.value=''; msgSearch=null; renderMsgs(); renderComposer(); return;
   }
-  const btn=e.target.closest('[data-reply],[data-react],[data-emoji],[data-goto],[data-path],[data-pathmap],[data-resend],[data-latlon],[data-beacons]');
+  const btn=e.target.closest('[data-reply],[data-react],[data-emoji],[data-goto],[data-path],[data-pathmap],[data-resend],[data-latlon],[data-beacons],[data-older],[data-copy]');
   if(btn){
+    if(btn.dataset.older!=null){loadOlder();return}
+    if(btn.dataset.copy){const m=msgs.find(x=>x.mid===+btn.dataset.copy);if(m)copyText(m.text,'Message copied');return}
     if(btn.dataset.beacons!=null){showBeacons=!showBeacons;try{localStorage.setItem('showBeacons',showBeacons?'1':'0')}catch{}renderMsgs();return}
     if(btn.dataset.latlon){const [lat,lon]=btn.dataset.latlon.split(',').map(Number);map.setView([lat,lon],Math.max(map.getZoom(),14));
       L.popup().setLatLng([lat,lon]).setContent(esc(btn.textContent)).openOn(map);return}
@@ -3410,14 +3523,23 @@ document.getElementById('msgs').onclick=e=>{
   const peer=+r.dataset.peer; if(peer===me)return;
   const t=document.getElementById('txt'); t.dataset.to=peer; selected=peer; renderNodes(); renderCard(); renderComposer(); t.focus()};
 document.getElementById('msgtabs').onclick=e=>{if(e.target.closest('#chAdd'))return chd.open?closeChannels():openChannels();const b=e.target.closest('[data-mt]');if(!b)return;
-  msgTab=b.dataset.mt;try{localStorage.setItem('msgTab',msgTab)}catch{}replyingTo=null;reactFor=null;markRead();renderMsgs();renderComposer()};
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){markRead();renderMsgTabs()}});
+  replyingTo=null;reactFor=null;openTab(b.dataset.mt);renderMsgs();renderComposer()};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(markRead())renderMsgs();else renderMsgTabs()}});
 function text(m,fromHistory=false){
   if(m.id!=null&&msgs.some(x=>x.id===m.id&&x.from===m.from))return; // already shown
   if(m.mid!=null&&msgs.some(x=>x.mid===m.mid))return;
   const msg={...m}; if(!fromHistory&&m.from===me&&m.id!=null)msg.status='sending';
-  msgs.push(msg); if(msgs.length>1000)msgs.shift();
-  if(tabOf(msg)===msgTab)markRead();
+  msgs.push(msg);
+  if(msgs.length>5000){const k=tabOf(msgs.shift());if(!older.has(k))older.set(k,{})} // its conversation's oldest: can be loaded again
+  if(!fromHistory&&tabOf(msg)===msgTab){
+    if(msg.from===me)newLine=null; // you answered: nothing is new any more
+    else if(!msgStick&&!document.hidden&&msgsVisible()&&countsNew(msg,0)){
+      if(newLine?.tab!==msgTab||newLine.seen)newLine={tab:msgTab,since:(msg.time||Date.now())-1};
+      below++;
+    }
+    if(!msgStick)msgShow++; // the rows being read stay drawn
+    markRead(true);
+  }
   if(!fromHistory)renderMsgs(); // saved history is drawn once, after all of it is in
 }
 function textStatus(s){const m=msgs.find(x=>x.id===s.id&&x.from===me);if(!m)return;m.status=s.ok?'ok':'fail';m.error=s.error;
@@ -3447,6 +3569,7 @@ function hhmm(t){const d=new Date(t||Date.now()), now=new Date();
 
 // ---- saved history, sent with every snapshot (also after the page reconnects) ----
 function loadHistory(m){
+  gotSnapshot=true;
   if(!m.packets&&!m.messages)return;
   const feed=document.getElementById('feed');
   feed.innerHTML=''; msgs.length=0; feedTotal=0; Object.keys(counts).forEach(k=>counts[k]=0);
@@ -3457,7 +3580,10 @@ function loadHistory(m){
   isNeighbor=MeshPaths.neighborCheck(nbReports,Date.now()); scheduleNb(); // also redraw when the list is now empty
   (m.packets||[]).forEach(p=>traffic(p,true));
   if(!Object.keys(lastRead).length){const now=Date.now();for(const t of ['dm',...Array.from({length:8},(_,i)=>'ch'+i)])lastRead[t]=now} // first visit: history counts as read
-  (m.messages||[]).forEach(x=>text(x,true)); renderMsgs();
+  (m.messages||[]).forEach(x=>text(x,true));
+  older.clear();
+  if(m.historyPer){const n={};for(const x of msgs)n[tabOf(x)]=(n[tabOf(x)]||0)+1;for(const k in n)if(n[k]>=m.historyPer)older.set(k,{})}
+  renderMsgTabs(); markRead(); renderMsgs(); renderComposer();
   (m.pings||[]).forEach(p=>pings.set(p.num,p.ok?{state:'ok',rtt:p.rtt,route:p.route||[],routeBack:p.routeBack||[],snrTowards:p.snrTowards||[],snrBack:p.snrBack||[],at:p.time}:{state:'fail',error:p.error,at:p.time,...(p.route?{route:p.route,routeBack:p.routeBack||[]}:{})}));
   if(!feed.children.length)feed.innerHTML='<div class="empty">Waiting for packets…</div>';
   renderLegendCounts(); renderNodes(); renderCard();
@@ -3513,8 +3639,8 @@ function connect(){
     else if(m.type==='error'&&/^Settings not saved/.test(m.text)){setForm.saving=false;setForm.err=m.text;renderSettingsPage()}
     else if(m.type==='error'&&/^Not done/.test(m.text)){for(const k in setActs)if(setActs[k].state==='running')setActs[k]={state:'fail',error:m.text};renderSettingsPage()}
     else if(m.type==='error'&&chd.busy&&/^(Channel not|Could not show the channel)/.test(m.text)){chd.busy='';chd.err=m.text.replace(/^[^:]+: /,'');renderChannels()}
-    else if(m.type==='channelAdded'){chd.busy='';chd.err='';chd.fresh=m.index;chd.draft={};status(`Added ${m.name}`);msgTab='ch'+m.index;try{localStorage.setItem('msgTab',msgTab)}catch{};renderMsgs();renderComposer();renderChannels()}
-    else if(m.type==='channelSaved'||m.type==='channelRemoved'){chd.busy='';chd.err='';chd.rename=null;chd.confirm=null;if(chd.share?.index===m.index)chd.share=null;renderChannels()}
+    else if(m.type==='channelAdded'){chd.busy='';chd.err='';chd.fresh=m.index;chd.draft={};status(`Added ${m.name}`);openTab('ch'+m.index);renderMsgs();renderComposer();renderChannels()}
+    else if(m.type==='channelSaved'||m.type==='channelRemoved'){chd.busy='';chd.err='';chd.rename=null;chd.confirm=null;if(chd.share?.index===m.index)chd.share=null;if(m.type==='channelRemoved'){const k='ch'+m.index;drafts.delete(k);if(boxKey===k)document.getElementById('txt').value=''}renderChannels()}
     else if(m.type==='channelShare'){chd.busy='';chd.err='';chd.share=m;renderChannels()}
     else if(m.type==='error'){status(m.text);if(/radio/i.test(m.text)){picker.err=m.text;renderPicker()}}
     else if(m.type==='channels'){channels=m.channels;renderMsgs();renderComposer();renderAlertCfg();renderChannels()}
@@ -3532,11 +3658,11 @@ document.getElementById('chat').onsubmit=()=>{
   notePace();
   if(replyingTo){ // it goes where the message it answers was
     const r=replyingTo, k=tabOf(r); send({type:'send',text:t.value,replyTo:r.mid}); replyingTo=null; t.value=''; renderRoom();
-    if(k!==msgTab){msgTab=k;try{localStorage.setItem('msgTab',k)}catch{}}
+    if(k!==msgTab)openTab(k);
     renderMsgs(); renderComposer(); return false;
   }
   const dm=dmTarget();
-  if(dm!=null){send({type:'send',text:t.value,to:dm});if(msgTab!=='dm'){msgTab='dm';try{localStorage.setItem('msgTab','dm')}catch{}renderMsgs()}}
+  if(dm!=null){send({type:'send',text:t.value,to:dm});if(msgTab!=='dm'){openTab('dm');renderMsgs()}}
   else{const tab=msgTabs().find(x=>x.key===msgTab);if(!tab||msgTab==='dm')return false;send({type:'send',text:t.value,channel:tab.index})}
   t.value=''; renderRoom(); return false};
 document.getElementById('send').onclick=()=>document.getElementById('chat').onsubmit();

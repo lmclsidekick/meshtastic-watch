@@ -275,6 +275,22 @@ describe("MeshDb", () => {
     expect(db.packetsBetween(20, 40).map((p) => p.time)).toEqual([20, 30, 40]);
   });
 
+  it("returns the newest messages of each conversation, and the ones before a given message", () => {
+    const B = 0xffffffff;
+    for (let i = 1; i <= 5; i++) db.addMessage({ time: i * 10, from: 1, to: B, channel: 0, text: `a${i}` });
+    db.addMessage({ time: 5, from: 1, to: B, channel: 3, text: "quiet" });
+    db.addMessage({ time: 6, from: 1, to: 2, channel: 0, text: "dm1" });
+    db.addMessage({ time: 7, from: 2, to: 1, channel: 0, text: "dm2" });
+    db.addMessage({ time: 8, from: 3, to: 1, channel: 2, text: "dm3" });
+    expect(db.recentByConversation(2).map((m) => m.text)).toEqual(["quiet", "dm2", "dm3", "a4", "a5"]);   // the busy channel doesn't crowd out the rest
+    const a4 = db.recentByConversation(2).find((m) => m.text === "a4")!;
+    expect(db.messagesBefore(0, { time: a4.time, id: a4.mid! }, 2).map((m) => m.text)).toEqual(["a2", "a3"]);
+    expect(db.messagesBefore("direct", { time: 8, id: 0 }, 9).map((m) => m.text)).toEqual(["dm1", "dm2"]);
+    db.addMessage({ time: 40, from: 1, to: B, channel: 0, text: "same time" });                           // told apart by id
+    const same = db.recentByConversation(9).find((m) => m.text === "same time")!;
+    expect(db.messagesBefore(0, { time: 40, id: same.mid! }, 1).map((m) => m.text)).toEqual(["a4"]);
+  });
+
   it("counts heard links regardless of direction and keeps the latest time", () => {
     db.noteLink(5, 9, 100, 3.5);
     db.noteLink(9, 5, 300, null);   // same link, other direction, no SNR: keeps the old SNR

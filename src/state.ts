@@ -64,6 +64,7 @@ export const DEFAULT_STALE_DAYS = 7, MAX_STALE_DAYS = 365;
 const DAY = 86_400_000;
 
 /** How much history a newly opened page gets. */
+/** `messages`: how many of each channel, and of direct messages; the page asks for older ones as they're scrolled to. */
 export const HISTORY = { packets: 200, messages: 100, linkWindowMs: 30 * 60_000 };
 const NODE_FLUSH_MS = 5_000;
 
@@ -242,7 +243,8 @@ export class MeshState {
     return {
       ...base,
       packets: this.db.recentPackets(HISTORY.packets).map((p) => ({ type: "packet", ...p })),
-      messages: this.db.recentMessages(HISTORY.messages).map((m) => ({ type: "text", ...m })),
+      messages: this.db.recentByConversation(HISTORY.messages).map((m) => ({ type: "text", ...m })),
+      historyPer: HISTORY.messages,
       links: this.db.recentLinks(this.now() - HISTORY.linkWindowMs),
       pings: this.db.latestPings(),
       neighbors: this.neighborList(),

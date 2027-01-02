@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rm } from "node:fs/promises";
 import { nodesCsv, nodesGpx, messagesCsv, packetsCsv, namesFrom, exportName } from "./export.js";
+import { MAX_CHANNEL } from "./drivers/types.js";
 import type { LinkStatus } from "./device.js";
 import type { MeshDb } from "./db.js";
 import { meshHealth, HEALTH } from "./health.js";
@@ -41,7 +42,7 @@ export interface Web {
 
 export const API_LIMITS = {
   maxPackets: 20_000, maxRangeMs: 31 * 86_400_000, minBucketMs: 60_000, maxBuckets: 2_000,
-  maxSearchChars: 100, defaultSearchResults: 100, maxSearchResults: 500,
+  defaultMessages: 100, maxMessages: 500, maxSearchChars: 100, defaultSearchResults: 100, maxSearchResults: 500,
 };
 const HOUR = 3_600_000;
 
@@ -124,6 +125,24 @@ export function createWeb(opts: {
     if (Number.isNaN(bucket) || bucket < API_LIMITS.minBucketMs) return bad(res, "bucket must be at least 60000 ms");
     if ((r.to - r.from) / bucket > API_LIMITS.maxBuckets) return bad(res, "too many buckets; use a larger bucket");
     res.json({ ...r, bucket, buckets: db.packetHistogram(r.from, r.to, bucket) });
+  });
+
+  /**
+   * GET /api/messages?channel=&before=&id=&limit= (or direct=1 instead of channel): one conversation's saved messages from
+   * just before the message with that time and id, oldest first. `more`: there are older ones still.
+   */
+  app.get("/api/messages", (req, res) => {
+    const db = needDb(res); if (!db) return;
+    const direct = req.query.direct === "1", channel = qint(req.query.channel);
+    if (direct === (channel !== undefined)) return bad(res, "give either channel or direct=1");
+    if (channel !== undefined && !(channel >= 0 && channel <= MAX_CHANNEL)) return bad(res, `channel must be 0 to ${MAX_CHANNEL}`);
+    const before = qint(req.query.before), id = qint(req.query.id) ?? 0;
+    if (before === undefined || Number.isNaN(before) || Number.isNaN(id)) return bad(res, "before must be a time in milliseconds, and id a message id");
+    const limit = qint(req.query.limit) ?? API_LIMITS.defaultMessages;
+    if (Number.isNaN(limit) || limit < 1) return bad(res, "limit must be a positive number");
+    const capped = Math.min(limit, API_LIMITS.maxMessages);
+    const found = db.messagesBefore(direct ? "direct" : channel!, { time: before, id }, capped + 1);
+    res.json({ more: found.length > capped, messages: found.slice(-capped) });
   });
 
   /** GET /api/messages/search?q=&limit= : saved messages containing the text (or sent by a node with that name), newest first. */
