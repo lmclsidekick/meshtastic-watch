@@ -656,6 +656,10 @@ A free key allows only so many searches an hour, so Watch keeps each search's re
 
 ### Adding channels (MeshCore)
 
+With more channels than fit, **‹** and **›** appear at the ends of the row: click them, or turn the mouse wheel over the
+tabs, to scroll along it (swipe on a touch screen). On a focused tab, the left and right arrow keys open the channel
+beside it. The open channel's tab is scrolled into view.
+
 **+** after the tabs opens **Channels**: the channels on your radio, and adding one in a free slot.
 
 - **Hashtag**: type a name like `#seattle`. Everyone who adds the same name is on the same channel: its key comes
