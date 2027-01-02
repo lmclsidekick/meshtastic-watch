@@ -61,6 +61,31 @@ describe("MeshDb", () => {
     expect(db.loadNodes()).toEqual([{ num: 9, name: "Hill", lastHeard: 1, role: "ROUTER", hw: "HELTEC V3", channelUtil: 12.5, airUtilTx: 0.4 }]);
   });
 
+  it("keeps the fewest and most hops a packet's copies came through, when they differ", () => {
+    const p = (pid: string, hops: number | null) => db.addPacket({ time: 100, from: 1, to: 2, relay: null, hops, port: "ADVERT", mqtt: false, pid });
+    p("near", 0); db.countCopy("near", 50, 3); db.countCopy("near", 50, 1); db.countCopy("near", 50, null);
+    p("far", 4); db.countCopy("far", 50, 2);
+    p("same", 2); db.countCopy("same", 50, 2);
+    p("nohops", null); db.countCopy("nohops", 50, null);
+    p("later", null); db.countCopy("later", 50, 2);
+    expect(Object.fromEntries(db.recentPackets().map((r) => [r.pid, [r.hops, r.hopsMin, r.hopsMax, r.heard]]))).toEqual({
+      near: [0, 0, 3, 4], far: [4, 2, 4, 2], same: [2, undefined, undefined, 2], nohops: [null, undefined, undefined, 2], later: [null, 2, 2, 2] });
+  });
+
+  it("adds the packet hop range to a schema-18 history file, keeping its packets", () => {
+    const dir = mkdtempSync(join(tmpdir(), "mw-")), file = join(dir, "old.db");
+    try {
+      const old = new MeshDb(file, { retentionDays: 0 });
+      old.addPacket({ time: 100, from: 1, to: 2, relay: null, hops: 1, port: "ADVERT", mqtt: false, pid: "x" });
+      old.db.exec("ALTER TABLE packets DROP COLUMN hops_min; ALTER TABLE packets DROP COLUMN hops_max; PRAGMA user_version = 18");
+      old.close();
+      const upgraded = new MeshDb(file, { retentionDays: 0 });
+      upgraded.countCopy("x", 50, 3);
+      expect(upgraded.recentPackets()[0]).toMatchObject({ hops: 1, hopsMin: 1, hopsMax: 3, heard: 2 });
+      upgraded.close();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it("adds the new node columns to a history file from before them (schema 4), keeping its nodes", () => {
     const dir = mkdtempSync(join(tmpdir(), "nodes-v4-"));
     const file = join(dir, "old.db");

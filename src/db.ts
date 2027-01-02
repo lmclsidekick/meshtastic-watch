@@ -7,14 +7,15 @@ import type { NodeState } from "./state.js";
 import type { TeamInfo } from "./team.js";
 import type { ReactionHashes } from "./reactions.js";
 
-export const SCHEMA_VERSION = 18; // 2: neighbor reports, 3: favorite alerts, 4: environment (sensor) telemetry, 5: node role, hardware, channel use, 6: altitude,
+export const SCHEMA_VERSION = 19; // 2: neighbor reports, 3: favorite alerts, 4: environment (sensor) telemetry, 5: node role, hardware, channel use, 6: altitude,
 // 7: node public keys (MeshCore) and sender names on messages, 8: MeshCore packets: sender name, copies heard, fingerprint,
 // 9: replies and reactions on messages (the radio's packet id, the message answered, a reaction flag), 10: message routes,
 // 11: MeshCore packet routes (the repeaters a flooded packet passed), 12: MeshCore packet regions,
 // 13: MeshCore packets heard on a MediaMesh radio's second radio, and the key start of a sender or recipient not known,
 // 14: what a node's team beacons say, 15: when a node was last heard on a MediaMesh radio's second radio, and which
 // radio heard each link, 16: pieces of photos and videos heard on a channel, 17: which MeshCore packets are photo pieces
-// or requests for them, 18: the hashes a phone app's reaction names a MeshCore message by
+// or requests for them, 18: the hashes a phone app's reaction names a MeshCore message by, 19: the fewest and most hops
+// a MeshCore packet's copies came through
 export const DEFAULT_RETENTION_DAYS = 7;
 
 export interface PacketRow {
@@ -22,6 +23,8 @@ export interface PacketRow {
   port: string; snr?: number | null; rssi?: number | null; mqtt: boolean;
   /** MeshCore: the sender's name when the packet gives only that; a fingerprint of the packet; how many copies were heard */
   fromName?: string; pid?: string; heard?: number;
+  /** MeshCore: the fewest and most hops its copies came through, when they differ (`hops`: the first one heard) */
+  hopsMin?: number; hopsMax?: number;
   /** MeshCore, flooded packets: the repeaters it passed, oldest first (0: one that couldn't be told apart) */
   route?: number[];
   /** MeshCore: the region the packet is tagged with ("": a region not known here) */
@@ -201,7 +204,7 @@ export class MeshDb {
       if (!msgCols.has(col)) this.db.exec(`ALTER TABLE messages ADD COLUMN ${col} ${type}`);
     this.db.exec("CREATE INDEX IF NOT EXISTS messages_pkt ON messages(pkt_id)");
     const pktCols = new Set((this.db.prepare("PRAGMA table_info(packets)").all() as any[]).map((c) => c.name));
-    for (const [col, type] of [["from_name", "TEXT"], ["pid", "TEXT"], ["heard", "INTEGER"], ["route", "TEXT"], ["region", "TEXT"], ["radio2", "INTEGER"], ["from_key", "TEXT"], ["to_key", "TEXT"], ["media", "TEXT"]]) // v8, v11, v12, v13, v17
+    for (const [col, type] of [["from_name", "TEXT"], ["pid", "TEXT"], ["heard", "INTEGER"], ["route", "TEXT"], ["region", "TEXT"], ["radio2", "INTEGER"], ["from_key", "TEXT"], ["to_key", "TEXT"], ["media", "TEXT"], ["hops_min", "INTEGER"], ["hops_max", "INTEGER"]]) // v8, v11, v12, v13, v17, v19
       if (!pktCols.has(col)) this.db.exec(`ALTER TABLE packets ADD COLUMN ${col} ${type}`);
     const linkCols = new Set((this.db.prepare("PRAGMA table_info(links)").all() as any[]).map((c) => c.name));
     for (const col of ["heard1", "heard2"]) // v15: how often each radio heard the link
@@ -270,9 +273,11 @@ export class MeshDb {
         p.radio2 ? 1 : null, p.fromKey ?? null, p.toKey ?? null, p.media ?? null);
   }
   /** Another copy of a packet already saved (a MeshCore repeater passing it on): counted on the newest one with that fingerprint since `since`. */
-  countCopy(pid: string, since: number) {
-    this.db.prepare("UPDATE packets SET heard = COALESCE(heard, 1) + 1 WHERE id = (SELECT id FROM packets WHERE time >= ? AND pid = ? ORDER BY id DESC LIMIT 1)")
-      .run(since, pid);
+  countCopy(pid: string, since: number, hops: number | null = null) {
+    // (SQLite's two-value MIN and MAX give NULL when either is: a copy or a packet without a hop count leaves the other's)
+    this.db.prepare("UPDATE packets SET heard = COALESCE(heard, 1) + 1, hops_min = COALESCE(MIN(COALESCE(hops_min, hops), ?1), ?1, hops_min), " +
+      "hops_max = COALESCE(MAX(COALESCE(hops_max, hops), ?1), ?1, hops_max) WHERE id = (SELECT id FROM packets WHERE time >= ?2 AND pid = ?3 ORDER BY id DESC LIMIT 1)")
+      .run(hops, since, pid);
   }
   /** Newest `limit` packets, returned oldest first. */
   recentPackets(limit = 200): PacketRow[] {
@@ -604,6 +609,7 @@ function packetFromRow(r: any): PacketRow {
   return { id: Number(r.id), time: Number(r.time), from: u32(r.from_num), to: u32(r.to_num), relay: num(r.relay), hops: num(r.hops),
     port: r.port, snr: num(r.snr), rssi: num(r.rssi), mqtt: !!r.mqtt,
     ...(r.from_name != null ? { fromName: r.from_name } : {}), ...(r.pid != null ? { pid: r.pid, heard: Number(r.heard ?? 1) } : {}),
+    ...(r.hops_min != null && r.hops_max != null && (r.hops_min !== r.hops || r.hops_max !== r.hops) ? { hopsMin: Number(r.hops_min), hopsMax: Number(r.hops_max) } : {}),
     ...routeFromRow(r.route), ...(typeof r.region === "string" ? { region: r.region } : {}),
     ...(r.radio2 ? { radio2: true } : {}), ...(r.from_key ? { fromKey: r.from_key } : {}), ...(r.to_key ? { toKey: r.to_key } : {}),
     ...(r.media === "piece" || r.media === "ask" ? { media: r.media } : {}) };

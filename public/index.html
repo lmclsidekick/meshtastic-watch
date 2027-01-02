@@ -174,6 +174,7 @@
  #feed .row.hist{opacity:.6} #feed .row{display:flex;align-items:baseline;gap:6px;padding:4px 12px;font-size:13px;line-height:1.55;white-space:nowrap}
  #feed .row time{order:9;margin-left:auto;padding-left:6px;float:none;font-size:11px} #feed .wh{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
  #feed .ty{flex:none;min-width:98px;font:600 11px ui-monospace,Consolas,monospace;text-transform:uppercase;letter-spacing:.02em}
+ #feed .adv{flex:none;color:var(--mut);font-size:11px}
  #feed .hp{flex:none;min-width:22px;color:var(--mut);font:11px ui-monospace,Consolas,monospace}
  #feed .heard{flex:none;color:#c4a8ff;font-size:12px} #feed .heard:empty{display:none}
  #feed .rg{flex:none;padding:0 5px;text-transform:uppercase;border-radius:4px;background:#2a3f66;color:#dbe7ff;font:700 10px ui-monospace,Consolas,monospace;letter-spacing:.04em;vertical-align:1px}
@@ -2099,21 +2100,21 @@ function traffic(p,mode='live'){
     if(segs.length)launch(segs,color,!!p.radio2);
   }
   // Another copy of a packet already listed (a MeshCore repeater passing it on): count it on that row
-  if(p.repeat){const row=feedRows.get(p.pid);if(row){row.n++;heardBadge(row.el.querySelector('.heard'),row.n);heardOn(row.el,p.radio2)}return}
+  if(p.repeat){const row=feedRows.get(p.pid);if(row){row.n++;heardBadge(row.el.querySelector('.heard'),row.n);heardOn(row.el,p.radio2);
+    if(p.hops!=null){row.lo=Math.min(row.lo??p.hops,p.hops);row.hi=Math.max(row.hi??p.hops,p.hops);showHopsOf(row.el,p.port,row.lo,row.hi)}}return}
   const r=relayNode(p), f=document.getElementById('feed'), d=document.createElement('div'); d.className=hist?'row hist':'row';
-  const ti=typeTable()[t], hopsTip=p.hops==null?(radioKind==='meshcore'?'Came along a set route (the radio doesn’t say how many hops)':'Hop count not known')
-    :p.hops===0?'Straight from the sender, no repeaters':`${p.hops} hop${p.hops===1?'':'s'}`;
+  const ti=typeTable()[t], lo=p.hopsMin??p.hops, hi=p.hopsMax??p.hops;
   const rg=p.region==null?'':p.region?`<span class="rg" title="Tagged with the region ${esc(p.region)}">${esc(p.region)}</span>`
     :`<span class="rg unk" title="Tagged with a region that isn't in your list (Radio settings → Regions to recognize)">?</span>`;
   d.innerHTML=`<time${hist||replay?'':` data-t="${p.time}"`} title="${esc(new Date(p.time).toLocaleString())}">${hist||replay?hhmm(p.time):agoText(p.time)}</time>`+
     (p.media?`<span class="ty" style="color:${color}" title="${p.media==='piece'?'A piece of a photo or video sent on a channel (channel data)':'Someone asking for the pieces of a photo or video they’re missing (channel data)'}">📷 ${p.media==='piece'?'photo piece':'piece request'}</span> `
       :`<span class="ty" style="color:${color}" title="${esc(ti.name)}${ti.desc?': '+esc(ti.desc):''}">${ti.icon||''} ${esc(portLabel(p.port))}</span> `)+
-    `<span class="hp" title="${hopsTip}">${p.hops!=null?p.hops:radioKind==='meshcore'?'rt':'?'}→</span> ${rg}<span class="heard"></span> `+
+    `<span class="hp"></span> <span class="adv" hidden></span>${rg}<span class="heard"></span> `+
     `<span class="wh">${esc(who(p.from,p.fromName,p.fromKey))} → ${p.to===BROADCAST?'all':esc(who(p.to,null,p.toKey))}`+
     `<small>${r!=null&&r!==p.from?` · via ${esc(label(r))}`:''}${p.mqtt?' · MQTT':''}${p.snr?` · ${p.snr} dB`:''}</small></span>`;
   d.querySelector('.wh').title=d.querySelector('.wh').textContent;
-  heardBadge(d.querySelector('.heard'),p.heard||1); heardOn(d,p.radio2);
-  if(p.pid){feedRows.set(p.pid,{el:d,n:p.heard||1});if(feedRows.size>300)feedRows.delete(feedRows.keys().next().value)}
+  heardBadge(d.querySelector('.heard'),p.heard||1); heardOn(d,p.radio2); showHopsOf(d,p.port,lo,hi);
+  if(p.pid){feedRows.set(p.pid,{el:d,n:p.heard||1,lo,hi});if(feedRows.size>300)feedRows.delete(feedRows.keys().next().value)}
   d.title='Show the sender'; d.onclick=()=>showSender(p);
   f.querySelector('.empty')?.remove();
   f.prepend(d); while(f.children.length>200)f.lastChild.remove();
@@ -2136,6 +2137,18 @@ function showFeedRadio(){
 }
 document.getElementById('feedRadio').addEventListener('change',e=>{feedRadio=e.target.value;try{localStorage.setItem('feedRadio',feedRadio)}catch{};showFeedRadio()});
 showFeedRadio();
+/**
+ * A Traffic row's hops, over every copy heard: "2→", or "0–3→" when they came through different numbers of repeaters.
+ * A MeshCore advert also says whether it was flooded or sent only to nodes nearby (not flooded, so no hop count).
+ */
+function showHopsOf(row,port,lo,hi){
+  const mc=radioKind==='meshcore', advert=mc&&port==='ADVERT', near=advert&&lo==null, hp=row.querySelector('.hp'), adv=row.querySelector('.adv');
+  hp.textContent=`${near?0:lo==null?(mc?'rt':'?'):lo===hi?lo:`${lo}–${hi}`}→`;
+  hp.title=near?'Straight from the sender: repeaters don’t pass a nearby advert on':lo==null?(mc?'Came along a set route (the radio doesn’t say how many hops)':'Hop count not known')
+    :lo!==hi?`Its copies came through ${lo} to ${hi} repeaters`:lo===0?'Straight from the sender, no repeaters':`${lo} hop${lo===1?'':'s'}`;
+  adv.hidden=!advert; adv.textContent=advert?(near?'nearby':'flood'):'';
+  adv.title=near?'Sent only to nodes in direct range':advert?'Sent across the mesh: repeaters pass it on':'';
+}
 /** 👁 and how many copies of a packet were heard (repeaters passing it on), when more than one. */
 function heardBadge(el,n){el.textContent=n>1?`👁 ${n}`:'';el.title=n>1?`Heard ${n} times: repeaters passed it on`:''}
 /** "12s ago", "4m ago", then the time, for live Traffic rows (kept up to date below). */

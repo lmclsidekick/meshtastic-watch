@@ -1,11 +1,12 @@
 // The map page in a simulated browser: it must boot, render server messages and react to controls without errors.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { bootPage, type Page } from "./helpers/page.js";
 import { mcoimgText } from "../src/mcoimg.js";
 
 const ME = 0x11111111, A = 0x222222aa, B = 0x333333bb, BCAST = 0xffffffff;
-const now = Date.now();
+let now = Date.now();
+beforeEach(() => { now = Date.now(); }); // each test its own: the whole file takes a minute, and "5s ago" would be "1m ago" by the end
 const snapshot = (extra: object = {}) => ({
   type: "snapshot", me: ME, link: { state: "connected", label: "ble test", attempt: 0, since: now },
   nodes: [
@@ -2613,7 +2614,7 @@ describe("MeshCore radios", () => {
     expect(page.$$("#legend .k[data-k] .tn").map((e: any) => e.firstChild.textContent))   // every MeshCore packet type, no Position or Telemetry
       .toEqual(["Advert", "Channel msg", "Direct msg", "Request", "Response", "Ack", "Path", "Trace", "Anon request", "Group data", "Multipart", "Control", "Raw custom", "Other"]);
     expect(text(page.$('#legend .k[data-k="mc_chan"] .d'))).toBe("A message on a channel");
-    expect(text(page.$("#feed .row"))).toMatch(/⦿ advert 0→ AL → all · 6.5 dB$/);
+    expect(text(page.$("#feed .row"))).toMatch(/⦿ advert 0→ flood AL → all · 6.5 dB$/);
     page.click(page.$(`#nodes .row[data-n="${B}"]`)); await page.wait(30);
     expect(text(page.$("#card"))).toContain("heard 1h ago");
     page.send({ type: "packet", time: now, from: 0, to: BCAST, relay: B, hops: 2, port: "GRP_TXT", snr: -4, mqtt: false });
@@ -2644,7 +2645,7 @@ describe("MeshCore radios", () => {
       { type: "packet", time: now - 6e3, from: 0, to: 0, relay: null, hops: null, port: "ACK", mqtt: false }] }));
     await page.wait(300);
     const row = (re: RegExp) => page!.$$("#feed .row").find((r: any) => re.test(text(r)));
-    page.click(row(/advert 0→ AL → all/));
+    page.click(row(/advert 0→ flood AL → all/));
     expect(text(page.$("#card"))).toContain("Alpha");                         // its card opens (and the map goes to it)
     page.click(row(/Car Kit → all/));
     expect(page.$("#nfilter").value).toBe("Car Kit");                         // not in the list: searched for by name
@@ -2859,7 +2860,7 @@ describe("MeshCore radios", () => {
     page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, links: [], pings: [], neighbors: [], messages: [], packets: [
       { type: "packet", time: now - 60e3, from: 0, to: BCAST, relay: null, hops: 0, port: "ADVERT", mqtt: false, fromName: "Car Kit", pid: "a1", heard: 4 }] }));
     await page.wait(300);
-    expect(text(page.$("#feed .row"))).toMatch(/advert 0→ 👁 4 Car Kit → all$/);
+    expect(text(page.$("#feed .row"))).toMatch(/advert 0→ flood ?👁 4 Car Kit → all$/);
     expect(page.$("#feed .row .heard").title).toBe("Heard 4 times: repeaters passed it on");
     page.send({ type: "packet", time: now, from: 0, to: BCAST, relay: null, hops: 0, port: "GRP_TXT", mqtt: false, fromName: "Passing Through", pid: "b2" });
     page.send({ type: "packet", time: now, from: 0, to: BCAST, relay: B, hops: 1, port: "GRP_TXT", mqtt: false, pid: "b2", repeat: true });
@@ -2868,10 +2869,29 @@ describe("MeshCore radios", () => {
     await page.wait(400);
     const rows = page.$$("#feed .row").map(text);
     expect(rows).toHaveLength(2);
-    expect(rows[0]).toMatch(/channel text 0→ 👁 3 Passing Through → all$/);
-    expect(rows[1]).toMatch(/advert 0→ 👁 5 Car Kit → all$/);
+    expect(rows[0]).toMatch(/channel text 0–2→ 👁 3 Passing Through → all$/);      // over all its copies
+    expect(page.$("#feed .row .hp").title).toBe("Its copies came through 0 to 2 repeaters");
+    expect(rows[1]).toMatch(/advert 0–1→ flood ?👁 5 Car Kit → all$/);
     expect(text(page.$("#fcount"))).toBe("2");
     expect(text(page.$('#legend .k[data-k="mc_chan"] b'))).toBe("1");       // copies aren't counted again
+    expect(page.errors).toEqual([]);
+  });
+
+  it("tells a nearby advert from a flood, and shows the saved range of hops", async () => {
+    page = await bootPage({ api: mcApi });
+    const pkt = (more: object) => ({ type: "packet", time: now, from: 0, to: BCAST, relay: null, mqtt: false, fromName: "Car Kit", ...more });
+    page.send(snapshot({ radio: MC, kind: "meshcore", caps: MC_CAPS, links: [], pings: [], neighbors: [], messages: [],
+      packets: [pkt({ hops: 0, hopsMin: 0, hopsMax: 3, heard: 6, port: "ADVERT", pid: "f" })] }));
+    await page.wait(300);
+    const row = () => page!.$("#feed .row"), adv = () => row().querySelector(".adv");
+    expect([text(row().querySelector(".hp")), text(adv())]).toEqual(["0–3→", "flood"]);
+    page.send(pkt({ hops: null, port: "ADVERT", pid: "n" })); await page.wait(50);
+    expect([text(row().querySelector(".hp")), text(adv())]).toEqual(["0→", "nearby"]);
+    expect(row().querySelector(".hp").title).toMatch(/repeaters don’t pass a nearby advert on/);
+    page.send(pkt({ hops: 2, port: "ADVERT", pid: "n", repeat: true })); await page.wait(50);  // the same one, flooded after all
+    expect([text(row().querySelector(".hp")), text(adv())]).toEqual(["2→", "flood"]);
+    page.send(pkt({ hops: null, port: "TXT_MSG", pid: "d" })); await page.wait(50);             // along a route: as before
+    expect([text(row().querySelector(".hp")), adv().hidden]).toEqual(["rt→", true]);
     expect(page.errors).toEqual([]);
   });
 
